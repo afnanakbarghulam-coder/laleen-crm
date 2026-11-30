@@ -6,6 +6,7 @@ use App\Models\SocialContentPlan;
 use App\Models\SocialMediaContentLog;
 use App\Models\SocialMediaDmSpotCheck;
 use App\Models\SocialMediaDriveAudit;
+use App\Models\SocialMediaGraphicRequest;
 use App\Models\SocialMediaInboundQuery;
 use App\Models\SocialMediaInfluencerCollab;
 use App\Models\SocialMediaKpiSetting;
@@ -198,6 +199,26 @@ class SocialMediaKpiScoreService
             $graphicsOnTimeCredited += $reqG > 0 ? min($okG, $reqG) : $okG;
         }
 
+        $graphicRequests = Schema::hasTable('social_media_graphic_requests')
+            ? $scopeSpecialist(
+                SocialMediaGraphicRequest::with(['service:id,name,price', 'requester:id,name', 'completer:id,name', 'specialist:id,name'])
+                    ->where('month_key', $cleanMonth)
+            )
+                ->orderByRaw("CASE WHEN status = 'completed' THEN 1 ELSE 0 END ASC")
+                ->orderBy('due_at', 'asc')
+                ->orderByDesc('id')
+                ->get()
+            : collect();
+
+        $reqTotal = $graphicRequests->count();
+        $reqCompleted = $graphicRequests->where('status', SocialMediaGraphicRequest::STATUS_COMPLETED)->count();
+        $reqPending = $graphicRequests->filter(fn (SocialMediaGraphicRequest $r) => $r->isPendingOrRevision())->count();
+        $reqOverdue = $graphicRequests->filter(fn (SocialMediaGraphicRequest $r) => $r->isOverdue($nowQatar))->count();
+        $reqOnTimeErrorFree = $graphicRequests->filter(fn (SocialMediaGraphicRequest $r) => $r->isOnTimeAndErrorFree())->count();
+        $reqCrmUploaded = $graphicRequests->where('uploaded_to_crm', true)->count();
+        // Scorable graphic requests: completed requests + overdue uncompleted requests past due_at
+        $reqScorableTotal = $reqCompleted + $reqOverdue;
+
         // Calendar execution metrics from `social_content_plans` (supports both unified 7-day calendar & legacy fields)
         $calScheduledDays = $calendarPlans->filter(function (SocialContentPlan $p): bool {
             return !$p->is_reel_skipped && (
@@ -215,7 +236,12 @@ class SocialMediaKpiScoreService
         $calPlannedTotal = $calScheduledDays->count();
         $calCompletedTotal = $calCompletedDays->count();
 
-        $graphicPostsCrmUploaded = $contentLogs->where('uploaded_to_crm', true)->count();
+        $graphicPostsCrmUploaded = $reqCrmUploaded + $contentLogs->where('uploaded_to_crm', true)->count();
+
+        $combinedGraphicsScorable = $reqScorableTotal + $graphicsRequested;
+        $combinedGraphicsOnTime = $reqOnTimeErrorFree + $graphicsOnTimeCredited;
+        $combinedGraphicsDisplayRequested = $reqTotal > 0 ? ($reqTotal + $graphicsRequested) : $graphicsRequested;
+        $combinedGraphicsDisplayOnTime = $reqOnTimeErrorFree + $graphicsOnTimeRaw;
 
         $contentSource = 'none';
         $planRatio = null;
@@ -236,9 +262,9 @@ class SocialMediaKpiScoreService
             $contentSource = 'content_calendar';
         }
 
-        if ($graphicsRequested > 0) {
-            $gfxRatio = min(1.0, $graphicsOnTimeCredited / $graphicsRequested);
-            $contentSource = $contentSource === 'content_calendar' ? 'calendar_and_graphics' : 'content_logs';
+        if ($combinedGraphicsScorable > 0) {
+            $gfxRatio = min(1.0, $combinedGraphicsOnTime / $combinedGraphicsScorable);
+            $contentSource = $contentSource === 'content_calendar' ? 'calendar_and_graphics' : ($reqScorableTotal > 0 ? 'graphic_requests' : 'content_logs');
         }
 
         $planExecPct = $planRatio !== null ? round($planRatio * 100.0, 1) : null;
@@ -406,10 +432,17 @@ class SocialMediaKpiScoreService
                 'posted_on_time_count' => $planPostedRaw,
                 'plan_exec_pct' => $planExecPct,
                 'offer_stories_compliant_days' => $offerStoriesCompliantDays,
-                'graphics_requested' => $graphicsRequested,
-                'graphics_on_time' => $graphicsOnTimeRaw,
+                'graphics_requested' => $combinedGraphicsDisplayRequested,
+                'graphics_on_time' => $combinedGraphicsDisplayOnTime,
                 'graphics_accuracy_pct' => $graphicsAccuracyPct,
                 'graphic_posts_crm_uploaded' => $graphicPostsCrmUploaded,
+                'graphic_requests_total' => $reqTotal,
+                'graphic_requests_completed' => $reqCompleted,
+                'graphic_requests_pending' => $reqPending,
+                'graphic_requests_overdue' => $reqOverdue,
+                'graphic_requests_on_time_error_free' => $reqOnTimeErrorFree,
+                'graphic_requests_scorable' => $reqScorableTotal,
+                'graphic_requests_crm_uploaded' => $reqCrmUploaded,
                 'calendar_reels' => $calReelsPublished,
                 'calendar_stories' => $calStoriesPublished,
                 'platforms' => $platformContentBreakdown,
@@ -520,6 +553,7 @@ class SocialMediaKpiScoreService
             'records' => [
                 'drive_audits' => $driveAudits,
                 'content_logs' => $contentLogs,
+                'graphic_requests' => $graphicRequests,
                 'dm_checks' => $dmChecks,
                 'influencers' => $influencers,
                 'inbound_queries' => $inboundLogs,

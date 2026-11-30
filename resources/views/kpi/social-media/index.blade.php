@@ -17,11 +17,14 @@
         'week' => $weeklyCalendar['is_current_week'] ? null : $weeklyCalendar['week_start'],
     ]));
 
+    $reqTotal = (int) ($pContent['graphic_requests_total'] ?? 0);
+    $reqCompleted = (int) ($pContent['graphic_requests_completed'] ?? 0);
+    $reqPending = (int) ($pContent['graphic_requests_pending'] ?? 0);
     $gfxRequested = (int) ($pContent['graphics_requested'] ?? 0);
     $gfxDelivered = (int) ($pContent['graphics_on_time'] ?? 0);
-    $gfxMeta = $gfxRequested > 0
-        ? ($gfxDelivered . ' / ' . $gfxRequested . ' delivered')
-        : '0 requests this month';
+    $gfxMeta = $reqTotal > 0
+        ? ($reqPending > 0 ? "{$reqPending} pending · {$reqCompleted} completed" : "{$reqCompleted} / {$reqTotal} completed")
+        : ($gfxRequested > 0 ? "{$gfxDelivered} / {$gfxRequested} delivered" : '0 requests this month');
 
     $driveCount = (int) ($pDrive['total_audits'] ?? 0);
     $driveMeta = $driveCount > 0

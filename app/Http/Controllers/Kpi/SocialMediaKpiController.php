@@ -4,10 +4,12 @@ namespace App\Http\Controllers\Kpi;
 
 use App\Http\Controllers\Controller;
 use App\Models\MonthlyOffer;
+use App\Models\Service;
 use App\Models\SocialContentPlan;
 use App\Models\SocialMediaContentLog;
 use App\Models\SocialMediaDmSpotCheck;
 use App\Models\SocialMediaDriveAudit;
+use App\Models\SocialMediaGraphicRequest;
 use App\Models\SocialMediaInboundQuery;
 use App\Models\SocialMediaInfluencerCollab;
 use App\Models\SocialMediaKpiSetting;
@@ -16,7 +18,9 @@ use App\Support\SocialMediaKpiScoreService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 
 class SocialMediaKpiController extends Controller
 {
@@ -71,32 +75,44 @@ class SocialMediaKpiController extends Controller
     }
 
     /**
-     * Level 2 — Graphic Posts (On-Demand Offer Flyers, Story Cards & CRM Offer Graphics).
+     * Level 2 — Graphic Posts (Request -> Upload Graphic -> Mark Completed workflow).
      */
     public function contentExecution(Request $request)
     {
         $this->requireWorkspaceAccess($request->user());
 
         $ctx = $this->buildSharedContext($request);
-        $platformFilter = strtolower(trim((string) $request->query('platform', 'all')));
-        if (!in_array($platformFilter, ['all', 'instagram', 'tiktok', 'facebook'], true)) {
-            $platformFilter = 'all';
+        $nowQatar = now('Asia/Qatar');
+
+        $statusFilter = strtolower(trim((string) $request->query('status', 'all')));
+        if (!in_array($statusFilter, ['all', 'pending', 'completed', 'overdue'], true)) {
+            $statusFilter = 'all';
         }
 
-        $logs = $ctx['scorecard']['records']['content_logs'];
-        if ($platformFilter !== 'all') {
-            $logs = $logs->where('platform', $platformFilter)->values();
-        }
+        $allRequests = $ctx['scorecard']['records']['graphic_requests'];
+        $filteredRequests = match ($statusFilter) {
+            'pending' => $allRequests->filter(fn (SocialMediaGraphicRequest $r) => $r->isPendingOrRevision())->values(),
+            'completed' => $allRequests->filter(fn (SocialMediaGraphicRequest $r) => $r->isCompleted())->values(),
+            'overdue' => $allRequests->filter(fn (SocialMediaGraphicRequest $r) => $r->isOverdue($nowQatar))->values(),
+            default => $allRequests,
+        };
+
+        $crmServices = Schema::hasTable('services')
+            ? Service::query()->orderBy('name')->get(['id', 'name', 'price'])
+            : collect();
 
         $activeOffers = Schema::hasTable('monthly_offers')
             ? MonthlyOffer::query()->where('is_active', true)->orderBy('title')->pluck('title')
             : collect();
 
         return view('kpi.social-media.content-execution', array_merge($ctx, [
-            'platformFilter' => $platformFilter,
-            'filteredContentLogs' => $logs,
-            'graphicBranches' => SocialMediaContentLog::BRANCHES,
+            'statusFilter' => $statusFilter,
+            'graphicRequests' => $filteredRequests,
+            'allGraphicRequests' => $allRequests,
+            'crmServices' => $crmServices,
             'activeOffers' => $activeOffers,
+            'graphicPlatforms' => SocialMediaGraphicRequest::PLATFORMS,
+            'nowQatar' => $nowQatar,
         ]));
     }
 
@@ -391,6 +407,338 @@ class SocialMediaKpiController extends Controller
 
         return $this->redirectToModule($request, 'kpi.social-media.content-execution', $monthKey, $specialistId)
             ->with('success', 'Graphic post removed.');
+    }
+
+    // =========================================================================
+    // Graphic Posts Workflow — Request -> Upload Graphic -> Mark Completed
+    // =========================================================================
+
+    /**
+     * Create a new Graphic Post request (Admin / Operations Manager ONLY).
+     */
+    public function storeGraphicRequest(Request $request)
+    {
+        $user = $request->user();
+        $this->requireManager($user);
+
+        $validated = $request->validate([
+            'service_name' => ['required', 'string', 'max:180'],
+            'service_id' => ['nullable', 'integer', 'exists:services,id'],
+            'description' => ['required', 'string', 'max:3000'],
+            'timeframe_preset' => ['nullable', Rule::in(['24h', '48h', '72h', 'custom'])],
+            'custom_due_at' => ['required_if:timeframe_preset,custom', 'nullable', 'date'],
+            'due_at' => ['nullable', 'date'],
+            'platform' => ['nullable', Rule::in(array_keys(SocialMediaGraphicRequest::PLATFORMS))],
+            'specialist_id' => ['nullable', 'integer', 'exists:users,id'],
+        ]);
+
+        $nowQatar = now('Asia/Qatar');
+        $preset = $validated['timeframe_preset'] ?? (!empty($validated['due_at']) ? 'custom' : '48h');
+        [$dueAt, $timeframeLabel] = $this->resolveGraphicDeadline($preset, $validated['custom_due_at'] ?? $validated['due_at'] ?? null, $nowQatar);
+
+        $cleanServiceName = trim((string) $validated['service_name']);
+        $serviceId = !empty($validated['service_id']) ? (int) $validated['service_id'] : null;
+        if ($serviceId === null && Schema::hasTable('services')) {
+            $matchedId = Service::query()
+                ->whereRaw('LOWER(name) = ?', [strtolower($cleanServiceName)])
+                ->value('id');
+            $serviceId = $matchedId ? (int) $matchedId : null;
+        }
+
+        $specialistId = !empty($validated['specialist_id']) ? (int) $validated['specialist_id'] : null;
+        $monthKey = $dueAt->copy()->timezone('Asia/Qatar')->format('Y-m');
+
+        SocialMediaGraphicRequest::create([
+            'month_key' => $monthKey,
+            'specialist_id' => $specialistId,
+            'service_id' => $serviceId,
+            'service_name' => $cleanServiceName,
+            'description' => trim((string) $validated['description']),
+            'timeframe_label' => $timeframeLabel,
+            'due_at' => $dueAt,
+            'platform' => $validated['platform'] ?? 'all',
+            'status' => SocialMediaGraphicRequest::STATUS_PENDING,
+            'has_revisions' => false,
+            'error_free' => true,
+            'uploaded_to_crm' => false,
+            'requested_by' => $user->id,
+        ]);
+
+        return $this->redirectToModule($request, 'kpi.social-media.content-execution', $monthKey, $specialistId)
+            ->with('success', 'Graphic post request created.');
+    }
+
+    /**
+     * Edit an existing Graphic Post request (Admin / Operations Manager ONLY).
+     */
+    public function updateGraphicRequest(Request $request, SocialMediaGraphicRequest $graphicRequest)
+    {
+        $this->requireManager($request->user());
+
+        $validated = $request->validate([
+            'service_name' => ['nullable', 'string', 'max:180'],
+            'service_id' => ['nullable', 'integer', 'exists:services,id'],
+            'description' => ['nullable', 'string', 'max:3000'],
+            'timeframe_preset' => ['nullable', Rule::in(['24h', '48h', '72h', 'custom'])],
+            'custom_due_at' => ['nullable', 'date'],
+            'due_at' => ['nullable', 'date'],
+            'platform' => ['nullable', Rule::in(array_keys(SocialMediaGraphicRequest::PLATFORMS))],
+            'uploaded_to_crm' => ['nullable', 'boolean'],
+        ]);
+
+        $patch = [];
+        if (array_key_exists('service_name', $validated) && filled($validated['service_name'])) {
+            $cleanName = trim((string) $validated['service_name']);
+            $patch['service_name'] = $cleanName;
+            if (array_key_exists('service_id', $validated) && !empty($validated['service_id'])) {
+                $patch['service_id'] = (int) $validated['service_id'];
+            } elseif (Schema::hasTable('services')) {
+                $matchedId = Service::query()->whereRaw('LOWER(name) = ?', [strtolower($cleanName)])->value('id');
+                $patch['service_id'] = $matchedId ? (int) $matchedId : null;
+            }
+        }
+        if (array_key_exists('description', $validated) && filled($validated['description'])) {
+            $patch['description'] = trim((string) $validated['description']);
+        }
+        if (array_key_exists('platform', $validated) && $validated['platform'] !== null) {
+            $patch['platform'] = $validated['platform'];
+        }
+        if ($request->has('uploaded_to_crm')) {
+            $patch['uploaded_to_crm'] = $request->boolean('uploaded_to_crm');
+        }
+
+        if (!empty($validated['timeframe_preset']) || !empty($validated['custom_due_at']) || !empty($validated['due_at'])) {
+            $preset = $validated['timeframe_preset'] ?? 'custom';
+            [$newDueAt, $newLabel] = $this->resolveGraphicDeadline(
+                $preset,
+                $validated['custom_due_at'] ?? $validated['due_at'] ?? null,
+                now('Asia/Qatar')
+            );
+            $patch['due_at'] = $newDueAt;
+            $patch['timeframe_label'] = $newLabel;
+            $patch['month_key'] = $newDueAt->copy()->timezone('Asia/Qatar')->format('Y-m');
+
+            if ($graphicRequest->isCompleted() && $graphicRequest->completed_at) {
+                $patch['delivered_on_time'] = $graphicRequest->completedAtQatar()->lte($newDueAt->copy()->timezone('Asia/Qatar'));
+            }
+        }
+
+        if ($patch !== []) {
+            $graphicRequest->update($patch);
+        }
+
+        return $this->redirectToModule($request, 'kpi.social-media.content-execution', $graphicRequest->month_key, $graphicRequest->specialist_id)
+            ->with('success', 'Graphic post request updated.');
+    }
+
+    /**
+     * Upload finished graphic file(s) and mark request Completed (Specialist + Admin/Ops Manager).
+     */
+    public function completeGraphicRequest(Request $request, SocialMediaGraphicRequest $graphicRequest)
+    {
+        $user = $request->user();
+        $this->requireSpecialistMutation($user);
+        $this->requireOwnOrManager($user, $graphicRequest->specialist_id);
+
+        if (!$this->isManager($user)) {
+            foreach (['due_at', 'custom_due_at', 'timeframe_preset', 'delivered_on_time', 'has_revisions', 'error_free'] as $forbiddenField) {
+                if ($request->has($forbiddenField)) {
+                    abort(403, 'Only Admin or Operations Manager can change deadlines or KPI compliance flags.');
+                }
+            }
+
+            if ($graphicRequest->isCompleted()) {
+                abort(403, 'Completed graphic requests can only be reopened by Admin or Operations Manager.');
+            }
+        }
+
+        $validated = $request->validate([
+            'graphic_files' => ['nullable', 'array', 'max:10'],
+            'graphic_files.*' => ['file', 'mimes:jpg,jpeg,png,webp,pdf', 'max:10240'],
+            'graphic_file' => ['nullable', 'file', 'mimes:jpg,jpeg,png,webp,pdf', 'max:10240'],
+            'uploaded_to_crm' => ['nullable', 'boolean'],
+        ]);
+
+        $uploadedFiles = [];
+        if ($request->hasFile('graphic_files')) {
+            foreach ((array) $request->file('graphic_files') as $file) {
+                if ($file && $file->isValid()) {
+                    $uploadedFiles[] = $file;
+                }
+            }
+        }
+        if ($request->hasFile('graphic_file') && $request->file('graphic_file')->isValid()) {
+            $uploadedFiles[] = $request->file('graphic_file');
+        }
+
+        if ($uploadedFiles === []) {
+            throw ValidationException::withMessages([
+                'graphic_files' => 'Please upload at least one finished graphic file (JPG, PNG, WebP, or PDF) before marking completed.',
+            ]);
+        }
+
+        $completedAt = now('Asia/Qatar');
+        $storageDir = 'graphic-posts/' . ($graphicRequest->month_key ?: $completedAt->format('Y-m'));
+        $storedEntries = [];
+
+        foreach ($uploadedFiles as $file) {
+            $storedPath = $file->store($storageDir, 'public');
+            $storedEntries[] = [
+                'path' => $storedPath,
+                'original_name' => $file->getClientOriginalName(),
+                'mime' => (string) $file->getClientMimeType(),
+                'size' => (int) $file->getSize(),
+                'uploaded_at' => $completedAt->toIso8601String(),
+                'uploaded_by' => $user->id,
+            ];
+        }
+
+        $deliveredOnTime = $graphicRequest->due_at
+            ? $completedAt->lte($graphicRequest->dueAtQatar())
+            : true;
+
+        $updatePayload = [
+            'status' => SocialMediaGraphicRequest::STATUS_COMPLETED,
+            'graphic_files' => $storedEntries,
+            'graphic_path' => $storedEntries[0]['path'],
+            'completed_at' => $completedAt,
+            'completed_by' => $user->id,
+            'delivered_on_time' => $deliveredOnTime,
+        ];
+
+        if ($request->has('uploaded_to_crm')) {
+            $updatePayload['uploaded_to_crm'] = $request->boolean('uploaded_to_crm');
+        }
+
+        $graphicRequest->update($updatePayload);
+
+        $flashMessage = $deliveredOnTime
+            ? 'Graphic post uploaded & completed on time.'
+            : 'Graphic post uploaded & completed (past timeframe).';
+
+        return $this->redirectToModule($request, 'kpi.social-media.content-execution', $graphicRequest->month_key, $graphicRequest->specialist_id)
+            ->with('success', $flashMessage);
+    }
+
+    /**
+     * Request a revision on a Graphic Post (Admin / Operations Manager ONLY).
+     */
+    public function requestGraphicRevision(Request $request, SocialMediaGraphicRequest $graphicRequest)
+    {
+        $this->requireManager($request->user());
+
+        $validated = $request->validate([
+            'revision_notes' => ['nullable', 'string', 'max:2000'],
+        ]);
+
+        $graphicRequest->update([
+            'status' => SocialMediaGraphicRequest::STATUS_REVISION_REQUESTED,
+            'has_revisions' => true,
+            'error_free' => false,
+            'revision_notes' => filled($validated['revision_notes'] ?? null)
+                ? trim((string) $validated['revision_notes'])
+                : 'Revision requested by management.',
+        ]);
+
+        return $this->redirectToModule($request, 'kpi.social-media.content-execution', $graphicRequest->month_key, $graphicRequest->specialist_id)
+            ->with('success', 'Revision requested. Specialist can now upload a revised graphic.');
+    }
+
+    /**
+     * Toggle Uploaded to CRM flag (Admin / Operations Manager ONLY).
+     */
+    public function toggleGraphicCrmUpload(Request $request, SocialMediaGraphicRequest $graphicRequest)
+    {
+        $this->requireManager($request->user());
+
+        $newVal = $request->has('uploaded_to_crm')
+            ? $request->boolean('uploaded_to_crm')
+            : !$graphicRequest->uploaded_to_crm;
+
+        $graphicRequest->update(['uploaded_to_crm' => $newVal]);
+
+        return $this->redirectToModule($request, 'kpi.social-media.content-execution', $graphicRequest->month_key, $graphicRequest->specialist_id)
+            ->with('success', $newVal ? 'Marked as uploaded to CRM.' : 'Unmarked CRM upload status.');
+    }
+
+    /**
+     * Delete a Graphic Post request & clean up stored files.
+     * Once a graphic has been uploaded, ONLY Admin may delete the item or its file(s).
+     */
+    public function destroyGraphicRequest(Request $request, SocialMediaGraphicRequest $graphicRequest)
+    {
+        $user = $request->user();
+
+        if ($graphicRequest->hasUploadedGraphic()) {
+            abort_unless($user && $user->isAdmin(), 403, 'Only Admin can delete a graphic post once a graphic has been uploaded.');
+        } else {
+            $this->requireManager($user);
+        }
+
+        $pathsToDelete = [];
+        foreach ($graphicRequest->filesList() as $file) {
+            if (!empty($file['path'])) {
+                $pathsToDelete[] = (string) $file['path'];
+            }
+        }
+        if (filled($graphicRequest->graphic_path)) {
+            $pathsToDelete[] = (string) $graphicRequest->graphic_path;
+        }
+
+        foreach (array_values(array_unique($pathsToDelete)) as $path) {
+            if (Storage::disk('public')->exists($path)) {
+                Storage::disk('public')->delete($path);
+            }
+        }
+
+        $monthKey = $graphicRequest->month_key;
+        $specialistId = $graphicRequest->specialist_id;
+        $graphicRequest->delete();
+
+        return $this->redirectToModule($request, 'kpi.social-media.content-execution', $monthKey, $specialistId)
+            ->with('success', 'Graphic post request deleted.');
+    }
+
+    /**
+     * Serve or download an uploaded graphic file safely for authorized workspace users.
+     */
+    public function serveGraphicFile(Request $request, SocialMediaGraphicRequest $graphicRequest, int $index)
+    {
+        $this->requireWorkspaceAccess($request->user());
+
+        $files = $graphicRequest->filesList();
+        if (!isset($files[$index])) {
+            abort(404);
+        }
+
+        $file = $files[$index];
+        $path = $file['path'];
+        if (!Storage::disk('public')->exists($path)) {
+            abort(404);
+        }
+
+        if ($request->boolean('download')) {
+            return Storage::disk('public')->download($path, $file['original_name'] ?: basename($path));
+        }
+
+        return Storage::disk('public')->response($path);
+    }
+
+    /**
+     * @return array{0: Carbon, 1: string}
+     */
+    private function resolveGraphicDeadline(string $preset, mixed $customDueRaw, Carbon $nowQatar): array
+    {
+        if ($preset === 'custom' && filled($customDueRaw)) {
+            $dueAt = Carbon::parse((string) $customDueRaw, 'Asia/Qatar')->timezone('Asia/Qatar');
+
+            return [$dueAt, SocialMediaGraphicRequest::TIMEFRAME_LABELS['custom']];
+        }
+
+        $hours = SocialMediaGraphicRequest::TIMEFRAME_HOURS[$preset] ?? 48;
+        $label = SocialMediaGraphicRequest::TIMEFRAME_LABELS[$preset] ?? '48 Hours';
+
+        return [$nowQatar->copy()->addHours($hours), $label];
     }
 
     /**
@@ -706,6 +1054,7 @@ class SocialMediaKpiController extends Controller
             'selectedSpecialist' => $selectedSpecialist,
             'scorecard' => $scorecard,
             'weeklyCalendar' => $this->buildWeeklyCalendarSummary($selectedMonth),
+            'isAdmin' => (bool) ($user && $user->isAdmin()),
             'canManage' => $canManage,
             'canLogSpecialistWork' => $this->canMutateSpecialistLogs($user),
             'baseQuery' => $baseQuery,
@@ -857,6 +1206,9 @@ class SocialMediaKpiController extends Controller
         }
         if ($request->filled('return_platform') && $request->input('return_platform') !== 'all') {
             $params['platform'] = $request->input('return_platform');
+        }
+        if ($request->filled('return_status') && $request->input('return_status') !== 'all') {
+            $params['status'] = $request->input('return_status');
         }
 
         return redirect()->route($routeName, $params);

@@ -577,6 +577,15 @@ Route::middleware(['auth', 'active', 'portal-isolated'])->group(function () {
             Route::post('/content-logs', [SocialMediaKpiController::class, 'storeContentLog'])->name('content-logs.store');
             Route::match(['put', 'patch'], '/content-logs/{log}', [SocialMediaKpiController::class, 'updateContentLog'])->name('content-logs.update');
             Route::delete('/content-logs/{log}', [SocialMediaKpiController::class, 'destroyContentLog'])->name('content-logs.destroy');
+            Route::post('/graphic-posts', [SocialMediaKpiController::class, 'storeGraphicRequest'])->name('graphic-posts.store');
+            Route::patch('/graphic-posts/{graphicRequest}', [SocialMediaKpiController::class, 'updateGraphicRequest'])->name('graphic-posts.update');
+            Route::post('/graphic-posts/{graphicRequest}/complete', [SocialMediaKpiController::class, 'completeGraphicRequest'])->name('graphic-posts.complete');
+            Route::post('/graphic-posts/{graphicRequest}/revision', [SocialMediaKpiController::class, 'requestGraphicRevision'])->name('graphic-posts.revision');
+            Route::patch('/graphic-posts/{graphicRequest}/crm-upload', [SocialMediaKpiController::class, 'toggleGraphicCrmUpload'])->name('graphic-posts.crm-upload');
+            Route::delete('/graphic-posts/{graphicRequest}', [SocialMediaKpiController::class, 'destroyGraphicRequest'])->name('graphic-posts.destroy');
+            Route::get('/graphic-posts/{graphicRequest}/files/{index}', [SocialMediaKpiController::class, 'serveGraphicFile'])
+                ->whereNumber('index')
+                ->name('graphic-posts.file');
             Route::post('/dm-checks', [SocialMediaKpiController::class, 'storeDmSpotCheck'])->name('dm-checks.store');
             Route::delete('/dm-checks/{check}', [SocialMediaKpiController::class, 'destroyDmSpotCheck'])->name('dm-checks.destroy');
             Route::post('/influencers', [SocialMediaKpiController::class, 'storeInfluencer'])->name('influencers.store');

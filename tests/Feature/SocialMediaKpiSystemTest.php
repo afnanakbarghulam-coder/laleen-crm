@@ -2,10 +2,12 @@
 
 namespace Tests\Feature;
 
+use App\Models\Service;
 use App\Models\SocialContentPlan;
 use App\Models\SocialMediaContentLog;
 use App\Models\SocialMediaDmSpotCheck;
 use App\Models\SocialMediaDriveAudit;
+use App\Models\SocialMediaGraphicRequest;
 use App\Models\SocialMediaInboundQuery;
 use App\Models\SocialMediaInfluencerCollab;
 use App\Models\SocialMediaKpiSetting;
@@ -13,7 +15,9 @@ use App\Models\Staff;
 use App\Models\User;
 use App\Support\SocialMediaKpiScoreService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
 class SocialMediaKpiSystemTest extends TestCase
@@ -1117,18 +1121,15 @@ class SocialMediaKpiSystemTest extends TestCase
         $this->assertTrue($secondGraphic->uploaded_to_crm);
         $this->assertSame(0, $secondGraphic->offer_graphics_on_time_error_free);
 
-        // 3. Graphic Posts workspace displays both requests cleanly with operational stats (zero KPI score clutter)
+        // 3. Graphic Posts workspace renders clean empty/request queue without KPI score clutter
         $this->actingAs($this->specialist)
             ->get('/marketing/content/graphic-posts?month=' . $month)
             ->assertOk()
-            ->assertSee('Keratin Offer Story Card')
-            ->assertSee('Al Wakrah Nail Package Flyer')
-            ->assertSee('November Keratin Glow')
-            ->assertSee('Wakrah Gel Bundle')
+            ->assertSee('<h1 class="sm-display-title">Graphic Posts</h1>', false)
             ->assertDontSee('KPI 2')
             ->assertDontSee('/ 25 pts');
 
-        // 4. Executive KPI Dashboard blends Calendar Execution (4/4 = 100% * 70%) + Graphic Posts SLA (1/2 = 50% * 30%) = 85.0% => 21.25 / 25 pts!
+        // 4. Executive KPI Dashboard blends Calendar Execution (4/4 = 100% * 70%) + legacy ContentLog SLA (1/2 = 50% * 30%) = 85.0% => 21.25 / 25 pts!
         $service = app(SocialMediaKpiScoreService::class);
         $scorecard = $service->buildForMonth($month, $this->specialist);
         $p2 = $scorecard['pillars']['content_execution'];
@@ -1147,5 +1148,277 @@ class SocialMediaKpiSystemTest extends TestCase
         $this->assertSame('85.0%', $mayaVm['cards'][1]['hero_main']);
         $this->assertEquals(47.2, $mayaVm['overall_pct']);
         $this->assertSame('47.2 / 100 · Underperforming', $mayaVm['overall_badge']);
+    }
+
+    public function test_graphic_post_request_upload_complete_revision_kpi2_and_strict_rbac(): void
+    {
+        Storage::fake('public');
+        $month = '2026-11';
+        $nowQatar = Carbon::parse('2026-11-20 14:00:00', 'Asia/Qatar');
+        Carbon::setTestNow($nowQatar);
+
+        $crmService = Service::create([
+            'name' => 'Brazilian Keratin Treatment',
+            'price' => 350,
+            'duration' => 120,
+        ]);
+
+        // 0. Zero requests produces zero division errors
+        $emptyScore = app(SocialMediaKpiScoreService::class)->buildForMonth($month, $this->specialist);
+        $this->assertSame(0, $emptyScore['pillars']['content_execution']['graphic_requests_total']);
+        $this->assertNull($emptyScore['pillars']['content_execution']['graphics_accuracy_pct']);
+
+        // 1. Admin creates a graphic post request with service_name, description, and 48 Hours timeframe => pending with exact due_at
+        $this->actingAs($this->admin)
+            ->post(route('kpi.social-media.graphic-posts.store'), [
+                'service_name' => 'Brazilian Keratin Treatment',
+                'description' => '350 QAR Old Airport & Al Wakrah weekend glow promo, story + feed size.',
+                'timeframe_preset' => '48h',
+                'platform' => 'instagram',
+                'specialist_id' => $this->specialist->id,
+            ])
+            ->assertRedirect(route('kpi.social-media.content-execution', ['month' => $month, 'specialist' => $this->specialist->id]));
+
+        $req1 = SocialMediaGraphicRequest::firstOrFail();
+        $this->assertSame(SocialMediaGraphicRequest::STATUS_PENDING, $req1->status);
+        $this->assertSame($crmService->id, $req1->service_id);
+        $this->assertSame('48 Hours', $req1->timeframe_label);
+        $this->assertSame('2026-11-22 14:00:00', $req1->dueAtQatar()->format('Y-m-d H:i:s'));
+        $this->assertSame($this->admin->id, $req1->requested_by);
+        $this->assertTrue($req1->error_free);
+        $this->assertFalse($req1->has_revisions);
+
+        // UI renders Request modal for Admin, hides it for Specialist while showing Upload & Complete
+        $this->actingAs($this->admin)
+            ->get(route('kpi.social-media.content-execution', ['month' => $month]))
+            ->assertOk()
+            ->assertSee('Brazilian Keratin Treatment')
+            ->assertSee('id="requestGraphicPostModal"', false)
+            ->assertSee('id="uploadCompleteGraphicModal"', false);
+
+        $this->actingAs($this->specialist)
+            ->get(route('kpi.social-media.content-execution', ['month' => $month]))
+            ->assertOk()
+            ->assertSee('Brazilian Keratin Treatment')
+            ->assertSee('Upload &amp; Complete', false)
+            ->assertSee('id="uploadCompleteGraphicModal"', false)
+            ->assertDontSee('id="requestGraphicPostModal"', false)
+            ->assertDontSee('id="editGraphicRequestModal"', false)
+            ->assertDontSee('id="requestRevisionModal"', false);
+
+        // 2. Submitting completion WITHOUT an uploaded file returns a clean validation error (422 JSON + session error on web)
+        $this->actingAs($this->specialist)
+            ->postJson(route('kpi.social-media.graphic-posts.complete', $req1), [
+                'uploaded_to_crm' => 1,
+            ])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['graphic_files']);
+
+        $this->actingAs($this->specialist)
+            ->post(route('kpi.social-media.graphic-posts.complete', $req1), [])
+            ->assertSessionHasErrors(['graphic_files']);
+        $this->assertSame(SocialMediaGraphicRequest::STATUS_PENDING, $req1->fresh()->status);
+
+        // 3. Specialist uploads valid graphic images BEFORE due_at => stored on public disk, completed, delivered_on_time = true
+        Carbon::setTestNow(Carbon::parse('2026-11-21 16:00:00', 'Asia/Qatar'));
+        $feedImg = UploadedFile::fake()->image('keratin-feed.png', 1080, 1080);
+        $storyImg = UploadedFile::fake()->image('keratin-story.jpg', 1080, 1920);
+
+        $this->actingAs($this->specialist)
+            ->post(route('kpi.social-media.graphic-posts.complete', $req1), [
+                'graphic_files' => [$feedImg, $storyImg],
+                'uploaded_to_crm' => '1',
+            ])
+            ->assertRedirect(route('kpi.social-media.content-execution', ['month' => $month]))
+            ->assertSessionHas('success', 'Graphic post uploaded & completed on time.');
+
+        $req1->refresh();
+        $this->assertSame(SocialMediaGraphicRequest::STATUS_COMPLETED, $req1->status);
+        $this->assertTrue($req1->delivered_on_time);
+        $this->assertTrue($req1->error_free);
+        $this->assertTrue($req1->uploaded_to_crm);
+        $this->assertSame($this->specialist->id, $req1->completed_by);
+        $this->assertCount(2, $req1->filesList());
+        $this->assertStringStartsWith('graphic-posts/2026-11/', $req1->graphic_path);
+        Storage::disk('public')->assertExists($req1->graphic_path);
+
+        // Authorized preview & download work cleanly (`200 OK`)
+        $this->actingAs($this->specialist)
+            ->get(route('kpi.social-media.graphic-posts.file', ['graphicRequest' => $req1->id, 'index' => 0]))
+            ->assertOk();
+        $this->actingAs($this->admin)
+            ->get(route('kpi.social-media.graphic-posts.file', ['graphicRequest' => $req1->id, 'index' => 1, 'download' => 1]))
+            ->assertOk();
+
+        // 4. Create Request 2 (24h timeframe), complete AFTER due_at => delivered_on_time = false & reflects in SocialMediaKpiScoreService
+        Carbon::setTestNow(Carbon::parse('2026-11-20 10:00:00', 'Asia/Qatar'));
+        $this->actingAs($this->opsManager)
+            ->post(route('kpi.social-media.graphic-posts.store'), [
+                'service_name' => 'Gel Polish Manicure Offer',
+                'description' => '99 QAR Gel Manicure — Al Wakrah weekday flyer.',
+                'timeframe_preset' => '24h',
+                'platform' => 'tiktok',
+                'specialist_id' => $this->specialist->id,
+            ])
+            ->assertRedirect();
+
+        $req2 = SocialMediaGraphicRequest::where('service_name', 'Gel Polish Manicure Offer')->firstOrFail();
+        $this->assertSame('2026-11-21 10:00:00', $req2->dueAtQatar()->format('Y-m-d H:i:s'));
+
+        // Complete 2 hours AFTER due_at
+        Carbon::setTestNow(Carbon::parse('2026-11-21 12:00:00', 'Asia/Qatar'));
+        $lateImg = UploadedFile::fake()->image('gel-late.webp', 1080, 1080);
+        $this->actingAs($this->specialist)
+            ->post(route('kpi.social-media.graphic-posts.complete', $req2), [
+                'graphic_files' => [$lateImg],
+            ])
+            ->assertRedirect(route('kpi.social-media.content-execution', ['month' => $month]))
+            ->assertSessionHas('success', 'Graphic post uploaded & completed (past timeframe).');
+
+        $req2->refresh();
+        $this->assertSame(SocialMediaGraphicRequest::STATUS_COMPLETED, $req2->status);
+        $this->assertFalse($req2->delivered_on_time);
+
+        // KPI 2 score reflects 1/2 on-time & zero-error = 50.0% (12.5 / 25 pts)
+        $midScore = app(SocialMediaKpiScoreService::class)->buildForMonth($month, $this->specialist);
+        $p2Mid = $midScore['pillars']['content_execution'];
+        $this->assertSame(2, $p2Mid['graphic_requests_total']);
+        $this->assertSame(1, $p2Mid['graphic_requests_on_time_error_free']);
+        $this->assertEquals(50.0, $p2Mid['graphics_accuracy_pct']);
+        $this->assertEquals(12.5, $p2Mid['points']);
+
+        // 5. Admin requests a revision on Request 1 => status = revision_requested, error_free = false, has_revisions = true
+        //    Specialist can then re-upload a revised graphic file!
+        $this->actingAs($this->admin)
+            ->post(route('kpi.social-media.graphic-posts.revision', $req1), [
+                'revision_notes' => 'Update price badge to 349 QAR and add branch phone number.',
+            ])
+            ->assertRedirect(route('kpi.social-media.content-execution', ['month' => $month, 'specialist' => $this->specialist->id]));
+
+        $req1->refresh();
+        $this->assertSame(SocialMediaGraphicRequest::STATUS_REVISION_REQUESTED, $req1->status);
+        $this->assertFalse($req1->error_free);
+        $this->assertTrue($req1->has_revisions);
+        $this->assertStringContainsString('349 QAR', $req1->revision_notes);
+
+        $revisedImg = UploadedFile::fake()->image('keratin-revised.png', 1080, 1080);
+        $this->actingAs($this->specialist)
+            ->post(route('kpi.social-media.graphic-posts.complete', $req1), [
+                'graphic_files' => [$revisedImg],
+            ])
+            ->assertRedirect(route('kpi.social-media.content-execution', ['month' => $month]));
+
+        $req1->refresh();
+        $this->assertSame(SocialMediaGraphicRequest::STATUS_COMPLETED, $req1->status);
+        // Revision history stays honestly recorded for KPI 2
+        $this->assertFalse($req1->error_free);
+        $this->assertTrue($req1->has_revisions);
+        $this->assertSame('keratin-revised.png', $req1->filesList()[0]['original_name']);
+
+        // 6. Strict RBAC Enforcement
+        // 6a. Specialist gets 403 creating a request, editing/changing due_at, deleting, requesting revision, or tampering on complete
+        $this->actingAs($this->specialist)
+            ->post(route('kpi.social-media.graphic-posts.store'), [
+                'service_name' => 'Unauthorized Request',
+                'description' => 'Should be blocked',
+                'timeframe_preset' => '48h',
+            ])
+            ->assertForbidden();
+
+        $this->actingAs($this->specialist)
+            ->patch(route('kpi.social-media.graphic-posts.update', $req1), [
+                'custom_due_at' => '2026-11-30 23:00:00',
+                'timeframe_preset' => 'custom',
+            ])
+            ->assertForbidden();
+
+        $this->actingAs($this->specialist)
+            ->delete(route('kpi.social-media.graphic-posts.destroy', $req1))
+            ->assertForbidden();
+
+        $this->actingAs($this->specialist)
+            ->post(route('kpi.social-media.graphic-posts.revision', $req1), [
+                'revision_notes' => 'Tamper',
+            ])
+            ->assertForbidden();
+
+        // Tampering with completed request or KPI flags on complete endpoint gets 403
+        $this->actingAs($this->specialist)
+            ->post(route('kpi.social-media.graphic-posts.complete', $req1), [
+                'graphic_files' => [UploadedFile::fake()->image('tamper.png')],
+                'delivered_on_time' => 1,
+                'error_free' => 1,
+            ])
+            ->assertForbidden();
+
+        // 6b. Operations Manager (`ops_lead`) gets 403 deleting an uploaded Graphic Post (record & file stay intact) and does NOT see delete button
+        $uploadedPath = $req1->graphic_path;
+        $this->assertTrue($req1->hasUploadedGraphic());
+
+        $this->actingAs($this->opsManager)
+            ->delete(route('kpi.social-media.graphic-posts.destroy', $req1))
+            ->assertForbidden();
+        $this->assertDatabaseHas('social_media_graphic_requests', ['id' => $req1->id]);
+        Storage::disk('public')->assertExists($uploadedPath);
+
+        $this->actingAs($this->opsManager)
+            ->get(route('kpi.social-media.content-execution', ['month' => $month]))
+            ->assertOk()
+            ->assertSee('Brazilian Keratin Treatment')
+            ->assertDontSee('aria-label="Delete request"', false)
+            ->assertDontSee('value="DELETE"', false)
+            ->assertDontSee('Delete this uploaded graphic post and its file(s)?');
+
+        // Specialist also gets 403 deleting a fresh pending (unuploaded) request and does NOT see any delete button
+        $this->actingAs($this->opsManager)
+            ->post(route('kpi.social-media.graphic-posts.store'), [
+                'service_name' => 'Pending Facial Flyer',
+                'description' => 'Unuploaded pending request for RBAC check.',
+                'timeframe_preset' => '48h',
+                'specialist_id' => $this->specialist->id,
+            ])
+            ->assertRedirect();
+        $pendingReq = SocialMediaGraphicRequest::where('service_name', 'Pending Facial Flyer')->firstOrFail();
+        $this->assertFalse($pendingReq->hasUploadedGraphic());
+
+        $this->actingAs($this->specialist)
+            ->delete(route('kpi.social-media.graphic-posts.destroy', $pendingReq))
+            ->assertForbidden();
+        $this->assertDatabaseHas('social_media_graphic_requests', ['id' => $pendingReq->id]);
+
+        $this->actingAs($this->specialist)
+            ->get(route('kpi.social-media.content-execution', ['month' => $month]))
+            ->assertOk()
+            ->assertDontSee('aria-label="Delete request"', false)
+            ->assertDontSee('value="DELETE"', false);
+
+        // 6c. Unauthorized roles (`salon_staff`, `agent`, `legal_team`) get 403 on workspace + file download
+        foreach (['salon_staff', 'agent', 'legal_team'] as $blockedRole) {
+            $blocked = User::factory()->create([
+                'name' => "Blocked GP {$blockedRole}",
+                'email' => "blocked.gp.{$blockedRole}@laleen.qa",
+                'role' => $blockedRole,
+                'permissions' => User::defaultPermissionsForRole($blockedRole),
+                'is_active' => true,
+            ]);
+
+            $this->actingAs($blocked)
+                ->get(route('kpi.social-media.graphic-posts.file', ['graphicRequest' => $req1->id, 'index' => 0]))
+                ->assertForbidden();
+        }
+
+        // 6d. Admin sees delete button with confirmation prompt, can delete uploaded request, and cleans up stored file(s) from public disk
+        $this->actingAs($this->admin)
+            ->get(route('kpi.social-media.content-execution', ['month' => $month]))
+            ->assertOk()
+            ->assertSee(route('kpi.social-media.graphic-posts.destroy', $req1), false)
+            ->assertSee('Delete this uploaded graphic post and its file(s)?');
+
+        $storedPathBeforeDelete = $req1->graphic_path;
+        $this->actingAs($this->admin)
+            ->delete(route('kpi.social-media.graphic-posts.destroy', $req1))
+            ->assertRedirect();
+        $this->assertDatabaseMissing('social_media_graphic_requests', ['id' => $req1->id]);
+        Storage::disk('public')->assertMissing($storedPathBeforeDelete);
     }
 }
