@@ -50,33 +50,36 @@ class AdMetricsScreenshotImportTest extends TestCase
             ->assertDontSee('Upload Ads Screenshot')
             ->assertDontSee('Upload Screenshot');
 
-        // 1. Ad Leads Log (/kpis/ads and /kpis/ads?tab=leads) MUST NOT render Upload Screenshot or upload modal
+        // 1. Ad Leads Log (/kpis/ads and /kpis/ads?tab=leads) MUST NOT render Upload CSV or upload modal
         foreach ([route('kpi.ads.index'), route('kpi.ads.index', ['tab' => 'leads'])] as $leadsUrl) {
             $leadsTabRes = $this->actingAs($this->admin)->get($leadsUrl);
             $leadsTabRes->assertOk()
                 ->assertSee('Add Entry')
                 ->assertDontSee('Upload Screenshot')
-                ->assertDontSee('id="adScreenshotImportModal"', false);
+                ->assertDontSee('Upload CSV')
+                ->assertDontSee('id="adCsvImportModal"', false);
         }
 
-        // 2. Ads Analytics (/kpis/ads?tab=analytics) MUST NOT render Upload Screenshot or upload modal
+        // 2. Ads Analytics (/kpis/ads?tab=analytics) MUST NOT render Upload CSV or upload modal
         $analyticsTabRes = $this->actingAs($this->admin)->get(route('kpi.ads.index', ['tab' => 'analytics']));
         $analyticsTabRes->assertOk()
             ->assertSee('Ads Analytics')
             ->assertDontSee('Upload Screenshot')
-            ->assertDontSee('id="adScreenshotImportModal"', false);
+            ->assertDontSee('Upload CSV')
+            ->assertDontSee('id="adCsvImportModal"', false);
 
-        // 3. Ad Metrics (/kpis/ads?tab=metrics) MUST render Upload Screenshot exactly once + upload modal
+        // 3. Ad Metrics (/kpis/ads?tab=metrics) MUST render Upload CSV exactly once + CSV upload modal (and NOT Upload Screenshot)
         $trackerRes = $this->actingAs($this->admin)->get(route('kpi.ads.index', ['tab' => 'metrics']));
         $trackerRes->assertOk()
             ->assertSee('Ad Metrics')
-            ->assertSee('Upload Screenshot')
-            ->assertSee('id="adScreenshotImportModal"', false)
+            ->assertSee('Upload CSV')
+            ->assertDontSee('Upload Screenshot')
+            ->assertSee('id="adCsvImportModal"', false)
             ->assertSee('No campaign metrics for this period yet.');
 
         $fullHtml = $trackerRes->getContent();
-        $this->assertSame(1, substr_count($fullHtml, 'data-bs-target="#adScreenshotImportModal"'));
-        $this->assertSame(1, substr_count($fullHtml, 'Upload Screenshot'));
+        $this->assertSame(1, substr_count($fullHtml, 'data-bs-target="#adCsvImportModal"'));
+        $this->assertSame(1, substr_count($fullHtml, 'Upload CSV'));
 
         // Inspect #ads-pane-metrics + #adScreenshotImportModal (starts at id="ads-pane-metrics")
         $metricsAndModalPos = strpos($fullHtml, 'id="ads-pane-metrics"');

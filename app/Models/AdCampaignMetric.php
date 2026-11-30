@@ -8,8 +8,9 @@ use Illuminate\Support\Carbon;
 
 class AdCampaignMetric extends Model
 {
-    public const DEFAULT_USD_TO_QAR = 3.6415;
+    public const DEFAULT_USD_TO_QAR = 3.6400;
     public const DEFAULT_USD_TO_PKR = 278.5000;
+    public const ROLLING_SNAPSHOT_KEY = 'rolling';
 
     /**
      * Integer count metric columns (nullable unsigned big integers).
@@ -21,6 +22,7 @@ class AdCampaignMetric extends Model
         'ic',
         'purchases',
         'results_count',
+        'results_initial',
         'leads_count',
         'link_clicks',
         'clicks_all',
@@ -94,8 +96,11 @@ class AdCampaignMetric extends Model
     protected $fillable = [
         'workspace',
         'region',
+        'snapshot_key',
         'branch',
         'campaign_name',
+        'delivery_status',
+        'attribution_setting',
         'normalized_campaign_key',
         'ad_category',
         'link_crm_revenue',
@@ -122,6 +127,7 @@ class AdCampaignMetric extends Model
         'ic',
         'purchases',
         'results_count',
+        'result_indicator',
         'leads_count',
         'cost_per_purchase',
         'link_clicks',
@@ -129,10 +135,15 @@ class AdCampaignMetric extends Model
         'shop_clicks',
         'landing_page_views',
         'cost_per_lpv',
+        'results_initial',
+        'results_initial_indicator',
         'engagement_rate',
         'video_views',
         'thruplays',
         'cost_per_result',
+        'ad_set_budget',
+        'ad_set_budget_type',
+        'ends_at_label',
         'amount_spent',
         'amount_spent_local',
         'amount_spent_qar',
@@ -167,6 +178,7 @@ class AdCampaignMetric extends Model
         'ic' => 'integer',
         'purchases' => 'integer',
         'results_count' => 'integer',
+        'results_initial' => 'integer',
         'leads_count' => 'integer',
         'cost_per_purchase' => 'float',
         'link_clicks' => 'integer',
@@ -221,6 +233,186 @@ class AdCampaignMetric extends Model
             '/^(total\s*results?|results?\s+from\s+\d+\s+campaigns?|overall\s*total|grand\s*total|account\s*total|summary|totals?)$/iu',
             $clean
         ) || (bool) preg_match('/^results?\s+from\s+\d+/iu', $clean);
+    }
+
+    public static function currencySymbol(?string $currency = null): string
+    {
+        $code = strtoupper(trim((string) ($currency ?: 'USD')));
+
+        return match ($code) {
+            'USD' => '$',
+            'EUR' => '€',
+            'GBP' => '£',
+            default => $code . ' ',
+        };
+    }
+
+    public static function snapshotKeyForCsv(string $region, ?string $dateFrom, ?string $dateTo): string
+    {
+        $reg = strtolower(trim($region ?: 'qa'));
+        $from = $dateFrom ? Carbon::parse($dateFrom)->toDateString() : 'undated';
+        $to = $dateTo ? Carbon::parse($dateTo)->toDateString() : 'undated';
+
+        return "csv:{$reg}:{$from}:{$to}";
+    }
+
+    /**
+     * Convert raw Meta Ads Manager `Result indicator` codes into clean human-readable labels.
+     */
+    public static function humanizeResultIndicator(?string $indicator): ?string
+    {
+        $raw = trim((string) ($indicator ?? ''));
+        if ($raw === '' || in_array(mb_strtolower($raw, 'UTF-8'), ['-', '--', '—', '–', 'n/a', 'null', 'none'], true)) {
+            return null;
+        }
+
+        $lower = strtolower($raw);
+
+        $exactMap = [
+            'actions:onsite_conversion.messaging_conversation_started_7d' => 'Messaging Conversations',
+            'actions:onsite_conversion.messaging_first_reply' => 'Messaging Replies',
+            'actions:onsite_conversion.messaging_user_depth_2_message_send' => 'Messaging Conversations (2+)',
+            'actions:onsite_conversion.lead_grouped' => 'Leads',
+            'actions:lead' => 'Leads',
+            'actions:offsite_conversion.fb_pixel_lead' => 'Website Leads',
+            'actions:link_click' => 'Link Clicks',
+            'actions:landing_page_view' => 'Landing Page Views',
+            'actions:omni_landing_page_view' => 'Landing Page Views',
+            'actions:purchase' => 'Purchases',
+            'actions:omni_purchase' => 'Purchases',
+            'actions:offsite_conversion.fb_pixel_purchase' => 'Website Purchases',
+            'actions:post_engagement' => 'Post Engagement',
+            'actions:page_engagement' => 'Page Engagement',
+            'actions:post_reaction' => 'Post Reactions',
+            'actions:video_view' => 'Video Views',
+            'video_thruplay_watched_actions' => 'ThruPlays',
+            'actions:onsite_conversion.total_messaging_connection' => 'Messaging Connections',
+            'instagram_profile_visits' => 'Instagram Profile Visits',
+            'profile_visits' => 'Profile Visits',
+            'reach' => 'Reach',
+            'impressions' => 'Impressions',
+        ];
+
+        if (isset($exactMap[$lower])) {
+            return $exactMap[$lower];
+        }
+
+        if (str_contains($lower, 'messaging_conversation_started')) {
+            return 'Messaging Conversations';
+        }
+        if (str_contains($lower, 'messaging_first_reply')) {
+            return 'Messaging Replies';
+        }
+        if (str_contains($lower, 'landing_page_view')) {
+            return 'Landing Page Views';
+        }
+        if (str_contains($lower, 'fb_pixel_purchase') || str_contains($lower, 'omni_purchase')) {
+            return 'Purchases';
+        }
+        if (str_contains($lower, 'fb_pixel_lead') || str_contains($lower, 'lead_grouped')) {
+            return 'Leads';
+        }
+        if (str_contains($lower, 'thruplay')) {
+            return 'ThruPlays';
+        }
+        if (str_contains($lower, 'profile_visit')) {
+            return 'Profile Visits';
+        }
+
+        $cleaned = preg_replace('/^(?:actions:|onsite_conversion\.|offsite_conversion\.fb_pixel_|offsite_conversion\.|omni_)/i', '', $raw);
+        $cleaned = preg_replace('/(?:onsite_conversion\.|offsite_conversion\.fb_pixel_|offsite_conversion\.)/i', '', (string) $cleaned);
+        $cleaned = preg_replace('/_\d+d$/i', '', (string) $cleaned);
+        $cleaned = trim((string) preg_replace('/[_\.\-:]+/', ' ', (string) $cleaned));
+
+        return $cleaned !== '' ? ucwords(strtolower($cleaned)) : $raw;
+    }
+
+    public function humanResultIndicator(): ?string
+    {
+        return self::humanizeResultIndicator($this->result_indicator);
+    }
+
+    public function humanInitialResultIndicator(): ?string
+    {
+        return self::humanizeResultIndicator($this->results_initial_indicator);
+    }
+
+    /**
+     * Format budget cell cleanly (`$10/Daily`, `Using ad set budget`, or null for `—`).
+     */
+    public function formattedBudget(?string $symbolOverride = null): ?string
+    {
+        $budget = trim((string) ($this->ad_set_budget ?? ''));
+        $type = trim((string) ($this->ad_set_budget_type ?? ''));
+
+        if ($budget === '' && $type === '') {
+            return null;
+        }
+
+        if ($budget === '') {
+            return $type;
+        }
+
+        if (is_numeric($budget)) {
+            $num = (float) $budget;
+            if ($num <= 0 && $type === '') {
+                return null;
+            }
+            $sym = $symbolOverride ?? self::currencySymbol($this->account_currency);
+            $formattedNum = abs($num - round($num)) < 0.0001
+                ? number_format($num, 0)
+                : number_format($num, 2);
+
+            return $type !== ''
+                ? "{$sym}{$formattedNum}/{$type}"
+                : "{$sym}{$formattedNum}";
+        }
+
+        return $type !== '' && stripos($budget, $type) === false
+            ? "{$budget} ({$type})"
+            : $budget;
+    }
+
+    /**
+     * True when the campaign is actively delivering OR recorded spend/impressions during the snapshot window.
+     */
+    public function isActiveOrWithSpend(): bool
+    {
+        $delivery = strtolower(trim((string) ($this->delivery_status ?? '')));
+        if ($delivery === 'active') {
+            return true;
+        }
+
+        if ((float) ($this->amount_spent ?? 0) > 0) {
+            return true;
+        }
+
+        if ((int) ($this->impressions ?? 0) > 0) {
+            return true;
+        }
+
+        return false;
+    }
+
+    /**
+     * Canonical delivery badge label & style tone.
+     *
+     * @return array{label: string, tone: string}
+     */
+    public function deliveryBadge(): array
+    {
+        $raw = strtolower(trim((string) ($this->delivery_status ?? '')));
+        if ($raw === '') {
+            return ['label' => '—', 'tone' => 'muted'];
+        }
+
+        return match ($raw) {
+            'active' => ['label' => 'Active', 'tone' => 'active'],
+            'inactive', 'off', 'archived' => ['label' => ucfirst($raw), 'tone' => 'inactive'],
+            'completed' => ['label' => 'Completed', 'tone' => 'completed'],
+            'not_delivering' => ['label' => 'Not Delivering', 'tone' => 'inactive'],
+            default => ['label' => ucwords(str_replace('_', ' ', $raw)), 'tone' => 'muted'],
+        };
     }
 
     public static function defaultLocalCurrencyFor(string $workspace, ?string $region = null): string
@@ -587,8 +779,12 @@ class AdCampaignMetric extends Model
             ? (float) $context['fx_rate_to_local']
             : self::defaultFxRate($accountCurrency, $localCurrency);
 
+        $snapshotKey = trim((string) ($context['snapshot_key'] ?? self::ROLLING_SNAPSHOT_KEY)) ?: self::ROLLING_SNAPSHOT_KEY;
+        $replaceMode = !empty($context['replace_mode']);
+
         $metric = self::query()
             ->where('workspace', $workspace)
+            ->where('snapshot_key', $snapshotKey)
             ->where('normalized_campaign_key', $normalizedKey)
             ->first();
 
@@ -599,6 +795,7 @@ class AdCampaignMetric extends Model
             $metric = new self([
                 'workspace' => $workspace,
                 'region' => $region,
+                'snapshot_key' => $snapshotKey,
                 'campaign_name' => $campaignName,
                 'normalized_campaign_key' => $normalizedKey,
                 'date_from' => $dateFrom,
@@ -634,6 +831,32 @@ class AdCampaignMetric extends Model
         if (abs((float) $metric->fx_rate_to_local - $fxRate) > 0.00001) {
             $metric->fx_rate_to_local = $fxRate;
             $changedKeys[] = 'fx_rate_to_local';
+        }
+
+        $metaTextColumns = [
+            'delivery_status',
+            'attribution_setting',
+            'result_indicator',
+            'ad_set_budget',
+            'ad_set_budget_type',
+            'ends_at_label',
+            'results_initial_indicator',
+        ];
+        foreach ($metaTextColumns as $metaCol) {
+            if (!array_key_exists($metaCol, $campaignRow)) {
+                continue;
+            }
+            $val = $campaignRow[$metaCol];
+            $valStr = $val !== null ? trim((string) $val) : null;
+            if ($valStr === '') {
+                $valStr = null;
+            }
+            if ($valStr !== null || $replaceMode) {
+                if ($metric->{$metaCol} !== $valStr) {
+                    $metric->{$metaCol} = $valStr;
+                    $changedKeys[] = $metaCol;
+                }
+            }
         }
 
         if (array_key_exists('branch', $campaignRow) && $campaignRow['branch'] !== null && $campaignRow['branch'] !== '') {
@@ -673,7 +896,13 @@ class AdCampaignMetric extends Model
 
             $sanitized = self::sanitizeMetricValue($col, $campaignRow[$col]);
             if ($sanitized === null) {
-                // CRITICAL: Never overwrite existing metrics with null!
+                if ($replaceMode) {
+                    if ($metric->{$col} !== null) {
+                        $metric->{$col} = null;
+                        $changedKeys[] = $col;
+                    }
+                    $explicitIncomingKeys[] = $col;
+                }
                 continue;
             }
 

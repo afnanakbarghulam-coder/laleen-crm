@@ -47,7 +47,7 @@
             <a href="{{ route('ecommerce.marketing.ad-metrics', ['region' => $region]) }}" class="kpi-hub-card kpi-master-card">
                 <div class="kpi-hub-icon kpi-hub-icon-lg"><i class="bx bx-bar-chart-alt-2"></i></div>
                 <h5 class="mb-1">Ad Metrics</h5>
-                <p class="text-muted mb-2">Campaign performance tracker with screenshot import and live currency conversion.</p>
+                <p class="text-muted mb-2">Campaign performance tracker with Meta CSV import and currency conversion.</p>
                 <span class="ec-hub-stat">
                     Campaign Metrics
                 </span>

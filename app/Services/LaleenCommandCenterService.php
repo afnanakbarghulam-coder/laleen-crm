@@ -1548,7 +1548,8 @@ class LaleenCommandCenterService
                 ->sum('amount'), 2);
 
             $mtdExpensesRows = Expense::query()
-                ->whereBetween('expense_date', [$monthStart->toDateString(), $monthEnd->toDateString()])
+                ->whereDate('expense_date', '>=', $monthStart->toDateString())
+                ->whereDate('expense_date', '<=', $monthEnd->toDateString())
                 ->get(['branch', 'category', 'amount', 'expense_date']);
 
             $mtdExpensesQar = round((float) $mtdExpensesRows->sum('amount'), 2);

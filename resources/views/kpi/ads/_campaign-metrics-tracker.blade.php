@@ -5,135 +5,85 @@
     $snapshotPeriodLabel = $snapshotPeriodLabel ?? null;
     $hasUniformPeriod = $hasUniformPeriod ?? true;
     $lastUpdatedHuman = $lastUpdatedHuman ?? null;
+    $availableSnapshots = $availableSnapshots ?? collect();
+    $activeSnapshotKey = $activeSnapshotKey ?? null;
+    $allCampaignMetrics = $allCampaignMetrics ?? $campaignMetrics;
+    $activeCampaignCount = $activeCampaignCount ?? $allCampaignMetrics->filter(fn ($r) => $r->isActiveOrWithSpend())->count();
+    $totalCampaignCount = $totalCampaignCount ?? $allCampaignMetrics->count();
+    $showAllCampaigns = (bool) ($showAllCampaigns ?? false);
 
     $canEditMetrics = $metricsWorkspace === 'ecommerce'
         ? (auth()->check() && (auth()->user()->canEdit('ecommerce') || auth()->user()->canEdit('kpis')))
         : (auth()->check() && auth()->user()->canEdit('kpis'));
 
-    $accCurr = $metricsSummary['account_currency'] ?? 'USD';
-    $locCurr = $metricsSummary['local_currency'] ?? 'QAR';
-    $currSym = match ($accCurr) {
-        'USD' => '$',
-        'EUR' => '€',
-        'GBP' => '£',
-        default => $accCurr . ' ',
+    $accCurr = strtoupper((string) ($metricsSummary['account_currency'] ?? 'USD'));
+    $locCurr = strtoupper((string) ($metricsSummary['local_currency'] ?? 'QAR'));
+    $currSym = \App\Models\AdCampaignMetric::currencySymbol($accCurr);
+    $fxRateVal = (float) ($metricsSummary['fx_rate_to_local'] ?? \App\Services\MetaCsvAdMetricsParser::DEFAULT_USD_TO_QAR);
+    $fxRateClean = rtrim(rtrim(number_format($fxRateVal, 4, '.', ''), '0'), '.');
+
+    $fmtMoney = static function (?float $val, string $sym): string {
+        if ($val === null) {
+            return '—';
+        }
+        return $sym . number_format($val, 2);
     };
 
-    $activeColumns = $populatedMetricColumns
-        ?? \App\Http\Controllers\Kpi\AdCampaignMetricsController::resolvePopulatedMetricColumns($campaignMetrics);
+    $fmtPct = static function (?float $val): string {
+        if ($val === null) {
+            return '—';
+        }
+        return number_format($val, 2) . '%';
+    };
 
-    // Build ONLY non-null summary cards (zero '—' placeholders, single clean row)
-    $summaryCards = [];
+    $fmtInt = static function (?int $val): string {
+        if ($val === null) {
+            return '—';
+        }
+        return number_format($val);
+    };
 
-    if (($metricsSummary['spend_local'] ?? null) !== null) {
-        $spendSubParts = [];
-        if (($metricsSummary['spend_account'] ?? null) !== null && $accCurr !== $locCurr) {
-            $spendSubParts[] = $currSym . number_format((float) $metricsSummary['spend_account'], 2) . ' ' . $accCurr;
-        }
-        $summaryCards[] = [
-            'label' => 'Amount Spent',
-            'badge' => ($metricsSummary['is_spend_estimated_only'] ?? false)
-                ? 'est. from CPM'
-                : (($metricsSummary['has_est_spend'] ?? false) ? 'incl. est.' : null),
-            'value' => number_format((float) $metricsSummary['spend_local'], 2),
-            'unit' => $locCurr,
-            'sub' => implode(' · ', $spendSubParts),
-        ];
-    }
+    $hasRevenueData = $allCampaignMetrics->contains(fn ($r) => $r->revenue !== null || $r->revenue_local !== null);
 
-    if (($metricsSummary['impressions'] ?? null) !== null || ($metricsSummary['reach'] ?? null) !== null) {
-        $hasImpr = ($metricsSummary['impressions'] ?? null) !== null;
-        $imprSub = [];
-        if ($hasImpr && ($metricsSummary['reach'] ?? null) !== null) {
-            $imprSub[] = 'Reach: ' . number_format((int) $metricsSummary['reach']);
+    // Build URL helper for filter toggles while preserving snapshot, branch, and region params
+    $buildTrackerUrl = static function (array $overrides = []) use (
+        $filterActionUrl,
+        $isStandaloneEcommerce,
+        $metricsRegion,
+        $activeSnapshotKey,
+        $metricsBranch,
+        $showAllCampaigns
+    ): string {
+        $params = [];
+        if (!$isStandaloneEcommerce) {
+            $params['tab'] = 'metrics';
+        } else {
+            $params['region'] = $metricsRegion;
         }
-        if (($metricsSummary['frequency'] ?? null) !== null) {
-            $imprSub[] = 'Freq: ' . number_format((float) $metricsSummary['frequency'], 2);
+        if ($activeSnapshotKey) {
+            $params['snapshot'] = $activeSnapshotKey;
         }
-        if (!$hasImpr && ($metricsSummary['cpm'] ?? null) !== null) {
-            $imprSub[] = 'CPM: ' . $currSym . number_format((float) $metricsSummary['cpm'], 2);
+        if ($metricsBranch !== '') {
+            $params['metrics_branch'] = $metricsBranch;
         }
-        $summaryCards[] = [
-            'label' => $hasImpr ? 'Impressions' : 'Reach',
-            'badge' => null,
-            'value' => number_format((int) ($hasImpr ? $metricsSummary['impressions'] : $metricsSummary['reach'])),
-            'unit' => null,
-            'sub' => implode(' · ', $imprSub),
-        ];
-    }
+        if ($showAllCampaigns) {
+            $params['show_all'] = '1';
+        }
+        foreach ($overrides as $k => $v) {
+            if ($v === null || $v === '' || $v === false) {
+                unset($params[$k]);
+            } else {
+                $params[$k] = $v;
+            }
+        }
+        $qs = http_build_query($params);
 
-    if (($metricsSummary['link_clicks'] ?? null) !== null) {
-        $clickSub = [];
-        if (($metricsSummary['ctr'] ?? null) !== null) {
-            $clickSub[] = 'CTR: ' . number_format((float) $metricsSummary['ctr'], 2) . '%';
-        }
-        if (($metricsSummary['cpc'] ?? null) !== null) {
-            $clickSub[] = 'CPC: ' . $currSym . number_format((float) $metricsSummary['cpc'], 2);
-        }
-        $summaryCards[] = [
-            'label' => 'Link Clicks',
-            'badge' => null,
-            'value' => number_format((int) $metricsSummary['link_clicks']),
-            'unit' => null,
-            'sub' => implode(' · ', $clickSub),
-        ];
-    }
+        return $qs !== '' ? ($filterActionUrl . '?' . $qs) : $filterActionUrl;
+    };
 
-    if (($metricsSummary['revenue_local'] ?? null) !== null) {
-        $revSub = [];
-        if (($metricsSummary['roas'] ?? null) !== null) {
-            $revSub[] = 'ROAS: ' . number_format((float) $metricsSummary['roas'], 2) . 'x';
-        }
-        if (($metricsSummary['roi'] ?? null) !== null) {
-            $roiVal = (float) $metricsSummary['roi'];
-            $revSub[] = 'ROI: ' . ($roiVal > 0 ? '+' : '') . number_format($roiVal, 1) . '%';
-        }
-        $summaryCards[] = [
-            'label' => 'Revenue',
-            'badge' => null,
-            'value' => number_format((float) $metricsSummary['revenue_local'], 2),
-            'unit' => $locCurr,
-            'sub' => implode(' · ', $revSub),
-        ];
-    } elseif (
-        ($metricsSummary['purchases'] ?? null) !== null
-        || ($metricsSummary['leads_count'] ?? null) !== null
-        || ($metricsSummary['results_count'] ?? null) !== null
-    ) {
-        $outcomeLabel = ($metricsSummary['purchases'] ?? null) !== null
-            ? 'Purchases'
-            : (($metricsSummary['leads_count'] ?? null) !== null ? 'Leads' : 'Results');
-        $outcomeVal = $metricsSummary['purchases'] ?? $metricsSummary['leads_count'] ?? $metricsSummary['results_count'];
-        $outSub = [];
-        if (($metricsSummary['cpl_or_cpr'] ?? null) !== null) {
-            $outSub[] = 'Cost: ' . $currSym . number_format((float) $metricsSummary['cpl_or_cpr'], 2);
-        }
-        if (($metricsSummary['cvr'] ?? null) !== null) {
-            $outSub[] = 'CVR: ' . number_format((float) $metricsSummary['cvr'], 2) . '%';
-        }
-        $summaryCards[] = [
-            'label' => $outcomeLabel,
-            'badge' => null,
-            'value' => number_format((int) $outcomeVal),
-            'unit' => null,
-            'sub' => implode(' · ', $outSub),
-        ];
-    } elseif (($metricsSummary['cpm'] ?? null) !== null) {
-        $cpmSub = [];
-        if (($metricsSummary['cpc'] ?? null) !== null) {
-            $cpmSub[] = 'CPC: ' . $currSym . number_format((float) $metricsSummary['cpc'], 2);
-        }
-        if (($metricsSummary['ctr'] ?? null) !== null) {
-            $cpmSub[] = 'CTR: ' . number_format((float) $metricsSummary['ctr'], 2) . '%';
-        }
-        $summaryCards[] = [
-            'label' => 'CPM',
-            'badge' => null,
-            'value' => $currSym . number_format((float) $metricsSummary['cpm'], 2),
-            'unit' => null,
-            'sub' => implode(' · ', $cpmSub),
-        ];
-    }
+    // Compute footer totals across currently displayed rows (sums + exact blended ratios)
+    $footerSummary = \App\Http\Controllers\Kpi\AdCampaignMetricsController::computeSummaryCards($campaignMetrics, $locCurr);
+    $footerCurrSym = \App\Models\AdCampaignMetric::currencySymbol($footerSummary['account_currency'] ?? $accCurr);
 @endphp
 
 <div class="laleen-tracker-root">
@@ -153,131 +103,327 @@
                     Back to Marketing
                 </a>
                 @if ($canEditMetrics)
-                    <button type="button" class="btn btn-sm laleen-rose-btn" data-bs-toggle="modal" data-bs-target="#adScreenshotImportModal">
-                        Upload Screenshot
+                    <button type="button" class="btn btn-sm laleen-rose-btn" data-bs-toggle="modal" data-bs-target="#adCsvImportModal">
+                        <i class="bx bx-upload me-1"></i> Upload CSV
                     </button>
                 @endif
             </div>
         </div>
     @endif
 
-    {{-- Subtle Snapshot Period Badge + Optional Auto-Submitting Branch Pill --}}
-    @if ($snapshotPeriodLabel || $lastUpdatedHuman || $showBranchFilter)
+    @if ($errors->has('csv_file'))
+        <div class="laleen-inline-alert is-err mb-3" role="alert">
+            {{ $errors->first('csv_file') }}
+        </div>
+    @endif
+
+    {{-- Top Snapshot Switcher, Period Pill & Active/All Campaign Filter Controls --}}
+    @if ($availableSnapshots->isNotEmpty() || $snapshotPeriodLabel || $lastUpdatedHuman || $showBranchFilter || $totalCampaignCount > 0)
         <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
-            <div>
-                @if ($snapshotPeriodLabel || $lastUpdatedHuman)
+            <div class="d-flex align-items-center flex-wrap gap-2">
+                @if ($availableSnapshots->count() > 1)
+                    <form method="GET" action="{{ $filterActionUrl }}" class="no-print m-0 d-inline-flex align-items-center gap-2">
+                        @if (!$isStandaloneEcommerce)
+                            <input type="hidden" name="tab" value="metrics">
+                        @else
+                            <input type="hidden" name="region" value="{{ $metricsRegion }}">
+                        @endif
+                        @if ($showAllCampaigns)
+                            <input type="hidden" name="show_all" value="1">
+                        @endif
+                        @if ($metricsBranch !== '')
+                            <input type="hidden" name="metrics_branch" value="{{ $metricsBranch }}">
+                        @endif
+                        <label for="adSnapshotSwitcher" class="laleen-label mb-0">Snapshot</label>
+                        <select id="adSnapshotSwitcher"
+                                name="snapshot"
+                                class="form-select form-select-sm laleen-branch-pill-select"
+                                onchange="this.form.submit()"
+                                aria-label="Switch saved Meta CSV snapshot">
+                            @foreach ($availableSnapshots as $snap)
+                                <option value="{{ $snap['snapshot_key'] }}" {{ $snap['snapshot_key'] === $activeSnapshotKey ? 'selected' : '' }}>
+                                    {{ $snap['period_label'] }} &middot; {{ $snap['currency'] }} ({{ $snap['rows_count'] }})
+                                </option>
+                            @endforeach
+                        </select>
+                    </form>
+                    @if ($lastUpdatedHuman)
+                        <span class="laleen-snapshot-badge">Updated {{ $lastUpdatedHuman }}</span>
+                    @endif
+                @elseif ($snapshotPeriodLabel || $lastUpdatedHuman)
                     <span class="laleen-snapshot-badge">
                         @if ($snapshotPeriodLabel)
                             Snapshot: <strong style="color:#f8efe6; font-weight:600;">{{ $snapshotPeriodLabel }}</strong>
                         @endif
-                        @if ($snapshotPeriodLabel && $lastUpdatedHuman)
-                            &middot;
+                        @if ($totalCampaignCount > 0)
+                            &middot; <span style="color:#e5b8a8; font-weight:600;">{{ $accCurr }}</span>
                         @endif
                         @if ($lastUpdatedHuman)
-                            Updated {{ $lastUpdatedHuman }}
+                            &middot; Updated {{ $lastUpdatedHuman }}
                         @endif
                     </span>
                 @endif
             </div>
 
-            @if (!$isStandaloneEcommerce && $showBranchFilter)
-                <form method="GET" action="{{ $filterActionUrl }}" class="no-print m-0">
-                    <input type="hidden" name="tab" value="metrics">
-                    <select name="metrics_branch" class="form-select form-select-sm laleen-branch-pill-select" onchange="this.form.submit()" aria-label="Filter by branch">
-                        <option value="" {{ $metricsBranch === '' ? 'selected' : '' }}>All Branches</option>
-                        <option value="old_airport" {{ $metricsBranch === 'old_airport' ? 'selected' : '' }}>Old Airport</option>
-                        <option value="wakrah" {{ $metricsBranch === 'wakrah' ? 'selected' : '' }}>Al Wakrah</option>
-                        <option value="both" {{ $metricsBranch === 'both' ? 'selected' : '' }}>Both Branches</option>
-                    </select>
-                </form>
-            @endif
+            <div class="d-flex align-items-center flex-wrap gap-2 no-print">
+                @if ($totalCampaignCount > 0)
+                    <div class="laleen-seg-toggle" role="group" aria-label="Filter campaigns by delivery and spend">
+                        <a href="{{ $buildTrackerUrl(['show_all' => null]) }}"
+                           class="laleen-seg-btn {{ !$showAllCampaigns ? 'is-active' : '' }}">
+                            Active / With Spend ({{ $activeCampaignCount }})
+                        </a>
+                        <a href="{{ $buildTrackerUrl(['show_all' => '1']) }}"
+                           class="laleen-seg-btn {{ $showAllCampaigns ? 'is-active' : '' }}">
+                            Show All Campaigns ({{ $totalCampaignCount }})
+                        </a>
+                    </div>
+                @endif
+
+                @if (!$isStandaloneEcommerce && $showBranchFilter)
+                    <form method="GET" action="{{ $filterActionUrl }}" class="m-0">
+                        <input type="hidden" name="tab" value="metrics">
+                        @if ($activeSnapshotKey)
+                            <input type="hidden" name="snapshot" value="{{ $activeSnapshotKey }}">
+                        @endif
+                        @if ($showAllCampaigns)
+                            <input type="hidden" name="show_all" value="1">
+                        @endif
+                        <select name="metrics_branch" class="form-select form-select-sm laleen-branch-pill-select" onchange="this.form.submit()" aria-label="Filter by branch">
+                            <option value="" {{ $metricsBranch === '' ? 'selected' : '' }}>All Branches</option>
+                            <option value="old_airport" {{ $metricsBranch === 'old_airport' ? 'selected' : '' }}>Old Airport</option>
+                            <option value="wakrah" {{ $metricsBranch === 'wakrah' ? 'selected' : '' }}>Al Wakrah</option>
+                            <option value="both" {{ $metricsBranch === 'both' ? 'selected' : '' }}>Both Branches</option>
+                        </select>
+                    </form>
+                @endif
+            </div>
         </div>
     @endif
 
-    @if ($campaignMetrics->isEmpty())
+    @if ($totalCampaignCount === 0)
         <div class="laleen-quiet-empty">
             No campaign metrics for this period yet.
         </div>
     @else
-        {{-- Single Clean Row of Active KPI Summary Cards --}}
-        @if (count($summaryCards) > 0)
-            @php
-                $colClass = match (count($summaryCards)) {
-                    1 => 'col-12 col-md-4',
-                    2 => 'col-6 col-md-6',
-                    3 => 'col-6 col-lg-4',
-                    default => 'col-6 col-lg-3',
-                };
-            @endphp
-            <div class="row g-3 mb-3">
-                @foreach ($summaryCards as $card)
-                    <div class="{{ $colClass }}">
-                        <div class="laleen-kpi-tile h-100">
-                            <div class="d-flex justify-content-between align-items-center">
-                                <span class="laleen-kpi-label">{{ $card['label'] }}</span>
-                                @if (!empty($card['badge']))
-                                    <span class="laleen-est-pill">{{ $card['badge'] }}</span>
-                                @endif
-                            </div>
-                            <div class="laleen-kpi-value mt-1">
-                                {{ $card['value'] }}
-                                @if (!empty($card['unit']))
-                                    <small>{{ $card['unit'] }}</small>
-                                @endif
-                            </div>
-                            @if ($card['sub'] !== '')
-                                <div class="laleen-kpi-sub">{{ $card['sub'] }}</div>
-                            @endif
-                        </div>
+        {{-- 4 Executive Summary KPI Cards (Computed Dynamically From Parsed Snapshot Rows) --}}
+        <div class="row g-3 mb-3">
+            {{-- 1. Amount Spent --}}
+            <div class="col-12 col-sm-6 col-xl-3">
+                <div class="laleen-kpi-tile h-100">
+                    <div class="d-flex justify-content-between align-items-center gap-2">
+                        <span class="laleen-kpi-label">Amount Spent</span>
+                        @if ($metricsSummary['is_spend_estimated_only'] ?? false)
+                            <span class="laleen-est-pill">est. from CPM</span>
+                        @else
+                            <span class="laleen-curr-pill">{{ $accCurr }}</span>
+                        @endif
                     </div>
-                @endforeach
-            </div>
-        @endif
-
-        {{-- Dynamic Campaign Table (Renders ONLY Populated Non-Null Columns) --}}
-        <div class="laleen-surface-card p-0 mb-4" style="overflow: hidden;">
-            <div class="table-responsive">
-                <table class="table laleen-metrics-table align-middle mb-0" id="adCampaignMetricsTable">
-                    <thead>
-                        <tr>
-                            <th class="laleen-sticky-col" style="min-width: 220px;">Campaign</th>
-                            @foreach ($activeColumns as $mKey => $mDef)
-                                <th class="text-end" data-col-key="{{ $mKey }}" style="min-width: 108px;">
-                                    {{ $mDef['short'] }}
-                                </th>
-                            @endforeach
-                            @if ($canEditMetrics)
-                                <th class="text-end no-print" style="width: 56px;"></th>
+                    <div class="laleen-kpi-value laleen-num mt-1">
+                        @if (($metricsSummary['spend_account'] ?? null) !== null)
+                            {{ $currSym }}{{ number_format((float) $metricsSummary['spend_account'], 2) }}
+                            <small>{{ $accCurr }}</small>
+                        @else
+                            —
+                        @endif
+                    </div>
+                    <div class="laleen-kpi-sub laleen-num">
+                        @if ($accCurr !== $locCurr && ($metricsSummary['spend_local'] ?? null) !== null)
+                            <span>&approx; {{ number_format((float) $metricsSummary['spend_local'], 2) }} {{ $locCurr }} @ {{ $fxRateClean }}</span>
+                        @endif
+                        @if (($metricsSummary['cpm'] ?? null) !== null)
+                            @if ($accCurr !== $locCurr && ($metricsSummary['spend_local'] ?? null) !== null)
+                                <br>
                             @endif
-                        </tr>
-                    </thead>
-                    <tbody>
-                        @foreach ($campaignMetrics as $row)
-                            @php
-                                $rowAcc = strtoupper((string) ($row->account_currency ?: 'USD'));
-                                $rowLoc = strtoupper((string) ($row->local_currency ?: $locCurr));
-                                $rowSym = match ($rowAcc) {
-                                    'USD' => '$',
-                                    'EUR' => '€',
-                                    'GBP' => '£',
-                                    default => $rowAcc . ' ',
-                                };
-                                $branchTitle = match ($row->branch) {
-                                    'old_airport' => 'Old Airport',
-                                    'wakrah' => 'Al Wakrah',
-                                    default => null,
-                                };
-                                $showRowDate = !$hasUniformPeriod && $row->date_from && $row->date_to;
-                            @endphp
+                            <span>Blended CPM: <strong style="color:#f8efe6;">{{ $fmtMoney((float) $metricsSummary['cpm'], $currSym) }}</strong></span>
+                        @endif
+                    </div>
+                </div>
+            </div>
+
+            {{-- 2. Impressions & Reach --}}
+            <div class="col-12 col-sm-6 col-xl-3">
+                <div class="laleen-kpi-tile h-100">
+                    <div class="d-flex justify-content-between align-items-center gap-2">
+                        <span class="laleen-kpi-label">Impressions &amp; Reach</span>
+                        <span class="laleen-curr-pill">DELIVERY</span>
+                    </div>
+                    <div class="laleen-kpi-value laleen-num mt-1">
+                        {{ $fmtInt($metricsSummary['impressions'] ?? null) }}
+                    </div>
+                    <div class="laleen-kpi-sub laleen-num">
+                        <span>Reach: <strong style="color:#f8efe6;">{{ $fmtInt($metricsSummary['reach'] ?? null) }}</strong></span>
+                        &middot;
+                        <span>Freq: <strong style="color:#f8efe6;">{{ ($metricsSummary['frequency'] ?? null) !== null ? number_format((float) $metricsSummary['frequency'], 2) : '—' }}</strong></span>
+                    </div>
+                </div>
+            </div>
+
+            {{-- 3. Clicks & Engagement --}}
+            <div class="col-12 col-sm-6 col-xl-3">
+                <div class="laleen-kpi-tile h-100">
+                    <div class="d-flex justify-content-between align-items-center gap-2">
+                        <span class="laleen-kpi-label">Clicks &amp; Engagement</span>
+                        <span class="laleen-curr-pill">TRAFFIC</span>
+                    </div>
+                    <div class="laleen-kpi-value laleen-num mt-1">
+                        @if (($metricsSummary['link_clicks'] ?? null) !== null)
+                            {{ number_format((int) $metricsSummary['link_clicks']) }}
+                            <small>Link Clicks</small>
+                        @elseif (($metricsSummary['clicks_all'] ?? null) !== null)
+                            {{ number_format((int) $metricsSummary['clicks_all']) }}
+                            <small>Clicks (All)</small>
+                        @else
+                            —
+                        @endif
+                    </div>
+                    <div class="laleen-kpi-sub laleen-num">
+                        <span>Link CTR: <strong style="color:#f8efe6;">{{ $fmtPct($metricsSummary['ctr'] ?? null) }}</strong></span>
+                        &middot;
+                        <span>Link CPC: <strong style="color:#f8efe6;">{{ $fmtMoney($metricsSummary['cpc'] ?? null, $currSym) }}</strong></span>
+                        @if (($metricsSummary['clicks_all'] ?? null) !== null)
+                            <br>
+                            <span>Clicks (all): {{ number_format((int) $metricsSummary['clicks_all']) }} &middot; CTR (all): {{ $fmtPct($metricsSummary['ctr_all'] ?? null) }} &middot; CPC (all): {{ $fmtMoney($metricsSummary['cpc_all'] ?? null, $currSym) }}</span>
+                        @endif
+                    </div>
+                </div>
+            </div>
+
+            {{-- 4. Results & Conversions --}}
+            <div class="col-12 col-sm-6 col-xl-3">
+                <div class="laleen-kpi-tile h-100">
+                    <div class="d-flex justify-content-between align-items-center gap-2">
+                        <span class="laleen-kpi-label">Results &amp; Conversions</span>
+                        @if (!empty($metricsSummary['primary_result_label']))
+                            <span class="laleen-est-pill text-truncate" style="max-width: 155px;" title="{{ $metricsSummary['primary_result_label'] }}">
+                                {{ $metricsSummary['primary_result_label'] }}
+                            </span>
+                        @elseif ($hasRevenueData)
+                            <span class="laleen-est-pill">REVENUE</span>
+                        @endif
+                    </div>
+                    @php
+                        $primaryOutcomeVal = $metricsSummary['results_count']
+                            ?? $metricsSummary['purchases']
+                            ?? $metricsSummary['leads_count']
+                            ?? null;
+                        $displayCpr = $metricsSummary['cost_per_result'] ?? $metricsSummary['cpl_or_cpr'] ?? null;
+                        $displayCvr = $metricsSummary['click_to_result_cvr'] ?? $metricsSummary['cvr'] ?? null;
+                    @endphp
+                    <div class="laleen-kpi-value laleen-num mt-1">
+                        {{ $fmtInt($primaryOutcomeVal) }}
+                        @if ($primaryOutcomeVal !== null)
+                            <small>{{ ($metricsSummary['results_count'] ?? null) !== null ? 'Results' : (($metricsSummary['purchases'] ?? null) !== null ? 'Purchases' : 'Leads') }}</small>
+                        @endif
+                    </div>
+                    <div class="laleen-kpi-sub laleen-num">
+                        <span>Cost/Result: <strong style="color:#f8efe6;">{{ $fmtMoney($displayCpr, $currSym) }}</strong></span>
+                        @if ($displayCvr !== null)
+                            &middot;
+                            <span>CVR: <strong style="color:#6ee7b7;">{{ number_format((float) $displayCvr, 2) }}%</strong></span>
+                        @endif
+                        @php
+                            $extraResultSub = [];
+                            if (($metricsSummary['landing_page_views'] ?? 0) > 0) {
+                                $extraResultSub[] = 'LPV: ' . number_format((int) $metricsSummary['landing_page_views']);
+                            }
+                            if (($metricsSummary['shop_clicks'] ?? 0) > 0) {
+                                $extraResultSub[] = 'Shop Clicks: ' . number_format((int) $metricsSummary['shop_clicks']);
+                            }
+                            if ($hasRevenueData && ($metricsSummary['roas'] ?? null) !== null) {
+                                $extraResultSub[] = 'ROAS: ' . number_format((float) $metricsSummary['roas'], 2) . 'x';
+                            }
+                        @endphp
+                        @if ($extraResultSub !== [])
+                            <br>
+                            <span>{{ implode(' · ', $extraResultSub) }}</span>
+                        @endif
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        {{-- Full-Metrics Campaign Table (Sticky Campaign Column + All CSV Metric Columns + Totals/Blended Footer) --}}
+        @if ($campaignMetrics->isEmpty())
+            <div class="laleen-surface-card p-4 text-center mb-4">
+                <div class="mb-2" style="color:#b8a29a;">No active campaigns or campaigns with spend/impressions in this snapshot.</div>
+                <a href="{{ $buildTrackerUrl(['show_all' => '1']) }}" class="btn btn-sm laleen-ghost-btn">
+                    Show All Campaigns ({{ $totalCampaignCount }})
+                </a>
+            </div>
+        @else
+            <div class="laleen-surface-card p-0 mb-4" style="overflow: hidden;">
+                <div class="table-responsive laleen-metrics-scroll">
+                    <table class="table laleen-metrics-table align-middle mb-0" id="adCampaignMetricsTable">
+                        <thead>
                             <tr>
-                                <td class="laleen-sticky-col">
-                                    <div class="fw-semibold" style="color:#f8efe6;">{{ $row->campaign_name }}</div>
-                                    @if ($showRowDate || ($branchTitle && $metricsWorkspace === 'salon') || $row->ad_category)
+                                <th class="laleen-sticky-col" style="min-width: 260px;">Campaign</th>
+                                <th data-col-key="delivery_status" style="min-width: 96px;">Delivery</th>
+                                <th data-col-key="ad_set_budget" style="min-width: 130px;">Budget</th>
+                                <th class="text-end" data-col-key="amount_spent" style="min-width: 118px;">Spend</th>
+                                <th class="text-end" data-col-key="results_count" style="min-width: 90px;">Results</th>
+                                <th data-col-key="result_indicator" style="min-width: 155px;">Result Type</th>
+                                <th class="text-end" data-col-key="cost_per_result" style="min-width: 108px;">Cost / Result</th>
+                                <th class="text-end" data-col-key="reach" style="min-width: 96px;">Reach</th>
+                                <th class="text-end" data-col-key="impressions" style="min-width: 108px;">Impressions</th>
+                                <th class="text-end" data-col-key="frequency" style="min-width: 94px;">Frequency</th>
+                                <th class="text-end" data-col-key="cpm" style="min-width: 90px;">CPM</th>
+                                <th class="text-end" data-col-key="link_clicks" style="min-width: 98px;">Link Clicks</th>
+                                <th class="text-end" data-col-key="cpc" style="min-width: 98px;">CPC (Link)</th>
+                                <th class="text-end" data-col-key="ctr" style="min-width: 94px;">CTR (Link)</th>
+                                <th class="text-end" data-col-key="clicks_all" style="min-width: 98px;">Clicks (All)</th>
+                                <th class="text-end" data-col-key="ctr_all" style="min-width: 90px;">CTR (All)</th>
+                                <th class="text-end" data-col-key="cpc_all" style="min-width: 94px;">CPC (All)</th>
+                                <th class="text-end" data-col-key="shop_clicks" style="min-width: 98px;">Shop Clicks</th>
+                                <th class="text-end" data-col-key="landing_page_views" style="min-width: 132px;">Landing Page Views</th>
+                                <th class="text-end" data-col-key="cost_per_lpv" style="min-width: 96px;">Cost / LPV</th>
+                                <th class="text-end" data-col-key="results_initial" style="min-width: 120px;">Initial Results</th>
+                                <th data-col-key="attribution_setting" style="min-width: 165px;">Attribution</th>
+                                <th data-col-key="ends_at_label" style="min-width: 104px;">Ends</th>
+                                @if ($hasRevenueData)
+                                    <th class="text-end" data-col-key="revenue" style="min-width: 112px;">Revenue</th>
+                                    <th class="text-end" data-col-key="roas" style="min-width: 86px;">ROAS</th>
+                                    <th class="text-end" data-col-key="roi" style="min-width: 90px;">ROI</th>
+                                    <th class="text-end" data-col-key="cvr" style="min-width: 84px;">CVR</th>
+                                @endif
+                                @if ($canEditMetrics)
+                                    <th class="text-end no-print" style="width: 56px;"></th>
+                                @endif
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach ($campaignMetrics as $row)
+                                @php
+                                    $rowAcc = strtoupper((string) ($row->account_currency ?: 'USD'));
+                                    $rowLoc = strtoupper((string) ($row->local_currency ?: $locCurr));
+                                    $rowSym = \App\Models\AdCampaignMetric::currencySymbol($rowAcc);
+                                    $delivery = $row->deliveryBadge();
+                                    $budgetText = $row->formattedBudget($rowSym);
+                                    $resultTypeLabel = $row->humanResultIndicator();
+                                    $initialResultTypeLabel = $row->humanInitialResultIndicator();
+                                    $branchTitle = match ($row->branch) {
+                                        'old_airport' => 'Old Airport',
+                                        'wakrah' => 'Al Wakrah',
+                                        default => null,
+                                    };
+                                    $isInactiveZero = !$row->isActiveOrWithSpend();
+                                @endphp
+                                <tr class="{{ $isInactiveZero ? 'is-muted-row' : '' }}">
+                                    {{-- Sticky Campaign Column --}}
+                                    <td class="laleen-sticky-col">
+                                        <div class="d-flex align-items-center gap-2">
+                                            <span class="fw-semibold text-truncate" style="color:#f8efe6; max-width: 240px;" title="{{ $row->campaign_name }}">
+                                                {{ $row->campaign_name }}
+                                            </span>
+                                        </div>
                                         <div class="d-flex flex-wrap align-items-center gap-1 mt-1">
-                                            @if ($showRowDate)
-                                                <span class="laleen-row-sub">
-                                                    {{ $row->date_from->format('d M') }} – {{ $row->date_to->format('d M') }}
-                                                </span>
+                                            @if ($delivery['label'] !== '—')
+                                                <span class="laleen-delivery-pill is-{{ $delivery['tone'] }}">{{ $delivery['label'] }}</span>
+                                            @endif
+                                            @if ($budgetText)
+                                                <span class="laleen-mini-tag">{{ $budgetText }}</span>
+                                            @endif
+                                            @if ($row->ends_at_label)
+                                                <span class="laleen-row-sub">Ends: {{ $row->ends_at_label }}</span>
                                             @endif
                                             @if ($branchTitle && $metricsWorkspace === 'salon')
                                                 <span class="laleen-mini-tag">{{ $branchTitle }}</span>
@@ -288,88 +434,283 @@
                                                 </span>
                                             @endif
                                         </div>
-                                    @endif
-                                </td>
+                                        @if ($row->attribution_setting)
+                                            <div class="laleen-row-sub mt-1 text-truncate" style="max-width: 245px;" title="{{ $row->attribution_setting }}">
+                                                {{ $row->attribution_setting }}
+                                            </div>
+                                        @endif
+                                    </td>
 
-                                @foreach ($activeColumns as $mKey => $mDef)
-                                    @php $val = $row->{$mKey}; @endphp
-                                    <td class="text-end" data-col-key="{{ $mKey }}">
-                                        @if ($mKey === 'amount_spent')
-                                            @if ($row->amount_spent !== null)
-                                                <div class="fw-semibold" style="color:#f8efe6;">
-                                                    {{ $rowSym }}{{ number_format((float) $row->amount_spent, 2) }}
-                                                </div>
-                                                @if ($rowAcc !== $rowLoc && $row->amount_spent_local !== null)
-                                                    <div class="laleen-row-sub">{{ number_format((float) $row->amount_spent_local, 2) }} {{ $rowLoc }}</div>
-                                                @endif
-                                            @elseif ($row->est_amount_spent !== null)
-                                                <div class="fw-semibold" style="color:#d4a373;" title="Estimated from Impressions × CPM">
-                                                    ~{{ $rowSym }}{{ number_format((float) $row->est_amount_spent, 2) }}
-                                                    <span class="laleen-est-pill ms-1">est.</span>
-                                                </div>
-                                                @if ($rowAcc !== $rowLoc && $row->est_amount_spent_local !== null)
-                                                    <div class="laleen-row-sub">~{{ number_format((float) $row->est_amount_spent_local, 2) }} {{ $rowLoc }}</div>
-                                                @endif
+                                    {{-- 1. Delivery --}}
+                                    <td data-col-key="delivery_status">
+                                        @if ($delivery['label'] !== '—')
+                                            <span class="laleen-delivery-pill is-{{ $delivery['tone'] }}">{{ $delivery['label'] }}</span>
+                                        @else
+                                            <span class="laleen-dash">—</span>
+                                        @endif
+                                    </td>
+
+                                    {{-- 2. Budget --}}
+                                    <td data-col-key="ad_set_budget">
+                                        @if ($budgetText)
+                                            <span style="color:#e5d8d2;">{{ $budgetText }}</span>
+                                        @else
+                                            <span class="laleen-dash">—</span>
+                                        @endif
+                                    </td>
+
+                                    {{-- 3. Spend --}}
+                                    <td class="text-end laleen-num" data-col-key="amount_spent">
+                                        @if ($row->amount_spent !== null)
+                                            <div class="fw-semibold" style="color:#f8efe6;">
+                                                {{ $rowSym }}{{ number_format((float) $row->amount_spent, 2) }}
+                                            </div>
+                                            @if ($rowAcc !== $rowLoc && $row->amount_spent_local !== null)
+                                                <div class="laleen-row-sub">{{ number_format((float) $row->amount_spent_local, 2) }} {{ $rowLoc }}</div>
                                             @endif
+                                        @elseif ($row->est_amount_spent !== null)
+                                            <div class="fw-semibold" style="color:#d4a373;" title="Estimated from Impressions × CPM">
+                                                ~{{ $rowSym }}{{ number_format((float) $row->est_amount_spent, 2) }}
+                                            </div>
+                                            @if ($rowAcc !== $rowLoc && $row->est_amount_spent_local !== null)
+                                                <div class="laleen-row-sub">~{{ number_format((float) $row->est_amount_spent_local, 2) }} {{ $rowLoc }}</div>
+                                            @endif
+                                        @else
+                                            <span class="laleen-dash">—</span>
+                                        @endif
+                                    </td>
 
-                                        @elseif ($mKey === 'revenue')
+                                    {{-- 4. Results --}}
+                                    <td class="text-end laleen-num" data-col-key="results_count">
+                                        @if ($row->results_count !== null)
+                                            <span class="fw-semibold" style="color:#6ee7b7;">{{ number_format((int) $row->results_count) }}</span>
+                                        @else
+                                            <span class="laleen-dash">—</span>
+                                        @endif
+                                    </td>
+
+                                    {{-- 5. Result Type --}}
+                                    <td data-col-key="result_indicator">
+                                        @if ($resultTypeLabel)
+                                            <span class="laleen-mini-tag is-gold" title="{{ $row->result_indicator }}">{{ $resultTypeLabel }}</span>
+                                        @else
+                                            <span class="laleen-dash">—</span>
+                                        @endif
+                                    </td>
+
+                                    {{-- 6. Cost / Result --}}
+                                    <td class="text-end laleen-num" data-col-key="cost_per_result">
+                                        <span style="color:#f8efe6;">{{ $fmtMoney($row->cost_per_result, $rowSym) }}</span>
+                                    </td>
+
+                                    {{-- 7. Reach --}}
+                                    <td class="text-end laleen-num" data-col-key="reach">
+                                        <span style="color:#f8efe6;">{{ $fmtInt($row->reach) }}</span>
+                                    </td>
+
+                                    {{-- 8. Impressions --}}
+                                    <td class="text-end laleen-num" data-col-key="impressions">
+                                        <span style="color:#f8efe6;">{{ $fmtInt($row->impressions) }}</span>
+                                    </td>
+
+                                    {{-- 9. Frequency --}}
+                                    <td class="text-end laleen-num" data-col-key="frequency">
+                                        <span style="color:#f8efe6;">{{ $row->frequency !== null ? number_format((float) $row->frequency, 2) : '—' }}</span>
+                                    </td>
+
+                                    {{-- 10. CPM --}}
+                                    <td class="text-end laleen-num" data-col-key="cpm">
+                                        <span style="color:#f8efe6;">{{ $fmtMoney($row->cpm, $rowSym) }}</span>
+                                    </td>
+
+                                    {{-- 11. Link Clicks --}}
+                                    <td class="text-end laleen-num" data-col-key="link_clicks">
+                                        <span style="color:#f8efe6;">{{ $fmtInt($row->link_clicks) }}</span>
+                                    </td>
+
+                                    {{-- 12. CPC (Link) --}}
+                                    <td class="text-end laleen-num" data-col-key="cpc">
+                                        <span style="color:#f8efe6;">{{ $fmtMoney($row->cpc, $rowSym) }}</span>
+                                    </td>
+
+                                    {{-- 13. CTR (Link) --}}
+                                    <td class="text-end laleen-num" data-col-key="ctr">
+                                        <span style="color:#f8efe6;">{{ $fmtPct($row->ctr) }}</span>
+                                    </td>
+
+                                    {{-- 14. Clicks (All) --}}
+                                    <td class="text-end laleen-num" data-col-key="clicks_all">
+                                        <span style="color:#f8efe6;">{{ $fmtInt($row->clicks_all) }}</span>
+                                    </td>
+
+                                    {{-- 15. CTR (All) --}}
+                                    <td class="text-end laleen-num" data-col-key="ctr_all">
+                                        <span style="color:#f8efe6;">{{ $fmtPct($row->ctr_all) }}</span>
+                                    </td>
+
+                                    {{-- 16. CPC (All) --}}
+                                    <td class="text-end laleen-num" data-col-key="cpc_all">
+                                        <span style="color:#f8efe6;">{{ $fmtMoney($row->cpc_all, $rowSym) }}</span>
+                                    </td>
+
+                                    {{-- 17. Shop Clicks --}}
+                                    <td class="text-end laleen-num" data-col-key="shop_clicks">
+                                        <span style="color:#f8efe6;">{{ $fmtInt($row->shop_clicks) }}</span>
+                                    </td>
+
+                                    {{-- 18. Landing Page Views --}}
+                                    <td class="text-end laleen-num" data-col-key="landing_page_views">
+                                        <span style="color:#f8efe6;">{{ $fmtInt($row->landing_page_views) }}</span>
+                                    </td>
+
+                                    {{-- 19. Cost / LPV --}}
+                                    <td class="text-end laleen-num" data-col-key="cost_per_lpv">
+                                        <span style="color:#f8efe6;">{{ $fmtMoney($row->cost_per_lpv, $rowSym) }}</span>
+                                    </td>
+
+                                    {{-- 20. Initial Results --}}
+                                    <td class="text-end laleen-num" data-col-key="results_initial">
+                                        @if ($row->results_initial !== null)
+                                            <div style="color:#f8efe6;">{{ number_format((int) $row->results_initial) }}</div>
+                                            @if ($initialResultTypeLabel)
+                                                <div class="laleen-row-sub" title="{{ $row->results_initial_indicator }}">{{ $initialResultTypeLabel }}</div>
+                                            @endif
+                                        @else
+                                            <span class="laleen-dash">—</span>
+                                        @endif
+                                    </td>
+
+                                    {{-- 21. Attribution --}}
+                                    <td data-col-key="attribution_setting">
+                                        @if ($row->attribution_setting)
+                                            <span class="laleen-row-sub" style="color:#d6c6bf;">{{ $row->attribution_setting }}</span>
+                                        @else
+                                            <span class="laleen-dash">—</span>
+                                        @endif
+                                    </td>
+
+                                    {{-- 22. Ends --}}
+                                    <td data-col-key="ends_at_label">
+                                        @if ($row->ends_at_label)
+                                            <span style="color:#e5d8d2;">{{ $row->ends_at_label }}</span>
+                                        @else
+                                            <span class="laleen-dash">—</span>
+                                        @endif
+                                    </td>
+
+                                    @if ($hasRevenueData)
+                                        <td class="text-end laleen-num" data-col-key="revenue">
                                             @if ($row->revenue !== null)
-                                                <div class="fw-semibold" style="color:#6ee7b7;">
-                                                    {{ $rowSym }}{{ number_format((float) $row->revenue, 2) }}
-                                                </div>
+                                                <div class="fw-semibold" style="color:#6ee7b7;">{{ $rowSym }}{{ number_format((float) $row->revenue, 2) }}</div>
                                                 @if ($rowAcc !== $rowLoc && $row->revenue_local !== null)
                                                     <div class="laleen-row-sub">{{ number_format((float) $row->revenue_local, 2) }} {{ $rowLoc }}</div>
                                                 @endif
                                             @elseif ($row->revenue_local !== null)
-                                                <div class="fw-semibold" style="color:#6ee7b7;">
-                                                    {{ number_format((float) $row->revenue_local, 2) }} {{ $rowLoc }}
-                                                </div>
+                                                <div class="fw-semibold" style="color:#6ee7b7;">{{ number_format((float) $row->revenue_local, 2) }} {{ $rowLoc }}</div>
                                                 <div class="laleen-row-sub">CRM Verified</div>
-                                            @endif
-
-                                        @elseif ($val !== null)
-                                            @if ($mDef['type'] === 'currency')
-                                                <span style="color:#f8efe6;">{{ $rowSym }}{{ number_format((float) $val, 2) }}</span>
-                                            @elseif ($mDef['type'] === 'percent')
-                                                @if ($mKey === 'roi')
-                                                    <span style="color:{{ (float) $val >= 0 ? '#6ee7b7' : '#fda4af' }}; font-weight:600;">
-                                                        {{ (float) $val > 0 ? '+' : '' }}{{ number_format((float) $val, 2) }}%
-                                                    </span>
-                                                @else
-                                                    <span style="color:#f8efe6;">{{ number_format((float) $val, 2) }}%</span>
-                                                @endif
-                                            @elseif ($mDef['type'] === 'ratio')
-                                                <span class="fw-semibold" style="color:#e5b8a8;">{{ number_format((float) $val, 2) }}x</span>
-                                            @elseif ($mDef['type'] === 'integer')
-                                                <span style="color:#f8efe6;">{{ number_format((int) $val) }}</span>
                                             @else
-                                                <span style="color:#f8efe6;">{{ number_format((float) $val, 2) }}</span>
+                                                <span class="laleen-dash">—</span>
                                             @endif
-                                        @endif
-                                    </td>
-                                @endforeach
+                                        </td>
+                                        <td class="text-end laleen-num" data-col-key="roas">
+                                            @if ($row->roas !== null)
+                                                <span class="fw-semibold" style="color:#e5b8a8;">{{ number_format((float) $row->roas, 2) }}x</span>
+                                            @else
+                                                <span class="laleen-dash">—</span>
+                                            @endif
+                                        </td>
+                                        <td class="text-end laleen-num" data-col-key="roi">
+                                            @if ($row->roi !== null)
+                                                <span style="color:{{ (float) $row->roi >= 0 ? '#6ee7b7' : '#fda4af' }}; font-weight:600;">
+                                                    {{ (float) $row->roi > 0 ? '+' : '' }}{{ number_format((float) $row->roi, 2) }}%
+                                                </span>
+                                            @else
+                                                <span class="laleen-dash">—</span>
+                                            @endif
+                                        </td>
+                                        <td class="text-end laleen-num" data-col-key="cvr">
+                                            <span style="color:#f8efe6;">{{ $fmtPct($row->cvr) }}</span>
+                                        </td>
+                                    @endif
 
+                                    @if ($canEditMetrics)
+                                        <td class="text-end no-print">
+                                            <div class="d-inline-flex align-items-center gap-1" data-del-wrap="{{ $row->id }}">
+                                                <button type="button" class="laleen-icon-del" data-ask-del="{{ $row->id }}" title="Remove row">
+                                                    <i class="bx bx-trash"></i>
+                                                </button>
+                                                <form method="POST" action="{{ route('kpi.ad-metrics.destroy', $row) }}" class="d-none" data-confirm-del="{{ $row->id }}">
+                                                    @csrf
+                                                    @method('DELETE')
+                                                    <button type="submit" class="btn btn-sm laleen-confirm-del-pill">Remove?</button>
+                                                    <button type="button" class="btn btn-sm laleen-ghost-btn py-0 px-2" data-cancel-del="{{ $row->id }}">✕</button>
+                                                </form>
+                                            </div>
+                                        </td>
+                                    @endif
+                                </tr>
+                            @endforeach
+                        </tbody>
+                        <tfoot>
+                            <tr class="laleen-totals-row">
+                                <td class="laleen-sticky-col">
+                                    <div class="fw-bold" style="color:#f8efe6;">Totals / Blended</div>
+                                    <div class="laleen-row-sub">
+                                        {{ $campaignMetrics->count() }} {{ \Illuminate\Support\Str::plural('campaign', $campaignMetrics->count()) }} shown
+                                    </div>
+                                </td>
+                                <td><span class="laleen-dash">—</span></td>
+                                <td><span class="laleen-dash">—</span></td>
+                                <td class="text-end laleen-num">
+                                    @if (($footerSummary['spend_account'] ?? null) !== null)
+                                        <div class="fw-bold" style="color:#f8efe6;">{{ $footerCurrSym }}{{ number_format((float) $footerSummary['spend_account'], 2) }}</div>
+                                        @if ($accCurr !== $locCurr && ($footerSummary['spend_local'] ?? null) !== null)
+                                            <div class="laleen-row-sub">{{ number_format((float) $footerSummary['spend_local'], 2) }} {{ $locCurr }}</div>
+                                        @endif
+                                    @else
+                                        <span class="laleen-dash">—</span>
+                                    @endif
+                                </td>
+                                <td class="text-end laleen-num fw-bold" style="color:#6ee7b7;">{{ $fmtInt($footerSummary['results_count'] ?? null) }}</td>
+                                <td>
+                                    @if (!empty($footerSummary['primary_result_label']))
+                                        <span class="laleen-row-sub" style="color:#d4a373;">{{ $footerSummary['primary_result_label'] }}</span>
+                                    @else
+                                        <span class="laleen-dash">—</span>
+                                    @endif
+                                </td>
+                                <td class="text-end laleen-num fw-bold">{{ $fmtMoney($footerSummary['cost_per_result'] ?? null, $footerCurrSym) }}</td>
+                                <td class="text-end laleen-num fw-bold">{{ $fmtInt($footerSummary['reach'] ?? null) }}</td>
+                                <td class="text-end laleen-num fw-bold">{{ $fmtInt($footerSummary['impressions'] ?? null) }}</td>
+                                <td class="text-end laleen-num fw-bold">{{ ($footerSummary['frequency'] ?? null) !== null ? number_format((float) $footerSummary['frequency'], 2) : '—' }}</td>
+                                <td class="text-end laleen-num fw-bold">{{ $fmtMoney($footerSummary['cpm'] ?? null, $footerCurrSym) }}</td>
+                                <td class="text-end laleen-num fw-bold">{{ $fmtInt($footerSummary['link_clicks'] ?? null) }}</td>
+                                <td class="text-end laleen-num fw-bold">{{ $fmtMoney($footerSummary['cpc'] ?? null, $footerCurrSym) }}</td>
+                                <td class="text-end laleen-num fw-bold">{{ $fmtPct($footerSummary['ctr'] ?? null) }}</td>
+                                <td class="text-end laleen-num fw-bold">{{ $fmtInt($footerSummary['clicks_all'] ?? null) }}</td>
+                                <td class="text-end laleen-num fw-bold">{{ $fmtPct($footerSummary['ctr_all'] ?? null) }}</td>
+                                <td class="text-end laleen-num fw-bold">{{ $fmtMoney($footerSummary['cpc_all'] ?? null, $footerCurrSym) }}</td>
+                                <td class="text-end laleen-num fw-bold">{{ $fmtInt($footerSummary['shop_clicks'] ?? null) }}</td>
+                                <td class="text-end laleen-num fw-bold">{{ $fmtInt($footerSummary['landing_page_views'] ?? null) }}</td>
+                                <td class="text-end laleen-num fw-bold">{{ $fmtMoney($footerSummary['cost_per_lpv'] ?? null, $footerCurrSym) }}</td>
+                                <td class="text-end laleen-num fw-bold">{{ $fmtInt($footerSummary['results_initial'] ?? null) }}</td>
+                                <td><span class="laleen-dash">—</span></td>
+                                <td><span class="laleen-dash">—</span></td>
+                                @if ($hasRevenueData)
+                                    <td class="text-end laleen-num fw-bold" style="color:#6ee7b7;">{{ $fmtMoney($footerSummary['revenue_account'] ?? null, $footerCurrSym) }}</td>
+                                    <td class="text-end laleen-num fw-bold" style="color:#e5b8a8;">{{ ($footerSummary['roas'] ?? null) !== null ? (number_format((float) $footerSummary['roas'], 2) . 'x') : '—' }}</td>
+                                    <td class="text-end laleen-num fw-bold">{{ ($footerSummary['roi'] ?? null) !== null ? ((float) $footerSummary['roi'] > 0 ? '+' : '') . number_format((float) $footerSummary['roi'], 1) . '%' : '—' }}</td>
+                                    <td class="text-end laleen-num fw-bold">{{ $fmtPct($footerSummary['cvr'] ?? null) }}</td>
+                                @endif
                                 @if ($canEditMetrics)
-                                    <td class="text-end no-print">
-                                        <div class="d-inline-flex align-items-center gap-1" data-del-wrap="{{ $row->id }}">
-                                            <button type="button" class="laleen-icon-del" data-ask-del="{{ $row->id }}" title="Remove row">
-                                                <i class="bx bx-trash"></i>
-                                            </button>
-                                            <form method="POST" action="{{ route('kpi.ad-metrics.destroy', $row) }}" class="d-none" data-confirm-del="{{ $row->id }}">
-                                                @csrf
-                                                @method('DELETE')
-                                                <button type="submit" class="btn btn-sm laleen-confirm-del-pill">Remove?</button>
-                                                <button type="button" class="btn btn-sm laleen-ghost-btn py-0 px-2" data-cancel-del="{{ $row->id }}">✕</button>
-                                            </form>
-                                        </div>
-                                    </td>
+                                    <td class="no-print"></td>
                                 @endif
                             </tr>
-                        @endforeach
-                    </tbody>
-                </table>
+                        </tfoot>
+                    </table>
+                </div>
             </div>
-        </div>
+        @endif
     @endif
 </div>
 
@@ -383,6 +724,14 @@
         color: #f8efe6;
     }
 
+    .laleen-num {
+        font-variant-numeric: tabular-nums;
+    }
+
+    .laleen-dash {
+        color: rgba(184, 162, 154, 0.45);
+    }
+
     .laleen-snapshot-badge {
         display: inline-flex;
         align-items: center;
@@ -393,6 +742,37 @@
         border: 1px solid rgba(229, 184, 168, 0.14);
         font-size: 0.78rem;
         color: #b8a29a;
+    }
+
+    .laleen-seg-toggle {
+        display: inline-flex;
+        align-items: center;
+        padding: 3px;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.03);
+        border: 1px solid rgba(229, 184, 168, 0.16);
+        gap: 2px;
+    }
+
+    .laleen-seg-btn {
+        display: inline-flex;
+        align-items: center;
+        padding: 4px 12px;
+        border-radius: 999px;
+        font-size: 0.76rem;
+        font-weight: 600;
+        color: #b8a29a;
+        text-decoration: none;
+        white-space: nowrap;
+        transition: all 0.15s ease;
+    }
+    .laleen-seg-btn:hover {
+        color: #f8efe6;
+    }
+    .laleen-seg-btn.is-active {
+        background: linear-gradient(135deg, rgba(217, 143, 131, 0.28), rgba(212, 163, 115, 0.16));
+        color: #f8efe6;
+        border: 1px solid rgba(229, 184, 168, 0.34);
     }
 
     .laleen-branch-pill-select {
@@ -445,15 +825,13 @@
         color: #b8a29a;
     }
 
-    .laleen-input,
-    .laleen-cell-input {
+    .laleen-input {
         background-color: #120b0f !important;
         border: 1px solid rgba(229, 184, 168, 0.18) !important;
         color: #f8efe6 !important;
         border-radius: 9px;
     }
-    .laleen-input:focus,
-    .laleen-cell-input:focus {
+    .laleen-input:focus {
         border-color: #d98f83 !important;
         box-shadow: 0 0 0 2px rgba(217, 143, 131, 0.18) !important;
     }
@@ -479,7 +857,7 @@
         flex-shrink: 0;
     }
     .laleen-fx-bare-input {
-        width: 64px;
+        width: 62px;
         background: transparent;
         border: none;
         border-bottom: 1px dashed rgba(229, 184, 168, 0.35);
@@ -503,34 +881,83 @@
         color: #b8a29a;
     }
     .laleen-kpi-value {
-        font-size: 1.38rem;
+        font-size: 1.42rem;
         font-weight: 700;
         color: #f8efe6;
+        line-height: 1.2;
     }
     .laleen-kpi-value small {
-        font-size: 0.8rem;
+        font-size: 0.78rem;
         font-weight: 600;
         color: #d4a373;
     }
     .laleen-kpi-sub {
-        font-size: 0.77rem;
+        font-size: 0.75rem;
         color: #b8a29a;
-        margin-top: 3px;
+        margin-top: 5px;
+        line-height: 1.45;
+    }
+
+    .laleen-curr-pill {
+        font-size: 0.64rem;
+        font-weight: 700;
+        letter-spacing: 0.06em;
+        padding: 2px 7px;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.05);
+        border: 1px solid rgba(229, 184, 168, 0.16);
+        color: #b8a29a;
     }
 
     .laleen-est-pill {
         font-size: 0.67rem;
         font-weight: 600;
-        padding: 2px 7px;
+        padding: 2px 8px;
         border-radius: 999px;
         background: rgba(212, 163, 115, 0.16);
         color: #d4a373;
     }
 
+    .laleen-delivery-pill {
+        display: inline-flex;
+        align-items: center;
+        font-size: 0.67rem;
+        font-weight: 600;
+        padding: 1px 7px;
+        border-radius: 999px;
+        white-space: nowrap;
+    }
+    .laleen-delivery-pill.is-active {
+        background: rgba(110, 231, 183, 0.14);
+        border: 1px solid rgba(110, 231, 183, 0.34);
+        color: #6ee7b7;
+    }
+    .laleen-delivery-pill.is-inactive {
+        background: rgba(255, 255, 255, 0.05);
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        color: #a38e87;
+    }
+    .laleen-delivery-pill.is-completed {
+        background: rgba(212, 163, 115, 0.15);
+        border: 1px solid rgba(212, 163, 115, 0.3);
+        color: #d4a373;
+    }
+    .laleen-delivery-pill.is-muted {
+        background: rgba(255, 255, 255, 0.04);
+        color: #b8a29a;
+    }
+
+    .laleen-metrics-scroll {
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+        scrollbar-color: rgba(229, 184, 168, 0.32) #150e12;
+        scrollbar-width: thin;
+    }
+
     .laleen-metrics-table th {
         background-color: #1c1216;
         color: #b8a29a;
-        font-size: 0.74rem;
+        font-size: 0.72rem;
         font-weight: 600;
         letter-spacing: 0.02em;
         border-bottom: 1px solid rgba(255, 255, 255, 0.07);
@@ -538,17 +965,30 @@
         white-space: nowrap;
     }
     .laleen-metrics-table td {
-        padding: 12px;
+        padding: 11px 12px;
         border-bottom: 1px solid rgba(255, 255, 255, 0.05);
         vertical-align: middle;
         white-space: nowrap;
         background-color: #181014;
+        font-size: 0.84rem;
+    }
+    .laleen-metrics-table tbody tr.is-muted-row td {
+        opacity: 0.68;
     }
     .laleen-metrics-table tbody tr:hover td {
         background-color: #22171c;
+        opacity: 1;
     }
 
-    /* Solid opaque sticky Campaign column — prevents scrolled metric bleed-through */
+    .laleen-metrics-table tfoot tr.laleen-totals-row td {
+        background-color: #201419 !important;
+        border-top: 1px solid rgba(229, 184, 168, 0.28);
+        border-bottom: none;
+        color: #f8efe6;
+        padding: 13px 12px;
+    }
+
+    /* Solid opaque sticky Campaign column — prevents horizontal bleed-through */
     .laleen-metrics-table th.laleen-sticky-col {
         position: sticky;
         left: 0;
@@ -568,13 +1008,17 @@
     .laleen-metrics-table tbody tr:hover td.laleen-sticky-col {
         background-color: #22171c !important;
     }
+    .laleen-metrics-table tfoot tr.laleen-totals-row td.laleen-sticky-col {
+        background-color: #201419 !important;
+        z-index: 4;
+    }
 
     .laleen-row-sub {
-        font-size: 0.72rem;
+        font-size: 0.71rem;
         color: #b8a29a;
     }
     .laleen-mini-tag {
-        font-size: 0.68rem;
+        font-size: 0.67rem;
         padding: 1px 7px;
         border-radius: 999px;
         background: rgba(255, 255, 255, 0.06);
@@ -617,7 +1061,7 @@
     .laleen-dropzone {
         border: 1px dashed rgba(229, 184, 168, 0.3);
         border-radius: 12px;
-        padding: 24px 18px;
+        padding: 28px 18px;
         text-align: center;
         cursor: pointer;
         background: rgba(255, 255, 255, 0.02);
@@ -632,26 +1076,16 @@
         color: #e5b8a8;
         text-decoration: underline;
     }
-    .laleen-kbd {
-        background: rgba(255, 255, 255, 0.08);
-        color: #f8efe6;
-        border-radius: 5px;
-        padding: 2px 6px;
-        font-size: 0.75rem;
-    }
 
-    .laleen-chip-list {
-        text-align: left;
-    }
     .laleen-file-chip {
         display: inline-flex;
         align-items: center;
         gap: 6px;
-        padding: 4px 10px;
+        padding: 5px 12px;
         border-radius: 999px;
         background: rgba(229, 184, 168, 0.12);
         color: #f8efe6;
-        font-size: 0.79rem;
+        font-size: 0.8rem;
     }
     .laleen-chip-remove {
         background: transparent;
@@ -663,7 +1097,7 @@
     }
 
     .laleen-inline-alert {
-        padding: 9px 13px;
+        padding: 10px 14px;
         border-radius: 10px;
         font-size: 0.83rem;
     }
@@ -676,80 +1110,6 @@
         background: rgba(110, 231, 183, 0.12);
         color: #6ee7b7;
         border: 1px solid rgba(110, 231, 183, 0.28);
-    }
-
-    .laleen-verify-pill {
-        display: inline-flex;
-        align-items: center;
-        padding: 4px 11px;
-        border-radius: 999px;
-        font-size: 0.76rem;
-        font-weight: 600;
-    }
-    .laleen-verify-pill.is-verified {
-        background: rgba(110, 231, 183, 0.14);
-        color: #6ee7b7;
-    }
-    .laleen-verify-pill.is-amber {
-        background: rgba(212, 163, 115, 0.18);
-        color: #d4a373;
-    }
-    .laleen-meta-pill {
-        font-size: 0.75rem;
-        color: #e5b8a8;
-        padding: 4px 11px;
-        border-radius: 999px;
-        background: rgba(229, 184, 168, 0.1);
-        border: 1px solid rgba(229, 184, 168, 0.18);
-    }
-
-    .laleen-preview-table-wrap {
-        overflow-x: auto;
-        border-top: 1px solid rgba(255, 255, 255, 0.06);
-        border-bottom: 1px solid rgba(255, 255, 255, 0.06);
-    }
-    .laleen-preview-table th {
-        color: #b8a29a;
-        font-size: 0.74rem;
-        font-weight: 600;
-        padding: 9px 8px;
-        border-bottom: 1px solid rgba(255, 255, 255, 0.07);
-        white-space: nowrap;
-        background: transparent;
-    }
-    .laleen-preview-table td {
-        padding: 8px;
-        border-bottom: 1px solid rgba(255, 255, 255, 0.05);
-        vertical-align: top;
-        background: transparent;
-    }
-    .laleen-merge-tag {
-        font-size: 0.67rem;
-        padding: 2px 7px;
-        border-radius: 999px;
-    }
-    .laleen-merge-tag.is-merge {
-        background: rgba(110, 231, 183, 0.14);
-        color: #6ee7b7;
-    }
-    .laleen-cell-hint {
-        font-size: 0.68rem;
-        color: #b8a29a;
-        margin-top: 2px;
-    }
-    .laleen-cell-hint.is-est {
-        color: #d4a373;
-    }
-    .laleen-row-del-btn {
-        background: transparent;
-        border: none;
-        color: #b8a29a;
-        font-size: 1.1rem;
-        line-height: 1;
-        padding: 4px;
-    }
-    .laleen-row-del-btn:hover {
-        color: #fda4af;
     }
 
     @media print {

@@ -87,6 +87,7 @@ class AdsConversionController extends Controller
                 ->where('workspace', 'salon')
                 ->whereNotNull('date_from')
                 ->whereNotNull('date_to')
+                ->orderByDesc('date_to')
                 ->orderByDesc('updated_at')
                 ->orderByDesc('id')
                 ->first()
@@ -109,8 +110,10 @@ class AdsConversionController extends Controller
         ]);
 
         $analyticsTotalsForFin = $analyticsReport->totals();
-        $matchedAdMetrics = Schema::hasTable('ad_campaign_metrics')
-            ? AdCampaignMetric::query()
+        $matchedAdMetrics = collect();
+        if (Schema::hasTable('ad_campaign_metrics')) {
+            $hasSnapshotKeyCol = Schema::hasColumn('ad_campaign_metrics', 'snapshot_key');
+            $overlapping = AdCampaignMetric::query()
                 ->where('workspace', 'salon')
                 ->where(function ($q) use ($analyticsFrom, $analyticsTo) {
                     $q->where(function ($dated) use ($analyticsFrom, $analyticsTo) {
@@ -122,8 +125,22 @@ class AdsConversionController extends Controller
                         $undated->whereNull('date_from')->whereNull('date_to');
                     });
                 })
-                ->get()
-            : collect();
+                ->orderByDesc('date_to')
+                ->orderByDesc('updated_at')
+                ->orderByDesc('id')
+                ->get();
+
+            if ($hasSnapshotKeyCol && $overlapping->isNotEmpty()) {
+                $exactKey = $overlapping
+                    ->first(fn (AdCampaignMetric $r) => $r->date_from?->toDateString() === $analyticsFrom->toDateString()
+                        && $r->date_to?->toDateString() === $analyticsTo->toDateString())
+                    ?->snapshot_key;
+                $chosenKey = $exactKey ?? $overlapping->first()->snapshot_key;
+                $matchedAdMetrics = $overlapping->where('snapshot_key', $chosenKey)->values();
+            } else {
+                $matchedAdMetrics = $overlapping;
+            }
+        }
 
         $analyticsFinancials = self::computeAnalyticsFinancials(
             $matchedAdMetrics,

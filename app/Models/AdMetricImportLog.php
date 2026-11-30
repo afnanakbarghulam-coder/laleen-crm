@@ -8,8 +8,11 @@ class AdMetricImportLog extends Model
 {
     protected $fillable = [
         'workspace',
+        'source',
         'region',
         'branch',
+        'snapshot_key',
+        'original_filename',
         'date_from',
         'date_to',
         'account_currency',

@@ -207,8 +207,8 @@
         </div>
         @if ($activeTab === 'metrics')
             @moduleEdit('kpis')
-                <button type="button" class="btn btn-sm laleen-rose-btn" data-bs-toggle="modal" data-bs-target="#adScreenshotImportModal">
-                    Upload Screenshot
+                <button type="button" class="btn btn-sm laleen-rose-btn" data-bs-toggle="modal" data-bs-target="#adCsvImportModal">
+                    <i class="bx bx-upload me-1"></i> Upload CSV
                 </button>
             @endmoduleEdit
         @endif
@@ -934,7 +934,7 @@
         </div>
 
         @if (auth()->check() && (auth()->user()->canEdit('kpis') || auth()->user()->canEdit('ecommerce')))
-            @include('kpi.ads._screenshot-import-modal', [
+            @include('kpi.ads._csv-import-modal', [
                 'stayInKpis' => true,
             ])
         @endif

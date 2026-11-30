@@ -544,6 +544,7 @@ Route::middleware(['auth', 'active', 'portal-isolated'])->group(function () {
         Route::middleware('module:operations|kpis')->get('/ads/{report}', [AdsConversionController::class, 'show'])->name('ads.show');
         Route::middleware('module:operations|kpis,edit')->delete('/ads/{report}', [AdsConversionController::class, 'destroy'])->name('ads.destroy');
 
+        Route::middleware('throttle:30,1')->post('/ad-metrics/upload-csv', [AdCampaignMetricsController::class, 'uploadCsv'])->name('ad-metrics.upload-csv');
         Route::middleware('throttle:30,1')->post('/ad-metrics/extract', [AdCampaignMetricsController::class, 'extractPreview'])->name('ad-metrics.extract');
         Route::post('/ad-metrics/confirm', [AdCampaignMetricsController::class, 'confirmImport'])->name('ad-metrics.confirm');
         Route::delete('/ad-metrics/{adCampaignMetric}', [AdCampaignMetricsController::class, 'destroy'])->name('ad-metrics.destroy');

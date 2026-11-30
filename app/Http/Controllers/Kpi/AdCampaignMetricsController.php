@@ -9,10 +9,13 @@ use App\Models\AdMetricImportLog;
 use App\Models\EcommerceSale;
 use App\Services\AdMetricsScreenshotParser;
 use App\Services\ExchangeRateService;
+use App\Services\MetaCsvAdMetricsParser;
 use Illuminate\Http\Request;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 class AdCampaignMetricsController extends Controller
 {
@@ -57,19 +60,69 @@ class AdCampaignMetricsController extends Controller
             ->where('workspace', $workspace)
             ->when($workspace === 'ecommerce', fn ($q) => $q->where('region', $region));
 
-        $hasBranchSpecificRows = (clone $baseQuery)
+        $hasSnapshotKeyCol = Schema::hasColumn('ad_campaign_metrics', 'snapshot_key');
+        $availableSnapshots = collect();
+        $activeSnapshotKey = null;
+
+        if ($hasSnapshotKeyCol) {
+            $snapshotGroups = (clone $baseQuery)
+                ->selectRaw('snapshot_key, MIN(date_from) as min_from, MAX(date_to) as max_to, MAX(updated_at) as last_updated, COUNT(*) as rows_count, MAX(account_currency) as currency')
+                ->groupBy('snapshot_key')
+                ->get()
+                ->map(function ($g) {
+                    $label = ($g->min_from && $g->max_to)
+                        ? (Carbon::parse($g->min_from)->format('d M Y') . ' – ' . Carbon::parse($g->max_to)->format('d M Y'))
+                        : 'Current Snapshot';
+                    $curr = strtoupper((string) ($g->currency ?: 'USD'));
+
+                    return [
+                        'snapshot_key' => (string) $g->snapshot_key,
+                        'date_from' => $g->min_from ? Carbon::parse($g->min_from)->toDateString() : null,
+                        'date_to' => $g->max_to ? Carbon::parse($g->max_to)->toDateString() : null,
+                        'period_label' => $label,
+                        'currency' => $curr,
+                        'rows_count' => (int) $g->rows_count,
+                        'last_updated' => $g->last_updated ? Carbon::parse($g->last_updated) : null,
+                    ];
+                })
+                ->sortByDesc(fn (array $s) => ($s['date_to'] ?? '0000-00-00') . '|' . ($s['last_updated']?->timestamp ?? 0))
+                ->values();
+
+            $availableSnapshots = $snapshotGroups;
+
+            $requestedSnapshot = trim((string) $request->query('snapshot', ''));
+            if ($requestedSnapshot !== '' && $availableSnapshots->contains('snapshot_key', $requestedSnapshot)) {
+                $activeSnapshotKey = $requestedSnapshot;
+            } elseif ($availableSnapshots->isNotEmpty()) {
+                $activeSnapshotKey = $availableSnapshots->first()['snapshot_key'];
+            }
+        }
+
+        $snapshotScopedQuery = (clone $baseQuery)
+            ->when($hasSnapshotKeyCol && $activeSnapshotKey !== null, fn ($q) => $q->where('snapshot_key', $activeSnapshotKey));
+
+        $hasBranchSpecificRows = (clone $snapshotScopedQuery)
             ->whereIn('branch', ['old_airport', 'wakrah'])
             ->exists();
 
-        $campaignMetrics = (clone $baseQuery)
+        $allCampaignMetrics = (clone $snapshotScopedQuery)
             ->when($branchFilter !== '', fn ($q) => $q->where('branch', $branchFilter))
-            ->orderByDesc('amount_spent_qar')
-            ->orderByDesc('impressions')
+            ->orderByRaw('COALESCE(amount_spent, 0) DESC')
+            ->orderByRaw('COALESCE(impressions, 0) DESC')
             ->orderBy('campaign_name')
             ->get();
 
-        // Compute rolling snapshot period header & whether rows share a uniform period
-        $distinctPeriods = $campaignMetrics
+        $activeCampaignMetrics = $allCampaignMetrics
+            ->filter(fn (AdCampaignMetric $r) => $r->isActiveOrWithSpend())
+            ->values();
+
+        $showAllCampaigns = $request->boolean('show_all');
+        $campaignMetrics = $showAllCampaigns
+            ? $allCampaignMetrics
+            : $activeCampaignMetrics;
+
+        // Compute snapshot period header & whether rows share a uniform period
+        $distinctPeriods = $allCampaignMetrics
             ->filter(fn (AdCampaignMetric $r) => $r->date_from !== null && $r->date_to !== null)
             ->map(fn (AdCampaignMetric $r) => $r->date_from->toDateString() . '|' . $r->date_to->toDateString())
             ->unique()
@@ -81,7 +134,7 @@ class AdCampaignMetricsController extends Controller
             [$pFrom, $pTo] = explode('|', (string) $distinctPeriods->first());
             $snapshotPeriodLabel = Carbon::parse($pFrom)->format('d M Y') . ' – ' . Carbon::parse($pTo)->format('d M Y');
         } elseif ($distinctPeriods->count() > 1) {
-            $latestDated = $campaignMetrics
+            $latestDated = $allCampaignMetrics
                 ->filter(fn (AdCampaignMetric $r) => $r->date_from !== null && $r->date_to !== null)
                 ->sortByDesc(fn (AdCampaignMetric $r) => $r->updated_at?->timestamp ?? 0)
                 ->first();
@@ -90,24 +143,25 @@ class AdCampaignMetricsController extends Controller
             }
         }
 
-        $latestUpdatedAt = $campaignMetrics
+        $latestUpdatedAt = $allCampaignMetrics
             ->map(fn (AdCampaignMetric $r) => $r->updated_at)
             ->filter()
             ->max();
         $lastUpdatedHuman = $latestUpdatedAt ? $latestUpdatedAt->diffForHumans() : null;
 
         $localCurrency = AdCampaignMetric::defaultLocalCurrencyFor($workspace, $region);
-        $fxInfo = app(ExchangeRateService::class)->getRateInfo('USD', $localCurrency);
-        $defaultFx = $fxInfo['rate'];
-        $summaryCards = self::computeSummaryCards($campaignMetrics, $localCurrency);
-        $populatedMetricColumns = self::resolvePopulatedMetricColumns($campaignMetrics);
+        $defaultFx = $localCurrency === 'QAR'
+            ? MetaCsvAdMetricsParser::DEFAULT_USD_TO_QAR
+            : app(ExchangeRateService::class)->getRate('USD', $localCurrency);
+        $summaryCards = self::computeSummaryCards($allCampaignMetrics, $localCurrency);
+        $populatedMetricColumns = self::resolvePopulatedMetricColumns($allCampaignMetrics);
 
         $recentImports = AdMetricImportLog::query()
             ->where('workspace', $workspace)
             ->when($workspace === 'ecommerce', fn ($q) => $q->where('region', $region))
             ->where('status', 'confirmed')
             ->orderByDesc('id')
-            ->limit(5)
+            ->limit(10)
             ->get();
 
         return [
@@ -115,13 +169,19 @@ class AdCampaignMetricsController extends Controller
             'metricsRegion' => $region,
             'metricsBranch' => $branchFilter,
             'showBranchFilter' => $workspace === 'salon' && ($hasBranchSpecificRows || $branchFilter !== ''),
+            'availableSnapshots' => $availableSnapshots,
+            'activeSnapshotKey' => $activeSnapshotKey,
             'snapshotPeriodLabel' => $snapshotPeriodLabel,
             'hasUniformPeriod' => $hasUniformPeriod,
             'lastUpdatedHuman' => $lastUpdatedHuman,
             'metricsLocalCurrency' => $localCurrency,
             'metricsDefaultFx' => $defaultFx,
-            'metricsFxSource' => $fxInfo['source'],
+            'metricsFxSource' => $localCurrency === 'QAR' ? 'fixed' : 'live',
             'campaignMetrics' => $campaignMetrics,
+            'allCampaignMetrics' => $allCampaignMetrics,
+            'activeCampaignCount' => $activeCampaignMetrics->count(),
+            'totalCampaignCount' => $allCampaignMetrics->count(),
+            'showAllCampaigns' => $showAllCampaigns,
             'populatedMetricColumns' => $populatedMetricColumns,
             'metricsSummary' => $summaryCards,
             'recentMetricImports' => $recentImports,
@@ -186,15 +246,26 @@ class AdCampaignMetricsController extends Controller
         $hasReach = false;
         $linkClicks = 0;
         $hasLinkClicks = false;
+        $clicksAll = 0;
+        $hasClicksAll = false;
+        $shopClicks = 0;
+        $hasShopClicks = false;
         $lpv = 0;
+        $hasLpv = false;
         $purchases = 0;
         $hasPurchases = false;
         $resultsCount = 0;
+        $hasResults = false;
+        $resultsInitial = 0;
+        $hasResultsInitial = false;
         $leadsCount = 0;
         $thruplays = 0;
         $videoViews = 0;
 
         $accountCurrencies = [];
+        $fxRatesLocal = [];
+        $fxRatesQar = [];
+        $indicatorWeights = [];
 
         foreach ($rows as $r) {
             /** @var AdCampaignMetric $r */
@@ -202,6 +273,8 @@ class AdCampaignMetricsController extends Controller
             $accountCurrencies[$accCurr] = true;
             $fx = $r->resolvedFxRate();
             $fxToQar = $r->resolvedFxRateToQar();
+            $fxRatesLocal[number_format($fx, 4, '.', '')] = $fx;
+            $fxRatesQar[number_format($fxToQar, 4, '.', '')] = $fxToQar;
 
             if ($r->amount_spent !== null) {
                 $hasActualSpend = true;
@@ -239,7 +312,16 @@ class AdCampaignMetricsController extends Controller
                 $hasLinkClicks = true;
                 $linkClicks += (int) $r->link_clicks;
             }
+            if ($r->clicks_all !== null) {
+                $hasClicksAll = true;
+                $clicksAll += (int) $r->clicks_all;
+            }
+            if ($r->shop_clicks !== null) {
+                $hasShopClicks = true;
+                $shopClicks += (int) $r->shop_clicks;
+            }
             if ($r->landing_page_views !== null) {
+                $hasLpv = true;
                 $lpv += (int) $r->landing_page_views;
             }
             if ($r->purchases !== null) {
@@ -247,7 +329,12 @@ class AdCampaignMetricsController extends Controller
                 $purchases += (int) $r->purchases;
             }
             if ($r->results_count !== null) {
+                $hasResults = true;
                 $resultsCount += (int) $r->results_count;
+            }
+            if ($r->results_initial !== null) {
+                $hasResultsInitial = true;
+                $resultsInitial += (int) $r->results_initial;
             }
             if ($r->leads_count !== null) {
                 $leadsCount += (int) $r->leads_count;
@@ -258,15 +345,29 @@ class AdCampaignMetricsController extends Controller
             if ($r->video_views !== null) {
                 $videoViews += (int) $r->video_views;
             }
+
+            $humanInd = $r->humanResultIndicator();
+            if ($humanInd !== null) {
+                $weight = max(1, (int) ($r->results_count ?? 0));
+                $indicatorWeights[$humanInd] = ($indicatorWeights[$humanInd] ?? 0) + $weight;
+            }
         }
 
         $primaryAccountCurrency = count($accountCurrencies) === 1
             ? (string) array_key_first($accountCurrencies)
             : 'USD';
 
-        $combinedSpendAccount = $actualSpendAccount + $estSpendAccount;
-        $combinedSpendLocal = $actualSpendLocal + $estSpendLocal;
-        $combinedSpendQar = $actualSpendQar + $estSpendQar;
+        $uniformFxLocal = count($fxRatesLocal) === 1 ? (float) reset($fxRatesLocal) : null;
+        $uniformFxQar = count($fxRatesQar) === 1 ? (float) reset($fxRatesQar) : null;
+
+        $combinedSpendAccount = round($actualSpendAccount + $estSpendAccount, 2);
+        // When all rows share a single currency & FX rate, convert the exact summed spend to avoid 1-cent row-rounding drift
+        $combinedSpendLocal = ($uniformFxLocal !== null)
+            ? round($combinedSpendAccount * $uniformFxLocal, 2)
+            : round($actualSpendLocal + $estSpendLocal, 2);
+        $combinedSpendQar = ($uniformFxQar !== null)
+            ? round($combinedSpendAccount * $uniformFxQar, 2)
+            : round($actualSpendQar + $estSpendQar, 2);
         $hasAnySpend = $hasActualSpend || $hasEstSpend;
 
         // Blended performance ratios
@@ -289,36 +390,64 @@ class AdCampaignMetricsController extends Controller
             ? round($combinedSpendAccount / $linkClicks, 2)
             : ($rows->whereNotNull('cpc')->isNotEmpty() ? round((float) $rows->whereNotNull('cpc')->avg('cpc'), 2) : null);
 
+        $ctrAll = ($hasImpressions && $impressions > 0 && $hasClicksAll)
+            ? round(($clicksAll / $impressions) * 100.0, 2)
+            : ($rows->whereNotNull('ctr_all')->isNotEmpty() ? round((float) $rows->whereNotNull('ctr_all')->avg('ctr_all'), 2) : null);
+
+        $cpcAll = ($hasAnySpend && $clicksAll > 0)
+            ? round($combinedSpendAccount / $clicksAll, 2)
+            : ($rows->whereNotNull('cpc_all')->isNotEmpty() ? round((float) $rows->whereNotNull('cpc_all')->avg('cpc_all'), 2) : null);
+
         $cpm = ($hasAnySpend && $impressions > 0)
             ? round(($combinedSpendAccount / $impressions) * 1000.0, 2)
             : ($rows->whereNotNull('cpm')->isNotEmpty() ? round((float) $rows->whereNotNull('cpm')->avg('cpm'), 2) : null);
 
+        $costPerLpv = ($hasAnySpend && $lpv > 0)
+            ? round($combinedSpendAccount / $lpv, 2)
+            : null;
+
         $primaryOutcomes = $purchases > 0 ? $purchases : ($leadsCount > 0 ? $leadsCount : $resultsCount);
+        $costPerResult = ($hasAnySpend && $resultsCount > 0)
+            ? round($combinedSpendAccount / $resultsCount, 2)
+            : ($rows->whereNotNull('cost_per_result')->isNotEmpty() ? round((float) $rows->whereNotNull('cost_per_result')->avg('cost_per_result'), 2) : null);
+
         $cplOrCpr = ($hasAnySpend && $primaryOutcomes > 0)
             ? round($combinedSpendAccount / $primaryOutcomes, 2)
             : ($rows->whereNotNull('cpl')->isNotEmpty()
                 ? round((float) $rows->whereNotNull('cpl')->avg('cpl'), 2)
-                : ($rows->whereNotNull('cost_per_result')->isNotEmpty() ? round((float) $rows->whereNotNull('cost_per_result')->avg('cost_per_result'), 2) : null));
+                : $costPerResult);
 
         $clickDenom = $linkClicks > 0 ? $linkClicks : $lpv;
         $cvr = ($primaryOutcomes > 0 && $clickDenom > 0)
             ? round(($primaryOutcomes / $clickDenom) * 100.0, 2)
             : ($rows->whereNotNull('cvr')->isNotEmpty() ? round((float) $rows->whereNotNull('cvr')->avg('cvr'), 2) : null);
 
+        $clickToResultCvr = ($resultsCount > 0 && $linkClicks > 0)
+            ? round(($resultsCount / $linkClicks) * 100.0, 2)
+            : null;
+
         $aov = ($purchases > 0 && $hasRevenue)
             ? round($totalRevenueAccount / $purchases, 2)
             : ($rows->whereNotNull('aov')->isNotEmpty() ? round((float) $rows->whereNotNull('aov')->avg('aov'), 2) : null);
+
+        $primaryResultLabel = null;
+        if ($indicatorWeights !== []) {
+            arsort($indicatorWeights);
+            $primaryResultLabel = (string) array_key_first($indicatorWeights);
+        }
 
         return [
             'campaigns_count' => $rows->count(),
             'account_currency' => $primaryAccountCurrency,
             'local_currency' => $localCurrency,
+            'fx_rate_to_local' => $uniformFxLocal ?? ($primaryAccountCurrency === $localCurrency ? 1.0 : MetaCsvAdMetricsParser::DEFAULT_USD_TO_QAR),
+            'fx_rate_to_qar' => $uniformFxQar ?? ($primaryAccountCurrency === 'QAR' ? 1.0 : MetaCsvAdMetricsParser::DEFAULT_USD_TO_QAR),
             'has_actual_spend' => $hasActualSpend,
             'has_est_spend' => $hasEstSpend,
             'is_spend_estimated_only' => !$hasActualSpend && $hasEstSpend,
-            'spend_account' => $hasAnySpend ? round($combinedSpendAccount, 2) : null,
-            'spend_local' => $hasAnySpend ? round($combinedSpendLocal, 2) : null,
-            'spend_qar' => $hasAnySpend ? round($combinedSpendQar, 2) : null,
+            'spend_account' => $hasAnySpend ? $combinedSpendAccount : null,
+            'spend_local' => $hasAnySpend ? $combinedSpendLocal : null,
+            'spend_qar' => $hasAnySpend ? $combinedSpendQar : null,
             'actual_spend_account' => $hasActualSpend ? round($actualSpendAccount, 2) : null,
             'est_spend_account' => $hasEstSpend ? round($estSpendAccount, 2) : null,
             'revenue_account' => $hasRevenue ? round($totalRevenueAccount, 2) : null,
@@ -332,16 +461,224 @@ class AdCampaignMetricsController extends Controller
             'link_clicks' => $hasLinkClicks ? $linkClicks : null,
             'ctr' => $ctr,
             'cpc' => $cpc,
+            'clicks_all' => $hasClicksAll ? $clicksAll : null,
+            'ctr_all' => $ctrAll,
+            'cpc_all' => $cpcAll,
+            'shop_clicks' => $hasShopClicks ? $shopClicks : null,
+            'landing_page_views' => $hasLpv ? $lpv : null,
+            'cost_per_lpv' => $costPerLpv,
             'cpm' => $cpm,
+            'cost_per_result' => $costPerResult,
             'cpl_or_cpr' => $cplOrCpr,
             'cvr' => $cvr,
+            'click_to_result_cvr' => $clickToResultCvr,
+            'primary_result_label' => $primaryResultLabel,
             'aov' => $aov,
             'purchases' => $hasPurchases ? $purchases : null,
-            'results_count' => $resultsCount > 0 ? $resultsCount : null,
+            'results_count' => $hasResults ? $resultsCount : null,
+            'results_initial' => $hasResultsInitial ? $resultsInitial : null,
             'leads_count' => $leadsCount > 0 ? $leadsCount : null,
             'thruplays' => $thruplays > 0 ? $thruplays : null,
             'video_views' => $videoViews > 0 ? $videoViews : null,
         ];
+    }
+
+    /**
+     * Direct Meta Ads Manager CSV upload & deterministic 27-column import.
+     * Auto-extracts Reporting starts/ends & currency from headers; replaces matching date-range snapshots cleanly.
+     */
+    public function uploadCsv(Request $request, MetaCsvAdMetricsParser $parser)
+    {
+        $workspace = in_array($request->input('workspace'), ['salon', 'ecommerce'], true)
+            ? (string) $request->input('workspace')
+            : 'salon';
+
+        $this->authorizeWorkspaceEdit($request, $workspace);
+
+        $validated = $request->validate([
+            'csv_file' => [
+                'required',
+                'file',
+                'max:10240',
+                function (string $attribute, mixed $value, \Closure $fail) {
+                    if (!$value instanceof UploadedFile) {
+                        $fail('Please upload a valid Meta Ads Manager CSV file.');
+
+                        return;
+                    }
+                    $ext = strtolower((string) $value->getClientOriginalExtension());
+                    if (!in_array($ext, ['csv', 'txt'], true)) {
+                        $fail('Only .csv or .txt Meta Ads Manager exports are supported.');
+
+                        return;
+                    }
+                    $mime = strtolower((string) $value->getMimeType());
+                    $allowedMimes = [
+                        'text/csv',
+                        'text/plain',
+                        'application/csv',
+                        'application/vnd.ms-excel',
+                        'text/x-csv',
+                        'text/comma-separated-values',
+                        'application/octet-stream',
+                    ];
+                    if ($mime !== '' && !in_array($mime, $allowedMimes, true) && !str_starts_with($mime, 'text/')) {
+                        $fail('The uploaded file is not a valid text CSV export.');
+                    }
+                },
+            ],
+            'workspace' => 'nullable|in:salon,ecommerce',
+            'region' => 'nullable|in:qa,pk',
+            'branch' => 'nullable|in:old_airport,wakrah,both',
+            'fx_rate_to_local' => 'nullable|numeric|min:0.0001|max:100000',
+        ], [
+            'csv_file.required' => 'Please select a Meta Ads Manager CSV file to upload.',
+            'csv_file.max' => 'CSV file must not exceed 10 MB.',
+        ]);
+
+        $region = strtolower(trim((string) ($validated['region'] ?? ($workspace === 'ecommerce' ? 'pk' : 'qa'))));
+        if (!in_array($region, ['qa', 'pk'], true)) {
+            $region = 'qa';
+        }
+
+        /** @var UploadedFile $csvFile */
+        $csvFile = $request->file('csv_file');
+        $parsed = $parser->parseUploadedFile($csvFile);
+
+        $detectedCurrency = $parsed['currency'];
+        $localCurrency = AdCampaignMetric::defaultLocalCurrencyFor($workspace, $region);
+
+        if ($detectedCurrency === $localCurrency) {
+            $fxRate = 1.0000;
+        } elseif (!empty($validated['fx_rate_to_local']) && (float) $validated['fx_rate_to_local'] > 0) {
+            $fxRate = round((float) $validated['fx_rate_to_local'], 4);
+        } elseif ($detectedCurrency === 'USD' && $localCurrency === 'QAR') {
+            $fxRate = MetaCsvAdMetricsParser::DEFAULT_USD_TO_QAR;
+        } else {
+            $fxRate = AdCampaignMetric::defaultFxRate($detectedCurrency, $localCurrency);
+        }
+
+        $snapshotKey = AdCampaignMetric::snapshotKeyForCsv($region, $parsed['period_start'], $parsed['period_end']);
+        $userId = $request->user()?->id;
+
+        $context = [
+            'workspace' => $workspace,
+            'region' => $region,
+            'snapshot_key' => $snapshotKey,
+            'replace_mode' => true,
+            'branch' => $validated['branch'] ?? null,
+            'date_from' => $parsed['period_start'],
+            'date_to' => $parsed['period_end'],
+            'account_currency' => $detectedCurrency,
+            'local_currency' => $localCurrency,
+            'fx_rate_to_local' => $fxRate,
+        ];
+
+        $savedModels = DB::transaction(function () use ($parsed, $context, $userId, $workspace, $region, $snapshotKey, $csvFile) {
+            $importLog = AdMetricImportLog::query()
+                ->where('workspace', $workspace)
+                ->where('region', $region)
+                ->where('source', 'meta_csv')
+                ->where('snapshot_key', $snapshotKey)
+                ->first();
+
+            $logAttributes = [
+                'workspace' => $workspace,
+                'source' => 'meta_csv',
+                'region' => $region,
+                'branch' => $context['branch'],
+                'snapshot_key' => $snapshotKey,
+                'original_filename' => $csvFile->getClientOriginalName(),
+                'date_from' => $context['date_from'],
+                'date_to' => $context['date_to'],
+                'account_currency' => $context['account_currency'],
+                'fx_rate_to_local' => $context['fx_rate_to_local'],
+                'local_currency' => $context['local_currency'],
+                'screenshot_paths' => [],
+                'ai_provider' => 'meta_csv',
+                'campaigns_count' => $parsed['total_count'],
+                'status' => 'confirmed',
+                'created_by' => $userId,
+            ];
+
+            if ($importLog) {
+                $importLog->fill($logAttributes);
+                $importLog->save();
+            } else {
+                $importLog = AdMetricImportLog::create($logAttributes);
+            }
+
+            $incomingKeys = [];
+            $saved = [];
+
+            foreach ($parsed['campaigns'] as $row) {
+                $normKey = AdCampaignMetric::normalizeCampaignKey((string) $row['campaign_name']);
+                $incomingKeys[] = $normKey;
+                $saved[] = AdCampaignMetric::mergeAndUpsert($context, $row, $userId, $importLog->id);
+            }
+
+            // Replace snapshot cleanly: drop any prior rows in this exact date-range snapshot not present in the new CSV
+            AdCampaignMetric::query()
+                ->where('workspace', $workspace)
+                ->where('snapshot_key', $snapshotKey)
+                ->when($incomingKeys !== [], fn ($q) => $q->whereNotIn('normalized_campaign_key', $incomingKeys))
+                ->delete();
+
+            $summary = self::computeSummaryCards(collect($saved), $context['local_currency']);
+            $importLog->update([
+                'total_results_json' => $summary,
+                'campaigns_count' => count($saved),
+            ]);
+
+            return $saved;
+        });
+
+        $summary = self::computeSummaryCards(collect($savedModels), $localCurrency);
+        $currSym = AdCampaignMetric::currencySymbol($detectedCurrency);
+        $spendText = $summary['spend_account'] !== null
+            ? ($currSym . number_format((float) $summary['spend_account'], 2) . ' ' . $detectedCurrency)
+            : null;
+
+        $flashParts = [
+            'Imported ' . count($savedModels) . ' campaign(s) (' . $parsed['active_count'] . ' active / with spend)',
+        ];
+        if ($parsed['period_label']) {
+            $flashParts[] = 'for ' . $parsed['period_label'];
+        }
+        if ($spendText) {
+            $flashParts[] = "({$spendText})";
+        }
+        $flashMessage = implode(' ', $flashParts) . '.';
+
+        $redirectUrl = $workspace === 'ecommerce' && !$request->boolean('stay_in_kpis')
+            ? route('ecommerce.marketing.ad-metrics', [
+                'region' => $region,
+                'snapshot' => $snapshotKey,
+            ])
+            : route('kpi.ads.index', [
+                'tab' => 'metrics',
+                'snapshot' => $snapshotKey,
+            ]);
+
+        if ($request->expectsJson()) {
+            return response()->json([
+                'success' => true,
+                'message' => $flashMessage,
+                'snapshot_key' => $snapshotKey,
+                'currency' => $detectedCurrency,
+                'local_currency' => $localCurrency,
+                'fx_rate_to_local' => $fxRate,
+                'period_start' => $parsed['period_start'],
+                'period_end' => $parsed['period_end'],
+                'period_label' => $parsed['period_label'],
+                'total_count' => count($savedModels),
+                'active_count' => $parsed['active_count'],
+                'summary' => $summary,
+                'redirect_url' => $redirectUrl,
+            ]);
+        }
+
+        return redirect($redirectUrl)->with('success', $flashMessage);
     }
 
     /**
@@ -444,9 +781,10 @@ class AdCampaignMetricsController extends Controller
             ? Carbon::parse((string) $normalized['date_to'])->toDateString()
             : (!empty($validated['date_to']) ? Carbon::parse((string) $validated['date_to'])->toDateString() : null);
 
-        // Rolling campaign lookup strictly by (workspace, normalized_campaign_key) — never split by date!
+        // Rolling campaign lookup strictly by (workspace, snapshot_key='rolling', normalized_campaign_key)
         $existingByKey = AdCampaignMetric::query()
             ->where('workspace', $workspace)
+            ->where('snapshot_key', AdCampaignMetric::ROLLING_SNAPSHOT_KEY)
             ->get()
             ->keyBy('normalized_campaign_key');
 
@@ -620,10 +958,11 @@ class AdCampaignMetricsController extends Controller
                 $saved[] = AdCampaignMetric::mergeAndUpsert($context, $row, $userId, $importLogId);
             }
 
-            // Synchronize all workspace campaign rows to the new extracted snapshot period when non-null
+            // Synchronize rolling workspace campaign rows to the new extracted snapshot period when non-null
             if ($context['date_from'] !== null && $context['date_to'] !== null) {
                 AdCampaignMetric::query()
                     ->where('workspace', $context['workspace'])
+                    ->where('snapshot_key', AdCampaignMetric::ROLLING_SNAPSHOT_KEY)
                     ->when($context['workspace'] === 'ecommerce', fn ($q) => $q->where('region', $context['region']))
                     ->update([
                         'date_from' => $context['date_from'],
