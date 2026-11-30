@@ -929,7 +929,7 @@ class ContentCalendarController extends Controller
 
         $totalDays = 7;
         $completedCount = min($totalDays, $plans->filter(fn (SocialContentPlan $p) => $p->isCompleted())->count());
-        $executionPct = (int) round(($completedCount / $totalDays) * 100);
+        $executionPct = $totalDays > 0 ? (int) round(($completedCount / $totalDays) * 100) : 0;
 
         $reelsCount = 0;
         $storiesCount = 0;

@@ -515,4 +515,90 @@ class WeeklyContentCalendarPdfImportTest extends TestCase
         $this->assertSame('https://instagram.com/p/protected_week2', $keptMonday->proof_url);
         $this->assertSame('posted', $keptMonday->status);
     }
+
+    public function test_posting_progress_bar_renders_exact_width_and_state_for_empty_partial_full_and_zero_total(): void
+    {
+        $week = '2026-11-30';
+
+        // 1. Empty week (0/7 Posted => 0%, empty state)
+        $emptyResp = $this->actingAs($this->admin)
+            ->get(route('kpi.content-calendar.index', ['week' => $week]))
+            ->assertOk();
+
+        $emptyResp->assertSee('role="progressbar"', false)
+            ->assertSee('aria-valuenow="0"', false)
+            ->assertSee('aria-valuemin="0"', false)
+            ->assertSee('aria-valuemax="100"', false)
+            ->assertSee('class="wcc-progress-fill is-empty"', false)
+            ->assertSee('style="width: 0%;"', false);
+
+        // 2. Partial progress (3/7 Posted => 43%, dusty-rose in-progress state)
+        $plans = SocialContentPlan::where('week_start_date', $week)->orderBy('id')->get();
+        foreach ($plans->take(3) as $idx => $plan) {
+            $plan->update([
+                'focus' => "Promo Day {$idx}",
+                'format' => 'Reel / Short Video',
+                'proof_url' => "https://instagram.com/reel/day{$idx}",
+                'status' => 'posted',
+                'is_reel_posted' => true,
+            ]);
+        }
+
+        $partialResp = $this->actingAs($this->admin)
+            ->get(route('kpi.content-calendar.index', ['week' => $week]))
+            ->assertOk();
+
+        $partialResp->assertSee('aria-valuenow="43"', false)
+            ->assertSee('class="wcc-progress-fill is-in-progress"', false)
+            ->assertSee('style="width: 43%;"', false)
+            ->assertSee('<span id="wccExecutionPct">43%</span>', false);
+
+        // 3. Full completion (7/7 Posted => 100%, emerald complete state)
+        foreach ($plans as $idx => $plan) {
+            $plan->update([
+                'focus' => "Promo Day {$idx}",
+                'format' => 'Reel / Short Video',
+                'proof_url' => "https://instagram.com/reel/full{$idx}",
+                'status' => 'posted',
+                'is_reel_posted' => true,
+            ]);
+        }
+
+        $fullResp = $this->actingAs($this->admin)
+            ->get(route('kpi.content-calendar.index', ['week' => $week]))
+            ->assertOk();
+
+        $fullResp->assertSee('aria-valuenow="100"', false)
+            ->assertSee('class="wcc-progress-fill is-complete"', false)
+            ->assertSee('style="width: 100%;"', false)
+            ->assertSee('<span id="wccExecutionPct">100%</span>', false);
+
+        // 4. Division-by-zero guard when rendering view directly with 0/0 stats
+        $this->actingAs($this->admin);
+        $zeroHtml = view('kpi.content-calendar.index', [
+            'weekStart' => \Carbon\Carbon::parse($week),
+            'weekEnd' => \Carbon\Carbon::parse($week)->addDays(6),
+            'weekMeta' => null,
+            'days' => collect(),
+            'previousWeek' => '2026-11-23',
+            'nextWeek' => '2026-12-07',
+            'currentWeek' => $week,
+            'staff' => collect(),
+            'weeklyStats' => [
+                'completed_count' => 0,
+                'total_days' => 0,
+                'execution_pct' => 0,
+                'reels_count' => 0,
+                'posts_count' => 0,
+                'stories_count' => 0,
+            ],
+            'weekLateReplyLogs' => collect(),
+            'monthLateReplyLogs' => collect(),
+            'lateRepliesMonthLabel' => 'November 2026',
+        ])->render();
+
+        $this->assertStringContainsString('aria-valuenow="0"', $zeroHtml);
+        $this->assertStringContainsString('style="width: 0%;"', $zeroHtml);
+        $this->assertStringContainsString('class="wcc-progress-fill is-empty"', $zeroHtml);
+    }
 }

@@ -43,11 +43,20 @@ class AdMetricsScreenshotImportTest extends TestCase
         $hubRes = $this->actingAs($this->admin)->get(route('kpi.marketing.index'));
 
         $hubRes->assertOk()
-            ->assertSee('Ads Conversion Report')
-            ->assertSee('Weekly Content Calendar')
-            ->assertSee('Monthly Ads Plan')
+            ->assertSee('Content')
+            ->assertSee('Ads')
+            ->assertDontSee('Ads Conversion Report')
+            ->assertDontSee('Monthly Ads Plan')
+            ->assertDontSee('Weekly Content Calendar')
             ->assertDontSee('25-Metric Ad Tracker')
             ->assertDontSee('Upload Ads Screenshot')
+            ->assertDontSee('Upload Screenshot');
+
+        $this->actingAs($this->admin)
+            ->get(route('marketing.ads.index'))
+            ->assertOk()
+            ->assertSee('Ads Conversion Report')
+            ->assertSee('Monthly Ads Plan')
             ->assertDontSee('Upload Screenshot');
 
         // 1. Ad Leads Log (/kpis/ads and /kpis/ads?tab=leads) MUST NOT render Upload CSV or upload modal

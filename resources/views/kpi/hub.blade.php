@@ -14,6 +14,7 @@
         $arbab = $scorecard['arbab'] ?? [];
         $salonStaffList = collect($scorecard['salon_staff_list'] ?? []);
         $legalTeamList = collect($scorecard['legal_team_list'] ?? []);
+        $socialMediaList = collect($scorecard['social_media_list'] ?? []);
         $scorecardViewModels = $scorecardViewModels
             ?? app(\App\Support\StaffKpiScorecardService::class)->buildAllExecutiveViewModels($scorecard, auth()->user());
         $daysElapsedVal = (int) ($daysElapsed ?? ($scorecard['days_elapsed'] ?? max(1, now('Asia/Qatar')->day)));
@@ -209,7 +210,16 @@
 
         // Team Averages & Branch Buckets for Organized Overview
         $leadershipAvgPct = round(($sundusOverallPct + $ahanaOverallPct + $rheaOverallPct) / 3, 1);
-        $remoteAvgPct = round(($ladenOverallPct + $arbabOverallPct + $ayanOverallPct + $sanaOverallPct + $areebaOverallPct + $zoyaOverallPct) / 6, 1);
+        $remoteScoresPool = [$ladenOverallPct, $arbabOverallPct, $ayanOverallPct, $areebaOverallPct, $zoyaOverallPct];
+        if ($socialMediaList->isNotEmpty()) {
+            foreach ($socialMediaList as $smItem) {
+                $remoteScoresPool[] = (float) ($smItem['overall_score'] ?? 0);
+            }
+        } else {
+            $remoteScoresPool[] = $sanaOverallPct;
+        }
+        $remoteMembersCount = count($remoteScoresPool);
+        $remoteAvgPct = round(array_sum($remoteScoresPool) / max(1, $remoteMembersCount), 1);
         $salonStaffAvgPct = $salonStaffList->isNotEmpty()
             ? round((float) $salonStaffList->avg('overall_score_pct'), 1)
             : 0.0;
@@ -299,7 +309,13 @@
                                 <option value="laden">Laden &mdash; Customer Service &amp; Sales ({{ number_format($ladenOverallPct, 0) }}%)</option>
                                 <option value="arbab">Arbab &mdash; Operations Lead ({{ number_format($arbabOverallPct, 0) }}%)</option>
                                 <option value="ayan">Ayan &mdash; Marketing &amp; Ads ({{ number_format($ayanOverallPct, 0) }}%)</option>
-                                <option value="sana">Sana &mdash; Organic Content &amp; Social ({{ number_format($sanaOverallPct, 0) }}%)</option>
+                                @if ($socialMediaList->isNotEmpty())
+                                    @foreach ($socialMediaList as $smOpt)
+                                        <option value="{{ $smOpt['owner_key'] }}">{{ $smOpt['name'] }} &mdash; Social Media Specialist ({{ number_format((float) $smOpt['overall_score'], 0) }}%)</option>
+                                    @endforeach
+                                @else
+                                    <option value="sana">Sana &mdash; Organic Content &amp; Social ({{ number_format($sanaOverallPct, 0) }}%)</option>
+                                @endif
                                 <option value="areeba">Areeba &mdash; Chat Agent ({{ number_format($areebaOverallPct, 0) }}%)</option>
                                 <option value="zoya">Zoya &mdash; Chat Agent ({{ number_format($zoyaOverallPct, 0) }}%)</option>
                             </optgroup>
@@ -501,7 +517,7 @@
                 <div class="luxe-section-head">
                     <div class="luxe-section-head-left">
                         <h2 class="luxe-section-title">Remote Team</h2>
-                        <span class="luxe-section-pill">6 members</span>
+                        <span class="luxe-section-pill">{{ $remoteMembersCount }} {{ $remoteMembersCount === 1 ? 'member' : 'members' }}</span>
                         <span class="luxe-section-pill is-avg">{{ number_format($remoteAvgPct, 1) }}% Team Avg</span>
                     </div>
                 </div>
@@ -621,43 +637,113 @@
                         </div>
                     </article>
 
-                    {{-- SANA --}}
-                    <article class="luxe-kpi-card luxe-staff-master-card" data-select-owner="sana" role="button" tabindex="0" title="Click to inspect Sana's 2 KPIs">
-                        <div class="luxe-card-top">
-                            <div class="luxe-icon-orb {{ $healthOrbClass($sanaOverallPct) }} luxe-avatar-initials">
-                                SA
+                    {{-- SOCIAL MEDIA SPECIALISTS (DYNAMIC 5-PILLAR 100-POINT SCORECARD) OR LEGACY SANA FALLBACK --}}
+                    @if ($socialMediaList->isNotEmpty())
+                        @foreach ($socialMediaList as $sm)
+                            @php
+                                $smScore = (float) ($sm['overall_score'] ?? 0);
+                                $smBand = $sm['band'] ?? \App\Support\SocialMediaKpiScoreService::gradeBand($smScore);
+                                $smBandTag = match ($smBand['tone'] ?? 'rose') {
+                                    'emerald' => 'tag-pass',
+                                    'amber' => 'tag-champagne',
+                                    default => 'tag-ruby',
+                                };
+                                $smPillars = $sm['pillars'] ?? [];
+                                $smDrive = $smPillars['drive_audits'] ?? [];
+                                $smContent = $smPillars['content_execution'] ?? [];
+                                $smDm = $smPillars['dm_management'] ?? [];
+                                $smInf = $smPillars['influencers'] ?? [];
+                                $smInbound = $smPillars['inbound_queries'] ?? [];
+                            @endphp
+                            <article class="luxe-kpi-card luxe-staff-master-card"
+                                     data-select-owner="{{ $sm['owner_key'] }}"
+                                     role="button"
+                                     tabindex="0"
+                                     title="Click to inspect {{ $sm['name'] }}'s 5 Social Media KPIs">
+                                <div class="luxe-card-top">
+                                    <div class="luxe-icon-orb {{ $healthOrbClass($smScore) }} luxe-avatar-initials">
+                                        {{ $sm['initials'] }}
+                                    </div>
+                                    <span class="luxe-owner-tag {{ $smBandTag }}">
+                                        {{ $smBand['label'] }} &nearr;
+                                    </span>
+                                </div>
+
+                                <div>
+                                    <h3 class="luxe-staff-name">{{ $sm['name'] }}</h3>
+                                    <div class="luxe-staff-role">Social Media Specialist &middot; {{ $sm['employment_stage_label'] ?? '2-Week Free Trial' }}</div>
+                                </div>
+
+                                <div class="luxe-card-hero">
+                                    {{ number_format($smScore, 1) }}<span class="luxe-unit"> / 100</span>
+                                </div>
+
+                                <div class="luxe-card-delta">
+                                    <span class="{{ !empty($smContent['passing']) ? 'hl-emerald' : 'hl-champagne' }}">
+                                        Content {{ !empty($smContent['scored']) ? (number_format((float) $smContent['pct'], 0) . '%') : '—' }}
+                                    </span> &bull;
+                                    <span class="{{ !empty($smInf['passing']) ? 'hl-emerald' : 'hl-rose' }}">
+                                        Influencers {{ (int) ($smInf['qualified_capped'] ?? 0) }}/4
+                                    </span> &bull;
+                                    <span class="{{ !empty($smDm['passing']) ? 'hl-emerald' : 'hl-champagne' }}">
+                                        DM {{ !empty($smDm['scored']) ? (number_format((float) $smDm['pct'], 0) . '%') : '—' }}
+                                    </span> &bull;
+                                    <span>
+                                        Queries {{ number_format((int) ($smInbound['total_qualified'] ?? 0)) }}{{ !empty($smInbound['is_baseline']) ? ' (Baseline)' : ('/' . (int) ($smInbound['target'] ?? 0)) }}
+                                    </span>
+                                </div>
+
+                                <div class="luxe-card-viz viz-bar">
+                                    <div class="luxe-bar-track">
+                                        <div class="luxe-bar-fill {{ $healthBarClass($smScore) }}" style="width: {{ min(100, max(4, $smScore)) }}%"></div>
+                                    </div>
+                                    <div class="luxe-bar-scale">
+                                        <span>0</span>
+                                        <span class="luxe-click-hint">Click to inspect 5 KPI pillars &rarr;</span>
+                                        <span>100</span>
+                                    </div>
+                                </div>
+                            </article>
+                        @endforeach
+                    @else
+                        {{-- LEGACY SANA FALLBACK (when no social_media_editor user is active) --}}
+                        <article class="luxe-kpi-card luxe-staff-master-card" data-select-owner="sana" role="button" tabindex="0" title="Click to inspect Sana's 2 KPIs">
+                            <div class="luxe-card-top">
+                                <div class="luxe-icon-orb {{ $healthOrbClass($sanaOverallPct) }} luxe-avatar-initials">
+                                    SA
+                                </div>
+                                <span class="luxe-owner-tag {{ $sanaPassingCount === $sanaTotalKpis ? 'tag-pass' : 'tag-sana' }}">
+                                    {{ $sanaPassingCount }} / {{ $sanaTotalKpis }} KPIs PASSING &nearr;
+                                </span>
                             </div>
-                            <span class="luxe-owner-tag {{ $sanaPassingCount === $sanaTotalKpis ? 'tag-pass' : 'tag-sana' }}">
-                                {{ $sanaPassingCount }} / {{ $sanaTotalKpis }} KPIs PASSING &nearr;
-                            </span>
-                        </div>
 
-                        <div>
-                            <h3 class="luxe-staff-name">Sana</h3>
-                            <div class="luxe-staff-role">Organic Content &amp; Social</div>
-                        </div>
-
-                        <div class="luxe-card-hero">
-                            {{ number_format($sanaOverallPct, 1) }}%
-                        </div>
-
-                        <div class="luxe-card-delta">
-                            <span class="{{ ($contentPass || ($sanaReelsTarget > 0 && $sanaReels >= $sanaReelsTarget)) ? 'hl-emerald' : 'hl-rose' }}">{{ $sanaReels }}/{{ $sanaReelsTarget }} Reels</span> &bull;
-                            <span class="{{ ($contentPass || ($sanaStoriesTarget > 0 && $sanaStories >= $sanaStoriesTarget)) ? 'hl-emerald' : 'hl-champagne' }}">{{ $sanaStories }}/{{ $sanaStoriesTarget }} Stories</span> &bull;
-                            <span class="{{ $repliesPass ? 'hl-emerald' : 'hl-ruby' }}">{{ $lateCount }} {{ $lateCount === 1 ? 'Late Reply' : 'Late Replies' }}</span>
-                        </div>
-
-                        <div class="luxe-card-viz viz-bar">
-                            <div class="luxe-bar-track">
-                                <div class="luxe-bar-fill {{ $healthBarClass($sanaOverallPct) }}" style="width: {{ min(100, max(4, $sanaOverallPct)) }}%"></div>
+                            <div>
+                                <h3 class="luxe-staff-name">Sana</h3>
+                                <div class="luxe-staff-role">Organic Content &amp; Social</div>
                             </div>
-                            <div class="luxe-bar-scale">
-                                <span>0%</span>
-                                <span class="luxe-click-hint">Click to inspect individual KPIs &rarr;</span>
-                                <span>100%</span>
+
+                            <div class="luxe-card-hero">
+                                {{ number_format($sanaOverallPct, 1) }}%
                             </div>
-                        </div>
-                    </article>
+
+                            <div class="luxe-card-delta">
+                                <span class="{{ ($contentPass || ($sanaReelsTarget > 0 && $sanaReels >= $sanaReelsTarget)) ? 'hl-emerald' : 'hl-rose' }}">{{ $sanaReels }}/{{ $sanaReelsTarget }} Reels</span> &bull;
+                                <span class="{{ ($contentPass || ($sanaStoriesTarget > 0 && $sanaStories >= $sanaStoriesTarget)) ? 'hl-emerald' : 'hl-champagne' }}">{{ $sanaStories }}/{{ $sanaStoriesTarget }} Stories</span> &bull;
+                                <span class="{{ $repliesPass ? 'hl-emerald' : 'hl-ruby' }}">{{ $lateCount }} {{ $lateCount === 1 ? 'Late Reply' : 'Late Replies' }}</span>
+                            </div>
+
+                            <div class="luxe-card-viz viz-bar">
+                                <div class="luxe-bar-track">
+                                    <div class="luxe-bar-fill {{ $healthBarClass($sanaOverallPct) }}" style="width: {{ min(100, max(4, $sanaOverallPct)) }}%"></div>
+                                </div>
+                                <div class="luxe-bar-scale">
+                                    <span>0%</span>
+                                    <span class="luxe-click-hint">Click to inspect individual KPIs &rarr;</span>
+                                    <span>100%</span>
+                                </div>
+                            </div>
+                        </article>
+                    @endif
 
                     {{-- AREEBA --}}
                     <article class="luxe-kpi-card luxe-staff-master-card" data-select-owner="areeba" role="button" tabindex="0" title="Click to inspect Areeba's KPIs">
@@ -927,9 +1013,14 @@
                 </div>
             </div>
 
-            <button type="button" id="backToAllStaffBtn" class="luxe-back-all-btn">
-                &larr; Back to All Staff Scorecards
-            </button>
+            <div class="d-flex flex-wrap align-items-center gap-2">
+                <a href="#" id="detailOwnerActionBtn" class="luxe-back-all-btn is-hidden" style="text-decoration: none; border-color: rgba(229, 184, 168, 0.35); color: var(--lx-rose-gold);">
+                    Open Workspace &nearr;
+                </a>
+                <button type="button" id="backToAllStaffBtn" class="luxe-back-all-btn">
+                    &larr; Back to All Staff Scorecards
+                </button>
+            </div>
         </div>
 
         <div class="luxe-kpi-grid is-hidden" id="luxeKpiGrid">
@@ -1951,7 +2042,9 @@
                     role: @json($ownerVm['role_subtitle']),
                     score: @json($ownerVm['overall_badge']),
                     orbClass: @json($ownerVm['orb_class']),
-                    tagClass: @json($ownerVm['tag_class'])
+                    tagClass: @json($ownerVm['tag_class']),
+                    actionLabel: @json($ownerVm['action_label'] ?? null),
+                    actionUrl: @json($ownerVm['action_url'] ?? null)
                 },
                 @endforeach
             };
@@ -2011,7 +2104,21 @@
                     }
                     document.getElementById('detailOwnerName').textContent = meta.name;
                     document.getElementById('detailOwnerRole').textContent = meta.role;
-                    document.getElementById('detailOwnerScore').textContent = meta.score;
+                    const scoreEl = document.getElementById('detailOwnerScore');
+                    if (scoreEl) {
+                        scoreEl.textContent = meta.score;
+                        scoreEl.className = 'luxe-owner-tag ' + (meta.tagClass || 'tag-sana');
+                    }
+                    const actionBtn = document.getElementById('detailOwnerActionBtn');
+                    if (actionBtn) {
+                        if (meta.actionUrl && meta.actionLabel) {
+                            actionBtn.href = meta.actionUrl;
+                            actionBtn.textContent = meta.actionLabel + ' ↗';
+                            actionBtn.classList.remove('is-hidden');
+                        } else {
+                            actionBtn.classList.add('is-hidden');
+                        }
+                    }
 
                     kpiCards.forEach(card => {
                         const cardOwner = card.getAttribute('data-owner');

@@ -74,28 +74,43 @@
                 @endif
             @endif
 
-            <a href="{{ route('kpi.marketing.index') }}" class="wcc-text-action">
-                &larr; Marketing
+            @php
+                $rawBackMonth = trim((string) request()->query('month', ''));
+                $backMonthParam = preg_match('/^\d{4}-\d{2}$/', $rawBackMonth) ? $rawBackMonth : null;
+                $socialMediaHubBackUrl = route('kpi.social-media.index', array_filter(['month' => $backMonthParam]));
+            @endphp
+            <a href="{{ $socialMediaHubBackUrl }}" class="wcc-text-action">
+                &larr; Content
             </a>
         </div>
     </div>
 
-    {{-- ROW 2: FLAT WEEK & EXECUTION HAIRLINE STRIP --}}
-    <div class="wcc-week-strip border-b border-white/10 pb-3 mb-2">
+    {{-- ROW 2: FLAT WEEK & EXECUTION SUMMARY + FULL-WIDTH PROGRESS BAR --}}
+    @php
+        $wccTotalDays = max(0, (int) ($weeklyStats['total_days'] ?? 0));
+        $wccCompletedDays = max(0, (int) ($weeklyStats['completed_count'] ?? 0));
+        $wccProgressPct = $wccTotalDays > 0
+            ? max(0, min(100, (int) ($weeklyStats['execution_pct'] ?? (int) round(($wccCompletedDays / $wccTotalDays) * 100))))
+            : 0;
+        $wccProgressStateClass = $wccProgressPct >= 100
+            ? 'is-complete'
+            : ($wccProgressPct > 0 ? 'is-in-progress' : 'is-empty');
+    @endphp
+    <div class="wcc-week-strip">
         <div class="wcc-week-left">
-            <a href="{{ route('kpi.content-calendar.index', ['week' => $previousWeek]) }}" class="wcc-week-nav-link no-print">&lt; Previous</a>
+            <a href="{{ route('kpi.content-calendar.index', array_filter(['week' => $previousWeek, 'month' => $backMonthParam])) }}" class="wcc-week-nav-link no-print">&lt; Previous</a>
             <span class="wcc-sep no-print">&middot;</span>
             <strong class="wcc-week-label">{{ $rangeDisplay }}</strong>
             <span class="wcc-sep no-print">&middot;</span>
-            <a href="{{ route('kpi.content-calendar.index', ['week' => $nextWeek]) }}" class="wcc-week-nav-link no-print">Next &gt;</a>
+            <a href="{{ route('kpi.content-calendar.index', array_filter(['week' => $nextWeek, 'month' => $backMonthParam])) }}" class="wcc-week-nav-link no-print">Next &gt;</a>
             @unless ($isCurrentWeek)
                 <span class="wcc-sep no-print">&middot;</span>
-                <a href="{{ route('kpi.content-calendar.index') }}" class="wcc-week-today-link no-print">Current Week</a>
+                <a href="{{ route('kpi.content-calendar.index', array_filter(['month' => $backMonthParam])) }}" class="wcc-week-today-link no-print">Current Week</a>
             @endunless
         </div>
 
         <div class="wcc-week-right">
-            <span><strong id="wccCompletedCount">{{ $weeklyStats['completed_count'] }}</strong>/{{ $weeklyStats['total_days'] }} Posted (<span id="wccExecutionPct">{{ $weeklyStats['execution_pct'] }}%</span>)</span>
+            <span><strong id="wccCompletedCount">{{ $wccCompletedDays }}</strong>/{{ $wccTotalDays }} Posted (<span id="wccExecutionPct">{{ $wccProgressPct }}%</span>)</span>
             <span class="wcc-sep">&middot;</span>
             <span class="wcc-breakdown-text">
                 <span id="wccReelsCount">{{ $weeklyStats['reels_count'] }}</span> Reels
@@ -103,6 +118,22 @@
                 &middot; <span id="wccStoriesCount">{{ $weeklyStats['stories_count'] }}</span> Stories
             </span>
         </div>
+    </div>
+
+    <div
+        id="wccProgressTrack"
+        class="wcc-progress-track"
+        role="progressbar"
+        aria-label="Weekly content plan posting progress"
+        aria-valuenow="{{ $wccProgressPct }}"
+        aria-valuemin="0"
+        aria-valuemax="100"
+    >
+        <div
+            id="wccProgressFill"
+            class="wcc-progress-fill {{ $wccProgressStateClass }}"
+            style="width: {{ $wccProgressPct }}%;"
+        ></div>
     </div>
 
     {{-- HIDDEN-BY-DEFAULT STRATEGY & TIPS PLAIN-TEXT PANEL (Only Expands When Clicked) --}}
@@ -595,16 +626,15 @@
         color: #fda4af;
     }
 
-    /* Row 2: Flat Week & Execution Hairline Strip */
+    /* Row 2: Flat Week & Execution Summary + Minimalist Progress Bar */
     .wcc-week-strip {
         display: flex;
         align-items: center;
         justify-content: space-between;
         flex-wrap: wrap;
         gap: 12px;
-        border-bottom: 1px solid rgba(255, 255, 255, 0.10);
-        padding-bottom: 12px;
-        margin-bottom: 8px;
+        padding-bottom: 0;
+        margin-bottom: 0;
     }
     .wcc-week-left,
     .wcc-week-right {
@@ -614,6 +644,9 @@
         gap: 8px;
         font-size: 0.82rem;
         color: #9e8981;
+    }
+    .wcc-week-right {
+        font-variant-numeric: tabular-nums;
     }
     .wcc-week-label {
         color: #f8efe6;
@@ -636,13 +669,39 @@
     .wcc-week-today-link:hover {
         color: #f8efe6;
     }
-    .wcc-week-right strong {
+    .wcc-week-right strong,
+    #wccExecutionPct {
         color: #f8efe6;
         font-weight: 600;
         font-variant-numeric: tabular-nums;
     }
     .wcc-breakdown-text {
         color: #8a756e;
+    }
+
+    /* Full-Width Content Plan Posting Progress Bar (laleen-minimal-ui) */
+    .wcc-progress-track {
+        width: 100%;
+        height: 8px;
+        margin-top: 12px;
+        margin-bottom: 20px;
+        border-radius: 9999px;
+        background: rgba(255, 255, 255, 0.08);
+        overflow: hidden;
+    }
+    .wcc-progress-fill {
+        height: 100%;
+        border-radius: 9999px;
+        transition: width 500ms cubic-bezier(0.22, 1, 0.36, 1), background-color 300ms ease;
+    }
+    .wcc-progress-fill.is-in-progress {
+        background: #DDA29E;
+    }
+    .wcc-progress-fill.is-complete {
+        background: #6ee7b7;
+    }
+    .wcc-progress-fill.is-empty {
+        background: transparent;
     }
 
     /* Hidden-by-Default Plain Strategy Block */
@@ -1154,6 +1213,17 @@
         .wcc-flat-table tbody tr {
             border-bottom-color: #ccc !important;
         }
+        .wcc-progress-track {
+            background: #e5e5e5 !important;
+            print-color-adjust: exact;
+            -webkit-print-color-adjust: exact;
+        }
+        .wcc-progress-fill.is-in-progress {
+            background: #c98680 !important;
+        }
+        .wcc-progress-fill.is-complete {
+            background: #10b981 !important;
+        }
     }
 </style>
 
@@ -1225,12 +1295,38 @@ document.addEventListener('DOMContentLoaded', function () {
         const reelsEl = document.getElementById('wccReelsCount');
         const postsEl = document.getElementById('wccPostsCount');
         const storiesEl = document.getElementById('wccStoriesCount');
+        const trackEl = document.getElementById('wccProgressTrack');
+        const fillEl = document.getElementById('wccProgressFill');
+
+        const rawTotal = typeof stats.total_days !== 'undefined' ? Number(stats.total_days) : 7;
+        const rawCompleted = typeof stats.completed_count !== 'undefined' ? Number(stats.completed_count) : 0;
+        let clampedPct = 0;
+        if (rawTotal > 0) {
+            const computedPct = typeof stats.execution_pct !== 'undefined'
+                ? Number(stats.execution_pct)
+                : Math.round((rawCompleted / rawTotal) * 100);
+            clampedPct = Math.max(0, Math.min(100, Number.isFinite(computedPct) ? computedPct : 0));
+        }
 
         if (completedEl && typeof stats.completed_count !== 'undefined') {
             completedEl.textContent = stats.completed_count;
         }
-        if (pctEl && typeof stats.execution_pct !== 'undefined') {
-            pctEl.textContent = stats.execution_pct + '%';
+        if (pctEl) {
+            pctEl.textContent = clampedPct + '%';
+        }
+        if (trackEl) {
+            trackEl.setAttribute('aria-valuenow', String(clampedPct));
+        }
+        if (fillEl) {
+            fillEl.style.width = clampedPct + '%';
+            fillEl.classList.remove('is-complete', 'is-in-progress', 'is-empty');
+            if (clampedPct >= 100) {
+                fillEl.classList.add('is-complete');
+            } else if (clampedPct > 0) {
+                fillEl.classList.add('is-in-progress');
+            } else {
+                fillEl.classList.add('is-empty');
+            }
         }
         if (reelsEl && typeof stats.reels_count !== 'undefined') {
             reelsEl.textContent = stats.reels_count;

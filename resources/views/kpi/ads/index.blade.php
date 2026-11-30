@@ -205,13 +205,18 @@
             <a href="{{ route('kpi.ads.index', ['tab' => 'analytics']) }}" class="btn btn-sm {{ $activeTab === 'analytics' ? 'btn-dark' : 'btn-outline-secondary' }}">Ads Analytics</a>
             <a href="{{ route('kpi.ads.index', ['tab' => 'metrics']) }}" class="btn btn-sm {{ $activeTab === 'metrics' ? 'btn-dark' : 'btn-outline-secondary' }}">Ad Metrics</a>
         </div>
-        @if ($activeTab === 'metrics')
-            @moduleEdit('kpis')
-                <button type="button" class="btn btn-sm laleen-rose-btn" data-bs-toggle="modal" data-bs-target="#adCsvImportModal">
-                    <i class="bx bx-upload me-1"></i> Upload CSV
-                </button>
-            @endmoduleEdit
-        @endif
+        <div class="d-flex align-items-center flex-wrap gap-2 no-print">
+            @if ($activeTab === 'metrics')
+                @moduleEdit('kpis')
+                    <button type="button" class="btn btn-sm laleen-rose-btn" data-bs-toggle="modal" data-bs-target="#adCsvImportModal">
+                        <i class="bx bx-upload me-1"></i> Upload CSV
+                    </button>
+                @endmoduleEdit
+            @endif
+            <a href="{{ route('marketing.ads.index') }}" class="btn btn-sm btn-outline-secondary">
+                &larr; Ads
+            </a>
+        </div>
     </div>
 
     {{-- ================= AD LEADS LOG ================= --}}

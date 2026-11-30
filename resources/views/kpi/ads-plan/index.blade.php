@@ -19,7 +19,7 @@
                         + Add Ad
                     </button>
                 @endmoduleEdit
-                <a href="{{ route('kpi.marketing.index') }}" class="btn btn-sm laleen-ma-ghost-btn">&larr; Back to Marketing</a>
+                <a href="{{ route('marketing.ads.index') }}" class="btn btn-sm laleen-ma-ghost-btn">&larr; Ads</a>
             </div>
         </div>
 

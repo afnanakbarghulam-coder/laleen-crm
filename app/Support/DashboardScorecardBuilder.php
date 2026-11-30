@@ -61,9 +61,27 @@ class DashboardScorecardBuilder
         $oaManagerName = $this->resolveBranchManagerName('old_airport', 'Ahana');
         $wkManagerName = $this->resolveBranchManagerName('wakrah', 'Rhea');
 
+        $socialMediaService = app(SocialMediaKpiScoreService::class);
+        $activeSmSpecialists = $socialMediaService->activeSpecialists();
+
         $cards = [
             $this->buildAyanCard($periodDays, $daysInMonth, $sanaMetrics),
-            $this->buildSanaCard($sanaMetrics),
+        ];
+
+        if ($activeSmSpecialists->isNotEmpty()) {
+            $monthKey = $this->from->format('Y-m');
+            foreach ($activeSmSpecialists->values() as $idx => $smUser) {
+                $cards[] = $this->buildSocialMediaSpecialistCard(
+                    $socialMediaService->buildForMonth($monthKey, $smUser),
+                    $smUser,
+                    $idx === 0 ? 'sana' : ('social_media_' . $smUser->id)
+                );
+            }
+        } else {
+            $cards[] = $this->buildSanaCard($sanaMetrics);
+        }
+
+        $cards = array_merge($cards, [
             $this->buildChatAgentCard('zoya', 'Zoya', 'Chat Agent', $periodDays, $referenceDate),
             $this->buildChatAgentCard('areeba', 'Areeba', 'Chat Agent', $periodDays, $referenceDate),
             $this->buildLadenCard($periodDays, $referenceDate),
@@ -86,7 +104,7 @@ class DashboardScorecardBuilder
                 $isCurrentPeriod
             ),
             $this->buildArbabCard(),
-        ];
+        ]);
 
         foreach ($this->buildLegalTeamCards($referenceDate) as $legalCard) {
             $cards[] = $legalCard;
@@ -337,6 +355,88 @@ class DashboardScorecardBuilder
             'reply_sla_pct' => $replySlaPct,
             'composite_pct' => $compositePct,
         ];
+    }
+
+    /**
+     * Build a live Home Dashboard Split Scorecard card for an active `social_media_editor` specialist
+     * powered directly by the 5-pillar 100-point `SocialMediaKpiScoreService`.
+     *
+     * @param  array<string, mixed>  $sm
+     * @return array<string, mixed>
+     */
+    private function buildSocialMediaSpecialistCard(array $sm, User $specialist, string $key): array
+    {
+        $pContent = $sm['pillars']['content_execution'] ?? [];
+        $pInf = $sm['pillars']['influencers'] ?? [];
+        $pInbound = $sm['pillars']['inbound_queries'] ?? [];
+        $pDm = $sm['pillars']['dm_management'] ?? [];
+
+        $contentPct = !empty($pContent['scored']) ? (float) $pContent['pct'] : 0.0;
+        $infPct = !empty($pInf['scored']) ? (float) $pInf['pct'] : 0.0;
+        $isBaseline = !empty($pInbound['is_baseline']);
+
+        $thirdBar = $isBaseline
+            ? $this->makeKpiBar(
+                'DM SLA',
+                !empty($pDm['scored']) ? (((int) round((float) $pDm['pct'])) . '%') : '—',
+                !empty($pDm['scored']) ? (float) $pDm['pct'] : 0.0
+            )
+            : $this->makeKpiBar(
+                'Inbound Queries',
+                number_format((int) ($pInbound['total_qualified'] ?? 0)) . ' / ' . number_format((int) ($pInbound['target'] ?? 0)),
+                (float) ($pInbound['pct'] ?? 0.0)
+            );
+
+        $kpis = [
+            $this->makeKpiBar(
+                'Content Plan',
+                !empty($pContent['scored']) ? (((int) round($contentPct)) . '%') : '—',
+                $contentPct,
+                true
+            ),
+            $this->makeKpiBar(
+                'Influencers',
+                ($pInf['qualified_capped'] ?? 0) . ' / 4',
+                $infPct
+            ),
+            $thirdBar,
+        ];
+
+        $canOpenSm = !$this->viewer
+            || $this->viewer->isAdmin()
+            || in_array(strtolower(trim((string) $this->viewer->role)), ['ops_lead', 'social_media_editor', 'marketing_specialist'], true);
+
+        $url = $canOpenSm
+            ? route('kpi.social-media.index', ['month' => $sm['month_key'], 'specialist' => $specialist->id])
+            : '#';
+
+        $card = $this->finalizeCard(
+            $key,
+            $specialist->name,
+            'Social Media',
+            $url,
+            $kpis
+        );
+
+        // Sync Home Dashboard overall score & status band directly with the 100-point scorecard
+        $overall = (float) ($sm['overall_score'] ?? 0.0);
+        $band = $sm['band'] ?? SocialMediaKpiScoreService::gradeBand($overall);
+        $card['overall_pct'] = $overall;
+        $card['overall_rounded'] = (int) round($overall);
+        $card['status'] = $band['label'];
+        $card['status_color'] = match ($band['tone']) {
+            'emerald' => 'green',
+            'amber' => 'amber',
+            default => 'red',
+        };
+        $card['status_rank'] = match ($band['tone']) {
+            'emerald' => 2,
+            'amber' => 1,
+            default => 0,
+        };
+        $card['is_self'] = $this->viewer !== null && !$this->viewer->isAdmin() && (int) $this->viewer->id === (int) $specialist->id;
+
+        return $card;
     }
 
     /**

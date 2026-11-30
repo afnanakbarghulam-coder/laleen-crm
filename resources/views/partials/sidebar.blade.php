@@ -385,7 +385,7 @@
 
          <!-- 12. Operations -->
          @moduleView('operations')
-             <li class="menu-item {{ request()->routeIs('operations.*') || request()->routeIs('kpi.operations') || request()->routeIs('kpis.operations') || request()->routeIs('kpi.marketing.*') || request()->routeIs('kpi.customer-service.*') || request()->routeIs('kpi.salon-staff.*') || request()->routeIs('kpi.ads.*') || request()->routeIs('kpi.ads-plan.*') || request()->routeIs('kpi.agents.*') || request()->routeIs('kpi.chat-eval.*') || request()->routeIs('kpi.content.*') || request()->routeIs('kpi.content-calendar.*') || request()->routeIs('kpi.evaluations.*') || request()->routeIs('kpi.branch-evaluation.*') ? 'active' : '' }}">
+             <li class="menu-item {{ request()->routeIs('operations.*') || request()->routeIs('kpi.operations') || request()->routeIs('kpis.operations') || request()->routeIs('kpi.marketing.*') || request()->routeIs('marketing.*') || request()->routeIs('kpi.social-media.*') || request()->routeIs('kpi.customer-service.*') || request()->routeIs('kpi.salon-staff.*') || request()->routeIs('kpi.ads.*') || request()->routeIs('kpi.ads-plan.*') || request()->routeIs('kpi.agents.*') || request()->routeIs('kpi.chat-eval.*') || request()->routeIs('kpi.content.*') || request()->routeIs('kpi.content-calendar.*') || request()->routeIs('kpi.evaluations.*') || request()->routeIs('kpi.branch-evaluation.*') ? 'active' : '' }}">
                  <a href="{{ route('operations.index') }}" class="menu-link">
                      <i class="bx bx-cog me-2"></i>
                      <div>Operations</div>

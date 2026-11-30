@@ -235,6 +235,11 @@ class KpiHubController extends Controller
         return view('kpi.marketing');
     }
 
+    public function marketingAds()
+    {
+        return view('kpi.marketing-ads');
+    }
+
     public function customerService()
     {
         return view('kpi.customer-service');

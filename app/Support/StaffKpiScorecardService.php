@@ -174,6 +174,8 @@ class StaffKpiScorecardService
             referenceDate: $window['reference_date']
         );
 
+        $socialMediaRows = $this->buildSocialMediaSpecialistSections($selectedMonth);
+
         return [
             'month' => $selectedMonth,
             'is_current_month' => $isCurrentMonth,
@@ -195,6 +197,7 @@ class StaffKpiScorecardService
             'arbab' => $arbabData,
             'salon_staff_list' => $salonStaffRows,
             'legal_team_list' => $legalTeamRows,
+            'social_media_list' => $socialMediaRows,
         ];
     }
 
@@ -241,6 +244,19 @@ class StaffKpiScorecardService
             $vm['branch_label'] = (string) $staffRow['branch_label'];
             $vm['team_group'] = 'salon_staff';
             $models[$ownerKey] = $vm;
+        }
+
+        $socialMediaList = $scorecard['social_media_list'] ?? [];
+        if (!empty($socialMediaList)) {
+            foreach ($socialMediaList as $smRow) {
+                $ownerKey = (string) ($smRow['owner_key'] ?? '');
+                if ($ownerKey === '') {
+                    continue;
+                }
+                $vm = $this->presentSocialMediaSpecialist($smRow, $ctx, $viewer);
+                $vm['team_group'] = 'remote';
+                $models[$ownerKey] = $vm;
+            }
         }
 
         foreach (($scorecard['legal_team_list'] ?? []) as $legalRow) {
@@ -402,6 +418,24 @@ class StaffKpiScorecardService
         }
 
         if ($key === 'sana') {
+            if (strtolower(trim((string) $targetUser->role)) === 'social_media_editor') {
+                $smService = $this->socialMediaService();
+                $allSm = $smService->activeSpecialists();
+                $isFirst = $allSm->isEmpty() || (int) $allSm->first()->id === (int) $targetUser->id;
+                $ownerKey = $isFirst ? 'sana' : ('social_media_' . $targetUser->id);
+
+                $smData = $smService->buildForMonth($selectedMonth, $targetUser);
+                $smData['owner_key'] = $ownerKey;
+                $smData['user_id'] = (int) $targetUser->id;
+                $smData['name'] = $displayName;
+                $smData['initials'] = $this->initialsFor($displayName);
+
+                $vm = $this->presentSocialMediaSpecialist($smData, $ctx, $effectiveViewer);
+                $vm['raw'] = $smData;
+
+                return $vm;
+            }
+
             $data = $this->buildSanaSection(
                 $window['period_start'],
                 $window['period_end'],
@@ -1776,6 +1810,41 @@ class StaffKpiScorecardService
         return app(StaffServiceProductionService::class);
     }
 
+    private function socialMediaService(): SocialMediaKpiScoreService
+    {
+        return app(SocialMediaKpiScoreService::class);
+    }
+
+    /**
+     * Dynamically build live 5-pillar 100-point scorecards for every active `social_media_editor` user.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function buildSocialMediaSpecialistSections(string $selectedMonth): array
+    {
+        $service = $this->socialMediaService();
+        $specialists = $service->activeSpecialists();
+
+        if ($specialists->isEmpty()) {
+            return [];
+        }
+
+        $rows = [];
+        foreach ($specialists->values() as $idx => $user) {
+            $smData = $service->buildForMonth($selectedMonth, $user);
+            $ownerKey = $idx === 0 ? 'sana' : ('social_media_' . $user->id);
+
+            $smData['owner_key'] = $ownerKey;
+            $smData['user_id'] = (int) $user->id;
+            $smData['name'] = $user->name;
+            $smData['initials'] = $this->initialsFor($user->name);
+
+            $rows[] = $smData;
+        }
+
+        return $rows;
+    }
+
     /**
      * Compute Salon Staff overall score using ONLY active scored KPIs:
      * - Weekly Evaluation Average (when evalCount > 0)
@@ -2491,6 +2560,225 @@ class StaffKpiScorecardService
                     'bar_class' => $cmpPass ? 'fill-emerald' : 'fill-rose-gold',
                     'scale_left' => '0%',
                     'scale_right' => '100% SLA',
+                ],
+            ],
+        ];
+    }
+
+    private function presentSocialMediaSpecialist(array $sm, array $ctx, ?User $viewer): array
+    {
+        $ownerKey = (string) ($sm['owner_key'] ?? 'sana');
+        $displayName = (string) ($sm['name'] ?? $sm['specialist_name'] ?? 'Social Media Specialist');
+        $specialistId = $sm['specialist_id'] ?? $sm['user_id'] ?? null;
+        $overallScore = (float) ($sm['overall_score'] ?? 0.0);
+        $passing = (int) ($sm['passing_kpis_count'] ?? 0);
+        $total = (int) ($sm['total_kpis_count'] ?? 5);
+        $band = $sm['band'] ?? SocialMediaKpiScoreService::gradeBand($overallScore);
+        $stageLabel = (string) ($sm['employment_stage_label'] ?? '2-Week Free Trial');
+
+        $pillars = $sm['pillars'] ?? [];
+        $pDrive = $pillars['drive_audits'] ?? [];
+        $pContent = $pillars['content_execution'] ?? [];
+        $pDm = $pillars['dm_management'] ?? [];
+        $pInf = $pillars['influencers'] ?? [];
+        $pInbound = $pillars['inbound_queries'] ?? [];
+
+        $canOpenWorkspace = !$viewer
+            || $viewer->isAdmin()
+            || in_array(strtolower(trim((string) $viewer->role)), ['ops_lead', 'social_media_editor', 'marketing_specialist'], true);
+
+        $workspaceUrl = $canOpenWorkspace
+            ? route('kpi.social-media.index', array_filter([
+                'month' => $ctx['month'] ?? now('Asia/Qatar')->format('Y-m'),
+                'specialist' => $specialistId,
+            ]))
+            : null;
+
+        $sectionRouteMap = [
+            'drive' => 'kpi.social-media.asset-management',
+            'content' => 'kpi.social-media.content-execution',
+            'dm' => 'kpi.social-media.dm-management',
+            'influencers' => 'kpi.social-media.influencers',
+            'inbound' => 'kpi.social-media.inbound-queries',
+        ];
+
+        $sectionLink = fn (string $sec): ?string => $canOpenWorkspace
+            ? route($sectionRouteMap[$sec] ?? 'kpi.social-media.index', array_filter([
+                'month' => $ctx['month'] ?? now('Asia/Qatar')->format('Y-m'),
+                'specialist' => $specialistId,
+            ]))
+            : null;
+
+        $bandTagClass = match ($band['tone'] ?? 'rose') {
+            'emerald' => 'tag-pass',
+            'amber' => 'tag-champagne',
+            default => 'tag-ruby',
+        };
+
+        $pillarTone = static function (?float $pct, bool $scored): array {
+            if (!$scored || $pct === null) {
+                return ['orb' => 'orb-champagne', 'bar' => 'fill-champagne', 'hl' => 'hl-champagne'];
+            }
+            if ($pct >= 85.0) {
+                return ['orb' => 'orb-emerald', 'bar' => 'fill-emerald', 'hl' => 'hl-emerald'];
+            }
+            if ($pct >= 70.0) {
+                return ['orb' => 'orb-amber', 'bar' => 'fill-champagne', 'hl' => 'hl-champagne'];
+            }
+
+            return ['orb' => 'orb-ruby', 'bar' => 'fill-rose-gold', 'hl' => 'hl-ruby'];
+        };
+
+        $tDrive = $pillarTone($pDrive['pct'] ?? null, !empty($pDrive['scored']));
+        $tContent = $pillarTone($pContent['pct'] ?? null, !empty($pContent['scored']));
+        $tDm = $pillarTone($pDm['pct'] ?? null, !empty($pDm['scored']));
+        $tInf = $pillarTone($pInf['pct'] ?? null, !empty($pInf['scored']));
+        $isBaseline = !empty($pInbound['is_baseline']);
+        $tInbound = $isBaseline
+            ? ['orb' => 'orb-champagne', 'bar' => 'fill-champagne', 'hl' => 'hl-champagne']
+            : $pillarTone($pInbound['pct'] ?? null, !empty($pInbound['scored']));
+
+        $igQ = (int) ($pInbound['platforms']['instagram']['total'] ?? 0);
+        $ttQ = (int) ($pInbound['platforms']['tiktok']['total'] ?? 0);
+        $fbQ = (int) ($pInbound['platforms']['facebook']['total'] ?? 0);
+
+        return [
+            'owner_key' => $ownerKey,
+            'initials' => $this->initialsFor($displayName),
+            'name' => $displayName,
+            'display_name' => $displayName,
+            'role_subtitle' => "Social Media Specialist · {$stageLabel} — 5-Pillar 100-Point Scorecard",
+            'period_label' => $ctx['period_range_label'],
+            'overall_pct' => $overallScore,
+            'passing_count' => $passing,
+            'total_kpis' => $total,
+            'overall_badge' => number_format($overallScore, 1) . ' / 100 · ' . ($band['label'] ?? 'Underperforming'),
+            'orb_class' => self::healthOrbClass($overallScore),
+            'tag_class' => $bandTagClass,
+            'columns' => 3,
+            'action_label' => $workspaceUrl ? 'Open Social Media KPIs' : null,
+            'action_url' => $workspaceUrl,
+            'cards' => [
+                [
+                    'owner_key' => $ownerKey,
+                    'icon' => 'box',
+                    'orb_class' => $tDrive['orb'],
+                    'tag_label' => '10% · DRIVE',
+                    'tag_class' => !empty($pDrive['passing']) ? 'tag-pass' : 'tag-sana',
+                    'tag_url' => $sectionLink('drive'),
+                    'tag_title' => 'Open Friday Drive Audits',
+                    'label' => 'Asset Management (Drive Audits)',
+                    'hero_main' => !empty($pDrive['scored']) ? (number_format((float) $pDrive['pct'], 1) . '%') : '—',
+                    'hero_unit' => !empty($pDrive['scored']) ? (number_format((float) $pDrive['points'], 1) . '/10 pts') : null,
+                    'delta_segments' => !empty($pDrive['scored'])
+                        ? [
+                            ['text' => ($pDrive['passed_audits'] ?? 0) . '/' . ($pDrive['total_audits'] ?? 0) . ' Friday audits passed', 'class' => $tDrive['hl']],
+                            ['text' => ' • ' . ($pDrive['unfiled_clips_total'] ?? 0) . ' unfiled clips'],
+                        ]
+                        : [
+                            ['text' => 'No Friday Drive audits logged yet', 'class' => 'hl-champagne'],
+                            ['text' => ' • 10% pillar weight'],
+                        ],
+                    'bar_pct' => !empty($pDrive['scored']) ? max(4.0, min(100.0, (float) $pDrive['pct'])) : 0.0,
+                    'bar_class' => $tDrive['bar'],
+                    'scale_left' => '0%',
+                    'scale_right' => '10 pts max',
+                ],
+                [
+                    'owner_key' => $ownerKey,
+                    'icon' => 'instagram',
+                    'orb_class' => $tContent['orb'],
+                    'tag_label' => '25% · CONTENT',
+                    'tag_class' => !empty($pContent['passing']) ? 'tag-pass' : 'tag-sana',
+                    'tag_url' => $sectionLink('content'),
+                    'tag_title' => 'Open Content Plan & Offer Graphics',
+                    'label' => 'Content Plan & Offer Graphics',
+                    'hero_main' => !empty($pContent['scored']) ? (number_format((float) $pContent['pct'], 1) . '%') : '—',
+                    'hero_unit' => !empty($pContent['scored']) ? (number_format((float) $pContent['points'], 1) . '/25 pts') : null,
+                    'delta_segments' => !empty($pContent['scored'])
+                        ? [
+                            ['text' => 'Plan ' . ($pContent['posted_on_time_count'] ?? 0) . '/' . ($pContent['planned_count'] ?? 0) . ' on-time', 'class' => $tContent['hl']],
+                            ['text' => ((int) ($pContent['graphics_requested'] ?? 0) > 0)
+                                ? (' • Graphics ' . ($pContent['graphics_on_time'] ?? 0) . '/' . ($pContent['graphics_requested'] ?? 0) . ' ≤48h')
+                                : ' • IG · TikTok · FB'],
+                        ]
+                        : [
+                            ['text' => 'No content execution logged yet', 'class' => 'hl-champagne'],
+                            ['text' => ' • 25% pillar weight'],
+                        ],
+                    'bar_pct' => !empty($pContent['scored']) ? max(4.0, min(100.0, (float) $pContent['pct'])) : 0.0,
+                    'bar_class' => $tContent['bar'],
+                    'scale_left' => '0%',
+                    'scale_right' => '25 pts max',
+                ],
+                [
+                    'owner_key' => $ownerKey,
+                    'icon' => 'message-circle',
+                    'orb_class' => $tDm['orb'],
+                    'tag_label' => '15% · DM SLA',
+                    'tag_class' => !empty($pDm['passing']) ? 'tag-pass' : 'tag-sana',
+                    'tag_url' => $sectionLink('dm'),
+                    'tag_title' => 'Open DM & Comment Spot Checks',
+                    'label' => 'DM & Comment Management',
+                    'hero_main' => !empty($pDm['scored']) ? (number_format((float) $pDm['pct'], 1) . '%') : '—',
+                    'hero_unit' => !empty($pDm['scored']) ? (number_format((float) $pDm['points'], 1) . '/15 pts') : null,
+                    'delta_segments' => !empty($pDm['scored'])
+                        ? [
+                            ['text' => ($pDm['passed_checks'] ?? 0) . '/' . ($pDm['total_checks'] ?? 0) . ' spot checks passed', 'class' => $tDm['hl']],
+                            ['text' => ' • ≤15 min & 100% WhatsApp'],
+                        ]
+                        : [
+                            ['text' => 'No twice-weekly spot checks yet', 'class' => 'hl-champagne'],
+                            ['text' => ' • 15% pillar weight'],
+                        ],
+                    'bar_pct' => !empty($pDm['scored']) ? max(4.0, min(100.0, (float) $pDm['pct'])) : 0.0,
+                    'bar_class' => $tDm['bar'],
+                    'scale_left' => '0%',
+                    'scale_right' => '15 pts max',
+                ],
+                [
+                    'owner_key' => $ownerKey,
+                    'icon' => 'users-check',
+                    'orb_class' => $tInf['orb'],
+                    'tag_label' => '20% · COLLABS',
+                    'tag_class' => !empty($pInf['passing']) ? 'tag-pass' : 'tag-sana',
+                    'tag_url' => $sectionLink('influencers'),
+                    'tag_title' => 'Open Influencer Collaborations Tracker',
+                    'label' => 'Influencer Collaborations',
+                    'hero_main' => (string) ($pInf['qualified_capped'] ?? 0) . '/4',
+                    'hero_unit' => !empty($pInf['scored']) ? (number_format((float) $pInf['points'], 1) . '/20 pts') : '0/20 pts',
+                    'delta_segments' => [
+                        ['text' => 'Old Airport ' . ($pInf['old_airport_qualified'] ?? 0) . '/2 · Al Wakrah ' . ($pInf['wakrah_qualified'] ?? 0) . '/2', 'class' => $tInf['hl']],
+                        ['text' => ' • 3-step verified'],
+                    ],
+                    'bar_pct' => !empty($pInf['scored']) ? max(4.0, min(100.0, (float) $pInf['pct'])) : 0.0,
+                    'bar_class' => $tInf['bar'],
+                    'scale_left' => '0/4',
+                    'scale_right' => '20 pts max',
+                ],
+                [
+                    'owner_key' => $ownerKey,
+                    'icon' => 'trending-up',
+                    'orb_class' => $tInbound['orb'],
+                    'tag_label' => $isBaseline ? 'BASELINE' : '30% · QUERIES',
+                    'tag_class' => $isBaseline ? 'tag-champagne' : (!empty($pInbound['passing']) ? 'tag-pass' : 'tag-sana'),
+                    'tag_url' => $sectionLink('inbound'),
+                    'tag_title' => 'Open Qualified Inbound Queries Log',
+                    'label' => 'Qualified Inbound Queries',
+                    'hero_main' => number_format((int) ($pInbound['total_qualified'] ?? 0)),
+                    'hero_unit' => $isBaseline
+                        ? 'Baseline Month'
+                        : ('/' . number_format((int) ($pInbound['target'] ?? 0)) . ' · ' . number_format((float) ($pInbound['points'] ?? 0), 1) . '/30 pts'),
+                    'delta_segments' => [
+                        ['text' => "IG {$igQ} · TT {$ttQ} · FB {$fbQ}", 'class' => $tInbound['hl']],
+                        ['text' => $isBaseline ? ' • Month 1 Baseline (non-penalizing)' : (' • ' . number_format((float) ($pInbound['pct'] ?? 0), 1) . '% of target')],
+                    ],
+                    'bar_pct' => $isBaseline
+                        ? (((int) ($pInbound['total_qualified'] ?? 0)) > 0 ? 100.0 : 0.0)
+                        : max(4.0, min(100.0, (float) ($pInbound['pct'] ?? 0))),
+                    'bar_class' => $tInbound['bar'],
+                    'scale_left' => $isBaseline ? 'Baseline' : '0%',
+                    'scale_right' => $isBaseline ? '30% (Month 2+)' : '30 pts max',
                 ],
             ],
         ];

@@ -69,6 +69,11 @@ class SocialContentPlan extends Model
         'assigned_to',
         'focus',
         'format',
+        'platform',
+        'content_type',
+        'has_offer_link',
+        'on_time',
+        'error_free',
         'visual_concept',
         'caption_cta',
         'proof_url',
@@ -89,6 +94,9 @@ class SocialContentPlan extends Model
 
     protected $casts = [
         'is_story_verified' => 'boolean',
+        'has_offer_link' => 'boolean',
+        'on_time' => 'boolean',
+        'error_free' => 'boolean',
         'posted_at' => 'datetime',
         'is_reel_posted' => 'boolean',
         'are_stories_posted' => 'boolean',

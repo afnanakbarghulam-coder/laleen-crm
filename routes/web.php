@@ -39,6 +39,7 @@ use App\Http\Controllers\Kpi\ContentEntryController;
 use App\Http\Controllers\Kpi\ContentKpiController;
 use App\Http\Controllers\Kpi\KpiHubController;
 use App\Http\Controllers\Kpi\MonthlyAdController;
+use App\Http\Controllers\Kpi\SocialMediaKpiController;
 use App\Http\Controllers\Kpi\StaffEvaluationController;
 use App\Http\Controllers\Kpi\StaffSalesController;
 use App\Http\Controllers\LeadController;
@@ -526,6 +527,29 @@ Route::middleware(['auth', 'active', 'portal-isolated'])->group(function () {
         Route::get('/operations', [KpiHubController::class, 'operations'])->name('operations.index');
     });
 
+    // ---- Direct Marketing Hub, Ads Hub & Content Workspace URL Aliases ----
+    Route::middleware('module:operations|kpis')->get('/marketing', [KpiHubController::class, 'marketing']);
+    Route::middleware('module:operations|kpis')->get('/marketing/ads', [KpiHubController::class, 'marketingAds'])->name('marketing.ads.index');
+    Route::prefix('marketing/content')->group(function () {
+        Route::get('/', [SocialMediaKpiController::class, 'index'])->name('marketing.content.index');
+        Route::get('/graphic-posts', [SocialMediaKpiController::class, 'contentExecution'])->name('marketing.content.graphic-posts');
+        Route::get('/asset-management', [SocialMediaKpiController::class, 'assetManagement']);
+        Route::get('/dm-management', [SocialMediaKpiController::class, 'dmManagement']);
+        Route::get('/influencers', [SocialMediaKpiController::class, 'influencers']);
+        Route::get('/inbound-queries', [SocialMediaKpiController::class, 'inboundQueries']);
+        Route::middleware('module:operations|kpis')->get('/content-calendar', [ContentCalendarController::class, 'index']);
+    });
+    Route::prefix('marketing/social-media-kpis')->group(function () {
+        Route::get('/', [SocialMediaKpiController::class, 'index']);
+        Route::get('/asset-management', [SocialMediaKpiController::class, 'assetManagement']);
+        Route::get('/content-execution', [SocialMediaKpiController::class, 'contentExecution']);
+        Route::get('/graphic-posts', [SocialMediaKpiController::class, 'contentExecution']);
+        Route::get('/dm-management', [SocialMediaKpiController::class, 'dmManagement']);
+        Route::get('/influencers', [SocialMediaKpiController::class, 'influencers']);
+        Route::get('/inbound-queries', [SocialMediaKpiController::class, 'inboundQueries']);
+        Route::middleware('module:operations|kpis')->get('/content-calendar', [ContentCalendarController::class, 'index']);
+    });
+
     // ---- KPIs & Operational Sub-Views ----
     // NOTE: each subresource's literal 'create' path is registered before its
     // '{report}' wildcard (show), same reasoning as the Leads section above.
@@ -536,6 +560,32 @@ Route::middleware(['auth', 'active', 'portal-isolated'])->group(function () {
         Route::middleware(['module:kpis,edit', 'role:admin,owner,super_admin'])->delete('/late-replies/{lateReplyLog}', [KpiHubController::class, 'destroyLateReply'])->name('late-replies.destroy');
         Route::middleware('module:kpis')->get('/late-replies/{lateReplyLog}/screenshot', [KpiHubController::class, 'lateReplyScreenshot'])->name('late-replies.screenshot');
         Route::middleware('module:operations|kpis')->get('/marketing', [KpiHubController::class, 'marketing'])->name('marketing.index');
+
+        Route::prefix('social-media-kpis')->name('social-media.')->group(function () {
+            Route::get('/', [SocialMediaKpiController::class, 'index'])->name('index');
+            Route::get('/asset-management', [SocialMediaKpiController::class, 'assetManagement'])->name('asset-management');
+            Route::get('/content-execution', [SocialMediaKpiController::class, 'contentExecution'])->name('content-execution');
+            Route::get('/graphic-posts', [SocialMediaKpiController::class, 'contentExecution'])->name('graphic-posts');
+            Route::get('/dm-management', [SocialMediaKpiController::class, 'dmManagement'])->name('dm-management');
+            Route::get('/influencers', [SocialMediaKpiController::class, 'influencers'])->name('influencers');
+            Route::get('/inbound-queries', [SocialMediaKpiController::class, 'inboundQueries'])->name('inbound-queries');
+            Route::middleware('module:operations|kpis')->get('/content-calendar', [ContentCalendarController::class, 'index'])->name('content-calendar');
+
+            Route::post('/settings', [SocialMediaKpiController::class, 'saveSettings'])->name('settings.save');
+            Route::post('/drive-audits', [SocialMediaKpiController::class, 'storeDriveAudit'])->name('drive-audits.store');
+            Route::delete('/drive-audits/{audit}', [SocialMediaKpiController::class, 'destroyDriveAudit'])->name('drive-audits.destroy');
+            Route::post('/content-logs', [SocialMediaKpiController::class, 'storeContentLog'])->name('content-logs.store');
+            Route::match(['put', 'patch'], '/content-logs/{log}', [SocialMediaKpiController::class, 'updateContentLog'])->name('content-logs.update');
+            Route::delete('/content-logs/{log}', [SocialMediaKpiController::class, 'destroyContentLog'])->name('content-logs.destroy');
+            Route::post('/dm-checks', [SocialMediaKpiController::class, 'storeDmSpotCheck'])->name('dm-checks.store');
+            Route::delete('/dm-checks/{check}', [SocialMediaKpiController::class, 'destroyDmSpotCheck'])->name('dm-checks.destroy');
+            Route::post('/influencers', [SocialMediaKpiController::class, 'storeInfluencer'])->name('influencers.store');
+            Route::patch('/influencers/{collab}', [SocialMediaKpiController::class, 'updateInfluencer'])->name('influencers.update');
+            Route::patch('/influencers/{collab}/approve', [SocialMediaKpiController::class, 'toggleInfluencerApproval'])->name('influencers.approve');
+            Route::delete('/influencers/{collab}', [SocialMediaKpiController::class, 'destroyInfluencer'])->name('influencers.destroy');
+            Route::post('/inbound-queries', [SocialMediaKpiController::class, 'storeInboundQuery'])->name('inbound-queries.store');
+            Route::delete('/inbound-queries/{query}', [SocialMediaKpiController::class, 'destroyInboundQuery'])->name('inbound-queries.destroy');
+        });
         Route::middleware('module:operations|kpis')->get('/customer-service', [KpiHubController::class, 'customerService'])->name('customer-service.index');
         Route::middleware('module:operations|kpis')->get('/salon-staff', [KpiHubController::class, 'salonStaff'])->name('salon-staff.index');
 
