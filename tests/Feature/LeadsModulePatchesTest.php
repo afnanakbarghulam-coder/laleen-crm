@@ -200,7 +200,7 @@ class LeadsModulePatchesTest extends TestCase
         $afterIndex = $this->actingAs($user)->get(route('leads.index', ['tab' => 'all']));
         $afterIndex->assertOk()
             ->assertViewHas('bookedCount', 1)
-            ->assertSee('<span class="lead-pill-count" id="bookedLeadsPillCount">1</span>', false)
+            ->assertSee('<span class="lm-tab-count" id="bookedLeadsPillCount">1</span>', false)
             ->assertSee('Auto-verified via Calendar Booking');
     }
 
@@ -232,9 +232,14 @@ class LeadsModulePatchesTest extends TestCase
         $response->assertOk();
         $response->assertViewHas('unscheduledLeads', fn ($leads) => $leads->count() === 1 && $leads->first()->id === $contactedLead->id);
         $response->assertSee('id="leadQuickFilterBar"', false);
-        $response->assertSee('Overdue Follow-ups');
-        $response->assertSee('Needs Follow-up Date');
+        $response->assertSee('Due Today');
+        $response->assertSee('All Leads');
+        $response->assertSee('Social Leads');
+        $response->assertSee('Overdue');
+        $response->assertSee('Needs Date');
         $response->assertSee('Booked');
+        $response->assertDontSee('Morning Money Brief');
+        $response->assertDontSee('Refresh AI Brief');
 
         // Filtering by ?alert_filter=booked returns only the booked lead
         $bookedFilterResponse = $this->actingAs($user)->get(route('leads.index', ['alert_filter' => 'booked']));
@@ -925,20 +930,20 @@ class LeadsModulePatchesTest extends TestCase
 
         $response = $this->actingAs($user)->get(route('leads.index'));
 
-        // Total top 3 potential QAR = 700 + 600 + 450 = 1,750 QAR
+        // Lead Management page renders cleanly WITHOUT Morning Money Brief banner,
+        // while keeping accurate queue counts and the shared POST /leads/ai-morning-brief API intact.
         $response->assertOk()
             ->assertViewHas('dueTodayCount', 1)
             ->assertViewHas('overdueCount', 1)
             ->assertViewHas('unscheduledCount', 1)
-            ->assertViewHas('topThreePotentialQar', 1750)
-            ->assertSee('Morning Money Brief')
-            ->assertSee('Due Today:')
-            ->assertSee('Sheikha Al-Thani')
-            ->assertSee('Dana Al-Kuwari')
-            ->assertSee('Hissa Al-Sulaiti')
-            ->assertSee('1,750 QAR');
+            ->assertViewMissing('morningBriefText')
+            ->assertViewMissing('topThreePotentialQar')
+            ->assertDontSee('Morning Money Brief')
+            ->assertDontSee('Refresh AI Brief')
+            ->assertDontSee('id="morningMoneyBriefBanner"', false)
+            ->assertSee('Sheikha Al-Thani');
 
-        // Also test POST /leads/ai-morning-brief endpoint
+        // Shared POST /leads/ai-morning-brief endpoint still works intact (used by Command Center / API)
         $briefApi = $this->actingAs($user)->postJson(route('leads.ai-morning-brief'));
         $briefApi->assertOk()
             ->assertJsonPath('success', true)

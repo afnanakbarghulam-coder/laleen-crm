@@ -2,7 +2,8 @@
 @section('title', 'Weekly Content Calendar')
 
 @php
-    $canEdit = auth()->check() && auth()->user()->canEdit('kpis');
+    $canEdit = auth()->check() && auth()->user()->canEdit('kpis') && !auth()->user()->isSocialMediaAgent();
+    $canDeletePlan = auth()->check() && auth()->user()->isAdmin();
     $isCurrentWeek = $weekStart->toDateString() === now()->startOfWeek(\Carbon\Carbon::MONDAY)->toDateString();
     $rangeDisplay = $weekStart->format('j M') . ' – ' . $weekEnd->format('j M, Y');
 
@@ -63,15 +64,15 @@
                     &uarr; Upload PDF
                 </button>
                 <span class="wcc-sep">&middot;</span>
+            @endif
 
-                @if ($hasWeekData)
-                    <button
-                        type="button"
-                        class="wcc-delete-plan-btn text-xs text-white/50 hover:text-rose-400 transition cursor-pointer"
-                        id="wccOpenDeleteModalBtn"
-                    >Delete Plan</button>
-                    <span class="wcc-sep">&middot;</span>
-                @endif
+            @if ($canDeletePlan && $hasWeekData)
+                <button
+                    type="button"
+                    class="wcc-delete-plan-btn text-xs text-white/50 hover:text-rose-400 transition cursor-pointer"
+                    id="wccOpenDeleteModalBtn"
+                >Delete Plan</button>
+                <span class="wcc-sep">&middot;</span>
             @endif
 
             @php

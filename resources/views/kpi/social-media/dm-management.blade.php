@@ -5,7 +5,7 @@
 @php
     $pDm = $scorecard['pillars']['dm_management'];
     $checks = $scorecard['records']['dm_checks'];
-    $specialistIdVal = $selectedSpecialist?->id;
+    $specialistIdVal = $selectedAgent?->id;
     $oldPlatforms = (array) old('platforms_checked', ['instagram', 'tiktok', 'facebook']);
 @endphp
 
@@ -24,9 +24,9 @@
 
         <div class="sm-header-actions">
             <form method="GET" action="{{ route('kpi.social-media.dm-management') }}" class="d-flex align-items-center gap-2 m-0">
-                @if ($canManage && $specialists->count() > 1)
-                    <select name="specialist" class="form-select sm-control sm-control-compact" onchange="this.form.submit()" aria-label="Select Specialist">
-                        @foreach ($specialists as $sp)
+                @if ($canManage && $agents->count() > 1)
+                    <select name="specialist" class="form-select sm-control sm-control-compact" onchange="this.form.submit()" aria-label="Select Agent">
+                        @foreach ($agents as $sp)
                             <option value="{{ $sp->id }}" {{ $specialistIdVal === $sp->id ? 'selected' : '' }}>{{ $sp->name }}</option>
                         @endforeach
                     </select>

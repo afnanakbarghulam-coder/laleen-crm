@@ -62,19 +62,35 @@ class DashboardScorecardBuilder
         $wkManagerName = $this->resolveBranchManagerName('wakrah', 'Rhea');
 
         $socialMediaService = app(SocialMediaKpiScoreService::class);
-        $activeSmSpecialists = $socialMediaService->activeSpecialists();
+        $activeSmEditors = $socialMediaService->activeEditors();
+        $activeSmAgents = $socialMediaService->activeAgents();
+        $activeSmLegacy = $socialMediaService->activeLegacySpecialists();
 
         $cards = [
             $this->buildAyanCard($periodDays, $daysInMonth, $sanaMetrics),
         ];
 
-        if ($activeSmSpecialists->isNotEmpty()) {
+        if ($activeSmEditors->isNotEmpty() || $activeSmAgents->isNotEmpty() || $activeSmLegacy->isNotEmpty()) {
             $monthKey = $this->from->format('Y-m');
-            foreach ($activeSmSpecialists->values() as $idx => $smUser) {
-                $cards[] = $this->buildSocialMediaSpecialistCard(
-                    $socialMediaService->buildForMonth($monthKey, $smUser),
-                    $smUser,
-                    $idx === 0 ? 'sana' : ('social_media_' . $smUser->id)
+            foreach ($activeSmEditors as $edUser) {
+                $cards[] = $this->buildSocialMediaEditorCard(
+                    $socialMediaService->buildEditorScorecard($monthKey, $edUser),
+                    $edUser,
+                    'sm_editor_' . $edUser->id
+                );
+            }
+            foreach ($activeSmLegacy as $legUser) {
+                $cards[] = $this->buildSocialMediaEditorCard(
+                    $socialMediaService->buildEditorScorecard($monthKey, $legUser),
+                    $legUser,
+                    'sm_editor_' . $legUser->id
+                );
+            }
+            foreach ($activeSmAgents as $agUser) {
+                $cards[] = $this->buildSocialMediaAgentCard(
+                    $socialMediaService->buildAgentScorecard($monthKey, $agUser),
+                    $agUser,
+                    'sm_agent_' . $agUser->id
                 );
             }
         } else {
@@ -358,62 +374,114 @@ class DashboardScorecardBuilder
     }
 
     /**
-     * Build a live Home Dashboard Split Scorecard card for an active `social_media_editor` specialist
-     * powered directly by the 5-pillar 100-point `SocialMediaKpiScoreService`.
+     * Build a live Home Dashboard Split Scorecard card for an active `social_media_editor`
+     * (45% Calendar + 35% Graphic Posts + 20% Asset Management = 100%).
      *
      * @param  array<string, mixed>  $sm
      * @return array<string, mixed>
      */
-    private function buildSocialMediaSpecialistCard(array $sm, User $specialist, string $key): array
+    private function buildSocialMediaEditorCard(array $sm, User $editor, string $key): array
     {
-        $pContent = $sm['pillars']['content_execution'] ?? [];
-        $pInf = $sm['pillars']['influencers'] ?? [];
-        $pInbound = $sm['pillars']['inbound_queries'] ?? [];
-        $pDm = $sm['pillars']['dm_management'] ?? [];
+        $pCal = $sm['pillars']['calendar_execution'] ?? [];
+        $pGfx = $sm['pillars']['graphic_posts'] ?? [];
+        $pDrive = $sm['pillars']['drive_audits'] ?? [];
 
-        $contentPct = !empty($pContent['scored']) ? (float) $pContent['pct'] : 0.0;
-        $infPct = !empty($pInf['scored']) ? (float) $pInf['pct'] : 0.0;
-        $isBaseline = !empty($pInbound['is_baseline']);
-
-        $thirdBar = $isBaseline
-            ? $this->makeKpiBar(
-                'DM SLA',
-                !empty($pDm['scored']) ? (((int) round((float) $pDm['pct'])) . '%') : '—',
-                !empty($pDm['scored']) ? (float) $pDm['pct'] : 0.0
-            )
-            : $this->makeKpiBar(
-                'Inbound Queries',
-                number_format((int) ($pInbound['total_qualified'] ?? 0)) . ' / ' . number_format((int) ($pInbound['target'] ?? 0)),
-                (float) ($pInbound['pct'] ?? 0.0)
-            );
+        $calPct = !empty($pCal['scored']) ? (float) $pCal['pct'] : 0.0;
+        $gfxPct = !empty($pGfx['scored']) ? (float) $pGfx['pct'] : 0.0;
+        $drivePct = !empty($pDrive['scored']) ? (float) $pDrive['pct'] : 0.0;
 
         $kpis = [
             $this->makeKpiBar(
-                'Content Plan',
-                !empty($pContent['scored']) ? (((int) round($contentPct)) . '%') : '—',
-                $contentPct,
+                'Content Calendar',
+                !empty($pCal['scored']) ? (((int) round($calPct)) . '%') : '—',
+                $calPct,
                 true
             ),
             $this->makeKpiBar(
-                'Influencers',
-                ($pInf['qualified_capped'] ?? 0) . ' / 4',
-                $infPct
+                'Graphic Posts',
+                !empty($pGfx['scored']) ? (((int) round($gfxPct)) . '%') : '—',
+                $gfxPct
             ),
-            $thirdBar,
+            $this->makeKpiBar(
+                'Asset Audits',
+                !empty($pDrive['scored']) ? (((int) round($drivePct)) . '%') : '—',
+                $drivePct
+            ),
         ];
 
+        return $this->finalizeSocialMediaRoleCard($sm, $editor, $key, 'Social Media Editor', $kpis);
+    }
+
+    /**
+     * Build a live Home Dashboard Split Scorecard card for an active `social_media_agent`
+     * (45% Inbound Queries + 30% Influencers + 25% DM SLA = 100%).
+     *
+     * @param  array<string, mixed>  $sm
+     * @return array<string, mixed>
+     */
+    private function buildSocialMediaAgentCard(array $sm, User $agent, string $key): array
+    {
+        $pInbound = $sm['pillars']['inbound_queries'] ?? [];
+        $pInf = $sm['pillars']['influencers'] ?? [];
+        $pDm = $sm['pillars']['dm_management'] ?? [];
+
+        $isBaseline = !empty($pInbound['is_baseline']);
+        $infPct = !empty($pInf['scored']) ? (float) $pInf['pct'] : 0.0;
+        $infTotalTarget = max(2, (int) ($pInf['total_target'] ?? 4));
+        $dmPct = !empty($pDm['scored']) ? (float) $pDm['pct'] : 0.0;
+
+        $kpis = [
+            $isBaseline
+                ? $this->makeKpiBar(
+                    'Inbound Queries',
+                    number_format((int) ($pInbound['total_qualified'] ?? 0)) . ' (Baseline)',
+                    ((int) ($pInbound['total_qualified'] ?? 0)) > 0 ? 100.0 : 0.0,
+                    true
+                )
+                : $this->makeKpiBar(
+                    'Inbound Queries',
+                    number_format((int) ($pInbound['total_qualified'] ?? 0)) . ' / ' . number_format((int) ($pInbound['target'] ?? 0)),
+                    (float) ($pInbound['pct'] ?? 0.0),
+                    true
+                ),
+            $this->makeKpiBar(
+                'Influencers',
+                ($pInf['qualified_capped'] ?? 0) . ' / ' . $infTotalTarget,
+                $infPct
+            ),
+            $this->makeKpiBar(
+                'DM & Comment SLA',
+                !empty($pDm['scored']) ? (((int) round($dmPct)) . '%') : '—',
+                $dmPct
+            ),
+        ];
+
+        return $this->finalizeSocialMediaRoleCard($sm, $agent, $key, 'Social Media Agent', $kpis);
+    }
+
+    /**
+     * @param  array<string, mixed>  $sm
+     * @param  list<array<string, mixed>>  $kpis
+     * @return array<string, mixed>
+     */
+    private function finalizeSocialMediaRoleCard(array $sm, User $member, string $key, string $roleLabel, array $kpis): array
+    {
         $canOpenSm = !$this->viewer
             || $this->viewer->isAdmin()
-            || in_array(strtolower(trim((string) $this->viewer->role)), ['ops_lead', 'social_media_editor', 'marketing_specialist'], true);
+            || in_array(
+                strtolower(trim((string) $this->viewer->role)),
+                ['ops_lead', 'social_media_editor', 'social_media_agent', 'social_media_specialist', 'marketing_specialist'],
+                true
+            );
 
         $url = $canOpenSm
-            ? route('kpi.social-media.index', ['month' => $sm['month_key'], 'specialist' => $specialist->id])
+            ? route('kpi.social-media.index', ['month' => $sm['month_key'], 'specialist' => $member->id])
             : '#';
 
         $card = $this->finalizeCard(
             $key,
-            $specialist->name,
-            'Social Media',
+            $member->name,
+            $roleLabel,
             $url,
             $kpis
         );
@@ -434,7 +502,7 @@ class DashboardScorecardBuilder
             'amber' => 1,
             default => 0,
         };
-        $card['is_self'] = $this->viewer !== null && !$this->viewer->isAdmin() && (int) $this->viewer->id === (int) $specialist->id;
+        $card['is_self'] = $this->viewer !== null && !$this->viewer->isAdmin() && (int) $this->viewer->id === (int) $member->id;
 
         return $card;
     }

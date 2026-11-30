@@ -278,7 +278,8 @@
                                         <option value="agent">Chat Agent — Remote · Bookings, Leads &amp; Calendar</option>
                                         <option value="salon_staff">Salon Staff — Branch · Self-service portal only (/my-profile)</option>
                                         <option value="marketing_specialist">Marketing Specialist — Remote · Ads, Ecommerce &amp; Leads</option>
-                                        <option value="social_media_editor">Social Media Editor — Remote · Reels, Stories &amp; Content</option>
+                                        <option value="social_media_editor">Social Media Editor — Remote · Calendar, Graphics &amp; Assets</option>
+                                        <option value="social_media_agent">Social Media Agent — Remote · Influencers, DMs &amp; Social Leads</option>
                                     </select>
                                 </div>
                                 <div class="row g-3">
@@ -330,7 +331,7 @@
             document.getElementById('stfPhotoInput').click();
         });
 
-        const STF_REMOTE_ROLES = ['agent', 'sales_coordinator', 'ops_lead', 'marketing_specialist', 'social_media_editor'];
+        const STF_REMOTE_ROLES = ['agent', 'sales_coordinator', 'ops_lead', 'marketing_specialist', 'social_media_editor', 'social_media_agent'];
         const STF_BRANCH_ROLES = ['salon_manager', 'salon_staff'];
 
         document.getElementById('stfHasAccess').addEventListener('change', function() {

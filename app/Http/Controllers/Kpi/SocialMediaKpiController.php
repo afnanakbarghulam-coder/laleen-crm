@@ -127,7 +127,7 @@ class SocialMediaKpiController extends Controller
     }
 
     /**
-     * Level 2 — KPI 4: Influencer Collaborations (2 Qualified per Branch, 20% Weight).
+     * Level 2 — KPI 4: Influencer Collaborations List (2 Qualified per Branch, 20% Weight).
      */
     public function influencers(Request $request)
     {
@@ -147,15 +147,110 @@ class SocialMediaKpiController extends Controller
         return view('kpi.social-media.influencers', array_merge($ctx, [
             'branchFilter' => $branchFilter,
             'influencersFiltered' => $collabs,
+            'influencerPlatforms' => SocialMediaInfluencerCollab::PLATFORMS,
         ]));
     }
 
     /**
-     * Level 2 — KPI 5: Qualified Inbound Queries (IG/TikTok/FB, 30% Weight).
+     * Dedicated 6-Section Influencer Collaboration Form — Create.
+     */
+    public function createInfluencer(Request $request)
+    {
+        $user = $request->user();
+        $this->requireAgentMutation($user);
+
+        $ctx = $this->buildSharedContext($request);
+
+        return view('kpi.social-media.influencers-form', array_merge($ctx, [
+            'collab' => null,
+            'isEdit' => false,
+            'crmServices' => $this->crmServicesForPicker(),
+            'socialMediaAgents' => $ctx['agents'],
+            'influencerPlatforms' => SocialMediaInfluencerCollab::PLATFORMS,
+            'videoTypes' => SocialMediaInfluencerCollab::VIDEO_TYPES,
+            'filmingOptions' => SocialMediaInfluencerCollab::FILMING_OPTIONS,
+            'equipmentOptions' => SocialMediaInfluencerCollab::EQUIPMENT_OPTIONS,
+            'expectedResultsOptions' => SocialMediaInfluencerCollab::EXPECTED_RESULTS_OPTIONS,
+            'rawFootageOptions' => SocialMediaInfluencerCollab::RAW_FOOTAGE_OPTIONS,
+        ]));
+    }
+
+    /**
+     * Dedicated Collaboration Brief Detail View (Approval + Branch Brief + 3-Step Verification).
+     */
+    public function showInfluencer(Request $request, SocialMediaInfluencerCollab $collab)
+    {
+        $user = $request->user();
+        $this->requireWorkspaceAccess($user);
+
+        $collab->loadMissing(['approver:id,name', 'creator:id,name', 'specialist:id,name', 'service1:id,name,price', 'service2:id,name,price', 'service3:id,name,price']);
+        $request->merge(['month' => $request->query('month', $collab->month_key)]);
+        $ctx = $this->buildSharedContext($request);
+        $ctx['selectedMonth'] = $collab->month_key;
+        $ctx['baseQuery'] = array_filter([
+            'month' => $collab->month_key,
+            'specialist' => ($ctx['canManage'] && $collab->specialist_id) ? $collab->specialist_id : ($ctx['baseQuery']['specialist'] ?? null),
+        ], fn ($v) => $v !== null && $v !== '');
+
+        $isOwnerOrUnassigned = $collab->specialist_id === null || (int) $collab->specialist_id === (int) $user->id;
+        $canEditBrief = $ctx['canManage']
+            || ($this->isAgentRole($user) && $isOwnerOrUnassigned && $collab->canBeEditedBySpecialist());
+        $canEditDeliverables = $ctx['canManage']
+            || ($this->isAgentRole($user) && $isOwnerOrUnassigned);
+        $canDeleteBrief = $collab->isLockedForNonAdminDelete()
+            ? $ctx['isAdmin']
+            : $ctx['canManage'];
+
+        return view('kpi.social-media.influencers-show', array_merge($ctx, [
+            'collab' => $collab,
+            'canEditBrief' => $canEditBrief,
+            'canEditDeliverables' => $canEditDeliverables,
+            'canDeleteBrief' => $canDeleteBrief,
+            'nowQatar' => now('Asia/Qatar'),
+        ]));
+    }
+
+    /**
+     * Dedicated 6-Section Influencer Collaboration Form — Edit.
+     */
+    public function editInfluencer(Request $request, SocialMediaInfluencerCollab $collab)
+    {
+        $user = $request->user();
+        $this->requireAgentMutation($user);
+        $this->requireOwnOrManager($user, $collab->specialist_id);
+
+        if (!$this->isManager($user) && !$collab->canBeEditedBySpecialist()) {
+            abort(403, 'Approved or declined collaborations can only be edited by Admin or Operations Manager.');
+        }
+
+        $ctx = $this->buildSharedContext($request);
+        $ctx['selectedMonth'] = $collab->month_key;
+        $ctx['baseQuery'] = array_filter([
+            'month' => $collab->month_key,
+            'specialist' => ($ctx['canManage'] && $collab->specialist_id) ? $collab->specialist_id : ($ctx['baseQuery']['specialist'] ?? null),
+        ], fn ($v) => $v !== null && $v !== '');
+
+        return view('kpi.social-media.influencers-form', array_merge($ctx, [
+            'collab' => $collab,
+            'isEdit' => true,
+            'crmServices' => $this->crmServicesForPicker(),
+            'socialMediaAgents' => $ctx['agents'],
+            'influencerPlatforms' => SocialMediaInfluencerCollab::PLATFORMS,
+            'videoTypes' => SocialMediaInfluencerCollab::VIDEO_TYPES,
+            'filmingOptions' => SocialMediaInfluencerCollab::FILMING_OPTIONS,
+            'equipmentOptions' => SocialMediaInfluencerCollab::EQUIPMENT_OPTIONS,
+            'expectedResultsOptions' => SocialMediaInfluencerCollab::EXPECTED_RESULTS_OPTIONS,
+            'rawFootageOptions' => SocialMediaInfluencerCollab::RAW_FOOTAGE_OPTIONS,
+        ]));
+    }
+
+    /**
+     * Level 2 — KPI 5: Qualified Inbound Queries (Auto-Synced From CRM Organic Social Leads, 30% Weight).
      */
     public function inboundQueries(Request $request)
     {
-        $this->requireWorkspaceAccess($request->user());
+        $user = $request->user();
+        $this->requireWorkspaceAccess($user);
 
         $ctx = $this->buildSharedContext($request);
         $platformFilter = strtolower(trim((string) $request->query('platform', 'all')));
@@ -163,14 +258,31 @@ class SocialMediaKpiController extends Controller
             $platformFilter = 'all';
         }
 
+        $statusFilter = strtolower(trim((string) $request->query('status', 'all')));
+        if (!in_array($statusFilter, ['all', 'qualified', 'pending', 'disqualified'], true)) {
+            $statusFilter = 'all';
+        }
+
         $queries = $ctx['scorecard']['records']['inbound_queries'];
         if ($platformFilter !== 'all') {
-            $queries = $queries->where('platform', $platformFilter)->values();
+            $queries = $queries->filter(fn ($lead) => $lead->organicPlatformKey() === $platformFilter)->values();
         }
+        if ($statusFilter !== 'all') {
+            $queries = $queries->filter(function ($lead) use ($statusFilter): bool {
+                $st = $lead->inbound_qualification_status ?: \App\Models\Lead::INBOUND_QUAL_PENDING;
+                return $st === $statusFilter;
+            })->values();
+        }
+
+        $canOpenLeadRow = (bool) ($user && !$user->isSocialMediaTeam() && $user->canView('leads'));
+        $canOpenLeadsModule = (bool) ($user && !$user->isSocialMediaEditor() && $user->canView('leads'));
 
         return view('kpi.social-media.inbound-queries', array_merge($ctx, [
             'platformFilter' => $platformFilter,
+            'statusFilter' => $statusFilter,
             'filteredInboundQueries' => $queries,
+            'canOpenLeadRow' => $canOpenLeadRow,
+            'canOpenLeadsModule' => $canOpenLeadsModule,
         ]));
     }
 
@@ -189,6 +301,7 @@ class SocialMediaKpiController extends Controller
             'min_stories_per_day' => ['nullable', 'integer', 'min:0', 'max:50'],
             'min_offer_stories_per_day' => ['required', 'integer', 'min:0', 'max:30'],
             'inbound_queries_target' => ['nullable', 'integer', 'min:1', 'max:100000'],
+            'influencers_per_branch_target' => ['nullable', 'integer', 'min:1', 'max:20'],
             'is_baseline_month' => ['nullable', 'boolean'],
             'employment_stage' => ['required', Rule::in(array_keys(SocialMediaKpiSetting::EMPLOYMENT_STAGES))],
             'working_hours' => ['nullable', 'string', 'max:120'],
@@ -197,22 +310,27 @@ class SocialMediaKpiController extends Controller
 
         $targetUserId = !empty($validated['user_id']) ? (int) $validated['user_id'] : null;
 
+        $payload = [
+            'min_reels_per_week' => $validated['min_reels_per_week'] ?? null,
+            'min_stories_per_day' => $validated['min_stories_per_day'] ?? null,
+            'min_offer_stories_per_day' => (int) $validated['min_offer_stories_per_day'],
+            'inbound_queries_target' => $validated['inbound_queries_target'] ?? null,
+            'is_baseline_month' => $request->boolean('is_baseline_month'),
+            'employment_stage' => $validated['employment_stage'],
+            'working_hours' => filled($validated['working_hours'] ?? null) ? trim((string) $validated['working_hours']) : null,
+            'weekly_off' => filled($validated['weekly_off'] ?? null) ? trim((string) $validated['weekly_off']) : null,
+            'updated_by' => $user->id,
+        ];
+        if (Schema::hasColumn('social_media_kpi_settings', 'influencers_per_branch_target')) {
+            $payload['influencers_per_branch_target'] = max(1, (int) ($validated['influencers_per_branch_target'] ?? 2));
+        }
+
         SocialMediaKpiSetting::updateOrCreate(
             [
                 'month_key' => $validated['month_key'],
                 'user_id' => $targetUserId,
             ],
-            [
-                'min_reels_per_week' => $validated['min_reels_per_week'] ?? null,
-                'min_stories_per_day' => $validated['min_stories_per_day'] ?? null,
-                'min_offer_stories_per_day' => (int) $validated['min_offer_stories_per_day'],
-                'inbound_queries_target' => $validated['inbound_queries_target'] ?? null,
-                'is_baseline_month' => $request->boolean('is_baseline_month'),
-                'employment_stage' => $validated['employment_stage'],
-                'working_hours' => filled($validated['working_hours'] ?? null) ? trim((string) $validated['working_hours']) : null,
-                'weekly_off' => filled($validated['weekly_off'] ?? null) ? trim((string) $validated['weekly_off']) : null,
-                'updated_by' => $user->id,
-            ]
+            $payload
         );
 
         return $this->redirectToModule($request, 'kpi.social-media.index', $validated['month_key'], $targetUserId)
@@ -220,7 +338,9 @@ class SocialMediaKpiController extends Controller
     }
 
     /**
-     * KPI 1 — Log Friday Drive Audit (Admin / Operations Manager ONLY).
+     * KPI 1 — Log Friday Drive Check (Admin / Operations Manager ONLY).
+     * Automatically derives `passed` from the two binary KPI rules:
+     *   within_48h_sla === true AND unfiled_clips_count === 0.
      */
     public function storeDriveAudit(Request $request)
     {
@@ -230,7 +350,7 @@ class SocialMediaKpiController extends Controller
         $validated = $request->validate([
             'audit_date' => ['required', 'date'],
             'specialist_id' => ['nullable', 'integer', 'exists:users,id'],
-            'passed' => ['required', 'boolean'],
+            'passed' => ['nullable', 'boolean'],
             'unfiled_clips_count' => ['nullable', 'integer', 'min:0', 'max:10000'],
             'within_48h_sla' => ['nullable', 'boolean'],
             'notes' => ['nullable', 'string', 'max:2000'],
@@ -239,20 +359,23 @@ class SocialMediaKpiController extends Controller
         $auditDate = Carbon::parse($validated['audit_date']);
         $monthKey = $auditDate->format('Y-m');
         $specialistId = !empty($validated['specialist_id']) ? (int) $validated['specialist_id'] : null;
+        $unfiledClips = max(0, (int) ($validated['unfiled_clips_count'] ?? 0));
+        $within48h = $request->has('within_48h_sla') ? $request->boolean('within_48h_sla') : true;
+        $passed = $within48h && $unfiledClips === 0;
 
         SocialMediaDriveAudit::create([
             'audit_date' => $auditDate->toDateString(),
             'month_key' => $monthKey,
             'specialist_id' => $specialistId,
-            'passed' => $request->boolean('passed'),
-            'unfiled_clips_count' => (int) ($validated['unfiled_clips_count'] ?? 0),
-            'within_48h_sla' => $request->has('within_48h_sla') ? $request->boolean('within_48h_sla') : true,
+            'passed' => $passed,
+            'unfiled_clips_count' => $unfiledClips,
+            'within_48h_sla' => $within48h,
             'notes' => filled($validated['notes'] ?? null) ? trim((string) $validated['notes']) : null,
             'checked_by' => $user->id,
         ]);
 
         return $this->redirectToModule($request, 'kpi.social-media.asset-management', $monthKey, $specialistId)
-            ->with('success', 'Friday Drive Audit logged.');
+            ->with('success', $passed ? 'Drive check logged (Pass).' : 'Drive check logged (Fail).');
     }
 
     public function destroyDriveAudit(Request $request, SocialMediaDriveAudit $audit)
@@ -273,7 +396,7 @@ class SocialMediaKpiController extends Controller
     public function storeContentLog(Request $request)
     {
         $user = $request->user();
-        $this->requireSpecialistMutation($user);
+        $this->requireEditorMutation($user);
 
         $validated = $request->validate([
             'week_start' => ['required', 'date'],
@@ -341,7 +464,7 @@ class SocialMediaKpiController extends Controller
     public function updateContentLog(Request $request, SocialMediaContentLog $log)
     {
         $user = $request->user();
-        $this->requireSpecialistMutation($user);
+        $this->requireEditorMutation($user);
         $this->requireOwnOrManager($user, $log->specialist_id);
 
         $validated = $request->validate([
@@ -398,7 +521,7 @@ class SocialMediaKpiController extends Controller
     public function destroyContentLog(Request $request, SocialMediaContentLog $log)
     {
         $user = $request->user();
-        $this->requireSpecialistMutation($user);
+        $this->requireEditorMutation($user);
         $this->requireOwnOrManager($user, $log->specialist_id);
 
         $monthKey = $log->month_key;
@@ -537,7 +660,7 @@ class SocialMediaKpiController extends Controller
     public function completeGraphicRequest(Request $request, SocialMediaGraphicRequest $graphicRequest)
     {
         $user = $request->user();
-        $this->requireSpecialistMutation($user);
+        $this->requireEditorMutation($user);
         $this->requireOwnOrManager($user, $graphicRequest->specialist_id);
 
         if (!$this->isManager($user)) {
@@ -798,80 +921,240 @@ class SocialMediaKpiController extends Controller
     }
 
     /**
-     * KPI 4 — Add Influencer Collaboration record.
+     * KPI 4 — Store a new 6-section Influencer Collaboration Form submission.
+     *
+     * Rules enforced authoritatively on the server:
+     *   - Coordinator Name & specialist_id are resolved strictly from active `social_media_editor` users.
+     *   - `request_date` is always stamped to today in `Asia/Qatar`, ignoring any client input.
+     *   - Services 1-3 & `estimated_services_value_qar` are resolved from CRM `services` records.
+     *   - Every new submission always starts as `pending_approval` (`audience_approved_by_management = false`).
      */
     public function storeInfluencer(Request $request)
     {
         $user = $request->user();
-        $this->requireSpecialistMutation($user);
+        $this->requireAgentMutation($user);
 
-        if (!$this->isManager($user) && $request->boolean('audience_approved_by_management')) {
-            abort(403, 'Only Admin or Operations Manager can approve influencer audience qualification.');
+        if (!$user->isAdmin()) {
+            if (
+                $request->boolean('audience_approved_by_management')
+                || in_array((string) $request->input('approval_status', ''), [
+                    SocialMediaInfluencerCollab::APPROVAL_APPROVED,
+                    SocialMediaInfluencerCollab::APPROVAL_DECLINED,
+                ], true)
+            ) {
+                abort(403, 'Only Admin can approve or decline influencer collaborations.');
+            }
         }
 
         $validated = $request->validate([
-            'month_key' => ['required', 'regex:/^\d{4}-\d{2}$/'],
+            'month_key' => ['nullable', 'regex:/^\d{4}-\d{2}$/'],
             'specialist_id' => ['nullable', 'integer', 'exists:users,id'],
             'branch' => ['required', Rule::in(array_keys(SocialMediaInfluencerCollab::BRANCHES))],
             'influencer_name' => ['required', 'string', 'max:150'],
             'handle' => ['nullable', 'string', 'max:120'],
-            'platform' => ['required', Rule::in(array_keys(SocialMediaKpiSetting::PLATFORMS))],
+            'platform' => ['required', Rule::in(array_keys(SocialMediaInfluencerCollab::PLATFORMS))],
+            'follower_engagement' => ['nullable', 'string', 'max:120'],
             'visit_date' => ['nullable', 'date'],
+            'arrival_time' => ['nullable', 'string', 'max:32'],
+            'estimated_duration' => ['nullable', 'string', 'max:80'],
+            'service_1_id' => ['nullable', 'integer', 'exists:services,id'],
+            'service_2_id' => ['nullable', 'integer', 'exists:services,id'],
+            'service_3_id' => ['nullable', 'integer', 'exists:services,id'],
+            'primary_focus' => ['nullable', 'string', 'max:180'],
+            'video_type' => ['nullable', 'string', 'max:120'],
+            'video_type_detail' => ['nullable', 'string', 'max:180'],
+            'reels_tiktoks_qty' => ['nullable', 'string', 'max:60'],
+            'stories_qty' => ['nullable', 'string', 'max:60'],
+            'static_posts_qty' => ['nullable', 'string', 'max:60'],
+            'filming_by' => ['nullable', 'string', 'max:120'],
+            'equipment_expectations' => ['nullable', 'string', 'max:150'],
+            'lighting_needs' => ['nullable', 'string', 'max:255'],
+            'expected_live_date' => ['nullable', 'date'],
+            'required_tags_mentions' => ['nullable', 'string', 'max:180'],
+            'expected_results_kpi' => ['nullable', 'string', 'max:150'],
+            'receive_raw_footage' => ['nullable', 'string', 'max:32'],
             'tracked_link_or_code' => ['nullable', 'string', 'max:180'],
-            'audience_approved_by_management' => ['nullable', 'boolean'],
+            'live_post_url' => ['nullable', 'string', 'max:500'],
+            'drive_folder_url' => ['nullable', 'string', 'max:500'],
             'posted_within_72h_with_link' => ['nullable', 'boolean'],
             'clean_video_saved_to_drive' => ['nullable', 'boolean'],
             'notes' => ['nullable', 'string', 'max:2000'],
         ]);
 
-        $specialistId = $this->resolveTargetSpecialistId($user, $validated['specialist_id'] ?? null);
-        $approved = $this->isManager($user) && $request->boolean('audience_approved_by_management');
+        $visitDate = !empty($validated['visit_date']) ? Carbon::parse($validated['visit_date'])->toDateString() : null;
+        $requestDate = now('Asia/Qatar')->toDateString();
+        $monthKey = !empty($validated['month_key'])
+            ? $validated['month_key']
+            : Carbon::parse($visitDate ?? $requestDate)->format('Y-m');
 
-        SocialMediaInfluencerCollab::create([
-            'month_key' => $validated['month_key'],
+        $coordinatorEditor = $this->resolveCoordinatorEditor($user, $validated['specialist_id'] ?? null);
+        $specialistId = $coordinatorEditor?->id;
+        $coordinatorName = $coordinatorEditor?->name;
+
+        $serviceData = $this->resolveSelectedCrmServices($validated);
+
+        $collab = SocialMediaInfluencerCollab::create([
+            'month_key' => $monthKey,
             'specialist_id' => $specialistId,
+            'coordinator_name' => $coordinatorName,
+            'request_date' => $requestDate,
+            'approval_status' => SocialMediaInfluencerCollab::APPROVAL_PENDING,
             'branch' => $validated['branch'],
             'influencer_name' => trim((string) $validated['influencer_name']),
             'handle' => filled($validated['handle'] ?? null) ? trim((string) $validated['handle']) : null,
             'platform' => $validated['platform'],
-            'visit_date' => !empty($validated['visit_date']) ? Carbon::parse($validated['visit_date'])->toDateString() : null,
+            'follower_engagement' => filled($validated['follower_engagement'] ?? null) ? trim((string) $validated['follower_engagement']) : null,
+            'visit_date' => $visitDate,
+            'arrival_time' => filled($validated['arrival_time'] ?? null) ? trim((string) $validated['arrival_time']) : null,
+            'estimated_duration' => filled($validated['estimated_duration'] ?? null) ? trim((string) $validated['estimated_duration']) : null,
+            'service_1_id' => $serviceData['service_1_id'],
+            'service_1' => $serviceData['service_1'],
+            'service_2_id' => $serviceData['service_2_id'],
+            'service_2' => $serviceData['service_2'],
+            'service_3_id' => $serviceData['service_3_id'],
+            'service_3' => $serviceData['service_3'],
+            'estimated_services_value_qar' => $serviceData['estimated_services_value_qar'],
+            'primary_focus' => filled($validated['primary_focus'] ?? null) ? trim((string) $validated['primary_focus']) : null,
+            'video_type' => filled($validated['video_type'] ?? null) ? trim((string) $validated['video_type']) : null,
+            'video_type_detail' => filled($validated['video_type_detail'] ?? null) ? trim((string) $validated['video_type_detail']) : null,
+            'reels_tiktoks_qty' => filled($validated['reels_tiktoks_qty'] ?? null) ? trim((string) $validated['reels_tiktoks_qty']) : null,
+            'stories_qty' => filled($validated['stories_qty'] ?? null) ? trim((string) $validated['stories_qty']) : null,
+            'static_posts_qty' => filled($validated['static_posts_qty'] ?? null) ? trim((string) $validated['static_posts_qty']) : null,
+            'filming_by' => filled($validated['filming_by'] ?? null) ? trim((string) $validated['filming_by']) : null,
+            'equipment_expectations' => filled($validated['equipment_expectations'] ?? null) ? trim((string) $validated['equipment_expectations']) : null,
+            'lighting_needs' => filled($validated['lighting_needs'] ?? null) ? trim((string) $validated['lighting_needs']) : null,
+            'expected_live_date' => !empty($validated['expected_live_date']) ? Carbon::parse($validated['expected_live_date'])->toDateString() : null,
+            'required_tags_mentions' => filled($validated['required_tags_mentions'] ?? null) ? trim((string) $validated['required_tags_mentions']) : '@laleenbeautysalon',
+            'expected_results_kpi' => filled($validated['expected_results_kpi'] ?? null) ? trim((string) $validated['expected_results_kpi']) : null,
+            'receive_raw_footage' => filled($validated['receive_raw_footage'] ?? null) ? trim((string) $validated['receive_raw_footage']) : null,
             'tracked_link_or_code' => filled($validated['tracked_link_or_code'] ?? null) ? trim((string) $validated['tracked_link_or_code']) : null,
-            'audience_approved_by_management' => $approved,
+            'live_post_url' => filled($validated['live_post_url'] ?? null) ? trim((string) $validated['live_post_url']) : null,
+            'drive_folder_url' => filled($validated['drive_folder_url'] ?? null) ? trim((string) $validated['drive_folder_url']) : null,
+            'audience_approved_by_management' => false,
             'posted_within_72h_with_link' => $request->boolean('posted_within_72h_with_link'),
             'clean_video_saved_to_drive' => $request->boolean('clean_video_saved_to_drive'),
             'notes' => filled($validated['notes'] ?? null) ? trim((string) $validated['notes']) : null,
-            'approved_by' => $approved ? $user->id : null,
+            'approved_by' => null,
+            'approved_at' => null,
             'created_by' => $user->id,
         ]);
 
-        return $this->redirectToModule($request, 'kpi.social-media.influencers', $validated['month_key'], $specialistId)
-            ->with('success', 'Influencer collaboration added.');
+        if ($request->input('_redirect') === 'show') {
+            return redirect()
+                ->route('kpi.social-media.influencers.show', $collab)
+                ->with('success', 'Collaboration brief submitted for Admin approval.');
+        }
+
+        return $this->redirectToModule($request, 'kpi.social-media.influencers', $monthKey, $specialistId)
+            ->with('success', 'Influencer collaboration submitted for Admin approval.');
     }
 
     /**
-     * KPI 4 — Update Influencer Checklist items.
+     * KPI 4 — Update Influencer Collaboration Brief (full 6-section edit or post-visit Steps 2 & 3 proof).
+     * Original `request_date` is always preserved; services & QAR total are recomputed from CRM `services`;
+     * approval status changes remain strictly Admin-only.
      */
     public function updateInfluencer(Request $request, SocialMediaInfluencerCollab $collab)
     {
         $user = $request->user();
-        $this->requireSpecialistMutation($user);
+        $this->requireAgentMutation($user);
         $this->requireOwnOrManager($user, $collab->specialist_id);
 
-        if (
-            !$this->isManager($user)
-            && $request->has('audience_approved_by_management')
-            && $request->boolean('audience_approved_by_management') !== (bool) $collab->audience_approved_by_management
-        ) {
-            abort(403, 'Only Admin or Operations Manager can change management audience approval.');
+        if (!$user->isAdmin()) {
+            if (
+                ($request->has('audience_approved_by_management')
+                    && $request->boolean('audience_approved_by_management') !== (bool) $collab->audience_approved_by_management)
+                || ($request->has('approval_status')
+                    && (string) $request->input('approval_status') !== (string) $collab->approval_status)
+            ) {
+                abort(403, 'Only Admin can change influencer approval status.');
+            }
+        }
+
+        if (!$this->isManager($user)) {
+            $lockedBriefFields = [
+                'specialist_id',
+                'coordinator_name',
+                'request_date',
+                'branch',
+                'influencer_name',
+                'handle',
+                'platform',
+                'follower_engagement',
+                'visit_date',
+                'arrival_time',
+                'estimated_duration',
+                'service_1_id',
+                'service_1',
+                'service_2_id',
+                'service_2',
+                'service_3_id',
+                'service_3',
+                'estimated_services_value_qar',
+                'primary_focus',
+                'video_type',
+                'video_type_detail',
+                'reels_tiktoks_qty',
+                'stories_qty',
+                'static_posts_qty',
+                'filming_by',
+                'equipment_expectations',
+                'lighting_needs',
+                'expected_live_date',
+                'required_tags_mentions',
+                'expected_results_kpi',
+                'receive_raw_footage',
+            ];
+            $attemptingBriefMutation = $request->boolean('_form_edit')
+                || collect($lockedBriefFields)->contains(fn (string $field) => $request->has($field));
+
+            if ($attemptingBriefMutation && !$collab->canBeEditedBySpecialist()) {
+                abort(403, 'Approved or declined collaborations can only be edited by Admin or Operations Manager.');
+            }
+        }
+
+        // Progressive workflow enforcement: deliverables (Steps 2 & 3) cannot be submitted until Admin approves the collaboration
+        $submittingDeliverables = $request->boolean('_deliverables_submit')
+            || $request->filled('live_post_url')
+            || $request->filled('drive_folder_url')
+            || ($request->has('posted_within_72h_with_link')
+                && $request->boolean('posted_within_72h_with_link') !== (bool) $collab->posted_within_72h_with_link)
+            || ($request->has('clean_video_saved_to_drive')
+                && $request->boolean('clean_video_saved_to_drive') !== (bool) $collab->clean_video_saved_to_drive);
+
+        if ($submittingDeliverables && $collab->approval_status !== SocialMediaInfluencerCollab::APPROVAL_APPROVED) {
+            abort(422, 'Deliverables can only be submitted after Admin approves this collaboration.');
         }
 
         $validated = $request->validate([
+            'specialist_id' => ['nullable', 'integer', 'exists:users,id'],
             'branch' => ['nullable', Rule::in(array_keys(SocialMediaInfluencerCollab::BRANCHES))],
             'influencer_name' => ['nullable', 'string', 'max:150'],
             'handle' => ['nullable', 'string', 'max:120'],
-            'platform' => ['nullable', Rule::in(array_keys(SocialMediaKpiSetting::PLATFORMS))],
+            'platform' => ['nullable', Rule::in(array_keys(SocialMediaInfluencerCollab::PLATFORMS))],
+            'follower_engagement' => ['nullable', 'string', 'max:120'],
             'visit_date' => ['nullable', 'date'],
+            'arrival_time' => ['nullable', 'string', 'max:32'],
+            'estimated_duration' => ['nullable', 'string', 'max:80'],
+            'service_1_id' => ['nullable', 'integer', 'exists:services,id'],
+            'service_2_id' => ['nullable', 'integer', 'exists:services,id'],
+            'service_3_id' => ['nullable', 'integer', 'exists:services,id'],
+            'primary_focus' => ['nullable', 'string', 'max:180'],
+            'video_type' => ['nullable', 'string', 'max:120'],
+            'video_type_detail' => ['nullable', 'string', 'max:180'],
+            'reels_tiktoks_qty' => ['nullable', 'string', 'max:60'],
+            'stories_qty' => ['nullable', 'string', 'max:60'],
+            'static_posts_qty' => ['nullable', 'string', 'max:60'],
+            'filming_by' => ['nullable', 'string', 'max:120'],
+            'equipment_expectations' => ['nullable', 'string', 'max:150'],
+            'lighting_needs' => ['nullable', 'string', 'max:255'],
+            'expected_live_date' => ['nullable', 'date'],
+            'required_tags_mentions' => ['nullable', 'string', 'max:180'],
+            'expected_results_kpi' => ['nullable', 'string', 'max:150'],
+            'receive_raw_footage' => ['nullable', 'string', 'max:32'],
             'tracked_link_or_code' => ['nullable', 'string', 'max:180'],
+            'live_post_url' => ['nullable', 'url', 'max:500'],
+            'drive_folder_url' => ['nullable', 'url', 'max:500'],
             'audience_approved_by_management' => ['nullable', 'boolean'],
             'posted_within_72h_with_link' => ['nullable', 'boolean'],
             'clean_video_saved_to_drive' => ['nullable', 'boolean'],
@@ -879,41 +1162,131 @@ class SocialMediaKpiController extends Controller
         ]);
 
         $patch = [];
+        $nullableStrings = [
+            'handle',
+            'follower_engagement',
+            'arrival_time',
+            'estimated_duration',
+            'primary_focus',
+            'video_type',
+            'video_type_detail',
+            'reels_tiktoks_qty',
+            'stories_qty',
+            'static_posts_qty',
+            'filming_by',
+            'equipment_expectations',
+            'lighting_needs',
+            'required_tags_mentions',
+            'expected_results_kpi',
+            'receive_raw_footage',
+            'tracked_link_or_code',
+            'live_post_url',
+            'drive_folder_url',
+            'notes',
+        ];
+        foreach ($nullableStrings as $field) {
+            if (array_key_exists($field, $validated)) {
+                $patch[$field] = filled($validated[$field]) ? trim((string) $validated[$field]) : null;
+            }
+        }
+
+        // Resolve coordinator strictly from active Social Media Editor users when editing the brief
+        if ($request->boolean('_form_edit') || $request->has('specialist_id')) {
+            $coordinatorEditor = $this->resolveCoordinatorEditor($user, $validated['specialist_id'] ?? $collab->specialist_id);
+            if ($coordinatorEditor) {
+                $patch['specialist_id'] = $coordinatorEditor->id;
+                $patch['coordinator_name'] = $coordinatorEditor->name;
+            }
+        }
+
+        // Resolve Services 1-3 & auto-computed QAR sum strictly from CRM `services` table
+        if ($request->boolean('_form_edit') || $request->hasAny(['service_1_id', 'service_2_id', 'service_3_id'])) {
+            $serviceData = $this->resolveSelectedCrmServices([
+                'service_1_id' => $request->has('service_1_id') ? ($validated['service_1_id'] ?? null) : ($request->boolean('_form_edit') ? null : $collab->service_1_id),
+                'service_2_id' => $request->has('service_2_id') ? ($validated['service_2_id'] ?? null) : ($request->boolean('_form_edit') ? null : $collab->service_2_id),
+                'service_3_id' => $request->has('service_3_id') ? ($validated['service_3_id'] ?? null) : ($request->boolean('_form_edit') ? null : $collab->service_3_id),
+            ]);
+            $patch = array_merge($patch, $serviceData);
+        }
+
         if (array_key_exists('branch', $validated) && $validated['branch'] !== null) {
             $patch['branch'] = $validated['branch'];
         }
         if (array_key_exists('influencer_name', $validated) && filled($validated['influencer_name'])) {
             $patch['influencer_name'] = trim((string) $validated['influencer_name']);
         }
-        if (array_key_exists('handle', $validated)) {
-            $patch['handle'] = filled($validated['handle']) ? trim((string) $validated['handle']) : null;
-        }
         if (array_key_exists('platform', $validated) && $validated['platform'] !== null) {
             $patch['platform'] = $validated['platform'];
         }
         if (array_key_exists('visit_date', $validated)) {
-            $patch['visit_date'] = !empty($validated['visit_date']) ? Carbon::parse($validated['visit_date'])->toDateString() : null;
+            $visitStr = !empty($validated['visit_date']) ? Carbon::parse($validated['visit_date'])->toDateString() : null;
+            $patch['visit_date'] = $visitStr;
+            if ($visitStr !== null && $request->boolean('_form_edit')) {
+                $patch['month_key'] = Carbon::parse($visitStr)->format('Y-m');
+            }
         }
-        if (array_key_exists('tracked_link_or_code', $validated)) {
-            $patch['tracked_link_or_code'] = filled($validated['tracked_link_or_code']) ? trim((string) $validated['tracked_link_or_code']) : null;
+        if (array_key_exists('expected_live_date', $validated)) {
+            $patch['expected_live_date'] = !empty($validated['expected_live_date']) ? Carbon::parse($validated['expected_live_date'])->toDateString() : null;
         }
-        if ($request->has('posted_within_72h_with_link')) {
-            $patch['posted_within_72h_with_link'] = $request->boolean('posted_within_72h_with_link');
+        if ($request->boolean('_deliverables_submit')) {
+            $liveUrl = array_key_exists('live_post_url', $patch) ? $patch['live_post_url'] : $collab->live_post_url;
+            $driveUrl = array_key_exists('drive_folder_url', $patch) ? $patch['drive_folder_url'] : $collab->drive_folder_url;
+
+            if ($liveUrl !== null) {
+                $patch['posted_within_72h_with_link'] = true;
+            } elseif ($request->has('live_post_url') && !$request->boolean('posted_within_72h_with_link')) {
+                $patch['posted_within_72h_with_link'] = false;
+            }
+
+            if ($driveUrl !== null) {
+                $patch['clean_video_saved_to_drive'] = true;
+            } elseif ($request->has('drive_folder_url') && !$request->boolean('clean_video_saved_to_drive')) {
+                $patch['clean_video_saved_to_drive'] = false;
+            }
+        } else {
+            if ($request->has('posted_within_72h_with_link')) {
+                $patch['posted_within_72h_with_link'] = $request->boolean('posted_within_72h_with_link');
+            } elseif (!empty($patch['live_post_url'])) {
+                $patch['posted_within_72h_with_link'] = true;
+            }
+
+            if ($request->has('clean_video_saved_to_drive')) {
+                $patch['clean_video_saved_to_drive'] = $request->boolean('clean_video_saved_to_drive');
+            } elseif (!empty($patch['drive_folder_url'])) {
+                $patch['clean_video_saved_to_drive'] = true;
+            }
         }
-        if ($request->has('clean_video_saved_to_drive')) {
-            $patch['clean_video_saved_to_drive'] = $request->boolean('clean_video_saved_to_drive');
-        }
-        if ($this->isManager($user) && $request->has('audience_approved_by_management')) {
+        if ($user->isAdmin() && $request->has('audience_approved_by_management')) {
             $newApproved = $request->boolean('audience_approved_by_management');
             $patch['audience_approved_by_management'] = $newApproved;
+            $patch['approval_status'] = $newApproved
+                ? SocialMediaInfluencerCollab::APPROVAL_APPROVED
+                : SocialMediaInfluencerCollab::APPROVAL_PENDING;
             $patch['approved_by'] = $newApproved ? $user->id : null;
+            $patch['approved_at'] = $newApproved ? now('Asia/Qatar') : null;
         }
-        if (array_key_exists('notes', $validated)) {
-            $patch['notes'] = filled($validated['notes']) ? trim((string) $validated['notes']) : null;
+
+        // Resubmitting a `changes_requested` brief from the edit form puts it cleanly back in `pending_approval`
+        if ($request->boolean('_form_edit') && $collab->approval_status === SocialMediaInfluencerCollab::APPROVAL_CHANGES) {
+            $patch['approval_status'] = SocialMediaInfluencerCollab::APPROVAL_PENDING;
+            $patch['approval_notes'] = null;
         }
 
         if ($patch !== []) {
             $collab->update($patch);
+        }
+
+        if ($request->input('_redirect') === 'show') {
+            $collab->refresh();
+            $successMsg = $request->boolean('_form_edit')
+                ? 'Collaboration brief updated.'
+                : ($collab->is_qualified
+                    ? 'Deliverables saved — collaboration is now Completed & Qualified.'
+                    : 'Deliverables saved.');
+
+            return redirect()
+                ->route('kpi.social-media.influencers.show', $collab)
+                ->with('success', $successMsg);
         }
 
         return $this->redirectToModule($request, 'kpi.social-media.influencers', $collab->month_key, $collab->specialist_id)
@@ -921,12 +1294,12 @@ class SocialMediaKpiController extends Controller
     }
 
     /**
-     * KPI 4 — Dedicated Management Audience Approval toggle (Admin / Operations Manager ONLY).
+     * KPI 4 — Dedicated Admin-Only Milestone 1 Audience Approval toggle.
      */
     public function toggleInfluencerApproval(Request $request, SocialMediaInfluencerCollab $collab)
     {
         $user = $request->user();
-        $this->requireManager($user);
+        abort_unless($user && $user->isAdmin(), 403, 'Only Admin can approve influencer collaborations.');
 
         $approved = $request->has('audience_approved_by_management')
             ? $request->boolean('audience_approved_by_management')
@@ -934,21 +1307,89 @@ class SocialMediaKpiController extends Controller
 
         $collab->update([
             'audience_approved_by_management' => $approved,
+            'approval_status' => $approved
+                ? SocialMediaInfluencerCollab::APPROVAL_APPROVED
+                : SocialMediaInfluencerCollab::APPROVAL_PENDING,
             'approved_by' => $approved ? $user->id : null,
+            'approved_at' => $approved ? now('Asia/Qatar') : null,
         ]);
 
+        if ($request->input('_redirect') === 'show') {
+            return redirect()
+                ->route('kpi.social-media.influencers.show', $collab)
+                ->with('success', $approved ? 'Collaboration approved by Admin.' : 'Admin approval removed.');
+        }
+
         return $this->redirectToModule($request, 'kpi.social-media.influencers', $collab->month_key, $collab->specialist_id)
-            ->with('success', $approved ? 'Influencer audience approved by management.' : 'Influencer audience approval removed.');
+            ->with('success', $approved ? 'Influencer audience approved by Admin.' : 'Influencer audience approval removed.');
+    }
+
+    /**
+     * KPI 4 — Structured Admin-Only Decision: Approve / Request Changes / Decline / Reopen.
+     */
+    public function decideInfluencerApproval(Request $request, SocialMediaInfluencerCollab $collab)
+    {
+        $user = $request->user();
+        abort_unless($user && $user->isAdmin(), 403, 'Only Admin can approve, request changes, or decline influencer collaborations.');
+
+        $validated = $request->validate([
+            'decision' => ['required', Rule::in(['approve', 'request_changes', 'decline', 'reopen'])],
+            'approval_notes' => ['required_if:decision,request_changes', 'nullable', 'string', 'max:2000'],
+        ]);
+
+        $notes = filled($validated['approval_notes'] ?? null) ? trim((string) $validated['approval_notes']) : null;
+
+        if ($validated['decision'] === 'approve') {
+            $collab->update([
+                'approval_status' => SocialMediaInfluencerCollab::APPROVAL_APPROVED,
+                'audience_approved_by_management' => true,
+                'approved_by' => $user->id,
+                'approved_at' => now('Asia/Qatar'),
+                'approval_notes' => $notes,
+            ]);
+            $msg = 'Collaboration approved. Branch brief is ready to share.';
+        } elseif ($validated['decision'] === 'request_changes') {
+            $collab->update([
+                'approval_status' => SocialMediaInfluencerCollab::APPROVAL_CHANGES,
+                'audience_approved_by_management' => false,
+                'approved_by' => null,
+                'approved_at' => null,
+                'approval_notes' => $notes,
+            ]);
+            $msg = 'Changes requested. Specialist can now update and resubmit the brief.';
+        } elseif ($validated['decision'] === 'reopen') {
+            $collab->update([
+                'approval_status' => SocialMediaInfluencerCollab::APPROVAL_PENDING,
+                'audience_approved_by_management' => false,
+                'approved_by' => null,
+                'approved_at' => null,
+                'approval_notes' => null,
+            ]);
+            $msg = 'Collaboration reopened for Admin review.';
+        } else {
+            $collab->update([
+                'approval_status' => SocialMediaInfluencerCollab::APPROVAL_DECLINED,
+                'audience_approved_by_management' => false,
+                'approved_by' => null,
+                'approved_at' => null,
+                'approval_notes' => $notes,
+            ]);
+            $msg = 'Collaboration declined.';
+        }
+
+        return redirect()
+            ->route('kpi.social-media.influencers.show', $collab)
+            ->with('success', $msg);
     }
 
     public function destroyInfluencer(Request $request, SocialMediaInfluencerCollab $collab)
     {
         $user = $request->user();
-        $this->requireSpecialistMutation($user);
-        $this->requireOwnOrManager($user, $collab->specialist_id);
 
-        if (!$this->isManager($user) && $collab->audience_approved_by_management) {
-            abort(403, 'Management-approved influencer collaborations can only be deleted by Admin or Operations Manager.');
+        if ($collab->isLockedForNonAdminDelete()) {
+            abort_unless($user && $user->isAdmin(), 403, 'Approved or qualified influencer collaborations can only be deleted by Admin.');
+        } else {
+            $this->requireManager($user);
         }
 
         $monthKey = $collab->month_key;
@@ -960,12 +1401,13 @@ class SocialMediaKpiController extends Controller
     }
 
     /**
-     * KPI 5 — Log Qualified Inbound Queries (IG / TikTok / FB).
+     * Qualified Inbound Queries — Manual override endpoint (Admin / Operations Manager ONLY;
+     * organic queries auto-sync live from CRM Social Leads).
      */
     public function storeInboundQuery(Request $request)
     {
         $user = $request->user();
-        $this->requireSpecialistMutation($user);
+        $this->requireManager($user);
 
         $validated = $request->validate([
             'log_date' => ['required', 'date'],
@@ -998,8 +1440,7 @@ class SocialMediaKpiController extends Controller
     public function destroyInboundQuery(Request $request, SocialMediaInboundQuery $query)
     {
         $user = $request->user();
-        $this->requireSpecialistMutation($user);
-        $this->requireOwnOrManager($user, $query->specialist_id);
+        $this->requireManager($user);
 
         $monthKey = $query->month_key;
         $specialistId = $query->specialist_id;
@@ -1020,29 +1461,47 @@ class SocialMediaKpiController extends Controller
     {
         $user = $request->user();
         $selectedMonth = $this->resolveMonthKey($request->query('month'));
+        $editors = $this->scoreService->activeEditors();
+        $agents = $this->scoreService->activeAgents();
         $specialists = $this->scoreService->activeSpecialists();
 
-        $selectedSpecialist = null;
-        if ($this->isSpecialist($user)) {
-            $selectedSpecialist = $user;
-        } else {
-            $requestedId = (int) $request->query('specialist', 0);
-            if ($requestedId > 0) {
-                $selectedSpecialist = $specialists->firstWhere('id', $requestedId);
-            }
-            if (!$selectedSpecialist && $specialists->isNotEmpty()) {
-                $selectedSpecialist = $specialists->first();
-            }
+        $canManage = $this->isManager($user);
+        $requestedId = (int) $request->query('specialist', 0);
+
+        $selectedEditor = null;
+        if ($user && $user->isSocialMediaEditor()) {
+            $selectedEditor = $user;
+        } elseif ($requestedId > 0 && $editors->firstWhere('id', $requestedId)) {
+            $selectedEditor = $editors->firstWhere('id', $requestedId);
+        } elseif ($editors->isNotEmpty()) {
+            $selectedEditor = $editors->first();
         }
 
-        $scorecard = $this->scoreService->buildForMonth($selectedMonth, $selectedSpecialist);
+        $selectedAgent = null;
+        if ($user && $user->isSocialMediaAgent()) {
+            $selectedAgent = $user;
+        } elseif ($requestedId > 0 && $agents->firstWhere('id', $requestedId)) {
+            $selectedAgent = $agents->firstWhere('id', $requestedId);
+        } elseif ($agents->isNotEmpty()) {
+            $selectedAgent = $agents->first();
+        }
+
+        $selectedSpecialist = null;
+        if ($user && $user->isSocialMediaTeam()) {
+            $selectedSpecialist = $user;
+        } elseif ($requestedId > 0 && $specialists->firstWhere('id', $requestedId)) {
+            $selectedSpecialist = $specialists->firstWhere('id', $requestedId);
+        } elseif ($specialists->isNotEmpty()) {
+            $selectedSpecialist = $specialists->first();
+        }
+
+        $scorecard = $this->scoreService->buildForMonth($selectedMonth, $selectedEditor, $selectedAgent);
 
         $nowQatar = now('Asia/Qatar');
         $defaultFriday = $nowQatar->isFriday()
             ? $nowQatar->toDateString()
             : $nowQatar->copy()->previous(Carbon::FRIDAY)->toDateString();
 
-        $canManage = $this->isManager($user);
         $baseQuery = array_filter([
             'month' => $selectedMonth,
             'specialist' => ($canManage && $selectedSpecialist) ? $selectedSpecialist->id : null,
@@ -1050,13 +1509,19 @@ class SocialMediaKpiController extends Controller
 
         return [
             'selectedMonth' => $selectedMonth,
+            'editors' => $editors,
+            'agents' => $agents,
             'specialists' => $specialists,
+            'selectedEditor' => $selectedEditor,
+            'selectedAgent' => $selectedAgent,
             'selectedSpecialist' => $selectedSpecialist,
             'scorecard' => $scorecard,
             'weeklyCalendar' => $this->buildWeeklyCalendarSummary($selectedMonth),
             'isAdmin' => (bool) ($user && $user->isAdmin()),
             'canManage' => $canManage,
-            'canLogSpecialistWork' => $this->canMutateSpecialistLogs($user),
+            'canUploadGraphics' => $this->canExecuteEditorWork($user),
+            'canMutateInfluencers' => $this->canExecuteAgentWork($user),
+            'canLogSpecialistWork' => $this->canExecuteEditorWork($user) || $this->canExecuteAgentWork($user),
             'baseQuery' => $baseQuery,
             'defaultFriday' => $defaultFriday,
             'defaultWeekStart' => $nowQatar->copy()->startOfWeek(Carbon::MONDAY)->toDateString(),
@@ -1069,8 +1534,7 @@ class SocialMediaKpiController extends Controller
     }
 
     /**
-     * Build a live weekly summary from `social_content_plans` for the 6th planner card on the Hub.
-     * Strictly informational — does NOT modify the 5-pillar 100-point KPI scorecard math.
+     * Build a live weekly summary from `social_content_plans` for the planner card on the Hub.
      *
      * @return array{week_start: string, week_label: string, is_current_week: bool, completed_count: int, total_days: int, pct: int}
      */
@@ -1128,14 +1592,29 @@ class SocialMediaKpiController extends Controller
         return $user->isAdmin() || in_array(strtolower(trim((string) $user->role)), ['ops_lead'], true);
     }
 
-    private function isSpecialist(?User $user): bool
+    private function isEditorRole(?User $user): bool
     {
-        return $user !== null && strtolower(trim((string) $user->role)) === 'social_media_editor';
+        return $user !== null && ($user->isSocialMediaEditor() || $user->isLegacySocialMediaSpecialist());
     }
 
-    private function canMutateSpecialistLogs(?User $user): bool
+    private function isAgentRole(?User $user): bool
     {
-        return $this->isManager($user) || $this->isSpecialist($user);
+        return $user !== null && ($user->isSocialMediaAgent() || $user->isLegacySocialMediaSpecialist());
+    }
+
+    private function isSpecialist(?User $user): bool
+    {
+        return $user !== null && $user->isSocialMediaTeam();
+    }
+
+    private function canExecuteEditorWork(?User $user): bool
+    {
+        return $this->isManager($user) || $this->isEditorRole($user);
+    }
+
+    private function canExecuteAgentWork(?User $user): bool
+    {
+        return $this->isManager($user) || $this->isAgentRole($user);
     }
 
     private function requireWorkspaceAccess(?User $user): void
@@ -1146,11 +1625,11 @@ class SocialMediaKpiController extends Controller
 
         $role = strtolower(trim((string) $user->role));
         $allowed = $this->isManager($user)
-            || $role === 'social_media_editor'
+            || $user->isSocialMediaTeam()
             || $role === 'marketing_specialist';
 
         if (!$allowed) {
-            abort(403, 'You do not have permission to access Social Media KPIs.');
+            abort(403, 'You do not have permission to access Marketing Content workspaces.');
         }
     }
 
@@ -1161,10 +1640,17 @@ class SocialMediaKpiController extends Controller
         }
     }
 
-    private function requireSpecialistMutation(?User $user): void
+    private function requireEditorMutation(?User $user): void
     {
-        if (!$this->canMutateSpecialistLogs($user)) {
-            abort(403, 'You do not have permission to log or edit Social Media KPI records.');
+        if (!$this->canExecuteEditorWork($user)) {
+            abort(403, 'Only Social Media Editor, Admin, or Operations Manager can perform this action.');
+        }
+    }
+
+    private function requireAgentMutation(?User $user): void
+    {
+        if (!$this->canExecuteAgentWork($user)) {
+            abort(403, 'Only Social Media Agent, Admin, or Operations Manager can perform this action.');
         }
     }
 
@@ -1177,6 +1663,103 @@ class SocialMediaKpiController extends Controller
         if ($recordSpecialistId !== null && $recordSpecialistId !== (int) $user->id) {
             abort(403, 'You can only modify your own Social Media KPI logs.');
         }
+    }
+
+    /**
+     * Load active CRM Services with category name and QAR price for searchable Alpine pickers.
+     *
+     * @return list<array{id: int, name: string, category: string, price: float}>
+     */
+    private function crmServicesForPicker(): array
+    {
+        if (!Schema::hasTable('services')) {
+            return [];
+        }
+
+        return Service::query()
+            ->with('category:id,name')
+            ->orderBy('name')
+            ->get(['id', 'name', 'category_id', 'price'])
+            ->map(static fn (Service $svc): array => [
+                'id' => (int) $svc->id,
+                'name' => (string) $svc->name,
+                'category' => (string) ($svc->category?->name ?? ''),
+                'price' => round((float) ($svc->price ?? 0), 2),
+            ])
+            ->values()
+            ->all();
+    }
+
+    /**
+     * Resolve the active Social Media Agent (`social_media_agent`) user for Influencer Coordinator Name & specialist_id.
+     *   - 0 active agents: returns null (never defaults to Admin / Editor / logged-in non-agent).
+     *   - 1 active agent: always returns that agent, even when Admin submits.
+     *   - 2+ active agents: returns the matching requested active agent, else acting user (if agent), else first agent.
+     */
+    private function resolveCoordinatorEditor(User $actingUser, mixed $requestedSpecialistId = null): ?User
+    {
+        $agents = $this->scoreService->activeAgents();
+        if ($agents->isEmpty()) {
+            return null;
+        }
+
+        if ($agents->count() === 1) {
+            return $agents->first();
+        }
+
+        if (is_numeric($requestedSpecialistId)) {
+            $matched = $agents->firstWhere('id', (int) $requestedSpecialistId);
+            if ($matched) {
+                return $matched;
+            }
+        }
+
+        if ($this->isAgentRole($actingUser)) {
+            return $agents->firstWhere('id', (int) $actingUser->id) ?? $actingUser;
+        }
+
+        return $agents->first();
+    }
+
+    /**
+     * Authoritatively look up selected CRM service IDs and compute the exact summed QAR value.
+     *
+     * @param  array<string, mixed>  $validated
+     * @return array{service_1_id: ?int, service_1: ?string, service_2_id: ?int, service_2: ?string, service_3_id: ?int, service_3: ?string, estimated_services_value_qar: ?float}
+     */
+    private function resolveSelectedCrmServices(array $validated): array
+    {
+        $slotIds = [
+            1 => !empty($validated['service_1_id']) ? (int) $validated['service_1_id'] : null,
+            2 => !empty($validated['service_2_id']) ? (int) $validated['service_2_id'] : null,
+            3 => !empty($validated['service_3_id']) ? (int) $validated['service_3_id'] : null,
+        ];
+
+        $uniqueIds = array_values(array_unique(array_filter($slotIds, static fn (?int $id): bool => $id !== null)));
+        $servicesById = ($uniqueIds !== [] && Schema::hasTable('services'))
+            ? Service::query()->whereIn('id', $uniqueIds)->get(['id', 'name', 'price'])->keyBy('id')
+            : collect();
+
+        $resolved = [];
+        $totalQar = 0.0;
+        $selectedCount = 0;
+
+        foreach ($slotIds as $slot => $id) {
+            $svc = $id !== null ? $servicesById->get($id) : null;
+            if ($svc) {
+                $resolved["service_{$slot}_id"] = (int) $svc->id;
+                $resolved["service_{$slot}"] = (string) $svc->name;
+                $totalQar += (float) ($svc->price ?? 0);
+                $selectedCount++;
+            } else {
+                $resolved["service_{$slot}_id"] = null;
+                $resolved["service_{$slot}"] = null;
+            }
+        }
+
+        $resolved['estimated_services_value_qar'] = $selectedCount > 0 ? round($totalQar, 2) : null;
+
+        return $resolved;
     }
 
     private function resolveTargetSpecialistId(User $user, mixed $requestedId): ?int

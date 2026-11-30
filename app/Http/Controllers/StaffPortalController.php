@@ -264,6 +264,7 @@ class StaffPortalController extends Controller
         $isSalonManager = in_array($roleSlug, ['salon_manager', 'manager'], true);
         $isMarketingSpecialist = $roleSlug === 'marketing_specialist';
         $isSocialMediaEditor = $roleSlug === 'social_media_editor';
+        $isSocialMediaAgent = $roleSlug === 'social_media_agent';
         $isLeaveEligible = $user->exists
             ? $user->isLeaveEligible()
             : ($staff ? $staff->isLeaveEligible() : false);
@@ -413,6 +414,7 @@ class StaffPortalController extends Controller
             'isSalonManager' => $isSalonManager,
             'isMarketingSpecialist' => $isMarketingSpecialist,
             'isSocialMediaEditor' => $isSocialMediaEditor,
+            'isSocialMediaAgent' => $isSocialMediaAgent,
             'isLeaveEligible' => $isLeaveEligible,
             'isSkillsEligible' => $isSkillsEligible,
             'isAdminPreview' => $isAdminPreview,
@@ -466,7 +468,9 @@ class StaffPortalController extends Controller
                 'sales_coordinator' => 'Remote Sales Coordination & Lead Pipeline',
                 'ops_lead' => 'Remote Operations & SLA Oversight',
                 'marketing_specialist' => 'Performance Ads & Growth Marketing',
-                'social_media_editor' => 'Social Content & Reels Production',
+                'social_media_editor' => 'Social Content Calendar, Graphics & Assets',
+                'social_media_agent' => 'Influencers, DM SLA & Organic Social Leads',
+                'social_media_specialist' => 'Social Content & Community',
                 'legal_team' => 'Legal Compliance & Documentation Vault',
                 default => 'Laleen Remote Operations Team',
             };

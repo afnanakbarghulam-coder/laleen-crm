@@ -11,6 +11,8 @@ use App\Models\Service;
 use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Schema;
+use Illuminate\Validation\Rule;
 
 class LeadController extends Controller
 {
@@ -23,12 +25,31 @@ class LeadController extends Controller
         'all_time' => 'All Time',
     ];
 
+    private function isScopedSocialLeadAgent(?User $user): bool
+    {
+        return (bool) ($user && ($user->isSocialMediaAgent() || $user->isLegacySocialMediaSpecialist()));
+    }
+
+    private function rejectSocialMediaEditor(?User $user): void
+    {
+        if ($user && $user->isSocialMediaEditor()) {
+            abort(403, 'Social Media Editor does not have access to CRM Leads.');
+        }
+    }
+
     public function index(Request $request)
     {
+        $user = $request->user();
+        $this->rejectSocialMediaEditor($user);
+        $isOrganicEditor = $this->isScopedSocialLeadAgent($user);
         $today = Lead::salonToday();
         $todayDateStr = $today->toDateString();
 
-        $query = Lead::query()->with(['agent', 'customer', 'appointment:id,status', 'adLeadEntry:id,category,date', 'adLeadEntries:id,lead_id,category,date']);
+        $query = Lead::query()->with(['agent', 'customer', 'loggedBy:id,name', 'appointment:id,status', 'adLeadEntry:id,category,date', 'adLeadEntries:id,lead_id,category,date']);
+        if ($isOrganicEditor) {
+            $query->organicSocial();
+        }
+
         $tab = $request->input('tab');
         $alertFilter = $request->input('alert_filter');
         if (!$alertFilter && $request->input('followup_filter') === 'pending') {
@@ -36,10 +57,10 @@ class LeadController extends Controller
         }
 
         $hasExplicitNonDefaultParams = !empty($alertFilter)
-            || $tab === 'all'
-            || $request->hasAny(['category', 'service_interest', 'followup_date', 'phone_number', 'start_date', 'end_date', 'agent_id', 'alert_filter', 'followup_filter']);
+            || in_array($tab, ['all', 'social_leads'], true)
+            || $request->hasAny(['category', 'service_interest', 'followup_date', 'phone_number', 'start_date', 'end_date', 'agent_id', 'alert_filter', 'followup_filter', 'source']);
 
-        $isDueTodayView = (!$hasExplicitNonDefaultParams)
+        $isDueTodayView = (!$isOrganicEditor && !$hasExplicitNonDefaultParams)
             || ($tab === 'due_today' && empty($alertFilter) && !$request->filled('followup_date'));
 
         $activeFollowupDate = null;
@@ -81,6 +102,9 @@ class LeadController extends Controller
                         });
                 })->orWhereHas('appointment', fn ($ap) => $ap->whereNotIn('status', ['cancelled', 'no_show']));
             });
+        } elseif ($tab === 'social_leads') {
+            $activeTab = 'social_leads';
+            $query->organicSocial();
         } elseif ($isDueTodayView) {
             // Default fresh /leads view: open leads whose next_followup_date equals today in Asia/Qatar
             // (aligned cleanly with the Morning Money Brief "Due Today" counter).
@@ -95,7 +119,7 @@ class LeadController extends Controller
             $activeFollowupDate = (string) $request->input('followup_date');
             $activeTab = $activeFollowupDate === $todayDateStr ? 'due_today' : 'date';
         } else {
-            $activeTab = 'all';
+            $activeTab = $isOrganicEditor ? 'social_leads' : 'all';
         }
 
         if ($request->filled('category')) {
@@ -128,6 +152,13 @@ class LeadController extends Controller
             $query->where('assigned_agent_id', $request->agent_id);
         }
 
+        if ($request->filled('source') && Schema::hasColumn('leads', 'source')) {
+            $reqSource = trim((string) $request->input('source'));
+            if (!$isOrganicEditor || Lead::isOrganicSource($reqSource)) {
+                $query->where('source', $reqSource);
+            }
+        }
+
         if ($alertFilter === 'pending_followups') {
             $query->orderBy('next_followup_date', 'asc')->orderByDesc('id');
         } else {
@@ -135,16 +166,20 @@ class LeadController extends Controller
         }
 
         $tableHeading = match (true) {
+            $activeTab === 'social_leads' => 'Social Leads',
             $activeTab === 'overdue' => 'Overdue Follow-ups',
             $activeTab === 'unscheduled' => 'Needs Follow-up Date',
             $activeTab === 'booked' => 'Booked',
             $activeTab === 'pending_followups' => 'Pending Follow-ups',
-            $activeTab === 'due_today' => "Today's Follow-ups (" . $today->format('d M Y') . ')',
+            $activeTab === 'due_today' => "Today's Follow-ups · " . $today->format('d M Y'),
             $activeFollowupDate !== null => 'Follow-ups for ' . Carbon::parse($activeFollowupDate)->format('d M Y'),
             default => 'All Leads',
         };
 
         $leads = $query->get();
+        $socialLeadsCount = Schema::hasColumn('leads', 'source')
+            ? Lead::query()->organicSocial()->count()
+            : 0;
         $agents = User::where('role', 'agent')->get();
         $services = Service::orderBy('name')->pluck('name');
         $serviceCombos = Combo::with('services:id,name')
@@ -153,23 +188,49 @@ class LeadController extends Controller
             })
             ->orderBy('name')
             ->get();
-        $overdueLeads = $this->overdueLeadsQuery()->orderBy('next_followup_date')->get();
-        $unscheduledLeads = $this->unscheduledLeadsQuery()->orderByDesc('created_at')->get();
-        $overdueCount = $overdueLeads->count();
-        $unscheduledCount = $unscheduledLeads->count();
-        $bookedCount = Lead::with('appointment:id,status')
-            ->where(function ($q) {
-                $q->where('needful_done', 'booked')->orWhereNotNull('appointment_id');
-            })
-            ->get()
-            ->filter(fn (Lead $l) => $l->isBookedConversion())
-            ->count();
 
-        $morningBrief = $this->buildMorningMoneyBrief($overdueCount, $unscheduledCount);
-        $dueTodayCount = $morningBrief['due_today_count'];
-        $topMoneyLeads = $morningBrief['top_money_leads'];
-        $topThreePotentialQar = $morningBrief['top_three_potential_qar'];
-        $morningBriefText = $morningBrief['brief_text'];
+        if ($isOrganicEditor) {
+            $overdueLeads = $this->overdueLeadsQuery()->organicSocial()->orderBy('next_followup_date')->get();
+            $unscheduledLeads = $this->unscheduledLeadsQuery()->organicSocial()->orderByDesc('created_at')->get();
+            $overdueCount = $overdueLeads->count();
+            $unscheduledCount = $unscheduledLeads->count();
+            $bookedCount = Lead::query()
+                ->organicSocial()
+                ->with('appointment:id,status')
+                ->where(function ($q) {
+                    $q->where('needful_done', 'booked')->orWhereNotNull('appointment_id');
+                })
+                ->get()
+                ->filter(fn (Lead $l) => $l->isBookedConversion())
+                ->count();
+            $dueTodayCount = Lead::query()
+                ->organicSocial()
+                ->whereNotNull('next_followup_date')
+                ->whereDate('next_followup_date', $todayDateStr)
+                ->where(function ($q) {
+                    $q->whereNull('needful_done')->orWhereNotIn('needful_done', Lead::CLOSED_STATUSES);
+                })
+                ->count();
+        } else {
+            $overdueLeads = $this->overdueLeadsQuery()->orderBy('next_followup_date')->get();
+            $unscheduledLeads = $this->unscheduledLeadsQuery()->orderByDesc('created_at')->get();
+            $overdueCount = $overdueLeads->count();
+            $unscheduledCount = $unscheduledLeads->count();
+            $bookedCount = Lead::with('appointment:id,status')
+                ->where(function ($q) {
+                    $q->where('needful_done', 'booked')->orWhereNotNull('appointment_id');
+                })
+                ->get()
+                ->filter(fn (Lead $l) => $l->isBookedConversion())
+                ->count();
+            $dueTodayCount = Lead::query()
+                ->whereNotNull('next_followup_date')
+                ->whereDate('next_followup_date', $todayDateStr)
+                ->where(function ($q) {
+                    $q->whereNull('needful_done')->orWhereNotIn('needful_done', Lead::CLOSED_STATUSES);
+                })
+                ->count();
+        }
 
         $pendingFollowupsSummary = Lead::pendingFollowUpsSummary($request->user());
         $pendingFollowupsCount = $pendingFollowupsSummary['total_count'];
@@ -190,10 +251,6 @@ class LeadController extends Controller
             'overdueCount',
             'unscheduledCount',
             'dueTodayCount',
-            'topMoneyLeads',
-            'topThreePotentialQar',
-            'morningBriefText',
-            'morningBrief',
             'bookedCount',
             'alertFilter',
             'activeTab',
@@ -206,7 +263,9 @@ class LeadController extends Controller
             'pendingFollowupItems',
             'pendingFollowupModels',
             'adLeadCategories',
-            'adLeadBranches'
+            'adLeadBranches',
+            'socialLeadsCount',
+            'isOrganicEditor'
         ));
     }
 
@@ -228,8 +287,19 @@ class LeadController extends Controller
         //
     }
 
+    /**
+     * Standard `+ Add Lead` flow (WhatsApp, Walk-in, Referral).
+     * Strictly separated from `+ Add Social Lead` (`storeSocial`) — rejects organic sources
+     * and blocks Social Media Editor cleanly.
+     */
     public function store(Request $request)
     {
+        $user = $request->user();
+        $this->rejectSocialMediaEditor($user);
+        if ($this->isScopedSocialLeadAgent($user)) {
+            abort(403, 'Social Media Agent must submit organic leads via the Add Social Lead form.');
+        }
+
         if ($request->filled('category')) {
             $normalizedCat = Lead::normalizeCategories([$request->input('category')])[0] ?? $request->input('category');
             $request->merge(['category' => $normalizedCat]);
@@ -248,6 +318,17 @@ class LeadController extends Controller
             'service_interest.*' => 'string|max:255',
             'next_followup_date' => 'required|date',
             'customer_id' => 'nullable|exists:customers,id',
+            'source' => [
+                'nullable',
+                'string',
+                'max:120',
+                function (string $attribute, mixed $value, \Closure $fail): void {
+                    if (Lead::isOrganicSource((string) $value)) {
+                        $fail('Organic Social leads must be logged via the Add Social Lead form.');
+                    }
+                },
+            ],
+            'branch' => 'nullable|string|max:60',
             'needful_done' => 'nullable|in:' . implode(',', array_keys(Lead::MANUAL_NEEDFUL_STATUSES)),
         ]), [
             'needful_done.in' => 'Leads can only be marked as Booked automatically by creating a Calendar appointment.',
@@ -257,6 +338,7 @@ class LeadController extends Controller
         $normalizedServiceInterests = Lead::normalizeServiceInterests((array) $request->service_interest);
         $customer = $this->resolveOrCreateCustomer($normalizedPhone, $request->customer_id, $request->customer_name);
 
+        $sourceVal = $request->filled('source') ? trim((string) $request->source) : null;
         $existingLead = $this->findDuplicateLead($normalizedPhone, $request->category, $normalizedServiceInterests);
 
         if ($existingLead) {
@@ -274,25 +356,25 @@ class LeadController extends Controller
             $primaryCategory = Lead::resolvePrimaryCategory($mergedCategories);
 
             $existingUpdatePayload = [
-            'customer_id' => $existingLead->customer_id ?: $customer->id,
-            'assigned_agent_id' => $request->assigned_agent_id ?: $existingLead->assigned_agent_id,
-            'category' => $primaryCategory ?: $existingLead->category,
-            'categories' => $mergedCategories,
-            'customer_remarks' => $mergedRemarks !== '' ? $mergedRemarks : null,
-            'service_interest' => !empty($mergedServices) ? $mergedServices : $existingLead->service_interest,
-            'next_followup_date' => $request->next_followup_date ?: $existingLead->next_followup_date,
-        ];
-        if ($request->filled('source') && \Illuminate\Support\Facades\Schema::hasColumn('leads', 'source')) {
-            $existingUpdatePayload['source'] = trim((string) $request->source);
-        }
-        if ($request->filled('branch') && \Illuminate\Support\Facades\Schema::hasColumn('leads', 'branch')) {
-            $normBranch = Customer::normalizeBranch((string) $request->branch);
-            if ($normBranch) {
-                $existingUpdatePayload['branch'] = $normBranch;
-                Customer::syncBranchFromActivity($customer->id, $normalizedPhone, $normBranch);
+                'customer_id' => $existingLead->customer_id ?: $customer->id,
+                'assigned_agent_id' => $request->assigned_agent_id ?: $existingLead->assigned_agent_id,
+                'category' => $primaryCategory ?: $existingLead->category,
+                'categories' => $mergedCategories,
+                'customer_remarks' => $mergedRemarks !== '' ? $mergedRemarks : null,
+                'service_interest' => !empty($mergedServices) ? $mergedServices : $existingLead->service_interest,
+                'next_followup_date' => $request->next_followup_date ?: $existingLead->next_followup_date,
+            ];
+            if ($sourceVal !== null && Schema::hasColumn('leads', 'source')) {
+                $existingUpdatePayload['source'] = $sourceVal;
             }
-        }
-        $existingLead->update($existingUpdatePayload);
+            if ($request->filled('branch') && Schema::hasColumn('leads', 'branch')) {
+                $normBranch = Customer::normalizeBranch((string) $request->branch);
+                if ($normBranch) {
+                    $existingUpdatePayload['branch'] = $normBranch;
+                    Customer::syncBranchFromActivity($customer->id, $normalizedPhone, $normBranch);
+                }
+            }
+            $existingLead->update($existingUpdatePayload);
 
             return redirect()->route('leads.index')
                 ->with('existing_lead_id', $existingLead->id)
@@ -300,6 +382,7 @@ class LeadController extends Controller
         }
 
         $initialCategories = Lead::normalizeCategories([$request->category]);
+        $initialNeedful = $request->input('needful_done') ?: null;
 
         $createPayload = [
             'phone' => $normalizedPhone,
@@ -309,12 +392,16 @@ class LeadController extends Controller
             'categories' => $initialCategories,
             'customer_remarks' => $request->customer_remarks,
             'service_interest' => $normalizedServiceInterests,
-            'next_followup_date' => $request->next_followup_date,
+            'needful_done' => $initialNeedful,
+            'next_followup_date' => in_array($initialNeedful, Lead::CLOSED_STATUSES, true) ? null : $request->next_followup_date,
         ];
-        if ($request->filled('source') && \Illuminate\Support\Facades\Schema::hasColumn('leads', 'source')) {
-            $createPayload['source'] = trim((string) $request->source);
+        if (Schema::hasColumn('leads', 'logged_by_user_id') && $user) {
+            $createPayload['logged_by_user_id'] = $user->id;
         }
-        if ($request->filled('branch') && \Illuminate\Support\Facades\Schema::hasColumn('leads', 'branch')) {
+        if ($sourceVal !== null && Schema::hasColumn('leads', 'source')) {
+            $createPayload['source'] = $sourceVal;
+        }
+        if ($request->filled('branch') && Schema::hasColumn('leads', 'branch')) {
             $normBranch = Customer::normalizeBranch((string) $request->branch);
             if ($normBranch) {
                 $createPayload['branch'] = $normBranch;
@@ -327,18 +414,132 @@ class LeadController extends Controller
         return redirect()->back()->with('success', 'Lead added successfully.');
     }
 
-    public function show(Lead $lead)
+    /**
+     * Dedicated `+ Add Social Lead` flow (Organic Instagram, Organic TikTok, Organic Facebook).
+     * Strictly accepts ONLY organic_* sources, auto-sets next_followup_date = today (Asia/Qatar),
+     * initial status = New / Pending, and inbound_qualification_status = pending so the lead enters
+     * the WhatsApp team's daily queue and feeds KPI 5 automatically upon contact.
+     */
+    public function storeSocial(Request $request)
     {
-        //
+        $user = $request->user();
+        $this->rejectSocialMediaEditor($user);
+        $isOrganicEditor = $this->isScopedSocialLeadAgent($user);
+
+        if (!$request->filled('phone_number') && $request->filled('phone')) {
+            [$splitCc, $splitNum] = Lead::splitPhone((string) $request->input('phone'));
+            $request->merge([
+                'country_code' => $request->input('country_code') ?: $splitCc,
+                'phone_number' => $splitNum,
+            ]);
+        }
+        if (!$request->filled('country_code')) {
+            $request->merge(['country_code' => '974']);
+        }
+
+        if ($isOrganicEditor) {
+            if (
+                $request->filled('needful_done')
+                || ($request->filled('inbound_qualification_status')
+                    && $request->input('inbound_qualification_status') !== Lead::INBOUND_QUAL_PENDING)
+            ) {
+                abort(403, 'Social Media Agent cannot set lead status or qualification.');
+            }
+        }
+
+        $rawSource = strtolower(trim((string) $request->input('source', '')));
+        if ($rawSource !== '' && !Lead::isOrganicSource($rawSource)) {
+            if ($isOrganicEditor) {
+                abort(403, 'Social Media Agent can only log Organic Social leads (Instagram, TikTok, or Facebook).');
+            }
+        }
+        if ($rawSource !== '') {
+            $request->merge(['source' => $rawSource]);
+        }
+
+        $rawInterest = $request->input('service_interest');
+        if (is_string($rawInterest) && trim($rawInterest) !== '') {
+            $request->merge(['service_interest' => [trim($rawInterest)]]);
+        } elseif (is_array($rawInterest) && !empty($rawInterest)) {
+            $request->merge(['service_interest' => Lead::normalizeServiceInterests($rawInterest)]);
+        } else {
+            $request->merge(['service_interest' => [Lead::GENERAL_INQUIRY_OPTION]]);
+        }
+
+        $request->validate(array_merge(Lead::phoneValidationRules($request->input('country_code')), [
+            'customer_name' => 'required|string|max:255',
+            'source' => ['required', Rule::in(array_keys(Lead::ORGANIC_SOCIAL_SOURCES))],
+            'service_interest' => 'required|array|min:1',
+            'service_interest.*' => 'string|max:255',
+            'customer_id' => 'nullable|exists:customers,id',
+            'customer_remarks' => 'nullable|string|max:2000',
+        ]), [
+            'source.in' => 'Social Leads must use Organic Instagram, Organic TikTok, or Organic Facebook.',
+        ]);
+
+        $normalizedPhone = Lead::normalizePhone($request->country_code, $request->phone_number);
+        $normalizedServiceInterests = Lead::normalizeServiceInterests((array) $request->service_interest);
+        $customer = $this->resolveOrCreateCustomer($normalizedPhone, $request->customer_id, $request->customer_name);
+
+        $todayDateStr = Lead::salonToday()->toDateString();
+
+        $createPayload = [
+            'phone' => $normalizedPhone,
+            'customer_id' => $customer->id,
+            'assigned_agent_id' => null,
+            'category' => null,
+            'categories' => null,
+            'source' => $request->input('source'),
+            'branch' => null,
+            'customer_remarks' => filled($request->customer_remarks) ? trim((string) $request->customer_remarks) : null,
+            'service_interest' => $normalizedServiceInterests,
+            'needful_done' => null,
+            'next_followup_date' => $todayDateStr,
+        ];
+
+        if (Schema::hasColumn('leads', 'logged_by_user_id') && $user) {
+            $createPayload['logged_by_user_id'] = $user->id;
+        }
+        if (Schema::hasColumn('leads', 'inbound_qualification_status')) {
+            $createPayload['inbound_qualification_status'] = Lead::INBOUND_QUAL_PENDING;
+        }
+
+        Lead::create($createPayload);
+
+        return redirect()->route('leads.index', ['tab' => 'social_leads'])
+            ->with('success', 'Social lead added to today\'s WhatsApp queue.');
     }
 
-    public function edit(Lead $lead)
+    public function show(Request $request, Lead $lead)
     {
-        //
+        $this->rejectSocialMediaEditor($request->user());
+        if ($this->isScopedSocialLeadAgent($request->user()) && !$lead->isOrganicSocialLead()) {
+            abort(403, 'Social Media Agent can only view Organic Social leads.');
+        }
+
+        return redirect()->route('leads.index', [
+            'tab' => $lead->isOrganicSocialLead() ? 'social_leads' : 'all',
+            'highlight_lead' => $lead->id,
+        ]);
+    }
+
+    public function edit(Request $request, Lead $lead)
+    {
+        $this->rejectSocialMediaEditor($request->user());
+        if ($this->isScopedSocialLeadAgent($request->user())) {
+            abort(403, 'Social Media Agent cannot edit leads after logging.');
+        }
+
+        return redirect()->route('leads.index', ['tab' => 'all', 'focus_lead' => $lead->id]);
     }
 
     public function update(Request $request, Lead $lead)
     {
+        $this->rejectSocialMediaEditor($request->user());
+        if ($this->isScopedSocialLeadAgent($request->user())) {
+            abort(403, 'Social Media Agent cannot edit leads or change lead status.');
+        }
+
         if ($request->filled('category')) {
             $normalizedCat = Lead::normalizeCategories([$request->input('category')])[0] ?? $request->input('category');
             $request->merge(['category' => $normalizedCat]);
@@ -358,50 +559,76 @@ class LeadController extends Controller
             $lead->categories_list
         ));
 
+        $isSocialLead = $lead->isOrganicSocialLead();
+        $allowedNeedfulStatuses = $isSocialLead
+            ? array_keys(Lead::SOCIAL_LEAD_MANUAL_STATUSES)
+            : array_keys(Lead::MANUAL_NEEDFUL_STATUSES);
+
         $request->validate(array_merge(Lead::phoneValidationRules($request->input('country_code')), [
             'customer_name' => 'required|string|max:255',
             'assigned_agent_id' => 'nullable|exists:users,id',
-            'category' => 'required_without:categories|nullable|in:' . implode(',', $allowedCategories),
-            'categories' => 'required_without:category|nullable|array|min:1',
+            'category' => ($isSocialLead ? 'nullable' : 'required_without:categories|nullable') . '|in:' . implode(',', $allowedCategories),
+            'categories' => ($isSocialLead ? 'nullable' : 'required_without:category|nullable') . '|array' . ($isSocialLead ? '' : '|min:1'),
             'categories.*' => 'string|in:' . implode(',', $allowedCategories),
-            'service_interest' => 'required|array|min:1',
+            'service_interest' => ($isSocialLead ? 'nullable' : 'required') . '|array' . ($isSocialLead ? '' : '|min:1'),
             'service_interest.*' => 'string|max:255',
             'next_followup_date' => 'required|date',
             'customer_id' => 'nullable|exists:customers,id',
-            'needful_done' => 'nullable|in:' . implode(',', array_keys(Lead::MANUAL_NEEDFUL_STATUSES)),
+            'source' => 'nullable|string|max:120',
+            'branch' => 'nullable|string|max:60',
+            'needful_done' => ['nullable', Rule::in($allowedNeedfulStatuses)],
+            'disqualification_reason' => 'nullable|string|max:180',
         ]), [
-            'needful_done.in' => 'Leads can only be marked as Booked automatically by creating a Calendar appointment.',
+            'needful_done.in' => $isSocialLead
+                ? 'Social Leads can only be set to Pending or Contacted.'
+                : 'Leads can only be marked as Booked automatically by creating a Calendar appointment.',
         ]);
 
         $normalizedPhone = Lead::normalizePhone($request->country_code, $request->phone_number);
-        $normalizedServiceInterests = Lead::normalizeServiceInterests((array) $request->service_interest);
+        $rawServiceInterest = $request->filled('service_interest')
+            ? (array) $request->service_interest
+            : (is_array($lead->service_interest) && !empty($lead->service_interest) ? $lead->service_interest : [Lead::GENERAL_INQUIRY_OPTION]);
+        $normalizedServiceInterests = Lead::normalizeServiceInterests($rawServiceInterest);
         $customer = $this->resolveOrCreateCustomer($normalizedPhone, $request->customer_id, $request->customer_name);
 
         if ($request->filled('categories') && is_array($request->categories)) {
             $updatedCategories = Lead::normalizeCategories($request->categories);
-        } else {
+        } elseif ($request->filled('category')) {
             // Preserve any secondary badges already on the lead when only a single `category` field is submitted
             $preservedAuto = array_intersect($lead->categories_list, ['no_show', 'cancel']);
             $updatedCategories = Lead::normalizeCategories(array_merge($preservedAuto, [$request->category]));
+        } else {
+            $updatedCategories = [];
         }
-        $primaryCategory = Lead::resolvePrimaryCategory($updatedCategories);
+        $primaryCategory = !empty($updatedCategories) ? Lead::resolvePrimaryCategory($updatedCategories) : null;
 
-        // needful_done is intentionally left untouched here - it's managed
-        // exclusively via the inline dropdown on the leads list.
+        // needful_done is managed via the inline dropdown unless explicitly submitted here
         $data = [
             'phone' => $normalizedPhone,
             'customer_id' => $customer->id,
             'assigned_agent_id' => $request->assigned_agent_id ?: null,
             'category' => $primaryCategory,
-            'categories' => $updatedCategories,
+            'categories' => !empty($updatedCategories) ? $updatedCategories : null,
             'customer_remarks' => $request->customer_remarks,
             'service_interest' => $normalizedServiceInterests,
             'next_followup_date' => $request->next_followup_date,
         ];
-        if ($request->has('source') && \Illuminate\Support\Facades\Schema::hasColumn('leads', 'source')) {
+        if ($request->has('needful_done') && !($lead->needful_done === 'booked' && $lead->hasVerifiedConversionActivity())) {
+            $newNeedful = $request->input('needful_done') ?: null;
+            $data['needful_done'] = $newNeedful;
+            if (in_array($newNeedful, Lead::CLOSED_STATUSES, true)) {
+                $data['next_followup_date'] = null;
+            }
+        }
+        if ($request->has('disqualification_reason') && Schema::hasColumn('leads', 'disqualification_reason')) {
+            $data['disqualification_reason'] = $request->filled('disqualification_reason')
+                ? trim((string) $request->input('disqualification_reason'))
+                : null;
+        }
+        if ($request->has('source') && Schema::hasColumn('leads', 'source')) {
             $data['source'] = $request->filled('source') ? trim((string) $request->source) : null;
         }
-        if ($request->has('branch') && \Illuminate\Support\Facades\Schema::hasColumn('leads', 'branch')) {
+        if ($request->has('branch') && Schema::hasColumn('leads', 'branch')) {
             $normBranch = Customer::normalizeBranch((string) $request->branch);
             $data['branch'] = $normBranch;
             if ($normBranch) {
@@ -409,7 +636,10 @@ class LeadController extends Controller
             }
         }
 
-        $existingLead = $this->findDuplicateLead($normalizedPhone, $primaryCategory, $normalizedServiceInterests, $lead->id);
+        $targetSource = array_key_exists('source', $data) ? $data['source'] : $lead->source;
+        $existingLead = !Lead::isOrganicSource($targetSource)
+            ? $this->findDuplicateLead($normalizedPhone, $primaryCategory, $normalizedServiceInterests, $lead->id)
+            : null;
 
         // If another open lead already exists for this phone, merge into that one and remove the duplicate row.
         if ($existingLead) {
@@ -421,10 +651,10 @@ class LeadController extends Controller
             $data['categories'] = $mergedCats;
             $data['category'] = Lead::resolvePrimaryCategory($mergedCats);
 
-            if (\Illuminate\Support\Facades\Schema::hasColumn('leads', 'ad_lead_id') && ! $existingLead->ad_lead_id && $lead->ad_lead_id) {
+            if (Schema::hasColumn('leads', 'ad_lead_id') && ! $existingLead->ad_lead_id && $lead->ad_lead_id) {
                 $data['ad_lead_id'] = $lead->ad_lead_id;
             }
-            if (\Illuminate\Support\Facades\Schema::hasTable('ad_lead_entries') && \Illuminate\Support\Facades\Schema::hasColumn('ad_lead_entries', 'lead_id')) {
+            if (Schema::hasTable('ad_lead_entries') && Schema::hasColumn('ad_lead_entries', 'lead_id')) {
                 AdLeadEntry::where('lead_id', $lead->id)->update(['lead_id' => $existingLead->id]);
             }
 
@@ -452,7 +682,7 @@ class LeadController extends Controller
             return [];
         }
 
-        $allowed = ['tab', 'alert_filter', 'followup_date', 'category', 'service_interest', 'agent_id', 'start_date', 'end_date', 'country_code', 'phone_number'];
+        $allowed = ['tab', 'alert_filter', 'followup_date', 'category', 'service_interest', 'agent_id', 'start_date', 'end_date', 'country_code', 'phone_number', 'source'];
         $clean = [];
 
         foreach ($allowed as $key) {
@@ -478,6 +708,11 @@ class LeadController extends Controller
      */
     public function updateNeedfulDone(Request $request, Lead $lead)
     {
+        $this->rejectSocialMediaEditor($request->user());
+        if ($this->isScopedSocialLeadAgent($request->user())) {
+            abort(403, 'Social Media Agent cannot change lead status or qualification.');
+        }
+
         if ($lead->needful_done === 'booked' && $lead->hasVerifiedConversionActivity()) {
             return response()->json([
                 'message' => 'Leads can only be marked as Booked automatically by creating a Calendar appointment.',
@@ -487,10 +722,18 @@ class LeadController extends Controller
             ], 422);
         }
 
+        $isSocialLead = $lead->isOrganicSocialLead();
+        $allowedStatuses = $isSocialLead
+            ? array_keys(Lead::SOCIAL_LEAD_MANUAL_STATUSES)
+            : array_keys(Lead::MANUAL_NEEDFUL_STATUSES);
+
         $request->validate([
-            'needful_done' => 'nullable|in:' . implode(',', array_keys(Lead::MANUAL_NEEDFUL_STATUSES)),
+            'needful_done' => ['nullable', Rule::in($allowedStatuses)],
+            'disqualification_reason' => 'nullable|string|max:180',
         ], [
-            'needful_done.in' => 'Leads can only be marked as Booked automatically by creating a Calendar appointment.',
+            'needful_done.in' => $isSocialLead
+                ? 'Social Leads can only be set to Pending or Contacted.'
+                : 'Leads can only be marked as Booked automatically by creating a Calendar appointment.',
         ]);
 
         $wasBooked = $lead->needful_done === 'booked';
@@ -501,14 +744,28 @@ class LeadController extends Controller
         } elseif ($wasBooked && !$lead->next_followup_date) {
             $payload['next_followup_date'] = now()->toDateString();
         }
+        if (Schema::hasColumn('leads', 'disqualification_reason')) {
+            $payload['disqualification_reason'] = $newStatus === 'disqualified'
+                ? ($request->filled('disqualification_reason') ? trim((string) $request->input('disqualification_reason')) : ($lead->disqualification_reason ?: null))
+                : null;
+        }
 
         $lead->update($payload);
+        $lead->refresh();
 
-        return response()->json(['success' => true]);
+        return response()->json([
+            'success' => true,
+            'inbound_qualification_status' => $lead->inbound_qualification_status,
+        ]);
     }
 
-    public function destroy(Lead $lead)
+    public function destroy(Request $request, Lead $lead)
     {
+        $this->rejectSocialMediaEditor($request->user());
+        if ($this->isScopedSocialLeadAgent($request->user())) {
+            abort(403, 'Social Media Agent cannot delete leads.');
+        }
+
         $lead->delete();
 
         return redirect()->back()->with('success', 'Lead deleted successfully.');
@@ -522,6 +779,10 @@ class LeadController extends Controller
      */
     public function analytics(Request $request)
     {
+        $this->rejectSocialMediaEditor($request->user());
+        if ($this->isScopedSocialLeadAgent($request->user())) {
+            abort(403, 'Social Media Agent does not have access to salon lead analytics.');
+        }
         $startDate = $request->input('start_date');
         $endDate = $request->input('end_date');
         $isCustomRange = $request->filled('start_date') || $request->filled('end_date');

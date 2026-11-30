@@ -25,6 +25,14 @@ class AiScriptController extends Controller
 
     public function generateForLead(Request $request, Lead $lead)
     {
+        if ($request->user()?->isSocialMediaEditor()) {
+            abort(403, 'Social Media Editor does not have access to CRM Leads.');
+        }
+
+        if (($request->user()?->isSocialMediaAgent() || $request->user()?->isLegacySocialMediaSpecialist()) && !$lead->isOrganicSocialLead()) {
+            abort(403, 'Social Media Agent can only view Organic Social leads.');
+        }
+
         $lead->loadMissing('customer');
 
         $leadCategories = !empty($lead->categories_list)

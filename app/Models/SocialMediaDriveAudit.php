@@ -21,6 +21,12 @@ class SocialMediaDriveAudit extends Model
         'checked_by',
     ];
 
+    protected $attributes = [
+        'unfiled_clips_count' => 0,
+        'within_48h_sla' => true,
+        'passed' => true,
+    ];
+
     protected $casts = [
         'audit_date' => 'date:Y-m-d',
         'passed' => 'boolean',
@@ -34,6 +40,10 @@ class SocialMediaDriveAudit extends Model
             if ($model->audit_date && empty($model->month_key)) {
                 $model->month_key = Carbon::parse($model->audit_date)->format('Y-m');
             }
+
+            $model->unfiled_clips_count = max(0, (int) ($model->unfiled_clips_count ?? 0));
+            $model->within_48h_sla = $model->within_48h_sla === null ? true : (bool) $model->within_48h_sla;
+            $model->passed = $model->within_48h_sla && $model->unfiled_clips_count === 0;
         });
     }
 

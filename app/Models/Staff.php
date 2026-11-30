@@ -22,6 +22,8 @@ class Staff extends Model
         'ops_lead',
         'marketing_specialist',
         'social_media_editor',
+        'social_media_agent',
+        'social_media_specialist',
         'legal_team',
     ];
 
@@ -226,6 +228,8 @@ class Staff extends Model
                     'ops_lead',
                     'marketing_specialist',
                     'social_media_editor',
+                    'social_media_agent',
+                    'social_media_specialist',
                     'legal_team',
                     'salon_manager',
                     'admin',

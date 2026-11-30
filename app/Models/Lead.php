@@ -56,6 +56,7 @@ class Lead extends Model
         'booked' => '✅ Booked Appointment',
         'yes' => '💬 Contacted / In Progress',
         'no' => '❌ Not Interested / Lost',
+        'disqualified' => '🚫 Invalid / Spam / Disqualified',
     ];
 
     /**
@@ -65,11 +66,72 @@ class Lead extends Model
     const MANUAL_NEEDFUL_STATUSES = [
         'yes' => '💬 Contacted / In Progress',
         'no' => '❌ Not Interested / Lost',
+        'disqualified' => '🚫 Invalid / Spam / Disqualified',
+    ];
+
+    /**
+     * Allowed manual statuses for Organic Social Leads ONLY.
+     * Empty/null represents Pending; 'yes' represents Contacted.
+     */
+    public const SOCIAL_LEAD_MANUAL_STATUSES = [
+        'yes' => 'Contacted',
     ];
 
     const CLOSED_STATUSES = [
         'booked',
         'no',
+        'disqualified',
+    ];
+
+    /**
+     * Canonical Organic Social DM / WhatsApp handoff sources that automatically
+     * feed Marketing -> Content -> Qualified Inbound Queries (KPI 5) and are
+     * strictly excluded from Paid Meta Ads conversion reports.
+     */
+    public const ORGANIC_SOCIAL_SOURCES = [
+        'organic_instagram' => 'Organic Instagram',
+        'organic_tiktok' => 'Organic TikTok',
+        'organic_facebook' => 'Organic Facebook',
+    ];
+
+    public const ORGANIC_SOURCE_PLATFORMS = [
+        'organic_instagram' => 'instagram',
+        'organic_tiktok' => 'tiktok',
+        'organic_facebook' => 'facebook',
+    ];
+
+    public const ORGANIC_PLATFORM_SHORT_LABELS = [
+        'instagram' => 'IG',
+        'tiktok' => 'TikTok',
+        'facebook' => 'FB',
+    ];
+
+    public const ORGANIC_BADGE_LABELS = [
+        'instagram' => 'Organic IG',
+        'tiktok' => 'Organic TT',
+        'facebook' => 'Organic FB',
+    ];
+
+    public const INBOUND_QUAL_PENDING = 'pending';
+    public const INBOUND_QUAL_QUALIFIED = 'qualified';
+    public const INBOUND_QUAL_DISQUALIFIED = 'disqualified';
+
+    public const INBOUND_QUAL_STATUSES = [
+        self::INBOUND_QUAL_PENDING => 'Pending Contact',
+        self::INBOUND_QUAL_QUALIFIED => 'Qualified',
+        self::INBOUND_QUAL_DISQUALIFIED => 'Disqualified',
+    ];
+
+    public const DISQUALIFICATION_REASONS = [
+        'Invalid Number',
+        'Spam / Fake',
+        'Not a Booking Inquiry',
+    ];
+
+    public const STANDARD_LEAD_SOURCES = [
+        'WhatsApp' => 'WhatsApp',
+        'Walk-in' => 'Walk-in',
+        'Referral' => 'Referral',
     ];
 
     const COUNTRY_CODES = [
@@ -94,8 +156,11 @@ class Lead extends Model
         'ad_lead_id',
         'appointment_id',
         'assigned_agent_id',
+        'logged_by_user_id',
         'category',
         'source',
+        'inbound_qualification_status',
+        'disqualification_reason',
         'branch',
         'categories',
         'customer_remarks',
@@ -107,6 +172,117 @@ class Lead extends Model
     public function setBranchAttribute($value): void
     {
         $this->attributes['branch'] = is_string($value) ? Customer::normalizeBranch($value) : null;
+    }
+
+    public static function isOrganicSource(?string $source): bool
+    {
+        $clean = strtolower(trim((string) ($source ?? '')));
+
+        return $clean !== '' && array_key_exists($clean, self::ORGANIC_SOCIAL_SOURCES);
+    }
+
+    public function isOrganicSocialLead(): bool
+    {
+        return self::isOrganicSource($this->source);
+    }
+
+    public function scopeOrganicSocial($query)
+    {
+        return $query->whereIn('source', array_keys(self::ORGANIC_SOCIAL_SOURCES));
+    }
+
+    public function organicPlatformKey(): ?string
+    {
+        $clean = strtolower(trim((string) ($this->source ?? '')));
+
+        return self::ORGANIC_SOURCE_PLATFORMS[$clean] ?? null;
+    }
+
+    public function organicPlatformShortLabel(): ?string
+    {
+        $plat = $this->organicPlatformKey();
+
+        return $plat ? (self::ORGANIC_PLATFORM_SHORT_LABELS[$plat] ?? ucfirst($plat)) : null;
+    }
+
+    public function organicBadgeLabel(): ?string
+    {
+        $plat = $this->organicPlatformKey();
+
+        return $plat ? (self::ORGANIC_BADGE_LABELS[$plat] ?? ('Organic ' . ucfirst($plat))) : null;
+    }
+
+    public function organicSourceLabel(): ?string
+    {
+        $clean = strtolower(trim((string) ($this->source ?? '')));
+
+        return self::ORGANIC_SOCIAL_SOURCES[$clean] ?? null;
+    }
+
+    public function whatsappTeamStatusLabel(): string
+    {
+        if ($this->isBookedConversion()) {
+            return 'Booked';
+        }
+
+        if ($this->isOrganicSocialLead()) {
+            return $this->needful_done === 'yes' ? 'Contacted' : 'Pending';
+        }
+
+        return match ($this->needful_done) {
+            'yes' => 'Contacted',
+            'no' => 'Not Interested',
+            'disqualified' => 'Disqualified',
+            default => 'New / Pending',
+        };
+    }
+
+    public function canonicalNormalizedPhone(): string
+    {
+        $normalized = Customer::normalizePhone((string) ($this->phone ?? ''));
+        if ($normalized !== '') {
+            return $normalized;
+        }
+
+        return preg_replace('/\D+/', '', (string) ($this->phone ?? '')) ?: '';
+    }
+
+    public function syncOrganicInboundQualification(): void
+    {
+        if (!$this->isOrganicSocialLead()) {
+            return;
+        }
+
+        $hasQualColumn = Schema::hasColumn('leads', 'inbound_qualification_status');
+        if (!$hasQualColumn) {
+            return;
+        }
+
+        $status = $this->needful_done;
+        $explicitStatus = $this->inbound_qualification_status;
+
+        if ($status === 'disqualified' || ($this->isDirty('inbound_qualification_status') && $explicitStatus === self::INBOUND_QUAL_DISQUALIFIED)) {
+            $this->inbound_qualification_status = self::INBOUND_QUAL_DISQUALIFIED;
+            return;
+        }
+
+        if (in_array($status, ['yes', 'booked'], true) || $this->appointment_id !== null) {
+            $this->inbound_qualification_status = self::INBOUND_QUAL_QUALIFIED;
+            if (Schema::hasColumn('leads', 'disqualification_reason')) {
+                $this->disqualification_reason = null;
+            }
+            return;
+        }
+
+        // Uncontacted Pending state
+        if ($explicitStatus === self::INBOUND_QUAL_DISQUALIFIED && !$this->isDirty('needful_done')) {
+            return;
+        }
+
+        $this->inbound_qualification_status = self::INBOUND_QUAL_PENDING;
+        if (Schema::hasColumn('leads', 'disqualification_reason')) {
+            $this->disqualification_reason = null;
+        }
     }
 
     public const PAID_AD_SOURCES = [
@@ -124,6 +300,11 @@ class Lead extends Model
 
     public function isPaidAdLead(): bool
     {
+        // Strictly exclude Organic Social DM/WhatsApp leads from Paid Meta Ads classification
+        if ($this->isOrganicSocialLead()) {
+            return false;
+        }
+
         $source = strtolower(trim((string) ($this->source ?? '')));
         if ($source !== '') {
             foreach (self::PAID_AD_SOURCES as $adKeyword) {
@@ -166,6 +347,8 @@ class Lead extends Model
                 $lead->categories = !empty($normalized) ? $normalized : null;
                 $lead->category = self::resolvePrimaryCategory($normalized) ?? $lead->category;
             }
+
+            $lead->syncOrganicInboundQualification();
         });
 
         static::deleting(function (Lead $lead) {
@@ -517,7 +700,11 @@ class Lead extends Model
                 $q->whereNull('needful_done')->orWhereNotIn('needful_done', self::CLOSED_STATUSES);
             });
 
-        if (static::shouldScopeFollowUpsToAssignedAgent($user)) {
+        if ($user && ($user->isSocialMediaAgent() || $user->isLegacySocialMediaSpecialist())) {
+            $query->organicSocial();
+        } elseif ($user && $user->isSocialMediaEditor()) {
+            $query->whereRaw('1 = 0');
+        } elseif (static::shouldScopeFollowUpsToAssignedAgent($user)) {
             $query->where('assigned_agent_id', $user->id);
         }
 
@@ -604,6 +791,11 @@ class Lead extends Model
         return $this->belongsTo(User::class, 'assigned_agent_id');
     }
 
+    public function loggedBy()
+    {
+        return $this->belongsTo(User::class, 'logged_by_user_id');
+    }
+
     public function customer()
     {
         return $this->belongsTo(Customer::class);
@@ -623,6 +815,10 @@ class Lead extends Model
     {
         if ($this->ad_lead_id !== null) {
             return true;
+        }
+
+        if ($this->isOrganicSocialLead()) {
+            return false;
         }
 
         if ($this->relationLoaded('adLeadEntries') && $this->adLeadEntries->isNotEmpty()) {

@@ -205,7 +205,9 @@
         }
 
         .sa-role-badge.role-marketing_specialist,
-        .sa-role-badge.role-social_media_editor {
+        .sa-role-badge.role-social_media_editor,
+        .sa-role-badge.role-social_media_agent,
+        .sa-role-badge.role-social_media_specialist {
             background: rgba(212, 163, 115, 0.14);
             color: #d4a373;
             border-color: rgba(212, 163, 115, 0.3);

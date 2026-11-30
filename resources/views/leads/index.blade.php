@@ -7,55 +7,378 @@
         display: none !important;
     }
 
+    .lm-page {
+        padding: 4px 2px 40px;
+        color: #f8efe6;
+    }
+
+    .lm-num {
+        font-variant-numeric: tabular-nums;
+    }
+
+    /* ---- Single-Row Minimalist Header ---- */
+    .lm-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 16px;
+        margin-bottom: 24px;
+    }
+
+    .lm-title {
+        font-family: 'Playfair Display', Georgia, serif;
+        font-size: 1.85rem;
+        font-weight: 600;
+        letter-spacing: -0.015em;
+        line-height: 1.18;
+        color: #f8efe6;
+        margin: 0;
+    }
+
+    .lm-subtitle {
+        font-size: 0.83rem;
+        color: #9c857d;
+        margin: 5px 0 0;
+        line-height: 1.45;
+    }
+
+    .lm-header-actions {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 8px;
+    }
+
+    .lm-util-link,
     .followup-bell-trigger {
         display: inline-flex;
         align-items: center;
         gap: 7px;
-        padding: 6px 13px;
-        border-radius: 10px;
-        font-size: 13px;
-        font-weight: 600;
-        background: rgba(34, 22, 27, 0.88);
-        border: 1px solid rgba(229, 184, 168, 0.22);
-        color: #f8efe6;
+        padding: 6px 10px;
+        border-radius: 8px;
+        font-size: 0.82rem;
+        font-weight: 500;
+        background: transparent;
+        border: 1px solid transparent;
+        color: #b8a29a;
+        text-decoration: none;
         cursor: pointer;
-        transition: all 0.18s ease;
+        transition: color 0.16s ease, background 0.16s ease;
         white-space: nowrap;
         line-height: 1.3;
     }
 
+    .lm-util-link:hover,
     .followup-bell-trigger:hover {
-        border-color: rgba(229, 184, 168, 0.45);
-        background: rgba(45, 30, 35, 0.95);
+        color: #f8efe6;
+        background: rgba(255, 255, 255, 0.04);
+    }
+
+    .followup-bell-trigger.has-pending {
+        color: #e5d8d2;
     }
 
     .followup-bell-trigger.is-clear {
-        color: #b8a29a;
-        border-color: rgba(255, 255, 255, 0.12);
+        color: #9c857d;
     }
 
     .followup-bell-badge {
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        min-width: 20px;
-        height: 20px;
+        min-width: 19px;
+        height: 19px;
         padding: 0 6px;
         border-radius: 999px;
         font-size: 11px;
-        font-weight: 700;
+        font-weight: 600;
+        font-variant-numeric: tabular-nums;
         line-height: 1;
     }
 
     .followup-bell-badge.has-pending {
-        background: rgba(212, 163, 115, 0.22);
-        color: #f3d9a4;
-        border: 1px solid rgba(212, 163, 115, 0.42);
+        background: rgba(221, 162, 158, 0.14);
+        color: #dda29e;
+        border: 1px solid rgba(221, 162, 158, 0.24);
     }
 
     .followup-bell-badge.is-clear {
+        background: rgba(255, 255, 255, 0.05);
+        color: #84726b;
+    }
+
+    .lm-header-divider {
+        display: inline-block;
+        width: 1px;
+        height: 18px;
+        background: rgba(255, 255, 255, 0.1);
+        margin: 0 4px;
+        flex-shrink: 0;
+    }
+
+    .lm-btn-outline {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 5px;
+        height: 36px;
+        padding: 0 13px;
+        border-radius: 9px;
+        border: 1px solid rgba(255, 255, 255, 0.11);
+        background: rgba(255, 255, 255, 0.02);
+        color: #e5d8d2 !important;
+        font-size: 0.81rem;
+        font-weight: 500;
+        text-decoration: none;
+        cursor: pointer;
+        transition: background 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+        white-space: nowrap;
+    }
+
+    .lm-btn-outline:hover,
+    .lm-btn-outline:focus {
         background: rgba(255, 255, 255, 0.06);
-        color: #8f7e77;
+        border-color: rgba(221, 162, 158, 0.36);
+        color: #ffffff !important;
+    }
+
+    .lm-btn-primary {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 5px;
+        height: 36px;
+        padding: 0 15px;
+        border-radius: 9px;
+        border: 1px solid rgba(221, 162, 158, 0.45);
+        background: #dda29e;
+        color: #160f13 !important;
+        font-size: 0.81rem;
+        font-weight: 600;
+        text-decoration: none;
+        cursor: pointer;
+        transition: filter 0.15s ease, transform 0.14s ease;
+        white-space: nowrap;
+    }
+
+    .lm-btn-primary:hover,
+    .lm-btn-primary:focus {
+        filter: brightness(1.06);
+        color: #160f13 !important;
+    }
+
+    /* ---- Unified Minimalist Navigation & Filter Bar ---- */
+    .lm-nav-bar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 14px;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+        padding-bottom: 12px;
+        margin-bottom: 20px;
+    }
+
+    .lm-tabs {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 4px;
+    }
+
+    .lm-tab {
+        position: relative;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 6px 12px;
+        border-radius: 8px;
+        font-size: 0.82rem;
+        font-weight: 500;
+        color: #9c857d;
+        text-decoration: none;
+        transition: color 0.15s ease, background 0.15s ease;
+        white-space: nowrap;
+    }
+
+    .lm-tab:hover {
+        color: #f8efe6;
+        background: rgba(255, 255, 255, 0.035);
+    }
+
+    .lm-tab.is-active {
+        color: #ffffff;
+        background: rgba(255, 255, 255, 0.055);
+    }
+
+    .lm-tab.is-active::after {
+        content: '';
+        position: absolute;
+        left: 10px;
+        right: 10px;
+        bottom: -13px;
+        height: 2px;
+        border-radius: 2px;
+        background: #dda29e;
+    }
+
+    .lm-tab-count {
+        font-size: 0.74rem;
+        font-weight: 600;
+        font-variant-numeric: tabular-nums;
+        color: rgba(255, 255, 255, 0.42);
+    }
+
+    .lm-tab.is-active .lm-tab-count {
+        color: rgba(255, 255, 255, 0.72);
+    }
+
+    .lm-tab-count.is-overdue-alert {
+        color: #e5989b;
+    }
+
+    .lm-controls {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 8px;
+    }
+
+    .lm-date-wrap {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+    }
+
+    .lm-date-label {
+        font-size: 0.75rem;
+        color: rgba(255, 255, 255, 0.45);
+        white-space: nowrap;
+        margin: 0;
+    }
+
+    .lm-date-input {
+        height: 33px !important;
+        padding: 0 10px !important;
+        border-radius: 8px !important;
+        font-size: 0.78rem !important;
+        font-variant-numeric: tabular-nums;
+        background: rgba(255, 255, 255, 0.025) !important;
+        border: 1px solid rgba(255, 255, 255, 0.08) !important;
+        color: #e5d8d2 !important;
+        width: auto !important;
+    }
+
+    .lm-date-input:focus {
+        border-color: rgba(221, 162, 158, 0.45) !important;
+        box-shadow: none !important;
+    }
+
+    .lm-text-clear {
+        font-size: 0.78rem;
+        font-weight: 500;
+        color: #9c857d;
+        text-decoration: none;
+        padding: 4px 6px;
+        border-radius: 6px;
+        transition: color 0.15s ease;
+        white-space: nowrap;
+    }
+
+    .lm-text-clear:hover {
+        color: #dda29e;
+    }
+
+    .lm-filter-btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        height: 33px;
+        padding: 0 11px;
+        border-radius: 8px;
+        border: 1px solid rgba(255, 255, 255, 0.08);
+        background: rgba(255, 255, 255, 0.025);
+        color: #c8b8b0;
+        font-size: 0.78rem;
+        font-weight: 500;
+        cursor: pointer;
+        transition: color 0.15s ease, border-color 0.15s ease, background 0.15s ease;
+        white-space: nowrap;
+    }
+
+    .lm-filter-btn:hover {
+        color: #ffffff;
+        border-color: rgba(255, 255, 255, 0.18);
+        background: rgba(255, 255, 255, 0.05);
+    }
+
+    .lm-filter-dot {
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: #dda29e;
+        flex-shrink: 0;
+    }
+
+    .lm-filter-panel {
+        margin-top: -6px;
+        margin-bottom: 20px;
+        padding: 18px 20px;
+        border-radius: 14px;
+        border: 1px solid rgba(255, 255, 255, 0.06);
+        background: rgba(255, 255, 255, 0.02);
+    }
+
+    /* ---- Calm, Spacious Table Card ---- */
+    .lm-table-card {
+        border-radius: 16px;
+        border: 1px solid rgba(255, 255, 255, 0.06);
+        background: rgba(255, 255, 255, 0.02);
+        overflow: hidden;
+    }
+
+    .lm-table-card-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 10px;
+        padding: 18px 22px 14px;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+    }
+
+    .lm-table-title {
+        font-size: 0.92rem;
+        font-weight: 600;
+        color: #f8efe6;
+        letter-spacing: -0.005em;
+        margin: 0;
+    }
+
+    .lm-table-meta {
+        font-size: 0.78rem;
+        color: rgba(255, 255, 255, 0.42);
+        font-variant-numeric: tabular-nums;
+    }
+
+    .lm-empty-state {
+        padding: 56px 24px !important;
+        text-align: center;
+        border-bottom: 0 !important;
+    }
+
+    .lm-empty-title {
+        font-size: 0.9rem;
+        font-weight: 500;
+        color: rgba(255, 255, 255, 0.65);
+        margin: 0 0 4px;
+    }
+
+    .lm-empty-sub {
+        font-size: 0.78rem;
+        color: rgba(255, 255, 255, 0.38);
+        margin: 0;
     }
 
     .followup-bell-dropdown {
@@ -265,33 +588,65 @@
     .lead-badge.cat-more { background: rgba(201,166,107,.18); color: #f3d9a4; padding: 2px 6px; }
     .lead-badge.source-ads { background: rgba(217,143,131,.20); color: #f4c4bc; border: 1px solid rgba(217,143,131,.42); text-decoration: none; gap: 3px; }
     .lead-badge.source-ads:hover { background: rgba(217,143,131,.30); color: #fff; }
+    .lead-badge.source-organic { background: rgba(110,231,183,.12); color: #a7f3d0; border: 1px solid rgba(110,231,183,.30); gap: 3px; }
 
     .leads-compact-table {
         width: 100% !important;
         table-layout: auto !important;
         margin-bottom: 0;
+        border-collapse: collapse;
     }
 
-    .leads-compact-table th {
+    .leads-compact-table thead th {
         white-space: nowrap !important;
         vertical-align: middle !important;
-        padding: 9px 8px !important;
+        padding: 12px 14px !important;
         font-size: 11px !important;
-        letter-spacing: 0.04em !important;
+        font-weight: 600 !important;
+        text-transform: uppercase !important;
+        letter-spacing: 0.06em !important;
+        color: rgba(255, 255, 255, 0.45) !important;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.06) !important;
+        background: transparent !important;
     }
 
-    .leads-compact-table td {
+    .leads-compact-table thead th:first-child,
+    .leads-compact-table tbody td:first-child {
+        padding-left: 22px !important;
+    }
+
+    .leads-compact-table thead th:last-child,
+    .leads-compact-table tbody td:last-child {
+        padding-right: 22px !important;
+    }
+
+    .leads-compact-table tbody td {
         white-space: nowrap !important;
         vertical-align: middle !important;
-        padding: 8px 8px !important;
-        font-size: 12.5px !important;
+        padding: 15px 14px !important;
+        font-size: 13px !important;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.05) !important;
+        background: transparent !important;
+    }
+
+    .leads-compact-table tbody:last-child tr:last-child td {
+        border-bottom: 0 !important;
+    }
+
+    .leads-compact-table tbody tr {
+        transition: background 0.14s ease;
+    }
+
+    .leads-compact-table tbody tr:hover td {
+        background: rgba(255, 255, 255, 0.024) !important;
     }
 
     .lead-contact-phone {
-        font-weight: 700;
-        font-size: 12.5px;
-        color: #f2e6e2;
-        line-height: 1.25;
+        font-weight: 600;
+        font-size: 13px;
+        font-variant-numeric: tabular-nums;
+        color: #f8efe6;
+        line-height: 1.3;
         white-space: nowrap;
     }
 
@@ -547,75 +902,10 @@
         color: #a8524a;
         border-color: rgba(168, 82, 74, .3);
     }
-
-    .lead-quick-pill {
-        display: inline-flex;
-        align-items: center;
-        gap: 6px;
-        padding: 6px 13px;
-        border-radius: 999px;
-        font-size: 12.5px;
-        font-weight: 600;
-        text-decoration: none;
-        border: 1px solid rgba(217, 143, 131, 0.2);
-        background: rgba(36, 30, 28, 0.72);
-        color: #cbb8b0;
-        transition: all 0.2s ease;
-        white-space: nowrap;
-    }
-
-    .lead-quick-pill:hover {
-        border-color: rgba(217, 143, 131, 0.45);
-        color: #f2e6e2;
-        transform: translateY(-1px);
-    }
-
-    .lead-quick-pill.is-active {
-        background: rgba(217, 143, 131, 0.18);
-        border-color: #d98f83;
-        color: #e79a91;
-        box-shadow: 0 0 12px rgba(217, 143, 131, 0.15);
-    }
-
-    .lead-quick-pill.pill-due-today.is-active,
-    .lead-quick-pill.pill-due-today:hover {
-        border-color: #93c5fd;
-        color: #93c5fd;
-        background: rgba(147, 197, 253, 0.14);
-    }
-
-    .lead-quick-pill.pill-overdue.is-active,
-    .lead-quick-pill.pill-overdue:hover {
-        border-color: #ef4444;
-        color: #fca5a5;
-        background: rgba(239, 68, 68, 0.14);
-    }
-
-    .lead-quick-pill.pill-unscheduled.is-active,
-    .lead-quick-pill.pill-unscheduled:hover {
-        border-color: #f59e0b;
-        color: #fcd34d;
-        background: rgba(245, 158, 11, 0.14);
-    }
-
-    .lead-quick-pill.pill-booked.is-active,
-    .lead-quick-pill.pill-booked:hover {
-        border-color: #4ade80;
-        color: #4ade80;
-        background: rgba(74, 222, 128, 0.14);
-    }
-
-    .lead-pill-count {
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        min-width: 20px;
-        height: 20px;
-        padding: 0 6px;
-        border-radius: 999px;
-        font-size: 11px;
-        font-weight: 700;
-        background: rgba(255, 255, 255, 0.08);
+    .needful-done-select.needful-disqualified {
+        background-color: rgba(251, 113, 133, .14);
+        color: #fda4af;
+        border-color: rgba(251, 113, 133, .32);
     }
 
     .lead-client-link {
@@ -711,55 +1001,85 @@
         box-shadow: 0 0 0 2px rgba(217, 143, 131, 0.15) !important;
     }
 
-    .morning-money-brief {
-        background: linear-gradient(135deg, rgba(36, 28, 25, 0.88) 0%, rgba(28, 22, 20, 0.92) 100%);
-        border: 1px solid rgba(201, 166, 107, 0.32);
-        border-left: 4px solid #c9a66b;
-        border-radius: 12px;
-        padding: 10px 16px;
-        margin-bottom: 14px;
+    .social-platform-pills {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 0.5rem;
+    }
+
+    @media (max-width: 576px) {
+        .social-platform-pills {
+            grid-template-columns: 1fr;
+        }
+    }
+
+    .social-platform-pill {
+        position: relative;
+        margin: 0;
+        cursor: pointer;
+    }
+
+    .social-platform-pill input[type="radio"] {
+        position: absolute;
+        opacity: 0;
+        pointer-events: none;
+    }
+
+    .social-platform-pill span {
         display: flex;
         align-items: center;
-        justify-content: space-between;
-        gap: 12px;
-        flex-wrap: wrap;
-        font-size: 12px;
-        color: #f2e6e2;
-        box-shadow: 0 4px 16px rgba(0, 0, 0, 0.18);
-    }
-
-    .morning-brief-chip {
-        display: inline-flex;
-        align-items: center;
-        gap: 4px;
-        padding: 2px 9px;
-        border-radius: 999px;
-        font-size: 11px;
-        font-weight: 700;
-        background: rgba(255, 255, 255, 0.05);
-        border: 1px solid rgba(255, 255, 255, 0.1);
-        white-space: nowrap;
-    }
-
-    .btn-ad-lead-shortcut {
-        display: inline-flex;
-        align-items: center;
-        gap: 4px;
-        background: rgba(217, 143, 131, 0.11);
-        border: 1px solid rgba(217, 143, 131, 0.45);
-        color: #f4c4bc;
+        justify-content: center;
+        padding: 0.55rem 0.75rem;
+        border-radius: 10px;
+        font-size: 13px;
         font-weight: 600;
-        border-radius: 999px;
-        padding: 0.4375rem 1rem;
-        transition: all 0.18s ease;
-        white-space: nowrap;
+        color: #cfc5bf;
+        background: rgba(255, 255, 255, 0.03);
+        border: 1px solid rgba(255, 255, 255, 0.1);
+        transition: all 0.16s ease;
+        text-align: center;
     }
 
-    .btn-ad-lead-shortcut:hover,
-    .btn-ad-lead-shortcut:focus {
-        background: rgba(217, 143, 131, 0.22);
-        border-color: #d98f83;
-        color: #fff4f1;
+    .social-platform-pill:hover span {
+        border-color: rgba(217, 143, 131, 0.42);
+        color: #f5ebe7;
+    }
+
+    .social-platform-pill input[type="radio"]:checked + span {
+        background: rgba(110, 231, 183, 0.14);
+        border-color: rgba(110, 231, 183, 0.55);
+        color: #d1fae5;
+    }
+
+    .lead-kpi-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        border-radius: 999px;
+        padding: 2px 8px;
+        font-size: 10.5px;
+        font-weight: 600;
+        letter-spacing: 0.01em;
+        white-space: nowrap;
+        line-height: 1.35;
+    }
+
+    .lead-kpi-pill.is-pending {
+        background: rgba(252, 211, 77, 0.11);
+        color: #fcd34d;
+        border: 1px solid rgba(252, 211, 77, 0.26);
+    }
+
+    .lead-kpi-pill.is-qualified {
+        background: rgba(110, 231, 183, 0.13);
+        color: #86efac;
+        border: 1px solid rgba(110, 231, 183, 0.34);
+    }
+
+    .lead-kpi-pill.is-disqualified {
+        background: rgba(251, 113, 133, 0.11);
+        color: #fda4af;
+        border: 1px solid rgba(251, 113, 133, 0.28);
     }
 
     .ad-lead-saved-toast {
@@ -797,245 +1117,252 @@
     }
 </style>
 @section('content')
-    <!-- Page Navbar with On-Demand Follow-ups Bell & Action Buttons -->
-    <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
-        <h4 class="fw-bold mb-0">Lead Management</h4>
-        <div class="d-flex align-items-center gap-2 flex-wrap">
-            <div class="position-relative" id="pendingFollowupsBellWrap"
-                data-pending-ids='@json(collect($pendingFollowupItems ?? [])->pluck("id")->values())'
-                x-data="{ followupOpen: false }"
-                @click.outside="followupOpen = false"
-                @keydown.escape.window="followupOpen = false">
+@php
+    $isOrganicEditor = !empty($isOrganicEditor);
+    $hasPanelFilters = request()->hasAny(['category', 'service_interest', 'phone_number', 'start_date', 'end_date', 'agent_id']);
+    $hasNonDefaultDate = !empty($activeFollowupDate) && $activeFollowupDate !== ($todayDateStr ?? '');
+    $hasClearableFilter = $hasNonDefaultDate || $hasPanelFilters || !empty($alertFilter) || request()->filled('source');
+    $clearDateUrl = route('leads.index', array_filter([
+        'tab' => empty($alertFilter) ? (($activeTab ?? null) === 'social_leads' ? 'social_leads' : 'all') : null,
+        'alert_filter' => $alertFilter ?: null,
+    ]));
+@endphp
+
+<div class="lm-page">
+    @if ($isOrganicEditor)
+        {{-- Scoped Social Leads Header (Social Media Editor) --}}
+        <header class="lm-header">
+            <div>
+                <h1 class="lm-title">Social Leads</h1>
+                <p class="lm-subtitle">Log Instagram, TikTok, and Facebook DM handoffs straight into the WhatsApp team&rsquo;s daily queue.</p>
+            </div>
+            <div class="lm-header-actions">
+                <a href="{{ route('kpi.social-media.inbound-queries') }}" class="lm-util-link">
+                    Inbound Queries &rarr;
+                </a>
+                <span class="lm-header-divider" aria-hidden="true"></span>
                 <button type="button"
-                    id="pendingFollowupsBellBtn"
-                    class="followup-bell-trigger {{ ($pendingFollowupsCount ?? 0) > 0 ? 'has-pending' : 'is-clear' }}"
-                    @click="followupOpen = !followupOpen"
-                    :aria-expanded="followupOpen ? 'true' : 'false'"
-                    aria-haspopup="true">
-                    <span aria-hidden="true">🔔</span>
-                    <span>Follow-ups</span>
-                    <span id="pendingFollowupsBellCount"
-                        class="followup-bell-badge {{ ($pendingFollowupsCount ?? 0) > 0 ? 'has-pending' : 'is-clear' }}">{{ $pendingFollowupsCount ?? 0 }}</span>
+                    id="openAddSocialLeadBtn"
+                    class="lm-btn-primary"
+                    data-bs-toggle="modal"
+                    data-bs-target="#addSocialLeadModal">
+                    <i class="bx bx-plus"></i> Add Social Lead
                 </button>
+            </div>
+        </header>
 
-                <div id="pendingFollowupsDropdown"
-                    class="followup-bell-dropdown"
-                    x-show="followupOpen"
-                    x-transition.opacity.duration.150ms
-                    x-cloak
-                    style="display: none;">
-                    <div class="followup-bell-header">
-                        <span class="followup-bell-title">Pending Follow-ups</span>
-                        <span class="followup-bell-summary" id="pendingFollowupsSummaryTag">
-                            {{ $pendingDueTodayCount ?? 0 }} due today &middot; {{ $pendingOverdueCount ?? 0 }} overdue
-                        </span>
-                    </div>
+        <div class="lm-nav-bar">
+            <nav class="lm-tabs" aria-label="Social Leads Views">
+                @php $activeSrc = (string) request('source', ''); @endphp
+                <a href="{{ route('leads.index', ['tab' => 'social_leads']) }}"
+                    id="socialLeadsPill"
+                    class="lm-tab {{ ($activeSrc === '' && ($alertFilter ?? null) !== 'booked') ? 'is-active' : '' }}">
+                    <span>Social Leads</span>
+                    <span class="lm-tab-count" id="socialLeadsPillCount">{{ $socialLeadsCount ?? 0 }}</span>
+                </a>
+                @foreach (\App\Models\Lead::ORGANIC_SOCIAL_SOURCES as $srcKey => $srcLabel)
+                    <a href="{{ route('leads.index', ['tab' => 'social_leads', 'source' => $srcKey]) }}"
+                        class="lm-tab {{ $activeSrc === $srcKey ? 'is-active' : '' }}">
+                        <span>{{ $srcLabel }}</span>
+                    </a>
+                @endforeach
+                <a href="{{ route('leads.index', ['alert_filter' => 'booked']) }}"
+                    class="lm-tab {{ ($alertFilter ?? null) === 'booked' ? 'is-active' : '' }}">
+                    <span>Booked</span>
+                    <span class="lm-tab-count">{{ $bookedCount ?? 0 }}</span>
+                </a>
+            </nav>
+        </div>
+    @else
+        {{-- Clean Single-Row Minimalist Header --}}
+        <header class="lm-header">
+            <div>
+                <h1 class="lm-title">Lead Management</h1>
+            </div>
+            <div class="lm-header-actions">
+                <div class="position-relative" id="pendingFollowupsBellWrap"
+                    data-pending-ids='@json(collect($pendingFollowupItems ?? [])->pluck("id")->values())'
+                    x-data="{ followupOpen: false }"
+                    @click.outside="followupOpen = false"
+                    @keydown.escape.window="followupOpen = false">
+                    <button type="button"
+                        id="pendingFollowupsBellBtn"
+                        class="followup-bell-trigger {{ ($pendingFollowupsCount ?? 0) > 0 ? 'has-pending' : 'is-clear' }}"
+                        @click="followupOpen = !followupOpen"
+                        :aria-expanded="followupOpen ? 'true' : 'false'"
+                        aria-haspopup="true">
+                        <span>Follow-ups</span>
+                        <span id="pendingFollowupsBellCount"
+                            class="followup-bell-badge {{ ($pendingFollowupsCount ?? 0) > 0 ? 'has-pending' : 'is-clear' }}">{{ $pendingFollowupsCount ?? 0 }}</span>
+                    </button>
 
-                    <div class="followup-bell-list">
-                        @forelse ($pendingFollowupItems ?? [] as $fItem)
-                            <button type="button"
-                                class="followup-bell-row"
-                                data-lead-id="{{ $fItem['id'] }}"
-                                @click="followupOpen = false; window.openPendingFollowupLead({{ $fItem['id'] }})">
-                                <div class="d-flex align-items-center justify-content-between gap-2 w-100">
-                                    <span class="followup-row-name text-truncate">{{ $fItem['customer_name'] }}</span>
-                                    <span class="followup-row-status {{ $fItem['urgency'] === 'overdue' ? 'is-overdue' : 'is-due-today' }}">
-                                        <span class="followup-status-dot"></span>
-                                        <span>{{ $fItem['urgency_label'] }}</span>
-                                    </span>
+                    <div id="pendingFollowupsDropdown"
+                        class="followup-bell-dropdown"
+                        x-show="followupOpen"
+                        x-transition.opacity.duration.150ms
+                        x-cloak
+                        style="display: none;">
+                        <div class="followup-bell-header">
+                            <span class="followup-bell-title">Pending Follow-ups</span>
+                            <span class="followup-bell-summary" id="pendingFollowupsSummaryTag">
+                                {{ $pendingDueTodayCount ?? 0 }} due today &middot; {{ $pendingOverdueCount ?? 0 }} overdue
+                            </span>
+                        </div>
+
+                        <div class="followup-bell-list">
+                            @forelse ($pendingFollowupItems ?? [] as $fItem)
+                                <button type="button"
+                                    class="followup-bell-row"
+                                    data-lead-id="{{ $fItem['id'] }}"
+                                    @click="followupOpen = false; window.openPendingFollowupLead({{ $fItem['id'] }})">
+                                    <div class="d-flex align-items-center justify-content-between gap-2 w-100">
+                                        <span class="followup-row-name text-truncate">{{ $fItem['customer_name'] }}</span>
+                                        <span class="followup-row-status {{ $fItem['urgency'] === 'overdue' ? 'is-overdue' : 'is-due-today' }}">
+                                            <span class="followup-status-dot"></span>
+                                            <span>{{ $fItem['urgency_label'] }}</span>
+                                        </span>
+                                    </div>
+                                    <div class="followup-row-meta text-truncate">
+                                        <span class="followup-row-phone">{{ $fItem['phone'] }}</span>
+                                        <span class="followup-row-sep">&middot;</span>
+                                        <span>{{ $fItem['service_interest'] }}</span>
+                                    </div>
+                                </button>
+                            @empty
+                                <div class="followup-bell-empty">
+                                    All caught up &mdash; 0 pending follow-ups right now.
                                 </div>
-                                <div class="followup-row-meta text-truncate">
-                                    <span class="followup-row-phone">{{ $fItem['phone'] }}</span>
-                                    <span class="followup-row-sep">&middot;</span>
-                                    <span>{{ $fItem['service_interest'] }}</span>
-                                </div>
-                            </button>
-                        @empty
-                            <div class="followup-bell-empty">
-                                All caught up &mdash; 0 pending follow-ups right now.
-                            </div>
-                        @endforelse
-                    </div>
+                            @endforelse
+                        </div>
 
-                    <div class="followup-bell-footer">
-                        <a href="{{ route('leads.index', ['alert_filter' => 'pending_followups']) }}"
-                            id="filterPendingFollowupsBtn"
-                            class="followup-bell-footer-btn">
-                            <span>Filter Table to Pending Follow-ups</span>
-                            <span aria-hidden="true">&rarr;</span>
-                        </a>
+                        <div class="followup-bell-footer">
+                            <a href="{{ route('leads.index', ['alert_filter' => 'pending_followups']) }}"
+                                id="filterPendingFollowupsBtn"
+                                class="followup-bell-footer-btn">
+                                <span>Filter Table to Pending Follow-ups</span>
+                                <span aria-hidden="true">&rarr;</span>
+                            </a>
+                        </div>
                     </div>
                 </div>
+
+                <a href="{{ route('leads.analytics') }}" class="lm-util-link">
+                    Analytics
+                </a>
+
+                @moduleEdit('leads')
+                    <span class="lm-header-divider" aria-hidden="true"></span>
+                    <button type="button"
+                        id="openAddSocialLeadBtn"
+                        class="lm-btn-outline"
+                        data-bs-toggle="modal"
+                        data-bs-target="#addSocialLeadModal"
+                        aria-label="Add Social Lead">
+                        <i class="bx bx-plus"></i> Social Lead
+                    </button>
+                    <button type="button"
+                        id="openAddAdLeadShortcutBtn"
+                        class="lm-btn-outline"
+                        data-bs-toggle="modal"
+                        data-bs-target="#adLeadEntryModal"
+                        onclick="resetAdLeadEntryForm()"
+                        aria-label="Add Ad Lead">
+                        <i class="bx bx-plus"></i> Ad Lead
+                    </button>
+                    <button type="button"
+                        class="lm-btn-primary"
+                        data-bs-toggle="modal"
+                        data-bs-target="#addLeadModal">
+                        <i class="bx bx-plus"></i> Add Lead
+                    </button>
+                @endmoduleEdit
             </div>
+        </header>
 
-            <a href="{{ route('leads.analytics') }}" class="btn btn-outline-secondary">
-                <i class="bx bx-bar-chart-alt-2 me-1"></i> Analytics
-            </a>
-            @moduleEdit('leads')
-                <button type="button"
-                    id="openAddAdLeadShortcutBtn"
-                    class="btn btn-ad-lead-shortcut"
-                    data-bs-toggle="modal"
-                    data-bs-target="#adLeadEntryModal"
-                    onclick="resetAdLeadEntryForm()">
-                    <i class="bx bx-plus"></i> Add Ad Lead
-                </button>
-                <button type="button" class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#addLeadModal">
-                    <i class="bx bx-plus me-1"></i> Add Lead
-                </button>
-            @endmoduleEdit
-        </div>
-    </div>
-
-    <!-- Morning Money Brief Executive Banner -->
-    <div class="morning-money-brief py-2.5 px-4 text-xs" id="morningMoneyBriefBanner" x-data="{
-        briefText: @js($morningBriefText ?? ''),
-        dueToday: {{ (int) ($dueTodayCount ?? 0) }},
-        overdue: {{ (int) ($overdueCount ?? 0) }},
-        unscheduled: {{ (int) ($unscheduledCount ?? 0) }},
-        isRefreshing: false,
-        refreshBrief() {
-            if (this.isRefreshing) return;
-            this.isRefreshing = true;
-            fetch('{{ route('leads.ai-morning-brief') }}', {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'Accept': 'application/json',
-                    'X-CSRF-TOKEN': '{{ csrf_token() }}'
-                },
-                body: JSON.stringify({})
-            })
-            .then(r => r.json())
-            .then(data => {
-                if (data && data.brief_text) {
-                    this.briefText = data.brief_text;
-                    if (typeof data.due_today_count !== 'undefined') this.dueToday = data.due_today_count;
-                    if (typeof data.overdue_count !== 'undefined') this.overdue = data.overdue_count;
-                    if (typeof data.unscheduled_count !== 'undefined') this.unscheduled = data.unscheduled_count;
-                }
-            })
-            .catch(() => {})
-            .finally(() => {
-                this.isRefreshing = false;
-            });
-        }
-    }">
-        <div class="d-flex align-items-center gap-2 flex-wrap">
-            <span class="fw-bold text-uppercase" style="color: #f3d9a4; letter-spacing: 0.03em; font-size: 11px;">
-                ⚡ Morning Money Brief
-            </span>
-            <a href="{{ route('leads.index', ['tab' => 'due_today']) }}"
-                class="morning-brief-chip text-decoration-none"
-                id="morningBriefDueTodayLink"
-                style="color: #93c5fd; border-color: rgba(147, 197, 253, 0.28);">
-                📅 Due Today: <strong x-text="dueToday">{{ $dueTodayCount ?? 0 }}</strong>
-            </a>
-            <span class="morning-brief-chip" style="color: #fca5a5; border-color: rgba(252, 165, 165, 0.28);">
-                🔴 Overdue: <strong x-text="overdue">{{ $overdueCount ?? 0 }}</strong>
-            </span>
-            <span class="morning-brief-chip" style="color: #fcd34d; border-color: rgba(252, 211, 77, 0.28);">
-                🟠 Needs Follow-up Date: <strong x-text="unscheduled">{{ $unscheduledCount ?? 0 }}</strong>
-            </span>
-        </div>
-
-        <div class="d-flex align-items-center gap-2 flex-grow-1 justify-content-between">
-            <div class="fw-medium" style="color: #f5ebe7; line-height: 1.4;" x-text="briefText">
-                {{ $morningBriefText ?? '' }}
-            </div>
-            <button type="button"
-                class="ai-icon-tool-btn flex-shrink-0"
-                @click="refreshBrief()"
-                :disabled="isRefreshing"
-                title="Refresh AI Morning Brief">
-                <span x-show="!isRefreshing">✨ Refresh AI Brief</span>
-                <span x-show="isRefreshing" x-cloak>
-                    <span class="spinner-border spinner-border-sm me-1" role="status" aria-hidden="true"></span>
-                    Refreshing...
-                </span>
-            </button>
-        </div>
-    </div>
-
-    <!-- Action Filter Bar & Filter Section -->
-    <div class="mb-4">
-        <div class="d-flex justify-content-between align-items-center gap-3 flex-wrap">
-            <!-- Quick Action Filter Pills -->
-            <div class="d-flex align-items-center gap-2 flex-wrap" id="leadQuickFilterBar"
+        {{-- One Unified Minimalist Navigation & Filter Bar --}}
+        <div class="lm-nav-bar">
+            <nav class="lm-tabs" id="leadQuickFilterBar"
+                aria-label="Lead Queues"
                 data-overdue-ids='@json($overdueLeads->pluck("id")->values())'
                 data-unscheduled-ids='@json($unscheduledLeads->pluck("id")->values())'>
                 <a href="{{ route('leads.index', ['tab' => 'due_today']) }}"
-                    class="lead-quick-pill pill-due-today {{ ($activeTab ?? null) === 'due_today' ? 'is-active' : '' }}"
+                    class="lm-tab {{ ($activeTab ?? null) === 'due_today' ? 'is-active' : '' }}"
                     id="dueTodayLeadsPill">
-                    <span>📅 Due Today</span>
-                    <span class="lead-pill-count" id="dueTodayLeadsPillCount">{{ $dueTodayCount ?? 0 }}</span>
+                    <span>Due Today</span>
+                    <span class="lm-tab-count" id="dueTodayLeadsPillCount">{{ $dueTodayCount ?? 0 }}</span>
                 </a>
                 <a href="{{ route('leads.index', ['tab' => 'all']) }}"
-                    class="lead-quick-pill {{ ($activeTab ?? null) === 'all' ? 'is-active' : '' }}"
+                    class="lm-tab {{ ($activeTab ?? null) === 'all' ? 'is-active' : '' }}"
                     id="allLeadsPill">
                     <span>All Leads</span>
                 </a>
+                <a href="{{ route('leads.index', ['tab' => 'social_leads']) }}"
+                    class="lm-tab {{ ($activeTab ?? null) === 'social_leads' ? 'is-active' : '' }}"
+                    id="socialLeadsPill">
+                    <span>Social Leads</span>
+                    <span class="lm-tab-count" id="socialLeadsPillCount">{{ $socialLeadsCount ?? 0 }}</span>
+                </a>
                 <a href="{{ route('leads.index', ['alert_filter' => 'overdue']) }}"
-                    class="lead-quick-pill pill-overdue {{ ($alertFilter ?? null) === 'overdue' ? 'is-active' : '' }}"
+                    class="lm-tab {{ ($alertFilter ?? null) === 'overdue' ? 'is-active' : '' }}"
                     id="overdueLeadsPill">
-                    <span>🔴 Overdue Follow-ups</span>
-                    <span class="lead-pill-count" id="overdueLeadsPillCount">{{ $overdueCount ?? $overdueLeads->count() }}</span>
+                    <span>Overdue</span>
+                    <span class="lm-tab-count {{ ($overdueCount ?? $overdueLeads->count()) > 0 ? 'is-overdue-alert' : '' }}"
+                        id="overdueLeadsPillCount">{{ $overdueCount ?? $overdueLeads->count() }}</span>
                 </a>
                 <a href="{{ route('leads.index', ['alert_filter' => 'unscheduled']) }}"
-                    class="lead-quick-pill pill-unscheduled {{ ($alertFilter ?? null) === 'unscheduled' ? 'is-active' : '' }}"
+                    class="lm-tab {{ ($alertFilter ?? null) === 'unscheduled' ? 'is-active' : '' }}"
                     id="unscheduledLeadsPill">
-                    <span>🟠 Needs Follow-up Date</span>
-                    <span class="lead-pill-count" id="unscheduledLeadsPillCount">{{ $unscheduledCount ?? $unscheduledLeads->count() }}</span>
+                    <span>Needs Date</span>
+                    <span class="lm-tab-count" id="unscheduledLeadsPillCount">{{ $unscheduledCount ?? $unscheduledLeads->count() }}</span>
                 </a>
                 <a href="{{ route('leads.index', ['alert_filter' => 'booked']) }}"
-                    class="lead-quick-pill pill-booked {{ ($alertFilter ?? null) === 'booked' ? 'is-active' : '' }}"
+                    class="lm-tab {{ ($alertFilter ?? null) === 'booked' ? 'is-active' : '' }}"
                     id="bookedLeadsPill">
-                    <span>🟢 Booked</span>
-                    <span class="lead-pill-count" id="bookedLeadsPillCount">{{ $bookedCount ?? 0 }}</span>
+                    <span>Booked</span>
+                    <span class="lm-tab-count" id="bookedLeadsPillCount">{{ $bookedCount ?? 0 }}</span>
                 </a>
                 @if (($alertFilter ?? null) === 'pending_followups')
-                    <span class="lead-quick-pill is-active" id="activePendingFollowupsPill">
-                        <span>🔔 Pending Follow-ups</span>
-                        <span class="lead-pill-count">{{ $leads->count() }}</span>
+                    <span class="lm-tab is-active" id="activePendingFollowupsPill">
+                        <span>Pending Follow-ups</span>
+                        <span class="lm-tab-count">{{ $leads->count() }}</span>
                     </span>
-                    <a href="{{ route('leads.index', ['tab' => 'all']) }}" class="lead-clear-filter-pill" id="clearPendingFollowupsFilterPill">
-                        <span>&times; Clear filter</span>
-                    </a>
                 @endif
-            </div>
+            </nav>
 
-            @php
-                $clearDateUrl = route('leads.index', array_filter([
-                    'tab' => empty($alertFilter) ? 'all' : null,
-                    'alert_filter' => $alertFilter ?: null,
-                ]));
-            @endphp
-            <div class="d-flex align-items-center gap-2 flex-wrap">
-                <button class="btn btn-outline-secondary btn-sm" type="button" data-bs-toggle="collapse" data-bs-target="#filterCollapse"
-                    aria-expanded="false" aria-controls="filterCollapse">
-                    <i class="bx bx-filter-alt me-1"></i> Filters
-                </button>
-
-                <form method="GET" action="{{ route('leads.index') }}" id="followupDateForm" class="d-flex align-items-center gap-2 mb-0">
+            <div class="lm-controls">
+                <form method="GET" action="{{ route('leads.index') }}" id="followupDateForm" class="lm-date-wrap mb-0">
+                    @if (($activeTab ?? null) === 'social_leads')
+                        <input type="hidden" name="tab" value="social_leads">
+                    @endif
                     @if (!empty($alertFilter))
                         <input type="hidden" name="alert_filter" value="{{ $alertFilter }}">
                     @endif
-                    <label class="form-label mb-0 small text-muted" for="followupDateInput">Next Follow-up Date</label>
-                    <input type="date" name="followup_date" id="followupDateInput" class="form-control form-control-sm" style="width: auto;"
+                    <label class="lm-date-label" for="followupDateInput">Next Follow-up Date</label>
+                    <input type="date" name="followup_date" id="followupDateInput" class="form-control form-control-sm lm-date-input"
                         value="{{ $activeFollowupDate ?? '' }}"
                         onchange="if (!this.value) { window.location.href = @js($clearDateUrl); } else { this.form.submit(); }">
-                    @if (!empty($activeFollowupDate))
-                        <a href="{{ $clearDateUrl }}" class="btn btn-sm btn-outline-secondary" id="clearFollowupDateBtn">Clear</a>
-                    @endif
                 </form>
+
+                @if ($hasClearableFilter)
+                    <a href="{{ route('leads.index', ['tab' => 'due_today']) }}" class="lm-text-clear" id="clearFollowupDateBtn">Clear</a>
+                @endif
+
+                <button class="lm-filter-btn" type="button" data-bs-toggle="collapse" data-bs-target="#filterCollapse"
+                    aria-expanded="{{ $hasPanelFilters ? 'true' : 'false' }}" aria-controls="filterCollapse">
+                    <i class="bx bx-sliders-alt" style="font-size: 14px;"></i>
+                    <span>Filters</span>
+                    @if ($hasPanelFilters)
+                        <span class="lm-filter-dot" aria-hidden="true"></span>
+                    @endif
+                </button>
             </div>
         </div>
 
-        <div class="collapse mt-3 {{ request()->hasAny(['category', 'service_interest', 'phone_number', 'start_date', 'end_date', 'agent_id']) ? 'show' : '' }}" id="filterCollapse">
-            <div class="card card-body shadow-sm border-0">
+        <div class="collapse {{ $hasPanelFilters ? 'show' : '' }}" id="filterCollapse">
+            <div class="lm-filter-panel">
                 <form method="GET" action="{{ route('leads.index') }}">
-                    @if (($activeTab ?? null) === 'all')
-                        <input type="hidden" name="tab" value="all">
+                    @if (in_array($activeTab ?? null, ['all', 'social_leads'], true))
+                        <input type="hidden" name="tab" value="{{ $activeTab }}">
                     @endif
                     @if (!empty($alertFilter))
                         <input type="hidden" name="alert_filter" value="{{ $alertFilter }}">
@@ -1125,7 +1452,7 @@
                 </form>
             </div>
         </div>
-    </div>
+    @endif
 
     <style>
         .leads-filter-grid {
@@ -1146,32 +1473,33 @@
         }
     </style>
 
-
-    <!-- Lead Table -->
-    <div class="card">
-        <div class="card-header d-flex align-items-center justify-content-between flex-wrap gap-2">
-            <h5 class="mb-0" id="leadsTableHeading">{{ $tableHeading ?? 'All Leads' }}</h5>
-            @if (($alertFilter ?? null) === 'pending_followups')
-                <div class="d-flex align-items-center gap-2">
-                    <span class="text-muted small">{{ $leads->count() }} due today / overdue</span>
-                    <a href="{{ route('leads.index', ['tab' => 'all']) }}" class="lead-clear-filter-pill">
-                        <span>&times; Clear filter</span>
+    {{-- Calm, Spacious Lead Table Card --}}
+    <div class="lm-table-card">
+        <div class="lm-table-card-header">
+            <h5 class="lm-table-title" id="leadsTableHeading">{{ $tableHeading ?? 'All Leads' }}</h5>
+            <div class="d-flex align-items-center gap-3">
+                @if (($alertFilter ?? null) === 'pending_followups')
+                    <span class="lm-table-meta">{{ $leads->count() }} due today / overdue</span>
+                    <a href="{{ route('leads.index', ['tab' => 'all']) }}" class="lm-text-clear" id="clearPendingFollowupsFilterPill">
+                        &times; Clear filter
                     </a>
-                </div>
-            @endif
+                @else
+                    <span class="lm-table-meta">{{ $leads->count() }} {{ \Illuminate\Support\Str::plural('lead', $leads->count()) }}</span>
+                @endif
+            </div>
         </div>
         <div class="table-responsive">
             <table class="table leads-compact-table w-full table-auto">
                 <thead>
                     <tr>
-                        <th class="px-2.5 py-2.5 whitespace-nowrap">DATE</th>
-                        <th class="px-2.5 py-2.5 whitespace-nowrap">CONTACT</th>
-                        <th class="px-2.5 py-2.5 whitespace-nowrap">CATEGORY</th>
-                        <th class="px-2.5 py-2.5 whitespace-nowrap">SERVICES &amp; NOTES</th>
-                        <th class="px-2.5 py-2.5 whitespace-nowrap">AGENT</th>
-                        <th class="px-2.5 py-2.5 whitespace-nowrap">STATUS</th>
-                        <th class="px-2.5 py-2.5 whitespace-nowrap">FOLLOW-UP</th>
-                        <th class="px-2.5 py-2.5 whitespace-nowrap">ACTIONS</th>
+                        <th class="whitespace-nowrap">DATE</th>
+                        <th class="whitespace-nowrap">CONTACT</th>
+                        <th class="whitespace-nowrap">CATEGORY</th>
+                        <th class="whitespace-nowrap">SERVICES &amp; NOTES</th>
+                        <th class="whitespace-nowrap">AGENT</th>
+                        <th class="whitespace-nowrap">STATUS</th>
+                        <th class="whitespace-nowrap">FOLLOW-UP</th>
+                        <th class="whitespace-nowrap">{{ $isOrganicEditor ? 'KPI STATUS' : 'ACTIONS' }}</th>
                     </tr>
                 </thead>
                 @forelse($leads as $lead)
@@ -1319,11 +1647,11 @@
                             });
                         }
                     }" style="border-top: none;">
-                        <tr id="leadRow{{ $lead->id }}" @if (!$isBookedOrClosed) @click="if (!isClosed) showAiPanel = !showAiPanel" style="cursor: pointer;" @endif>
+                        <tr id="leadRow{{ $lead->id }}" @if (!$isBookedOrClosed && !$isOrganicEditor) @click="if (!isClosed) showAiPanel = !showAiPanel" style="cursor: pointer;" @endif>
                             <!-- 1. DATE -->
                             <td class="px-2.5 py-2.5 whitespace-nowrap">
                                 <div class="d-inline-flex align-items-center gap-1 whitespace-nowrap">
-                                    @if (!$isBookedOrClosed)
+                                    @if (!$isBookedOrClosed && !$isOrganicEditor)
                                         <i class="bx text-muted" x-show="!isClosed" :class="showAiPanel ? 'bx-chevron-down' : 'bx-chevron-right'"></i>
                                     @endif
                                     <span>{{ $lead->created_at->format('d M y') }}</span>
@@ -1334,23 +1662,48 @@
                             <td class="px-2.5 py-2.5 whitespace-nowrap" @click.stop>
                                 <div class="lead-contact-phone">{{ $lead->phone }}</div>
                                 @if ($lead->customer)
-                                    <a href="{{ route('customers.show', $lead->customer_id) }}" target="_blank"
-                                        class="lead-client-link text-xs text-white/60 truncate max-w-[135px]"
-                                        title="{{ $lead->customer->name ?: 'Linked client' }}">
-                                        <i class="bx bx-check-circle"></i> {{ $lead->customer->name ?: 'Linked client' }}
-                                    </a>
+                                    @if ($isOrganicEditor)
+                                        <span class="lead-client-link text-xs text-white/60 truncate max-w-[135px]" title="{{ $lead->customer->name ?: 'Client' }}">
+                                            {{ $lead->customer->name ?: 'Client' }}
+                                        </span>
+                                    @else
+                                        <a href="{{ route('customers.show', $lead->customer_id) }}" target="_blank"
+                                            class="lead-client-link text-xs text-white/60 truncate max-w-[135px]"
+                                            title="{{ $lead->customer->name ?: 'Linked client' }}">
+                                            <i class="bx bx-check-circle"></i> {{ $lead->customer->name ?: 'Linked client' }}
+                                        </a>
+                                    @endif
                                 @endif
                             </td>
 
                             <!-- 3. CATEGORY -->
                             @php
-                                $isFromAds = $lead->isFromAds();
+                                $isOrganicLead = $lead->isOrganicSocialLead();
+                                $organicBadge = $isOrganicLead ? $lead->organicBadgeLabel() : null;
+                                $isFromAds = !$isOrganicLead && $lead->isFromAds();
                                 $adsCampaignLabel = $isFromAds ? $lead->adsCampaignLabel() : null;
+                                $kpiQualStatus = $isOrganicLead
+                                    ? ($lead->inbound_qualification_status ?: \App\Models\Lead::INBOUND_QUAL_PENDING)
+                                    : null;
+                                $kpiQualLabel = match ($kpiQualStatus) {
+                                    \App\Models\Lead::INBOUND_QUAL_QUALIFIED => 'Qualified',
+                                    \App\Models\Lead::INBOUND_QUAL_DISQUALIFIED => 'Disqualified',
+                                    default => 'Pending WA',
+                                };
+                                $kpiQualClass = match ($kpiQualStatus) {
+                                    \App\Models\Lead::INBOUND_QUAL_QUALIFIED => 'is-qualified',
+                                    \App\Models\Lead::INBOUND_QUAL_DISQUALIFIED => 'is-disqualified',
+                                    default => 'is-pending',
+                                };
                             @endphp
                             <td class="px-2.5 py-2.5 whitespace-nowrap" title="{{ $leadCatLabel }}">
-                                @if (!empty($visibleCategories) || $isFromAds)
+                                @if (!empty($visibleCategories) || $isFromAds || $isOrganicLead)
                                     <div class="d-inline-flex align-items-center gap-1 flex-nowrap">
-                                        @if ($isFromAds)
+                                        @if ($isOrganicLead)
+                                            <span class="lead-badge source-organic" title="{{ $lead->organicSourceLabel() }}">
+                                                {{ $organicBadge }}
+                                            </span>
+                                        @elseif ($isFromAds)
                                             <a href="{{ route('kpi.ads.index', ['tab' => 'leads']) }}"
                                                 class="lead-badge source-ads"
                                                 @click.stop
@@ -1432,23 +1785,43 @@
                                         <span>✅ Booked</span>
                                         <i class="bx bx-lock-alt" style="font-size: 11px; opacity: 0.85;"></i>
                                     </span>
+                                @elseif ($isOrganicEditor)
+                                    <span class="needful-done-select {{ $lead->needful_done ? 'needful-' . $lead->needful_done : '' }}" style="cursor: default; display: inline-block; width: auto; max-width: none; padding-right: 10px;">
+                                        {{ $lead->whatsappTeamStatusLabel() }}
+                                    </span>
                                 @else
                                     @moduleEdit('leads')
                                         <select class="needful-done-select w-[155px] text-xs py-1 px-2 {{ $lead->needful_done ? 'needful-' . $lead->needful_done : '' }}"
                                             data-lead-id="{{ $lead->id }}"
                                             data-previous="{{ $lead->needful_done }}"
                                             data-url="{{ route('leads.needful-done', $lead->id) }}"
-                                            @change="isClosed = ($event.target.value === 'no'); if (isClosed) showAiPanel = false;">
-                                            <option value="" {{ !$lead->needful_done ? 'selected' : '' }}>— Pending</option>
-                                            @foreach (\App\Models\Lead::MANUAL_NEEDFUL_STATUSES as $key => $label)
-                                                <option value="{{ $key }}" {{ $lead->needful_done === $key ? 'selected' : '' }}>{{ $label }}</option>
-                                            @endforeach
+                                            @change="isClosed = ($event.target.value === 'no' || $event.target.value === 'disqualified'); if (isClosed) showAiPanel = false;">
+                                            @if ($isOrganicLead)
+                                                <option value="" {{ !$lead->needful_done ? 'selected' : '' }}>Pending</option>
+                                                <option value="yes" {{ $lead->needful_done === 'yes' ? 'selected' : '' }}>Contacted</option>
+                                            @else
+                                                <option value="" {{ !$lead->needful_done ? 'selected' : '' }}>— Pending</option>
+                                                @foreach (\App\Models\Lead::MANUAL_NEEDFUL_STATUSES as $key => $label)
+                                                    <option value="{{ $key }}" {{ $lead->needful_done === $key ? 'selected' : '' }}>{{ $label }}</option>
+                                                @endforeach
+                                            @endif
                                         </select>
                                     @else
                                         <span class="needful-done-select {{ $lead->needful_done ? 'needful-' . $lead->needful_done : '' }}">
-                                            {{ $lead->needful_done ? (\App\Models\Lead::NEEDFUL_STATUSES[$lead->needful_done] ?? $lead->needful_done) : '— Pending' }}
+                                            @if ($isOrganicLead)
+                                                {{ $lead->needful_done === 'yes' ? 'Contacted' : 'Pending' }}
+                                            @else
+                                                {{ $lead->needful_done ? (\App\Models\Lead::NEEDFUL_STATUSES[$lead->needful_done] ?? $lead->needful_done) : '— Pending' }}
+                                            @endif
                                         </span>
                                     @endmoduleEdit
+                                @endif
+                                @if ($isOrganicLead && !$isOrganicEditor)
+                                    <div class="mt-1">
+                                        <span class="lead-kpi-pill {{ $kpiQualClass }}" data-kpi-pill-lead="{{ $lead->id }}" title="KPI 5 Inbound Query Verification">
+                                            {{ $kpiQualLabel }}
+                                        </span>
+                                    </div>
                                 @endif
                             </td>
 
@@ -1457,43 +1830,49 @@
 
                             <!-- 8. ACTIONS -->
                             <td class="px-2.5 py-2.5 whitespace-nowrap" @click.stop>
-                                <div class="d-inline-flex gap-1.5 align-items-center flex-nowrap whitespace-nowrap">
-                                    @if (!$isBookedOrClosed)
-                                        <button type="button"
-                                            class="btn btn-sm btn-primary btn-ai-script px-2.5 py-1 rounded-lg text-xs font-medium whitespace-nowrap"
-                                            x-show="!isClosed"
-                                            @click="generateScript()"
-                                            :disabled="isLoading"
-                                            title="Generate AI Closing Script">
-                                            <span x-show="!isLoading">✨ AI Script</span>
-                                            <span x-show="isLoading" x-cloak>
-                                                <span class="spinner-border spinner-border-sm me-1" role="status" aria-hidden="true"></span>
-                                                ...
-                                            </span>
-                                        </button>
-                                    @endif
-
-                                    @moduleEdit('leads')
-                                        <!-- Edit Button -->
-                                        <button type="button" class="btn btn-sm btn-outline-primary btn-action-icon" title="Edit Lead"
-                                            data-bs-toggle="modal" data-bs-target="#editLeadModal{{ $lead->id }}">
-                                            <i class="bx bx-edit-alt"></i>
-                                        </button>
-
-                                        <!-- Delete Button -->
-                                        <form action="{{ route('leads.destroy', $lead->id) }}" method="POST" class="d-inline m-0"
-                                            onsubmit="return confirm('Are you sure you want to delete this lead?');">
-                                            @csrf
-                                            @method('DELETE')
-                                            <button type="submit" class="btn btn-sm btn-outline-danger btn-action-icon" title="Delete Lead">
-                                                <i class="bx bx-trash"></i>
+                                @if ($isOrganicEditor)
+                                    <span class="lead-kpi-pill {{ $kpiQualClass }}" data-kpi-pill-lead="{{ $lead->id }}" title="KPI 5 Inbound Query Verification">
+                                        {{ $kpiQualLabel }}
+                                    </span>
+                                @else
+                                    <div class="d-inline-flex gap-1.5 align-items-center flex-nowrap whitespace-nowrap">
+                                        @if (!$isBookedOrClosed)
+                                            <button type="button"
+                                                class="btn btn-sm btn-primary btn-ai-script px-2.5 py-1 rounded-lg text-xs font-medium whitespace-nowrap"
+                                                x-show="!isClosed"
+                                                @click="generateScript()"
+                                                :disabled="isLoading"
+                                                title="Generate AI Closing Script">
+                                                <span x-show="!isLoading">✨ AI Script</span>
+                                                <span x-show="isLoading" x-cloak>
+                                                    <span class="spinner-border spinner-border-sm me-1" role="status" aria-hidden="true"></span>
+                                                    ...
+                                                </span>
                                             </button>
-                                        </form>
-                                    @endmoduleEdit
-                                </div>
+                                        @endif
+
+                                        @moduleEdit('leads')
+                                            <!-- Edit Button -->
+                                            <button type="button" class="btn btn-sm btn-outline-primary btn-action-icon" title="Edit Lead"
+                                                data-bs-toggle="modal" data-bs-target="#editLeadModal{{ $lead->id }}">
+                                                <i class="bx bx-edit-alt"></i>
+                                            </button>
+
+                                            <!-- Delete Button -->
+                                            <form action="{{ route('leads.destroy', $lead->id) }}" method="POST" class="d-inline m-0"
+                                                onsubmit="return confirm('Are you sure you want to delete this lead?');">
+                                                @csrf
+                                                @method('DELETE')
+                                                <button type="submit" class="btn btn-sm btn-outline-danger btn-action-icon" title="Delete Lead">
+                                                    <i class="bx bx-trash"></i>
+                                                </button>
+                                            </form>
+                                        @endmoduleEdit
+                                    </div>
+                                @endif
                             </td>
                         </tr>
-                        @if (!$isBookedOrClosed)
+                        @if (!$isBookedOrClosed && !$isOrganicEditor)
                             <tr x-show="showAiPanel && !isClosed" x-cloak class="bg-dark bg-opacity-10">
                                 <td colspan="8" class="p-2" style="white-space: normal !important;">
                                     <div class="d-flex flex-column gap-2 p-3 rounded border border-secondary border-opacity-25" style="background: rgba(20, 16, 14, 0.55);">
@@ -1624,7 +2003,10 @@
                 @empty
                     <tbody class="table-border-bottom-0">
                         <tr>
-                            <td colspan="8" class="text-center text-muted">No leads found</td>
+                            <td colspan="8" class="lm-empty-state">
+                                <p class="lm-empty-title">No leads found</p>
+                                <p class="lm-empty-sub">Adjust your view or date filter, or add a new lead above.</p>
+                            </td>
                         </tr>
                     </tbody>
                 @endforelse
@@ -1632,58 +2014,66 @@
             </table>
         </div>
     </div>
-    <!--/ Basic Bootstrap Table -->
+</div>
+    <!--/ Lead Table Card -->
 
     {{-- Edit modals render here rather than inside the table body above: a <form>
          placed directly in <tbody> (before any <tr>) gets corrupted by the browser's
          table foster-parenting rules, which silently drops any hidden input added to
          it by JavaScript after page load. --}}
     @moduleEdit('leads')
-        @php
-            $renderedEditLeadIds = $leads->pluck('id')->all();
-        @endphp
-        @foreach ($leads as $lead)
-            @include('leads.edit', ['lead' => $lead])
-        @endforeach
+        @if (!$isOrganicEditor)
+            @php
+                $renderedEditLeadIds = $leads->pluck('id')->all();
+            @endphp
+            @foreach ($leads as $lead)
+                @include('leads.edit', ['lead' => $lead])
+            @endforeach
 
-        {{-- Render edit modals for unscheduled & pending-followup leads outside current filter so 1-click jump always works --}}
-        @foreach ($unscheduledLeads->whereNotIn('id', $renderedEditLeadIds) as $lead)
-            @php $renderedEditLeadIds[] = $lead->id; @endphp
-            @include('leads.edit', ['lead' => $lead])
-        @endforeach
+            {{-- Render edit modals for unscheduled & pending-followup leads outside current filter so 1-click jump always works --}}
+            @foreach ($unscheduledLeads->whereNotIn('id', $renderedEditLeadIds) as $lead)
+                @php $renderedEditLeadIds[] = $lead->id; @endphp
+                @include('leads.edit', ['lead' => $lead])
+            @endforeach
 
-        @foreach (($pendingFollowupModels ?? collect())->whereNotIn('id', $renderedEditLeadIds) as $lead)
-            @php $renderedEditLeadIds[] = $lead->id; @endphp
-            @include('leads.edit', ['lead' => $lead])
-        @endforeach
+            @foreach (($pendingFollowupModels ?? collect())->whereNotIn('id', $renderedEditLeadIds) as $lead)
+                @php $renderedEditLeadIds[] = $lead->id; @endphp
+                @include('leads.edit', ['lead' => $lead])
+            @endforeach
 
-        @include('leads.create')
-        @include('kpi.ads._lead-entry-modal', [
-            'categories' => $adLeadCategories ?? \App\Models\AdLeadEntry::availableCategories(),
-            'branches' => $adLeadBranches ?? \App\Models\AdLeadEntry::BRANCHES,
-            'ajaxMode' => true,
-        ])
-        @include('kpi.ads._send-to-followups-modal')
+            @include('leads.create')
+        @endif
 
-        {{-- Post-save confirmation toast for Ad Lead shortcut with 1-click Send to Follow-Ups --}}
-        <div id="adLeadSavedToast" class="ad-lead-saved-toast d-none" role="status" aria-live="polite">
-            <div class="d-flex align-items-start justify-content-between gap-2">
-                <div class="d-flex align-items-start gap-2">
-                    <i class="bx bx-check-circle fs-5 mt-0.5" style="color: #8ea88a; flex-shrink: 0;"></i>
-                    <div>
-                        <div class="fw-semibold" style="font-size: 13.5px;" id="adLeadSavedToastTitle">Ad lead saved to Ad Leads Log.</div>
-                        <div class="text-muted small mt-0.5" id="adLeadSavedToastMeta"></div>
+        @include('leads._social-lead-modal')
+
+        @if (!$isOrganicEditor)
+            @include('kpi.ads._lead-entry-modal', [
+                'categories' => $adLeadCategories ?? \App\Models\AdLeadEntry::availableCategories(),
+                'branches' => $adLeadBranches ?? \App\Models\AdLeadEntry::BRANCHES,
+                'ajaxMode' => true,
+            ])
+            @include('kpi.ads._send-to-followups-modal')
+
+            {{-- Post-save confirmation toast for Ad Lead shortcut with 1-click Send to Follow-Ups --}}
+            <div id="adLeadSavedToast" class="ad-lead-saved-toast d-none" role="status" aria-live="polite">
+                <div class="d-flex align-items-start justify-content-between gap-2">
+                    <div class="d-flex align-items-start gap-2">
+                        <i class="bx bx-check-circle fs-5 mt-0.5" style="color: #8ea88a; flex-shrink: 0;"></i>
+                        <div>
+                            <div class="fw-semibold" style="font-size: 13.5px;" id="adLeadSavedToastTitle">Ad lead saved to Ad Leads Log.</div>
+                            <div class="text-muted small mt-0.5" id="adLeadSavedToastMeta"></div>
+                        </div>
                     </div>
+                    <button type="button" class="btn-close btn-close-white btn-sm" id="adLeadSavedToastClose" aria-label="Close" style="opacity: 0.7;"></button>
                 </div>
-                <button type="button" class="btn-close btn-close-white btn-sm" id="adLeadSavedToastClose" aria-label="Close" style="opacity: 0.7;"></button>
+                <div class="d-flex align-items-center justify-content-between gap-2 flex-wrap mt-3 pt-2 border-top" style="border-color: rgba(255, 255, 255, 0.08) !important;">
+                    <span class="small text-muted">Need to follow up later?</span>
+                    <button type="button" class="ad-lead-saved-toast-btn" id="adLeadSavedToastSendBtn">
+                        <i class="bx bx-send me-1"></i> Send to Follow-Ups
+                    </button>
+                </div>
             </div>
-            <div class="d-flex align-items-center justify-content-between gap-2 flex-wrap mt-3 pt-2 border-top" style="border-color: rgba(255, 255, 255, 0.08) !important;">
-                <span class="small text-muted">Need to follow up later?</span>
-                <button type="button" class="ad-lead-saved-toast-btn" id="adLeadSavedToastSendBtn">
-                    <i class="bx bx-send me-1"></i> Send to Follow-Ups
-                </button>
-            </div>
-        </div>
+        @endif
     @endmoduleEdit
 
     <script>
@@ -1722,7 +2112,8 @@
                                 if (nameInput && data.name) nameInput.value = data.name;
                                 matchBox.querySelector('.lead-client-visits').textContent = data.visit_count;
                                 matchBox.querySelector('.lead-client-visits-wrap')?.classList.remove('d-none');
-                                matchBox.querySelector('.lead-client-profile-link').href = data.profile_url;
+                                const profileLink = matchBox.querySelector('.lead-client-profile-link');
+                                if (profileLink) profileLink.href = data.profile_url;
                                 matchBox.classList.remove('d-none');
                                 newBox.classList.add('d-none');
                             } else {
@@ -1762,7 +2153,7 @@
             if (!bar) return;
 
             const idNum = Number(leadId);
-            const closedStatuses = ['booked', 'no'];
+            const closedStatuses = ['booked', 'no', 'disqualified'];
             const wasClosed = closedStatuses.includes(oldStatus);
             const isNowClosed = closedStatuses.includes(newStatus);
 
@@ -1775,6 +2166,7 @@
             if (overdueEl && overdueIds.includes(idNum) && wasClosed !== isNowClosed) {
                 const cur = Math.max(0, (parseInt(overdueEl.textContent, 10) || 0) + (isNowClosed ? -1 : 1));
                 overdueEl.textContent = cur;
+                overdueEl.classList.toggle('is-overdue-alert', cur > 0);
             }
 
             const unscheduledEl = document.getElementById('unscheduledLeadsPillCount');
@@ -1838,11 +2230,30 @@
             })
                 .then(res => {
                     if (!res.ok) throw new Error();
-                    select.classList.remove('needful-booked', 'needful-yes', 'needful-no');
+                    return res.json();
+                })
+                .then(data => {
+                    select.classList.remove('needful-booked', 'needful-yes', 'needful-no', 'needful-disqualified');
                     if (nextVal) select.classList.add('needful-' + nextVal);
                     select.dataset.previous = nextVal;
                     if (select.dataset.leadId && typeof window.updateQuickFilterPillCounts === 'function') {
                         window.updateQuickFilterPillCounts(select.dataset.leadId, previous, nextVal);
+                    }
+                    if (select.dataset.leadId && data && data.inbound_qualification_status) {
+                        const kpiPill = document.querySelector(`[data-kpi-pill-lead="${select.dataset.leadId}"]`);
+                        if (kpiPill) {
+                            kpiPill.classList.remove('is-pending', 'is-qualified', 'is-disqualified');
+                            if (data.inbound_qualification_status === 'qualified') {
+                                kpiPill.classList.add('is-qualified');
+                                kpiPill.textContent = 'Qualified';
+                            } else if (data.inbound_qualification_status === 'disqualified') {
+                                kpiPill.classList.add('is-disqualified');
+                                kpiPill.textContent = 'Disqualified';
+                            } else {
+                                kpiPill.classList.add('is-pending');
+                                kpiPill.textContent = 'Pending WA';
+                            }
+                        }
                     }
                 })
                 .catch(() => {

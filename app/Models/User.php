@@ -31,6 +31,7 @@ class User extends Authenticatable
         'salon_staff' => 'Salon Staff',
         'marketing_specialist' => 'Marketing Specialist',
         'social_media_editor' => 'Social Media Editor',
+        'social_media_agent' => 'Social Media Agent',
         'legal_team' => 'Legal Team',
     ];
 
@@ -41,6 +42,7 @@ class User extends Authenticatable
      * @var array<string, string>
      */
     public const LEGACY_ROLES = [
+        'social_media_specialist' => 'Social Media Specialist',
         'manager' => 'Manager',
         'staff' => 'Staff',
         'user' => 'User',
@@ -58,6 +60,8 @@ class User extends Authenticatable
         'ops_lead',
         'marketing_specialist',
         'social_media_editor',
+        'social_media_agent',
+        'social_media_specialist',
         'legal_team',
     ];
 
@@ -95,6 +99,8 @@ class User extends Authenticatable
         'salon_staff' => 'Salon Staff',
         'marketing_specialist' => 'Marketing Specialist',
         'social_media_editor' => 'Social Media Editor',
+        'social_media_agent' => 'Social Media Agent',
+        'social_media_specialist' => 'Social Media Specialist',
         'legal_team' => 'Legal Team',
         'manager' => 'Manager',
         'staff' => 'Staff',
@@ -262,6 +268,42 @@ class User extends Authenticatable
             'dashboard' => 'none',
             'command_center' => 'none',
             'leads' => 'none',
+            'bookings' => 'none',
+            'calendar' => 'none',
+            'finance' => 'none',
+            'clients' => 'none',
+            'staff' => 'none',
+            'services' => 'view',
+            'products' => 'view',
+            'stock' => 'none',
+            'kpis' => 'edit',
+            'operations' => 'edit',
+            'ecommerce' => 'none',
+            'legal_tasks' => 'none',
+            'guide' => 'view',
+        ],
+        'social_media_agent' => [
+            'dashboard' => 'none',
+            'command_center' => 'none',
+            'leads' => 'edit',
+            'bookings' => 'none',
+            'calendar' => 'none',
+            'finance' => 'none',
+            'clients' => 'none',
+            'staff' => 'none',
+            'services' => 'view',
+            'products' => 'view',
+            'stock' => 'none',
+            'kpis' => 'edit',
+            'operations' => 'edit',
+            'ecommerce' => 'none',
+            'legal_tasks' => 'none',
+            'guide' => 'view',
+        ],
+        'social_media_specialist' => [
+            'dashboard' => 'none',
+            'command_center' => 'none',
+            'leads' => 'edit',
             'bookings' => 'none',
             'calendar' => 'none',
             'finance' => 'none',
@@ -489,6 +531,28 @@ class User extends Authenticatable
     public function isLegalTeam(): bool
     {
         return strtolower(trim((string) $this->role)) === 'legal_team';
+    }
+
+    public function isSocialMediaEditor(): bool
+    {
+        return strtolower(trim((string) $this->role)) === 'social_media_editor';
+    }
+
+    public function isSocialMediaAgent(): bool
+    {
+        return strtolower(trim((string) $this->role)) === 'social_media_agent';
+    }
+
+    public function isLegacySocialMediaSpecialist(): bool
+    {
+        return strtolower(trim((string) $this->role)) === 'social_media_specialist';
+    }
+
+    public function isSocialMediaTeam(): bool
+    {
+        return $this->isSocialMediaEditor()
+            || $this->isSocialMediaAgent()
+            || $this->isLegacySocialMediaSpecialist();
     }
 
     /**

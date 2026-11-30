@@ -2,7 +2,11 @@
 
 namespace Tests\Feature;
 
+use App\Models\AdLeadEntry;
+use App\Models\KpiAdsConversionReport;
+use App\Models\Lead;
 use App\Models\Service;
+use App\Models\ServiceCategory;
 use App\Models\SocialContentPlan;
 use App\Models\SocialMediaContentLog;
 use App\Models\SocialMediaDmSpotCheck;
@@ -17,6 +21,7 @@ use App\Support\SocialMediaKpiScoreService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
@@ -28,6 +33,8 @@ class SocialMediaKpiSystemTest extends TestCase
     private User $opsManager;
     private User $specialist;
     private Staff $specialistStaff;
+    private User $socialAgent;
+    private Staff $socialAgentStaff;
 
     protected function setUp(): void
     {
@@ -50,7 +57,7 @@ class SocialMediaKpiSystemTest extends TestCase
             'is_active' => true,
         ]);
 
-        // Deliberately use a non-hardcoded specialist name to prove dynamic `social_media_editor` role detection
+        // Deliberately use non-hardcoded names to prove dynamic `social_media_editor` and `social_media_agent` role detection
         $this->specialist = User::factory()->create([
             'name' => 'Maya Al-Mansoor',
             'email' => 'maya.social@laleen.qa',
@@ -65,6 +72,21 @@ class SocialMediaKpiSystemTest extends TestCase
             'bookable' => false,
             'user_id' => $this->specialist->id,
         ]);
+
+        $this->socialAgent = User::factory()->create([
+            'name' => 'Laila Al-Kuwari',
+            'email' => 'laila.agent@laleen.qa',
+            'role' => 'social_media_agent',
+            'permissions' => User::defaultPermissionsForRole('social_media_agent'),
+            'is_active' => true,
+        ]);
+        $this->socialAgentStaff = Staff::create([
+            'name' => 'Laila Al-Kuwari',
+            'branch' => null,
+            'is_remote' => true,
+            'bookable' => false,
+            'user_id' => $this->socialAgent->id,
+        ]);
     }
 
     protected function tearDown(): void
@@ -73,18 +95,19 @@ class SocialMediaKpiSystemTest extends TestCase
         parent::tearDown();
     }
 
-    public function test_100_point_weighted_scoring_math_across_all_five_pillars_and_all_three_grading_bands(): void
+    public function test_100_point_weighted_scoring_math_across_split_editor_and_agent_scorecards_and_all_three_grading_bands(): void
     {
         $service = app(SocialMediaKpiScoreService::class);
         $month = '2026-11';
 
         SocialMediaKpiSetting::create([
             'month_key' => $month,
-            'user_id' => $this->specialist->id,
+            'user_id' => null,
             'min_reels_per_week' => 4,
             'min_stories_per_day' => 5,
             'min_offer_stories_per_day' => 2,
             'inbound_queries_target' => 100,
+            'influencers_per_branch_target' => 2,
             'is_baseline_month' => false,
             'employment_stage' => SocialMediaKpiSetting::STAGE_PROBATION,
             'working_hours' => '10:00 AM – 7:00 PM',
@@ -92,8 +115,10 @@ class SocialMediaKpiSystemTest extends TestCase
             'updated_by' => $this->admin->id,
         ]);
 
-        // === BAND 1: TARGET MET (>= 85) ===
-        // KPI 1 (10%): 4/4 Drive Audits passed = 100% => 10.0 pts
+        // =====================================================================
+        // PART A: SOCIAL MEDIA EDITOR (Calendar 45% + Graphics 35% + Assets 20% = 100%)
+        // =====================================================================
+        // Assets (20%): 4/4 Drive Audits passed = 100% => 20.0 pts
         foreach (['2026-11-06', '2026-11-13', '2026-11-20', '2026-11-27'] as $d) {
             SocialMediaDriveAudit::create([
                 'audit_date' => $d,
@@ -106,8 +131,8 @@ class SocialMediaKpiSystemTest extends TestCase
             ]);
         }
 
-        // KPI 2 (25%): Plan 18/20 (90%) * 0.70 + Offer Graphics 4/4 (100%) * 0.30 = 93.0% => 23.25 pts
-        SocialMediaContentLog::create([
+        // Calendar (45%): 18/20 posted = 90% => 40.5 pts; Graphics (35%): 4/4 on-time error-free = 100% => 35.0 pts
+        $editorLog = SocialMediaContentLog::create([
             'month_key' => $month,
             'week_start' => '2026-11-02',
             'specialist_id' => $this->specialist->id,
@@ -121,12 +146,44 @@ class SocialMediaKpiSystemTest extends TestCase
             'logged_by' => $this->specialist->id,
         ]);
 
-        // KPI 3 (15%): 4/4 DM Spot Checks passed (both <=15m & 100% WA) = 100% => 15.0 pts
+        // Band 1 — Target Met (>= 85): 40.5 + 35.0 + 20.0 = 95.5 / 100
+        $editorTargetMet = $service->buildEditorScorecard($month, $this->specialist);
+        $this->assertSame(100, $editorTargetMet['active_weight']);
+        $this->assertEquals(40.5, $editorTargetMet['pillars']['calendar_execution']['points']);
+        $this->assertEquals(35.0, $editorTargetMet['pillars']['graphic_posts']['points']);
+        $this->assertEquals(20.0, $editorTargetMet['pillars']['drive_audits']['points']);
+        $this->assertEquals(95.5, $editorTargetMet['overall_score']);
+        $this->assertSame('Target Met', $editorTargetMet['band']['label']);
+        $this->assertSame('emerald', $editorTargetMet['band']['tone']);
+
+        // Band 2 — Needs Improvement (70–84): fail 1 Drive Audit (15.0/20) + 3/4 Graphics (26.25/35)
+        // Total = 40.5 + 26.25 + 15.0 = 81.75 => 81.8 / 100
+        SocialMediaDriveAudit::first()->update(['passed' => false, 'unfiled_clips_count' => 3]);
+        $editorLog->update(['offer_graphics_on_time_error_free' => 3]);
+
+        $editorNeedsImp = $service->buildEditorScorecard($month, $this->specialist);
+        $this->assertEquals(15.0, $editorNeedsImp['pillars']['drive_audits']['points']);
+        $this->assertEquals(26.25, $editorNeedsImp['pillars']['graphic_posts']['points']);
+        $this->assertEquals(81.8, $editorNeedsImp['overall_score']);
+        $this->assertSame('Needs Improvement', $editorNeedsImp['band']['label']);
+        $this->assertSame('amber', $editorNeedsImp['band']['tone']);
+
+        // Band 3 — Underperforming (< 70): drop Calendar to 10/20 (22.5/45) => 22.5 + 26.25 + 15.0 = 63.75 => 63.8 / 100
+        $editorLog->update(['posted_on_time_count' => 10]);
+        $editorUnder = $service->buildEditorScorecard($month, $this->specialist);
+        $this->assertEquals(63.8, $editorUnder['overall_score']);
+        $this->assertSame('Underperforming', $editorUnder['band']['label']);
+        $this->assertSame('rose', $editorUnder['band']['tone']);
+
+        // =====================================================================
+        // PART B: SOCIAL MEDIA AGENT (Queries 45% + Influencers 30% + DM SLA 25% = 100%)
+        // =====================================================================
+        // DM SLA (25%): 4/4 spot checks passed = 100% => 25.0 pts
         foreach (['2026-11-03', '2026-11-06', '2026-11-10', '2026-11-13'] as $d) {
             SocialMediaDmSpotCheck::create([
                 'check_date' => $d,
                 'month_key' => $month,
-                'specialist_id' => $this->specialist->id,
+                'specialist_id' => $this->socialAgent->id,
                 'platforms_checked' => ['instagram', 'tiktok', 'facebook'],
                 'replied_within_15_min' => true,
                 'routed_to_whatsapp_100' => true,
@@ -134,11 +191,11 @@ class SocialMediaKpiSystemTest extends TestCase
             ]);
         }
 
-        // KPI 4 (20%): 2 Old Airport + 2 Al Wakrah qualified = 4/4 = 100% => 20.0 pts
+        // Influencers (30%): 2 Old Airport + 2 Al Wakrah qualified = 4/4 = 100% => 30.0 pts
         foreach (['old_airport', 'old_airport', 'wakrah', 'wakrah'] as $idx => $branch) {
             SocialMediaInfluencerCollab::create([
                 'month_key' => $month,
-                'specialist_id' => $this->specialist->id,
+                'specialist_id' => $this->socialAgent->id,
                 'branch' => $branch,
                 'influencer_name' => "Influencer {$idx}",
                 'handle' => "@inf{$idx}",
@@ -149,84 +206,44 @@ class SocialMediaKpiSystemTest extends TestCase
                 'posted_within_72h_with_link' => true,
                 'clean_video_saved_to_drive' => true,
                 'approved_by' => $this->admin->id,
-                'created_by' => $this->specialist->id,
+                'created_by' => $this->socialAgent->id,
             ]);
         }
 
-        // KPI 5 (30%): 80/100 Inbound Queries (IG 45 + TikTok 25 + FB 10) = 80% => 24.0 pts
-        SocialMediaInboundQuery::create([
-            'log_date' => '2026-11-10',
-            'month_key' => $month,
-            'specialist_id' => $this->specialist->id,
-            'platform' => 'instagram',
-            'whatsapp_link_clicks' => 30,
-            'dm_handoffs' => 15,
-            'logged_by' => $this->specialist->id,
-        ]);
-        SocialMediaInboundQuery::create([
-            'log_date' => '2026-11-11',
-            'month_key' => $month,
-            'specialist_id' => $this->specialist->id,
-            'platform' => 'tiktok',
-            'whatsapp_link_clicks' => 15,
-            'dm_handoffs' => 10,
-            'logged_by' => $this->specialist->id,
-        ]);
-        SocialMediaInboundQuery::create([
-            'log_date' => '2026-11-12',
-            'month_key' => $month,
-            'specialist_id' => $this->specialist->id,
-            'platform' => 'facebook',
-            'whatsapp_link_clicks' => 6,
-            'dm_handoffs' => 4,
-            'logged_by' => $this->specialist->id,
-        ]);
+        // Inbound Queries (45%): 80/100 Qualified Organic CRM Leads (IG 45 + TikTok 25 + FB 10) = 80% => 36.0 pts
+        $this->seedQualifiedOrganicLeads($month, 45, 25, 10, 50000001);
 
-        $targetMet = $service->buildForMonth($month, $this->specialist);
-        $this->assertSame(100, $targetMet['active_weight']);
-        $this->assertEquals(10.0, $targetMet['pillars']['drive_audits']['points']);
-        $this->assertEquals(23.25, $targetMet['pillars']['content_execution']['points']);
-        $this->assertEquals(15.0, $targetMet['pillars']['dm_management']['points']);
-        $this->assertEquals(20.0, $targetMet['pillars']['influencers']['points']);
-        $this->assertEquals(24.0, $targetMet['pillars']['inbound_queries']['points']);
-        // 10 + 23.25 + 15 + 20 + 24 = 92.25 => 92.3 / 100
-        $this->assertEquals(92.3, $targetMet['overall_score']);
-        $this->assertSame('Target Met', $targetMet['band']['label']);
-        $this->assertSame('emerald', $targetMet['band']['tone']);
+        // Band 1 — Target Met (>= 85): 36.0 + 30.0 + 25.0 = 91.0 / 100
+        $agentTargetMet = $service->buildAgentScorecard($month, $this->socialAgent);
+        $this->assertSame(100, $agentTargetMet['active_weight']);
+        $this->assertEquals(36.0, $agentTargetMet['pillars']['inbound_queries']['points']);
+        $this->assertEquals(30.0, $agentTargetMet['pillars']['influencers']['points']);
+        $this->assertEquals(25.0, $agentTargetMet['pillars']['dm_management']['points']);
+        $this->assertEquals(91.0, $agentTargetMet['overall_score']);
+        $this->assertSame('Target Met', $agentTargetMet['band']['label']);
+        $this->assertSame('emerald', $agentTargetMet['band']['tone']);
 
-        // === BAND 2: NEEDS IMPROVEMENT (70–84) ===
-        // Fail 1 Drive Audit (7.5/10), drop 1 DM check (11.25/15), drop 1 Wakrah influencer (15/20)
-        // Total = 7.5 + 23.25 + 11.25 + 15.0 + 24.0 = 81.0 => Needs Improvement
-        SocialMediaDriveAudit::first()->update(['passed' => false, 'unfiled_clips_count' => 3]);
-        SocialMediaDmSpotCheck::first()->update(['replied_within_15_min' => false]); // model hook auto-sets passed=false!
+        // Band 2 — Needs Improvement (70–84): fail 1 DM check (18.75/25) + drop 1 Wakrah influencer (22.5/30)
+        // Total = 36.0 + 22.5 + 18.75 = 77.25 => 77.3 / 100
+        SocialMediaDmSpotCheck::first()->update(['replied_within_15_min' => false]); // model hook auto-sets passed=false
         SocialMediaInfluencerCollab::where('branch', 'wakrah')->first()->update(['clean_video_saved_to_drive' => false]);
 
-        $needsImp = $service->buildForMonth($month, $this->specialist);
+        $agentNeedsImp = $service->buildAgentScorecard($month, $this->socialAgent);
         $this->assertFalse(SocialMediaDmSpotCheck::first()->passed);
-        $this->assertEquals(7.5, $needsImp['pillars']['drive_audits']['points']);
-        $this->assertEquals(11.25, $needsImp['pillars']['dm_management']['points']);
-        $this->assertEquals(15.0, $needsImp['pillars']['influencers']['points']);
-        $this->assertEquals(81.0, $needsImp['overall_score']);
-        $this->assertSame('Needs Improvement', $needsImp['band']['label']);
-        $this->assertSame('amber', $needsImp['band']['tone']);
+        $this->assertEquals(18.75, $agentNeedsImp['pillars']['dm_management']['points']);
+        $this->assertEquals(22.5, $agentNeedsImp['pillars']['influencers']['points']);
+        $this->assertEquals(77.3, $agentNeedsImp['overall_score']);
+        $this->assertSame('Needs Improvement', $agentNeedsImp['band']['label']);
+        $this->assertSame('amber', $agentNeedsImp['band']['tone']);
 
-        // === BAND 3: UNDERPERFORMING (< 70) ===
-        // Cut Inbound Queries to 20/100 (6.0/30) => 7.5 + 23.25 + 11.25 + 15.0 + 6.0 = 63.0
-        SocialMediaInboundQuery::query()->delete();
-        SocialMediaInboundQuery::create([
-            'log_date' => '2026-11-15',
-            'month_key' => $month,
-            'specialist_id' => $this->specialist->id,
-            'platform' => 'instagram',
-            'whatsapp_link_clicks' => 12,
-            'dm_handoffs' => 8,
-            'logged_by' => $this->specialist->id,
-        ]);
+        // Band 3 — Underperforming (< 70): cut Qualified Organic Leads to 20/100 (9.0/45) => 9.0 + 22.5 + 18.75 = 50.25 => 50.3 / 100
+        Lead::query()->organicSocial()->delete();
+        $this->seedQualifiedOrganicLeads($month, 20, 0, 0, 50100001);
 
-        $under = $service->buildForMonth($month, $this->specialist);
-        $this->assertEquals(63.0, $under['overall_score']);
-        $this->assertSame('Underperforming', $under['band']['label']);
-        $this->assertSame('rose', $under['band']['tone']);
+        $agentUnder = $service->buildAgentScorecard($month, $this->socialAgent);
+        $this->assertEquals(50.3, $agentUnder['overall_score']);
+        $this->assertSame('Underperforming', $agentUnder['band']['label']);
+        $this->assertSame('rose', $agentUnder['band']['tone']);
     }
 
     public function test_per_branch_influencer_cap_and_strict_three_condition_qualification_rule(): void
@@ -234,11 +251,11 @@ class SocialMediaKpiSystemTest extends TestCase
         $service = app(SocialMediaKpiScoreService::class);
         $month = '2026-11';
 
-        // 3 fully qualified influencers in Old Airport (exceeds branch cap of 2!)
+        // 3 fully qualified influencers in Old Airport (exceeds default branch cap of 2!)
         for ($i = 1; $i <= 3; $i++) {
             SocialMediaInfluencerCollab::create([
                 'month_key' => $month,
-                'specialist_id' => $this->specialist->id,
+                'specialist_id' => $this->socialAgent->id,
                 'branch' => 'old_airport',
                 'influencer_name' => "OA Qualified {$i}",
                 'platform' => 'instagram',
@@ -246,25 +263,25 @@ class SocialMediaKpiSystemTest extends TestCase
                 'posted_within_72h_with_link' => true,
                 'clean_video_saved_to_drive' => true,
                 'approved_by' => $this->admin->id,
-                'created_by' => $this->specialist->id,
+                'created_by' => $this->socialAgent->id,
             ]);
         }
 
         // 3 INCOMPLETE influencers in Al Wakrah — each missing exactly ONE of the 3 required booleans
         $missingApproval = SocialMediaInfluencerCollab::create([
             'month_key' => $month,
-            'specialist_id' => $this->specialist->id,
+            'specialist_id' => $this->socialAgent->id,
             'branch' => 'wakrah',
             'influencer_name' => 'WK Missing Approval',
             'platform' => 'tiktok',
             'audience_approved_by_management' => false,
             'posted_within_72h_with_link' => true,
             'clean_video_saved_to_drive' => true,
-            'created_by' => $this->specialist->id,
+            'created_by' => $this->socialAgent->id,
         ]);
         $missing72h = SocialMediaInfluencerCollab::create([
             'month_key' => $month,
-            'specialist_id' => $this->specialist->id,
+            'specialist_id' => $this->socialAgent->id,
             'branch' => 'wakrah',
             'influencer_name' => 'WK Missing 72h Post',
             'platform' => 'instagram',
@@ -272,11 +289,11 @@ class SocialMediaKpiSystemTest extends TestCase
             'posted_within_72h_with_link' => false,
             'clean_video_saved_to_drive' => true,
             'approved_by' => $this->admin->id,
-            'created_by' => $this->specialist->id,
+            'created_by' => $this->socialAgent->id,
         ]);
         $missingDrive = SocialMediaInfluencerCollab::create([
             'month_key' => $month,
-            'specialist_id' => $this->specialist->id,
+            'specialist_id' => $this->socialAgent->id,
             'branch' => 'wakrah',
             'influencer_name' => 'WK Missing Drive Video',
             'platform' => 'facebook',
@@ -284,66 +301,63 @@ class SocialMediaKpiSystemTest extends TestCase
             'posted_within_72h_with_link' => true,
             'clean_video_saved_to_drive' => false,
             'approved_by' => $this->admin->id,
-            'created_by' => $this->specialist->id,
+            'created_by' => $this->socialAgent->id,
         ]);
 
         $this->assertFalse($missingApproval->is_qualified);
         $this->assertFalse($missing72h->is_qualified);
         $this->assertFalse($missingDrive->is_qualified);
 
-        $res = $service->buildForMonth($month, $this->specialist);
+        $res = $service->buildAgentScorecard($month, $this->socialAgent);
         $inf = $res['pillars']['influencers'];
 
         $this->assertSame(3, $inf['old_airport_qualified']);
         $this->assertSame(2, $inf['old_airport_capped']);
         $this->assertSame(0, $inf['wakrah_qualified']);
         $this->assertSame(0, $inf['wakrah_capped']);
-        // Strictly capped at 2/4 = 50.0% = 10.0 / 20 pts (NOT 3/4 = 15 pts!)
+        // Strictly capped at 2/4 = 50.0% = 15.0 / 30 pts (NOT 3/4 = 22.5 pts!)
         $this->assertSame(2, $inf['qualified_capped']);
         $this->assertEquals(50.0, $inf['pct']);
-        $this->assertEquals(10.0, $inf['points']);
+        $this->assertEquals(15.0, $inf['points']);
         $this->assertFalse($inf['passing']);
+
+        // Configurable influencers_per_branch_target = 3 (total target 6): OA 3/3 + WK 0/3 = 3/6 = 50% = 15.0 / 30 pts
+        SocialMediaKpiSetting::create([
+            'month_key' => $month,
+            'user_id' => null,
+            'min_offer_stories_per_day' => 2,
+            'influencers_per_branch_target' => 3,
+            'employment_stage' => SocialMediaKpiSetting::STAGE_CONFIRMED,
+            'updated_by' => $this->admin->id,
+        ]);
+        $customRes = $service->buildAgentScorecard($month, $this->socialAgent)['pillars']['influencers'];
+        $this->assertSame(3, $customRes['old_airport_target']);
+        $this->assertSame(6, $customRes['total_target']);
+        $this->assertSame(3, $customRes['old_airport_capped']);
+        $this->assertEquals(15.0, $customRes['points']);
     }
 
     public function test_month_1_baseline_mode_vs_month_2_target_mode_scoring(): void
     {
         $service = app(SocialMediaKpiScoreService::class);
 
-        // Seed 100% execution on KPI 1-4 in Month 1 (2026-11) with Baseline Mode ON
+        // Seed 100% execution on Agent's Influencers (30%) & DM SLA (25%) in Month 1 (2026-11) with Baseline Mode ON
         $m1 = '2026-11';
         SocialMediaKpiSetting::create([
             'month_key' => $m1,
-            'user_id' => $this->specialist->id,
+            'user_id' => null,
             'min_offer_stories_per_day' => 2,
             'inbound_queries_target' => null,
+            'influencers_per_branch_target' => 2,
             'is_baseline_month' => true,
             'employment_stage' => SocialMediaKpiSetting::STAGE_TRIAL,
             'updated_by' => $this->admin->id,
         ]);
 
-        SocialMediaDriveAudit::create([
-            'audit_date' => '2026-11-13',
-            'month_key' => $m1,
-            'specialist_id' => $this->specialist->id,
-            'passed' => true,
-            'checked_by' => $this->admin->id,
-        ]);
-        SocialMediaContentLog::create([
-            'month_key' => $m1,
-            'week_start' => '2026-11-09',
-            'specialist_id' => $this->specialist->id,
-            'platform' => 'instagram',
-            'content_type' => 'reel',
-            'planned_count' => 10,
-            'posted_on_time_count' => 10,
-            'offer_graphics_requested' => 2,
-            'offer_graphics_on_time_error_free' => 2,
-            'logged_by' => $this->specialist->id,
-        ]);
         SocialMediaDmSpotCheck::create([
             'check_date' => '2026-11-12',
             'month_key' => $m1,
-            'specialist_id' => $this->specialist->id,
+            'specialist_id' => $this->socialAgent->id,
             'platforms_checked' => ['instagram', 'tiktok'],
             'replied_within_15_min' => true,
             'routed_to_whatsapp_100' => true,
@@ -352,7 +366,7 @@ class SocialMediaKpiSystemTest extends TestCase
         foreach (['old_airport', 'old_airport', 'wakrah', 'wakrah'] as $i => $b) {
             SocialMediaInfluencerCollab::create([
                 'month_key' => $m1,
-                'specialist_id' => $this->specialist->id,
+                'specialist_id' => $this->socialAgent->id,
                 'branch' => $b,
                 'influencer_name' => "M1 Inf {$i}",
                 'platform' => 'instagram',
@@ -360,75 +374,61 @@ class SocialMediaKpiSystemTest extends TestCase
                 'posted_within_72h_with_link' => true,
                 'clean_video_saved_to_drive' => true,
                 'approved_by' => $this->admin->id,
-                'created_by' => $this->specialist->id,
+                'created_by' => $this->socialAgent->id,
             ]);
         }
-        SocialMediaInboundQuery::create([
-            'log_date' => '2026-11-14',
-            'month_key' => $m1,
-            'specialist_id' => $this->specialist->id,
-            'platform' => 'instagram',
-            'whatsapp_link_clicks' => 28,
-            'dm_handoffs' => 14,
-            'logged_by' => $this->specialist->id,
-        ]);
+        $this->seedQualifiedOrganicLeads($m1, 42, 0, 0, 50200001);
 
-        $baselineRes = $service->buildForMonth($m1, $this->specialist);
+        $baselineRes = $service->buildAgentScorecard($m1, $this->socialAgent);
         $this->assertTrue($baselineRes['is_baseline_month']);
         $this->assertTrue($baselineRes['pillars']['inbound_queries']['is_baseline']);
         $this->assertFalse($baselineRes['pillars']['inbound_queries']['scored']);
         $this->assertSame(42, $baselineRes['pillars']['inbound_queries']['total_qualified']);
-        // Active weight = 70 pts, earned = 70 pts => cleanly normalized to 100.0 / 100 (NOT capped at 70!)
-        $this->assertSame(70, $baselineRes['active_weight']);
-        $this->assertEquals(70.0, $baselineRes['earned_raw_points']);
+        // Active weight = 55 pts (30 Influencers + 25 DM SLA), earned = 55 pts => cleanly normalized to 100.0 / 100!
+        $this->assertSame(55, $baselineRes['active_weight']);
+        $this->assertEquals(55.0, $baselineRes['earned_raw_points']);
         $this->assertEquals(100.0, $baselineRes['overall_score']);
         $this->assertSame('Target Met', $baselineRes['band']['label']);
 
-        // Switch same month to Month 2+ Target Mode (target = 100, actual = 42 => 12.6 / 30 pts)
-        // Total = 70.0 + 12.6 = 82.6 / 100 => Needs Improvement
+        // Switch same month to Month 2+ Target Mode (target = 100, actual = 42 => 18.9 / 45 pts)
+        // Total = 55.0 + 18.9 = 73.9 / 100 => Needs Improvement
         SocialMediaKpiSetting::where('month_key', $m1)->update([
             'is_baseline_month' => false,
             'inbound_queries_target' => 100,
         ]);
 
-        $targetRes = $service->buildForMonth($m1, $this->specialist);
+        $targetRes = $service->buildAgentScorecard($m1, $this->socialAgent);
         $this->assertFalse($targetRes['is_baseline_month']);
         $this->assertTrue($targetRes['pillars']['inbound_queries']['scored']);
         $this->assertSame(100, $targetRes['active_weight']);
-        $this->assertEquals(12.6, $targetRes['pillars']['inbound_queries']['points']);
-        $this->assertEquals(82.6, $targetRes['overall_score']);
+        $this->assertEquals(18.9, $targetRes['pillars']['inbound_queries']['points']);
+        $this->assertEquals(73.9, $targetRes['overall_score']);
         $this->assertSame('Needs Improvement', $targetRes['band']['label']);
 
-        // Exceeding target (142 / 100) caps KPI 5 strictly at 100% (30.0 / 30 pts)
-        SocialMediaInboundQuery::create([
-            'log_date' => '2026-11-18',
-            'month_key' => $m1,
-            'specialist_id' => $this->specialist->id,
-            'platform' => 'tiktok',
-            'whatsapp_link_clicks' => 100,
-            'dm_handoffs' => 0,
-            'logged_by' => $this->specialist->id,
-        ]);
+        // Exceeding target (142 / 100) caps Inbound Queries strictly at 100% (45.0 / 45 pts)
+        $this->seedQualifiedOrganicLeads($m1, 0, 100, 0, 50300001);
 
-        $cappedRes = $service->buildForMonth($m1, $this->specialist);
-        $this->assertEquals(30.0, $cappedRes['pillars']['inbound_queries']['points']);
+        $cappedRes = $service->buildAgentScorecard($m1, $this->socialAgent);
+        $this->assertEquals(45.0, $cappedRes['pillars']['inbound_queries']['points']);
         $this->assertEquals(100.0, $cappedRes['overall_score']);
     }
 
-    public function test_executive_kpi_dashboard_and_portal_render_all_five_live_weighted_cards_for_specialist(): void
+    public function test_executive_kpi_dashboard_and_portal_render_split_editor_and_agent_100_point_scorecards(): void
     {
         $month = '2026-11';
 
         SocialMediaKpiSetting::create([
             'month_key' => $month,
-            'user_id' => $this->specialist->id,
+            'user_id' => null,
             'min_offer_stories_per_day' => 2,
             'inbound_queries_target' => 80,
+            'influencers_per_branch_target' => 2,
             'is_baseline_month' => false,
             'employment_stage' => SocialMediaKpiSetting::STAGE_CONFIRMED,
             'updated_by' => $this->admin->id,
         ]);
 
+        // Editor data: Calendar 9/10 = 90% (40.5/45), Graphics 4/4 = 100% (35/35), Assets 1/1 = 100% (20/20) => 95.5 / 100
         SocialMediaDriveAudit::create([
             'audit_date' => '2026-11-06',
             'month_key' => $month,
@@ -449,10 +449,12 @@ class SocialMediaKpiSystemTest extends TestCase
             'offer_graphics_on_time_error_free' => 4,
             'logged_by' => $this->specialist->id,
         ]);
+
+        // Agent data: Queries 80/80 = 100% (45/45), Influencers 4/4 = 100% (30/30), DM SLA 1/1 = 100% (25/25) => 100.0 / 100
         SocialMediaDmSpotCheck::create([
             'check_date' => '2026-11-05',
             'month_key' => $month,
-            'specialist_id' => $this->specialist->id,
+            'specialist_id' => $this->socialAgent->id,
             'platforms_checked' => ['instagram', 'tiktok', 'facebook'],
             'replied_within_15_min' => true,
             'routed_to_whatsapp_100' => true,
@@ -461,7 +463,7 @@ class SocialMediaKpiSystemTest extends TestCase
         foreach (['old_airport', 'old_airport', 'wakrah', 'wakrah'] as $idx => $b) {
             SocialMediaInfluencerCollab::create([
                 'month_key' => $month,
-                'specialist_id' => $this->specialist->id,
+                'specialist_id' => $this->socialAgent->id,
                 'branch' => $b,
                 'influencer_name' => "Exec Inf {$idx}",
                 'platform' => 'instagram',
@@ -469,20 +471,12 @@ class SocialMediaKpiSystemTest extends TestCase
                 'posted_within_72h_with_link' => true,
                 'clean_video_saved_to_drive' => true,
                 'approved_by' => $this->admin->id,
-                'created_by' => $this->specialist->id,
+                'created_by' => $this->socialAgent->id,
             ]);
         }
-        SocialMediaInboundQuery::create([
-            'log_date' => '2026-11-10',
-            'month_key' => $month,
-            'specialist_id' => $this->specialist->id,
-            'platform' => 'instagram',
-            'whatsapp_link_clicks' => 50,
-            'dm_handoffs' => 30,
-            'logged_by' => $this->specialist->id,
-        ]);
+        $this->seedQualifiedOrganicLeads($month, 80, 0, 0, 50400001);
 
-        // 1. Marketing hub links cleanly to Content (Social Media KPIs) & Ads
+        // 1. Marketing hub links cleanly to Content & Ads for Admin
         $this->actingAs($this->admin)
             ->get(route('kpi.marketing.index'))
             ->assertOk()
@@ -491,72 +485,100 @@ class SocialMediaKpiSystemTest extends TestCase
             ->assertSee(route('kpi.social-media.index'), false)
             ->assertSee(route('marketing.ads.index'), false);
 
-        // 2. Marketing -> Content Workspace Hub renders all 6 clean operational cards (NO score banner, NO KPI weight labels, NO inline tables/forms)
-        $hubPageResp = $this->actingAs($this->admin)
-            ->get(route('kpi.social-media.index', ['month' => $month]))
-            ->assertOk()
-            ->assertSee('<h1 class="sm-display-title">Content</h1>', false)
-            ->assertSee('Weekly Content Calendar')
-            ->assertSee('Graphic Posts')
-            ->assertSee('Asset Management')
-            ->assertSee('Influencer Collaborations')
-            ->assertSee('DM &amp; Comment Management', false)
-            ->assertSee('Qualified Inbound Queries')
-            ->assertSee('View KPIs')
-            ->assertDontSee('Underperforming')
-            ->assertDontSee('Target Met')
-            ->assertDontSee('/ 100')
-            ->assertDontSee('KPI 1')
-            ->assertDontSee('<table', false)
-            ->assertDontSee('sm-subtabs', false);
+        // 2. Marketing -> Content Workspace Hub renders all 6 clean operational cards for Admin, Editor, and Agent
+        foreach ([$this->admin, $this->specialist, $this->socialAgent] as $viewer) {
+            $hubPageResp = $this->actingAs($viewer)
+                ->get(route('kpi.social-media.index', ['month' => $month]))
+                ->assertOk()
+                ->assertSee('<h1 class="sm-display-title">Content</h1>', false)
+                ->assertSee('Weekly Content Calendar')
+                ->assertSee('Graphic Posts')
+                ->assertSee('Asset Management')
+                ->assertSee('Influencer Collaborations')
+                ->assertSee('DM &amp; Comment Management', false)
+                ->assertSee('Qualified Inbound Queries')
+                ->assertSee('View KPIs')
+                ->assertDontSee('Underperforming')
+                ->assertDontSee('Target Met')
+                ->assertDontSee('/ 100')
+                ->assertDontSee('KPI 1')
+                ->assertDontSee('<table', false)
+                ->assertDontSee('sm-subtabs', false);
 
-        // Verify Executive KPI card deep-links point to dedicated Level 2 module routes
-        $this->assertNotNull($hubPageResp);
+            $this->assertSame(6, substr_count($hubPageResp->getContent(), 'sm-ws-card"'));
+        }
 
-        // 3. Executive KPI Dashboard (/kpis) renders dynamic specialist card + all 5 weighted KPI cards
+        // 3. Executive KPI Dashboard (/kpis) renders BOTH distinct 100-point role scorecards: Social Media Editor + Social Media Agent
         $hubResp = $this->actingAs($this->admin)
             ->get(route('kpi.hub', ['month' => $month]))
             ->assertOk();
 
         $hubResp->assertSee('Maya Al-Mansoor')
+            ->assertSee('Social Media Editor')
+            ->assertSee('Laila Al-Kuwari')
+            ->assertSee('Social Media Agent')
             ->assertSee('Target Met')
+            ->assertSee('Weekly Content Calendar Execution')
+            ->assertSee('Graphic Posts On-Time & Zero-Error')
             ->assertSee('Asset Management (Drive Audits)')
-            ->assertSee('Content Plan & Offer Graphics')
-            ->assertSee('DM & Comment Management')
-            ->assertSee('Influencer Collaborations')
             ->assertSee('Qualified Inbound Queries')
-            ->assertSee('Open Social Media KPIs')
+            ->assertSee('Influencer Collaborations')
+            ->assertSee('DM & Comment Management SLA')
+            ->assertSee('Open Content Workspace')
             ->assertDontSee('Weighted Score');
 
         $vms = $hubResp->viewData('scorecardViewModels');
-        $this->assertArrayHasKey('sana', $vms);
-        $mayaVm = $vms['sana'];
-        $this->assertSame('Maya Al-Mansoor', $mayaVm['name']);
-        $this->assertCount(5, $mayaVm['cards']);
-        $this->assertEquals(98.3, $mayaVm['overall_pct']); // 10 + 23.25 + 15 + 20 + 30 = 98.25 => 98.3
-        $this->assertSame('98.3 / 100 · Target Met', $mayaVm['overall_badge']);
+        $editorKey = 'sm_editor_' . $this->specialist->id;
+        $agentKey = 'sm_agent_' . $this->socialAgent->id;
+        $this->assertArrayHasKey($editorKey, $vms);
+        $this->assertArrayHasKey($agentKey, $vms);
 
-        // 4. Staff Portal `/my-profile?tab=performance` matches `/kpis` 1-to-1
-        $portalResp = $this->actingAs($this->specialist)
+        $editorVm = $vms[$editorKey];
+        $this->assertSame('Maya Al-Mansoor', $editorVm['name']);
+        $this->assertSame('Social Media Editor', $editorVm['role_label']);
+        $this->assertCount(3, $editorVm['cards']);
+        $this->assertEquals(95.5, $editorVm['overall_pct']);
+        $this->assertSame('95.5 / 100 · Target Met', $editorVm['overall_badge']);
+
+        $agentVm = $vms[$agentKey];
+        $this->assertSame('Laila Al-Kuwari', $agentVm['name']);
+        $this->assertSame('Social Media Agent', $agentVm['role_label']);
+        $this->assertCount(3, $agentVm['cards']);
+        $this->assertEquals(100.0, $agentVm['overall_pct']);
+        $this->assertSame('100.0 / 100 · Target Met', $agentVm['overall_badge']);
+
+        // 4. Staff Portal `/my-profile?tab=performance` matches `/kpis` 1-to-1 for BOTH Editor and Agent
+        $editorPortalResp = $this->actingAs($this->specialist)
             ->get('/my-profile?tab=performance')
             ->assertOk();
-        $portalVm = $portalResp->viewData('performanceScorecard');
-        $this->assertSame($mayaVm['overall_badge'], $portalVm['overall_badge']);
-        $this->assertCount(5, $portalVm['cards']);
-        $this->assertSame(array_column($mayaVm['cards'], 'label'), array_column($portalVm['cards'], 'label'));
+        $editorPortalVm = $editorPortalResp->viewData('performanceScorecard');
+        $this->assertSame($editorVm['overall_badge'], $editorPortalVm['overall_badge']);
+        $this->assertCount(3, $editorPortalVm['cards']);
+        $this->assertSame(array_column($editorVm['cards'], 'label'), array_column($editorPortalVm['cards'], 'label'));
+
+        $agentPortalResp = $this->actingAs($this->socialAgent)
+            ->get('/my-profile?tab=performance')
+            ->assertOk();
+        $agentPortalVm = $agentPortalResp->viewData('performanceScorecard');
+        $this->assertSame($agentVm['overall_badge'], $agentPortalVm['overall_badge']);
+        $this->assertCount(3, $agentPortalVm['cards']);
+        $this->assertSame(array_column($agentVm['cards'], 'label'), array_column($agentPortalVm['cards'], 'label'));
     }
 
-    public function test_strict_rbac_blocks_specialist_from_audits_spot_checks_approvals_and_settings_and_blocks_other_roles(): void
+    public function test_strict_rbac_enforces_split_editor_and_agent_guardrails_management_locks_and_blocks_other_roles(): void
     {
         $month = '2026-11';
+        $weekStart = '2026-11-16';
 
-        // 1. Specialist CAN view her workspace and log Content Plan, Inbound Queries, and Influencer outreach (unapproved)
-        $this->actingAs($this->specialist)
-            ->get(route('kpi.social-media.index', ['month' => $month]))
-            ->assertOk()
-            ->assertSee('Maya Al-Mansoor')
-            ->assertDontSee('id="socialMediaKpiSettingsModal"', false);
+        // 1. Both Editor and Agent CAN view /marketing/content (all 6 cards, NO Settings modal)
+        foreach ([$this->specialist, $this->socialAgent] as $teamMember) {
+            $this->actingAs($teamMember)
+                ->get(route('kpi.social-media.index', ['month' => $month]))
+                ->assertOk()
+                ->assertDontSee('id="socialMediaKpiSettingsModal"', false);
+        }
 
+        // 2. Editor CAN execute Content Calendar updates & Graphic Posts logs, CANNOT delete Calendar plan or mutate Influencers / Leads / Paid Ads
         $this->actingAs($this->specialist)
             ->post(route('kpi.social-media.content-logs.store'), [
                 'week_start' => '2026-11-09',
@@ -570,16 +592,30 @@ class SocialMediaKpiSystemTest extends TestCase
         $this->assertDatabaseCount('social_media_content_logs', 1);
 
         $this->actingAs($this->specialist)
-            ->post(route('kpi.social-media.inbound-queries.store'), [
-                'log_date' => '2026-11-10',
-                'platform' => 'tiktok',
-                'whatsapp_link_clicks' => 12,
-                'dm_handoffs' => 8,
-            ])
-            ->assertRedirect();
-        $this->assertDatabaseCount('social_media_inbound_queries', 1);
+            ->delete(route('kpi.content-calendar.destroy-week'), ['week_start_date' => $weekStart])
+            ->assertForbidden();
+        $this->actingAs($this->opsManager)
+            ->delete(route('kpi.content-calendar.destroy-week'), ['week_start_date' => $weekStart])
+            ->assertForbidden();
 
-        $this->actingAs($this->specialist)
+        // Editor is strictly read-only on Influencers (403 on create/store) and blocked on Leads & Paid Ads
+        $this->actingAs($this->specialist)->get(route('kpi.social-media.influencers.create'))->assertForbidden();
+        $this->actingAs($this->specialist)->post(route('kpi.social-media.influencers.store'), [
+            'month_key' => $month,
+            'branch' => 'old_airport',
+            'influencer_name' => 'Blocked Editor Collab',
+            'platform' => 'instagram',
+        ])->assertForbidden();
+        $this->actingAs($this->specialist)->get(route('leads.index'))->assertForbidden();
+        $this->actingAs($this->specialist)->post(route('leads.social.store'), [
+            'customer_name' => 'Blocked Editor Lead',
+            'country_code' => '974',
+            'phone_number' => '55500099',
+            'source' => 'organic_instagram',
+        ])->assertForbidden();
+
+        // 3. Agent CAN submit Influencer briefs (always unapproved), CANNOT mutate Weekly Content Calendar, Graphic Posts, or Paid Ads
+        $this->actingAs($this->socialAgent)
             ->post(route('kpi.social-media.influencers.store'), [
                 'month_key' => $month,
                 'branch' => 'old_airport',
@@ -591,77 +627,96 @@ class SocialMediaKpiSystemTest extends TestCase
             ])
             ->assertRedirect();
         $collab = SocialMediaInfluencerCollab::firstOrFail();
+        $this->assertSame($this->socialAgent->id, $collab->specialist_id);
         $this->assertFalse($collab->audience_approved_by_management);
         $this->assertFalse($collab->is_qualified);
 
-        // 2. Specialist RECEIVES 403 on ALL management-only endpoints!
-        // 2a. Cannot submit Friday Drive Audit
-        $this->actingAs($this->specialist)
-            ->post(route('kpi.social-media.drive-audits.store'), [
+        // Agent gets 403 on Calendar mutations & Graphic Posts mutations
+        $this->actingAs($this->socialAgent)->post(route('kpi.content-calendar.update'), [
+            'week_start_date' => $weekStart,
+            'days' => [],
+        ])->assertForbidden();
+        $this->actingAs($this->socialAgent)->delete(route('kpi.content-calendar.destroy-week'), [
+            'week_start_date' => $weekStart,
+        ])->assertForbidden();
+        $this->actingAs($this->socialAgent)->post(route('kpi.social-media.content-logs.store'), [
+            'week_start' => '2026-11-09',
+            'month_key' => $month,
+            'platform' => 'instagram',
+            'content_type' => 'reel',
+            'planned_count' => 4,
+            'posted_on_time_count' => 4,
+        ])->assertForbidden();
+
+        // 4. BOTH Editor and Agent RECEIVE 403 on ALL management-only & Paid Ads endpoints!
+        foreach ([$this->specialist, $this->socialAgent] as $teamMember) {
+            $this->actingAs($teamMember)->post(route('kpi.social-media.drive-audits.store'), [
                 'audit_date' => '2026-11-13',
                 'passed' => 1,
                 'unfiled_clips_count' => 0,
-            ])
-            ->assertForbidden();
+            ])->assertForbidden();
 
-        // 2b. Cannot submit DM Spot Check
-        $this->actingAs($this->specialist)
-            ->post(route('kpi.social-media.dm-checks.store'), [
+            $this->actingAs($teamMember)->post(route('kpi.social-media.dm-checks.store'), [
                 'check_date' => '2026-11-12',
                 'platforms_checked' => ['instagram'],
                 'replied_within_15_min' => 1,
                 'routed_to_whatsapp_100' => 1,
-            ])
-            ->assertForbidden();
+            ])->assertForbidden();
 
-        // 2c. Cannot approve influencer via dedicated approval route
-        $this->actingAs($this->specialist)
-            ->patch(route('kpi.social-media.influencers.approve', $collab), [
+            $this->actingAs($teamMember)->patch(route('kpi.social-media.influencers.approve', $collab), [
                 'audience_approved_by_management' => 1,
-            ])
-            ->assertForbidden();
+            ])->assertForbidden();
 
-        // 2d. Cannot sneak `audience_approved_by_management=1` through store or update endpoints
-        $this->actingAs($this->specialist)
-            ->post(route('kpi.social-media.influencers.store'), [
+            $this->actingAs($teamMember)->post(route('kpi.social-media.influencers.store'), [
                 'month_key' => $month,
                 'branch' => 'wakrah',
                 'influencer_name' => 'Tamper Attempt',
                 'platform' => 'instagram',
                 'audience_approved_by_management' => 1,
-            ])
-            ->assertForbidden();
+            ])->assertForbidden();
 
-        $this->actingAs($this->specialist)
-            ->patch(route('kpi.social-media.influencers.update', $collab), [
+            $this->actingAs($teamMember)->patch(route('kpi.social-media.influencers.update', $collab), [
                 'audience_approved_by_management' => 1,
-            ])
-            ->assertForbidden();
+            ])->assertForbidden();
 
-        // 2e. Cannot alter monthly KPI targets/settings
-        $this->actingAs($this->specialist)
-            ->post(route('kpi.social-media.settings.save'), [
+            $this->actingAs($teamMember)->post(route('kpi.social-media.settings.save'), [
                 'month_key' => $month,
                 'min_offer_stories_per_day' => 0,
                 'is_baseline_month' => 1,
                 'employment_stage' => SocialMediaKpiSetting::STAGE_CONFIRMED,
-            ])
-            ->assertForbidden();
+            ])->assertForbidden();
 
-        // 3. Admin and Operations Manager (`ops_lead`) SUCCEED on all management-only endpoints
+            $this->actingAs($teamMember)->post(route('kpi.social-media.inbound-queries.store'), [
+                'log_date' => '2026-11-10',
+                'platform' => 'tiktok',
+                'whatsapp_link_clicks' => 12,
+                'dm_handoffs' => 8,
+            ])->assertForbidden();
+
+            // Paid Ads strictly forbidden (`403`) for both Social Media roles
+            $this->actingAs($teamMember)->get(route('marketing.ads.index'))->assertForbidden();
+            $this->actingAs($teamMember)->get(route('kpi.ads.index'))->assertForbidden();
+            $this->actingAs($teamMember)->get(route('kpi.ads-plan.index'))->assertForbidden();
+        }
+
+        // 5. Admin and Operations Manager (`ops_lead`) SUCCEED on management endpoints; Influencer approval is strictly Admin-only
         $this->actingAs($this->admin)
             ->post(route('kpi.social-media.settings.save'), [
                 'month_key' => $month,
-                'user_id' => $this->specialist->id,
                 'min_reels_per_week' => 4,
                 'min_stories_per_day' => 5,
                 'min_offer_stories_per_day' => 2,
                 'inbound_queries_target' => 90,
+                'influencers_per_branch_target' => 3,
                 'is_baseline_month' => 0,
                 'employment_stage' => SocialMediaKpiSetting::STAGE_PROBATION,
             ])
             ->assertRedirect();
-        $this->assertDatabaseHas('social_media_kpi_settings', ['month_key' => $month, 'inbound_queries_target' => 90]);
+        $this->assertDatabaseHas('social_media_kpi_settings', [
+            'month_key' => $month,
+            'inbound_queries_target' => 90,
+            'influencers_per_branch_target' => 3,
+        ]);
 
         $this->actingAs($this->admin)
             ->post(route('kpi.social-media.drive-audits.store'), [
@@ -677,7 +732,7 @@ class SocialMediaKpiSystemTest extends TestCase
         $this->actingAs($this->opsManager)
             ->post(route('kpi.social-media.dm-checks.store'), [
                 'check_date' => '2026-11-12',
-                'specialist_id' => $this->specialist->id,
+                'specialist_id' => $this->socialAgent->id,
                 'platforms_checked' => ['instagram', 'tiktok'],
                 'replied_within_15_min' => 1,
                 'routed_to_whatsapp_100' => 1,
@@ -689,15 +744,24 @@ class SocialMediaKpiSystemTest extends TestCase
             ->patch(route('kpi.social-media.influencers.approve', $collab), [
                 'audience_approved_by_management' => 1,
             ])
+            ->assertForbidden();
+        $this->assertFalse($collab->fresh()->is_qualified);
+
+        $this->actingAs($this->admin)
+            ->patch(route('kpi.social-media.influencers.approve', $collab), [
+                'audience_approved_by_management' => 1,
+            ])
             ->assertRedirect();
         $this->assertTrue($collab->fresh()->is_qualified);
 
-        // Specialist also gets 403 attempting to delete management audits/checks or an approved influencer
-        $this->actingAs($this->specialist)->delete(route('kpi.social-media.drive-audits.destroy', $audit))->assertForbidden();
-        $this->actingAs($this->specialist)->delete(route('kpi.social-media.dm-checks.destroy', $check))->assertForbidden();
-        $this->actingAs($this->specialist)->delete(route('kpi.social-media.influencers.destroy', $collab))->assertForbidden();
+        // Neither Editor nor Agent can delete audits, checks, or influencers
+        foreach ([$this->specialist, $this->socialAgent] as $teamMember) {
+            $this->actingAs($teamMember)->delete(route('kpi.social-media.drive-audits.destroy', $audit))->assertForbidden();
+            $this->actingAs($teamMember)->delete(route('kpi.social-media.dm-checks.destroy', $check))->assertForbidden();
+            $this->actingAs($teamMember)->delete(route('kpi.social-media.influencers.destroy', $collab))->assertForbidden();
+        }
 
-        // 4. Other roles (Salon Staff, Chat Agent, Legal Team) are strictly blocked (403)
+        // 6. Other roles (Salon Staff, Chat Agent, Legal Team) are strictly blocked (403)
         foreach (['salon_staff', 'agent', 'legal_team'] as $blockedRole) {
             $blockedUser = User::factory()->create([
                 'name' => "Blocked {$blockedRole}",
@@ -749,7 +813,7 @@ class SocialMediaKpiSystemTest extends TestCase
             '/marketing/social-media-kpis/inbound-queries',
         ];
 
-        // 1. Minimalist Level 1 Content Workspace Hub renders all 6 clean operational cards, WITHOUT KPI score banner, weight labels, inline tables, sub-tabs, or inline log forms
+        // 1. Minimalist Level 1 Content Workspace Hub renders all 6 clean operational cards
         $hub = $this->actingAs($this->admin)
             ->get(route('kpi.social-media.index', ['month' => $month]))
             ->assertOk()
@@ -757,6 +821,7 @@ class SocialMediaKpiSystemTest extends TestCase
             ->assertSee('Manage weekly schedules, graphic posts, Drive assets, influencers, DMs, and organic inquiries.')
             ->assertSee('View KPIs')
             ->assertSee('id="socialMediaKpiSettingsModal"', false)
+            ->assertSee('name="influencers_per_branch_target"', false)
             ->assertDontSee('Underperforming')
             ->assertDontSee('/ 100')
             ->assertDontSee('KPI 1')
@@ -773,14 +838,16 @@ class SocialMediaKpiSystemTest extends TestCase
             $hub->assertSee(route($routeName, ['month' => $month, 'specialist' => $this->specialist->id]));
         }
 
-        // 2. All /marketing/content & /marketing/social-media-kpis* aliases return 200 OK
-        foreach ($marketingAliases as $aliasPath) {
-            $this->actingAs($this->admin)
-                ->get($aliasPath . '?month=' . $month)
-                ->assertOk();
+        // 2. All /marketing/content & /marketing/social-media-kpis* aliases return 200 OK for Admin, Editor, and Agent
+        foreach ([$this->admin, $this->specialist, $this->socialAgent] as $viewer) {
+            foreach ($marketingAliases as $aliasPath) {
+                $this->actingAs($viewer)
+                    ->get($aliasPath . '?month=' . $month)
+                    ->assertOk();
+            }
         }
 
-        // 3. All 5 dedicated Level 2 module pages return 200 OK, honor ?month, link back to Content Hub, and enforce UI RBAC
+        // 3. All 5 dedicated Level 2 module pages return 200 OK for Admin, Editor, and Agent, enforcing split UI guardrails
         foreach ($moduleRoutes as $key => $routeName) {
             $adminPage = $this->actingAs($this->admin)
                 ->get(route($routeName, ['month' => $month]))
@@ -788,7 +855,13 @@ class SocialMediaKpiSystemTest extends TestCase
                 ->assertSee('<i class="bx bx-left-arrow-alt"></i> Content', false)
                 ->assertSee('month=' . $month, false);
 
-            $specialistPage = $this->actingAs($this->specialist)
+            $editorPage = $this->actingAs($this->specialist)
+                ->get(route($routeName, ['month' => $month]))
+                ->assertOk()
+                ->assertSee('<i class="bx bx-left-arrow-alt"></i> Content', false)
+                ->assertSee('month=' . $month, false);
+
+            $agentPage = $this->actingAs($this->socialAgent)
                 ->get(route($routeName, ['month' => $month]))
                 ->assertOk()
                 ->assertSee('<i class="bx bx-left-arrow-alt"></i> Content', false)
@@ -796,15 +869,35 @@ class SocialMediaKpiSystemTest extends TestCase
 
             if ($key === 'drive') {
                 $adminPage->assertSee('id="logDriveAuditModal"', false);
-                $specialistPage->assertDontSee('id="logDriveAuditModal"', false);
+                $editorPage->assertDontSee('id="logDriveAuditModal"', false);
+                $agentPage->assertDontSee('id="logDriveAuditModal"', false);
             } elseif ($key === 'dm') {
                 $adminPage->assertSee('id="logDmSpotCheckModal"', false);
-                $specialistPage->assertDontSee('id="logDmSpotCheckModal"', false);
+                $editorPage->assertDontSee('id="logDmSpotCheckModal"', false);
+                $agentPage->assertDontSee('id="logDmSpotCheckModal"', false);
             } elseif ($key === 'influencers') {
-                $adminPage->assertSee('id="addInfluencerModal"', false)
-                    ->assertSee('name="audience_approved_by_management"', false);
-                $specialistPage->assertSee('id="addInfluencerModal"', false)
-                    ->assertDontSee('name="audience_approved_by_management"', false);
+                $createUrl = route('kpi.social-media.influencers.create', ['month' => $month]);
+                $adminPage->assertSee('Add Influencer');
+                $agentPage->assertSee($createUrl);
+                $editorPage->assertDontSee($createUrl); // Editor is read-only on Influencers!
+
+                $this->actingAs($this->admin)
+                    ->get('/marketing/content/influencers/create?month=' . $month)
+                    ->assertOk()
+                    ->assertSee('New Influencer Collaboration')
+                    ->assertDontSee('name="audience_approved_by_management"', false)
+                    ->assertDontSee('name="request_date"', false);
+
+                $this->actingAs($this->socialAgent)
+                    ->get('/marketing/content/influencers/create?month=' . $month)
+                    ->assertOk()
+                    ->assertSee('New Influencer Collaboration')
+                    ->assertDontSee('name="audience_approved_by_management"', false)
+                    ->assertDontSee('name="request_date"', false);
+
+                $this->actingAs($this->specialist)
+                    ->get('/marketing/content/influencers/create?month=' . $month)
+                    ->assertForbidden();
             }
         }
 
@@ -840,14 +933,14 @@ class SocialMediaKpiSystemTest extends TestCase
         $this->actingAs($this->opsManager)
             ->post(route('kpi.social-media.dm-checks.store'), [
                 'check_date' => '2026-11-12',
-                'specialist_id' => $this->specialist->id,
+                'specialist_id' => $this->socialAgent->id,
                 'platforms_checked' => ['instagram', 'tiktok'],
                 'replied_within_15_min' => 1,
                 'routed_to_whatsapp_100' => 1,
             ])
-            ->assertRedirect(route('kpi.social-media.dm-management', ['month' => $month, 'specialist' => $this->specialist->id]));
+            ->assertRedirect(route('kpi.social-media.dm-management', ['month' => $month, 'specialist' => $this->socialAgent->id]));
 
-        $this->actingAs($this->specialist)
+        $this->actingAs($this->socialAgent)
             ->post(route('kpi.social-media.influencers.store'), [
                 'month_key' => $month,
                 'branch' => 'old_airport',
@@ -856,27 +949,25 @@ class SocialMediaKpiSystemTest extends TestCase
             ])
             ->assertRedirect(route('kpi.social-media.influencers', ['month' => $month]));
 
-        $this->actingAs($this->specialist)
-            ->post(route('kpi.social-media.inbound-queries.store'), [
-                'log_date' => '2026-11-14',
-                'platform' => 'instagram',
-                'whatsapp_link_clicks' => 10,
-                'dm_handoffs' => 5,
-            ])
-            ->assertRedirect(route('kpi.social-media.inbound-queries', ['month' => $month]));
-
-        // 6. Executive KPI Dashboard cards deep-link directly to the 5 dedicated Level 2 routes
+        // 6. Executive KPI Dashboard cards deep-link directly to the 3 Editor routes and 3 Agent routes
         $execResp = $this->actingAs($this->admin)
             ->get(route('kpi.hub', ['month' => $month]))
             ->assertOk();
-        $mayaCards = $execResp->viewData('scorecardViewModels')['sana']['cards'];
-        $cardUrls = array_column($mayaCards, 'tag_url');
-        foreach (array_values($moduleRoutes) as $idx => $routeName) {
-            $this->assertSame(
-                route($routeName, ['month' => $month, 'specialist' => $this->specialist->id]),
-                $cardUrls[$idx]
-            );
-        }
+        $vms = $execResp->viewData('scorecardViewModels');
+
+        $editorUrls = array_column($vms['sm_editor_' . $this->specialist->id]['cards'], 'tag_url');
+        $this->assertSame([
+            route('kpi.content-calendar.index', ['month' => $month]),
+            route('kpi.social-media.content-execution', ['month' => $month, 'specialist' => $this->specialist->id]),
+            route('kpi.social-media.asset-management', ['month' => $month, 'specialist' => $this->specialist->id]),
+        ], $editorUrls);
+
+        $agentUrls = array_column($vms['sm_agent_' . $this->socialAgent->id]['cards'], 'tag_url');
+        $this->assertSame([
+            route('kpi.social-media.inbound-queries', ['month' => $month, 'specialist' => $this->socialAgent->id]),
+            route('kpi.social-media.influencers', ['month' => $month, 'specialist' => $this->socialAgent->id]),
+            route('kpi.social-media.dm-management', ['month' => $month, 'specialist' => $this->socialAgent->id]),
+        ], $agentUrls);
 
         // 7. Blocked roles receive 403 across all 5 Level 2 routes as well
         $blocked = User::factory()->create([
@@ -923,7 +1014,8 @@ class SocialMediaKpiSystemTest extends TestCase
             'posted_at' => now('Asia/Qatar'),
         ]);
 
-        // 1. Both `/marketing` and `/kpis/marketing` render EXACTLY 2 top-level pillar cards: `Content` and `Ads`
+        // 1. Both `/marketing` and `/kpis/marketing` render EXACTLY 2 top-level pillar cards for Admin;
+        //    Social Media Editor & Social Media Agent see ONLY `Content` (NO `Ads` pillar!)
         foreach (['/marketing', route('kpi.marketing.index')] as $marketingUrl) {
             $mktResp = $this->actingAs($this->admin)
                 ->get($marketingUrl)
@@ -941,7 +1033,16 @@ class SocialMediaKpiSystemTest extends TestCase
             $this->assertSame(2, substr_count($mktResp->getContent(), 'mkt-pillar-card"'));
         }
 
-        // 2. New `/marketing/ads` hub loads (`200 OK`) for authorized roles, renders both Ads cards, and blocks unauthorized roles (`403`)
+        foreach ([$this->specialist, $this->socialAgent] as $smUser) {
+            $smMkt = $this->actingAs($smUser)
+                ->get('/marketing')
+                ->assertOk()
+                ->assertSee('Content')
+                ->assertDontSee(route('marketing.ads.index'), false);
+            $this->assertSame(1, substr_count($smMkt->getContent(), 'mkt-pillar-card"'));
+        }
+
+        // 2. `/marketing/ads` hub loads (`200 OK`) for Admin & Ops Manager, and blocks Editor, Agent, and unauthorized roles (`403`)
         foreach ([$this->admin, $this->opsManager] as $allowedAdsUser) {
             $adsHub = $this->actingAs($allowedAdsUser)
                 ->get('/marketing/ads')
@@ -955,6 +1056,12 @@ class SocialMediaKpiSystemTest extends TestCase
                 ->assertSee(route('kpi.marketing.index'), false);
 
             $this->assertSame(2, substr_count($adsHub->getContent(), 'ads-hub-card"'));
+        }
+
+        foreach ([$this->specialist, $this->socialAgent] as $blockedSmUser) {
+            $this->actingAs($blockedSmUser)->get('/marketing/ads')->assertForbidden();
+            $this->actingAs($blockedSmUser)->get(route('kpi.ads.index'))->assertForbidden();
+            $this->actingAs($blockedSmUser)->get(route('kpi.ads-plan.index'))->assertForbidden();
         }
 
         foreach (['salon_staff', 'legal_team', 'staff'] as $blockedRole) {
@@ -987,7 +1094,7 @@ class SocialMediaKpiSystemTest extends TestCase
         }
 
         // 4. Content Hub (`/marketing/content`, `/marketing/social-media-kpis`, `/kpis/social-media-kpis`) renders all 6 clean workspace cards
-        //    with ZERO score banner / KPI weight clutter, while keeping underlying 5-pillar total weight strictly at 100%
+        //    while underlying Editor (45+35+20=100) and Agent (45+30+25=100) scorecards each total 100%
         foreach ([
             '/marketing/content?month=' . $month,
             '/marketing/social-media-kpis?month=' . $month,
@@ -1017,12 +1124,14 @@ class SocialMediaKpiSystemTest extends TestCase
             $this->assertSame(6, substr_count($hubResp->getContent(), 'sm-ws-card"'));
 
             $scorecard = $hubResp->viewData('scorecard');
-            $this->assertCount(5, $scorecard['pillars']);
-            $this->assertSame(100, array_sum(array_column($scorecard['pillars'], 'weight')));
+            $this->assertCount(3, $scorecard['editor_scorecard']['pillars']);
+            $this->assertSame(100, array_sum(array_column($scorecard['editor_scorecard']['pillars'], 'weight')));
+            $this->assertCount(3, $scorecard['agent_scorecard']['pillars']);
+            $this->assertSame(100, array_sum(array_column($scorecard['agent_scorecard']['pillars'], 'weight')));
             $this->assertSame(100, $scorecard['total_weight']);
         }
 
-        // 5. Graphic Posts module page (`/marketing/content/graphic-posts` & `kpi.social-media.content-execution`) renders calm workspace header + Weekly Content Calendar shortcut
+        // 5. Graphic Posts module page renders calm workspace header + Weekly Content Calendar shortcut
         foreach (['/marketing/content/graphic-posts?month=' . $month, route('kpi.social-media.content-execution', ['month' => $month])] as $gpUrl) {
             $this->actingAs($this->specialist)
                 ->get($gpUrl)
@@ -1035,8 +1144,8 @@ class SocialMediaKpiSystemTest extends TestCase
                 ->assertDontSee('/ 25 pts');
         }
 
-        // 6. Weekly Content Calendar loads cleanly (`200 OK`) for Admin, Ops Manager, and Specialist with `← Content` back link preserving ?month
-        foreach ([$this->admin, $this->opsManager, $this->specialist] as $allowedUser) {
+        // 6. Weekly Content Calendar loads cleanly (`200 OK`) for Admin, Ops Manager, Editor, and Agent with `← Content` back link
+        foreach ([$this->admin, $this->opsManager, $this->specialist, $this->socialAgent] as $allowedUser) {
             foreach ([route('kpi.content-calendar.index', ['month' => $month]), '/marketing/social-media-kpis/content-calendar?month=' . $month] as $calUrl) {
                 $this->actingAs($allowedUser)
                     ->get($calUrl)
@@ -1129,25 +1238,28 @@ class SocialMediaKpiSystemTest extends TestCase
             ->assertDontSee('KPI 2')
             ->assertDontSee('/ 25 pts');
 
-        // 4. Executive KPI Dashboard blends Calendar Execution (4/4 = 100% * 70%) + legacy ContentLog SLA (1/2 = 50% * 30%) = 85.0% => 21.25 / 25 pts!
+        // 4. Executive KPI Dashboard scores Editor's Calendar pillar (4/4 = 100% => 45.0/45 pts) + Graphic Posts pillar (1/2 = 50% => 17.5/35 pts)
+        //    Normalized across active weight 80 (Calendar 45 + Graphics 35): 62.5 / 80 = 78.1 / 100 (Needs Improvement)
         $service = app(SocialMediaKpiScoreService::class);
-        $scorecard = $service->buildForMonth($month, $this->specialist);
-        $p2 = $scorecard['pillars']['content_execution'];
-        $this->assertSame('calendar_and_graphics', $p2['source']);
-        $this->assertEquals(100.0, $p2['plan_exec_pct']);
-        $this->assertEquals(50.0, $p2['graphics_accuracy_pct']);
-        $this->assertEquals(85.0, $p2['pct']);
-        $this->assertEquals(21.25, $p2['points']);
-        $this->assertSame(2, $p2['graphic_posts_crm_uploaded']);
+        $editorCard = $service->buildEditorScorecard($month, $this->specialist);
+        $pCal = $editorCard['pillars']['calendar_execution'];
+        $pGfx = $editorCard['pillars']['graphic_posts'];
+        $this->assertEquals(100.0, $pCal['pct']);
+        $this->assertEquals(45.0, $pCal['points']);
+        $this->assertEquals(50.0, $pGfx['graphics_accuracy_pct']);
+        $this->assertEquals(17.5, $pGfx['points']);
+        $this->assertSame(2, $pGfx['graphic_posts_crm_uploaded']);
+        $this->assertSame(80, $editorCard['active_weight']);
+        $this->assertEquals(78.1, $editorCard['overall_score']);
 
         $execResp = $this->actingAs($this->admin)
             ->get(route('kpi.hub', ['month' => $month]))
             ->assertOk();
-        $mayaVm = $execResp->viewData('scorecardViewModels')['sana'];
-        // KPI 2 card displays exact blended 85.0% (21.25/25 pts); overall active weight = KPI 2 (25) + KPI 4 (20) = 45 => 21.25/45 = 47.2
-        $this->assertSame('85.0%', $mayaVm['cards'][1]['hero_main']);
-        $this->assertEquals(47.2, $mayaVm['overall_pct']);
-        $this->assertSame('47.2 / 100 · Underperforming', $mayaVm['overall_badge']);
+        $editorVm = $execResp->viewData('scorecardViewModels')['sm_editor_' . $this->specialist->id];
+        $this->assertSame('100.0%', $editorVm['cards'][0]['hero_main']);
+        $this->assertSame('50.0%', $editorVm['cards'][1]['hero_main']);
+        $this->assertEquals(78.1, $editorVm['overall_pct']);
+        $this->assertSame('78.1 / 100 · Needs Improvement', $editorVm['overall_badge']);
     }
 
     public function test_graphic_post_request_upload_complete_revision_kpi2_and_strict_rbac(): void
@@ -1279,13 +1391,29 @@ class SocialMediaKpiSystemTest extends TestCase
         $this->assertSame(SocialMediaGraphicRequest::STATUS_COMPLETED, $req2->status);
         $this->assertFalse($req2->delivered_on_time);
 
-        // KPI 2 score reflects 1/2 on-time & zero-error = 50.0% (12.5 / 25 pts)
-        $midScore = app(SocialMediaKpiScoreService::class)->buildForMonth($month, $this->specialist);
-        $p2Mid = $midScore['pillars']['content_execution'];
+        // Graphic Posts pillar reflects 1/2 on-time & zero-error = 50.0% (17.5 / 35 pts)
+        $midScore = app(SocialMediaKpiScoreService::class)->buildEditorScorecard($month, $this->specialist);
+        $p2Mid = $midScore['pillars']['graphic_posts'];
         $this->assertSame(2, $p2Mid['graphic_requests_total']);
         $this->assertSame(1, $p2Mid['graphic_requests_on_time_error_free']);
         $this->assertEquals(50.0, $p2Mid['graphics_accuracy_pct']);
-        $this->assertEquals(12.5, $p2Mid['points']);
+        $this->assertEquals(17.5, $p2Mid['points']);
+
+        // Social Media Agent can view Graphic Posts & preview files read-only, sees NO Upload & Complete, and receives 403 on mutations
+        $this->actingAs($this->socialAgent)
+            ->get(route('kpi.social-media.content-execution', ['month' => $month]))
+            ->assertOk()
+            ->assertSee('Brazilian Keratin Treatment')
+            ->assertDontSee('id="uploadCompleteGraphicModal"', false)
+            ->assertDontSee('id="requestGraphicPostModal"', false);
+        $this->actingAs($this->socialAgent)
+            ->get(route('kpi.social-media.graphic-posts.file', ['graphicRequest' => $req1->id, 'index' => 0]))
+            ->assertOk();
+        $this->actingAs($this->socialAgent)
+            ->post(route('kpi.social-media.graphic-posts.complete', $req1), [
+                'graphic_files' => [UploadedFile::fake()->image('agent-blocked.png')],
+            ])
+            ->assertForbidden();
 
         // 5. Admin requests a revision on Request 1 => status = revision_requested, error_free = false, has_revisions = true
         //    Specialist can then re-upload a revised graphic file!
@@ -1420,5 +1548,1132 @@ class SocialMediaKpiSystemTest extends TestCase
             ->assertRedirect();
         $this->assertDatabaseMissing('social_media_graphic_requests', ['id' => $req1->id]);
         Storage::disk('public')->assertMissing($storedPathBeforeDelete);
+    }
+
+    public function test_asset_management_simplified_summary_bar_48h_rule_and_auto_derived_pass_fail(): void
+    {
+        $month = '2026-11';
+
+        // 1. Empty month (0 checks) renders plain-English Total Checks / Passed / Failed bar cleanly
+        $this->actingAs($this->admin)
+            ->get(route('kpi.social-media.asset-management', ['month' => $month]))
+            ->assertOk()
+            ->assertSee('Total Checks')
+            ->assertSee('Passed')
+            ->assertSee('Failed')
+            ->assertSee('logged in November 2026')
+            ->assertSee('no checks logged yet')
+            ->assertSee('all checks passed')
+            ->assertDontSee('48h Filing SLA')
+            ->assertDontSee('48h SLA');
+
+        // 2. Logging with within_48h_sla = true and unfiled_clips_count = 0 => auto-saves passed = true
+        $this->actingAs($this->admin)
+            ->post(route('kpi.social-media.drive-audits.store'), [
+                'audit_date' => '2026-11-06',
+                'specialist_id' => $this->specialist->id,
+                'within_48h_sla' => '1',
+                'unfiled_clips_count' => 0,
+                'notes' => 'All raw clips organized neatly.',
+            ])
+            ->assertRedirect(route('kpi.social-media.asset-management', ['month' => $month, 'specialist' => $this->specialist->id]));
+
+        $passAudit = SocialMediaDriveAudit::whereDate('audit_date', '2026-11-06')->firstOrFail();
+        $this->assertTrue($passAudit->passed);
+        $this->assertTrue($passAudit->within_48h_sla);
+        $this->assertSame(0, $passAudit->unfiled_clips_count);
+
+        // 3. Logging with unfiled_clips_count > 0 MUST save passed = false (even if caller tampers passed = 1!)
+        $this->actingAs($this->admin)
+            ->post(route('kpi.social-media.drive-audits.store'), [
+                'audit_date' => '2026-11-13',
+                'specialist_id' => $this->specialist->id,
+                'passed' => '1',
+                'within_48h_sla' => '1',
+                'unfiled_clips_count' => 4,
+                'notes' => '4 raw clips left in Downloads.',
+            ])
+            ->assertRedirect();
+
+        $unfiledFailAudit = SocialMediaDriveAudit::whereDate('audit_date', '2026-11-13')->firstOrFail();
+        $this->assertFalse($unfiledFailAudit->passed);
+        $this->assertSame(4, $unfiledFailAudit->unfiled_clips_count);
+
+        // 4. Logging with within_48h_sla = false and 0 unfiled clips MUST also save passed = false
+        $this->actingAs($this->opsManager)
+            ->post(route('kpi.social-media.drive-audits.store'), [
+                'audit_date' => '2026-11-20',
+                'specialist_id' => $this->specialist->id,
+                'passed' => '1',
+                'within_48h_sla' => '0',
+                'unfiled_clips_count' => 0,
+                'notes' => 'Uploaded 3 days late.',
+            ])
+            ->assertRedirect();
+
+        $lateFailAudit = SocialMediaDriveAudit::whereDate('audit_date', '2026-11-20')->firstOrFail();
+        $this->assertFalse($lateFailAudit->passed);
+        $this->assertFalse($lateFailAudit->within_48h_sla);
+
+        // 5. Populated month renders 3 Total Checks, 1 Passed (33% · organized within 48h), 2 Failed (4 unfiled clips), 48h Rule header, and Within 48h / Late labels
+        $this->actingAs($this->admin)
+            ->get(route('kpi.social-media.asset-management', ['month' => $month]))
+            ->assertOk()
+            ->assertSee('Total Checks')
+            ->assertSee('33% &middot; organized within 48h', false)
+            ->assertSee('4 unfiled clips')
+            ->assertSee('<th>48h Rule</th>', false)
+            ->assertSee('Within 48h')
+            ->assertSee('Late')
+            ->assertDontSee('Missed 48h')
+            ->assertDontSee('48h SLA');
+    }
+
+    public function test_influencer_six_section_collaboration_form_approval_workflow_brief_kpi4_and_rbac(): void
+    {
+        $month = '2026-11';
+
+        // Seed live CRM service categories & services with exact QAR prices
+        $nailsCat = ServiceCategory::create(['name' => 'Nails']);
+        $hairCat = ServiceCategory::create(['name' => 'Hair']);
+        $browsCat = ServiceCategory::create(['name' => 'Brows']);
+
+        $svcNails = Service::create([
+            'name' => 'Russian Manicure + Gel Polish',
+            'category_id' => $nailsCat->id,
+            'duration' => 60,
+            'price' => 280.00,
+        ]);
+        $svcHair = Service::create([
+            'name' => 'Keratin Hair Spa',
+            'category_id' => $hairCat->id,
+            'duration' => 120,
+            'price' => 420.50,
+        ]);
+        $svcBrows = Service::create([
+            'name' => 'Classic Brow Lamination',
+            'category_id' => $browsCat->id,
+            'duration' => 45,
+            'price' => 150.00,
+        ]);
+
+        // 1. Form renders read-only Social Media Agent coordinator (even when Admin opens it!), NO request_date input, NO approve-immediately checkbox, and live CRM services
+        $this->actingAs($this->admin)
+            ->get('/marketing/content/influencers/create?month=' . $month)
+            ->assertOk()
+            ->assertSee('Influencer Collaboration Form')
+            ->assertSee('Laila Al-Kuwari')
+            ->assertSee('Social Media Agent')
+            ->assertSee('Influencer Profile')
+            ->assertSee('Scheduling &amp; Location', false)
+            ->assertSee('The Exchange (Collaboration Terms)')
+            ->assertSee('Content Strategy & Deliverables')
+            ->assertSee('Production & Quality Details')
+            ->assertSee('Expected Results & Timeline')
+            ->assertSee('Russian Manicure + Gel Polish')
+            ->assertSee('Keratin Hair Spa')
+            ->assertSee('@laleenbeautysalon')
+            ->assertDontSee('name="request_date"', false)
+            ->assertDontSee('name="audience_approved_by_management"', false)
+            ->assertDontSee('Approve immediately upon submission');
+
+        // 2. Admin submits a complete 6-section form (even attempting client-tampered coordinator_name, request_date, total QAR, and instant approval):
+        //    - Coordinator & specialist_id auto-bind to the active Social Media Agent (`Laila Al-Kuwari`, NOT `Afnan Admin` or `Maya Al-Mansoor`)
+        //    - request_date auto-stamps today in Asia/Qatar (`2026-11-20`)
+        //    - Services 1-3 resolve from CRM `services` and total QAR is computed server-side (`280 + 420.50 + 150 = 850.50`)
+        //    - ALWAYS starts as `pending_approval` with `audience_approved_by_management = false`
+        $storeResp = $this->actingAs($this->admin)
+            ->post(route('kpi.social-media.influencers.store'), [
+                '_redirect' => 'show',
+                'month_key' => $month,
+                'coordinator_name' => 'Afnan Admin Tamper',
+                'request_date' => '2025-01-01',
+                'audience_approved_by_management' => '1',
+                'approval_status' => 'approved',
+                'influencer_name' => 'Hessa Al-Thani',
+                'handle' => '@hessabeautyqa',
+                'platform' => 'instagram',
+                'follower_engagement' => '85K / 4.2% ER',
+                'branch' => 'old_airport',
+                'visit_date' => '2026-11-22',
+                'arrival_time' => '15:30',
+                'estimated_duration' => '2.5 hours',
+                'service_1_id' => $svcNails->id,
+                'service_2_id' => $svcHair->id,
+                'service_3_id' => $svcBrows->id,
+                'estimated_services_value_qar' => '99999',
+                'primary_focus' => 'Luxury Winter Hair & Nails Glow-Up',
+                'video_type' => 'Before & After Reveal',
+                'reels_tiktoks_qty' => '2 Reels',
+                'stories_qty' => '6 Stories',
+                'static_posts_qty' => '1 Carousel',
+                'filming_by' => 'Our Content Creator / In-house',
+                'equipment_expectations' => 'High-Quality Smartphone',
+                'lighting_needs' => 'VIP corner ring light + natural window light',
+                'expected_live_date' => '2026-11-24',
+                'required_tags_mentions' => '@laleenbeautysalon #LaleenQatar',
+                'expected_results_kpi' => 'Direct Bookings',
+                'receive_raw_footage' => 'Yes',
+                'tracked_link_or_code' => 'HESSA20',
+                'notes' => 'VIP corner suite reserved; serve Arabic coffee on arrival.',
+            ]);
+
+        $collab = SocialMediaInfluencerCollab::where('influencer_name', 'Hessa Al-Thani')->firstOrFail();
+        $storeResp->assertRedirect(route('kpi.social-media.influencers.show', $collab));
+
+        // Server-enforced invariants
+        $this->assertSame($this->socialAgent->id, $collab->specialist_id);
+        $this->assertSame('Laila Al-Kuwari', $collab->coordinator_name);
+        $this->assertSame('2026-11-20', $collab->request_date->toDateString());
+        $this->assertSame(SocialMediaInfluencerCollab::APPROVAL_PENDING, $collab->approval_status);
+        $this->assertFalse($collab->audience_approved_by_management);
+        $this->assertNull($collab->approved_by);
+        $this->assertNull($collab->approved_at);
+        $this->assertFalse($collab->is_qualified);
+
+        // Exact CRM service IDs, names & server-summed QAR total (280 + 420.50 + 150 = 850.50)
+        $this->assertSame($svcNails->id, $collab->service_1_id);
+        $this->assertSame($svcHair->id, $collab->service_2_id);
+        $this->assertSame($svcBrows->id, $collab->service_3_id);
+        $this->assertSame('Russian Manicure + Gel Polish', $collab->service_1);
+        $this->assertSame('Keratin Hair Spa', $collab->service_2);
+        $this->assertSame('Classic Brow Lamination', $collab->service_3);
+        $this->assertSame('850.50', number_format((float) $collab->estimated_services_value_qar, 2, '.', ''));
+
+        // Branch Brief WhatsApp formatter includes branch, date/time, services, and filming team
+        $briefText = $collab->branchBriefText();
+        $this->assertStringContainsString('Hessa Al-Thani', $briefText);
+        $this->assertStringContainsString('Old Airport', $briefText);
+        $this->assertStringContainsString('Russian Manicure + Gel Polish', $briefText);
+
+        // List page shows the new submission and counts it in Pending Approvals
+        $this->actingAs($this->admin)
+            ->get(route('kpi.social-media.influencers', ['month' => $month]))
+            ->assertOk()
+            ->assertSee('Pending Approvals')
+            ->assertSee('Hessa Al-Thani')
+            ->assertSee('@hessabeautyqa')
+            ->assertSee('Pending Approval')
+            ->assertSee('View Brief');
+
+        // Brief detail view while `pending_approval`:
+        $pendingBrief = $this->actingAs($this->admin)
+            ->get('/marketing/content/influencers/' . $collab->id)
+            ->assertOk()
+            ->assertSee('Hessa Al-Thani')
+            ->assertSee('Laila Al-Kuwari')
+            ->assertSee('20 Nov 2026')
+            ->assertSee('Russian Manicure + Gel Polish')
+            ->assertSee('QAR 850.50')
+            ->assertSee('1. Approval')
+            ->assertSee('2. Deliverables')
+            ->assertSee('3. Qualified')
+            ->assertSee('Pending your review before scheduling the branch visit.')
+            ->assertSee('Request Changes')
+            ->assertSee('Decline')
+            ->assertDontSee('Approve Step 1')
+            ->assertDontSee('Approve Collaboration')
+            ->assertDontSee('Copy Branch Brief')
+            ->assertDontSee('name="live_post_url"', false)
+            ->assertDontSee('name="drive_folder_url"', false);
+
+        $this->assertSame(1, substr_count($pendingBrief->getContent(), 'name="decision" value="approve"'));
+
+        // Submitting deliverables while `pending_approval` is strictly rejected server-side (422)
+        $this->actingAs($this->socialAgent)
+            ->patch(route('kpi.social-media.influencers.update', $collab), [
+                '_redirect' => 'show',
+                '_deliverables_submit' => '1',
+                'live_post_url' => 'https://instagram.com/reel/too-early',
+            ])
+            ->assertUnprocessable();
+
+        $this->actingAs($this->admin)
+            ->patch(route('kpi.social-media.influencers.update', $collab), [
+                '_redirect' => 'show',
+                '_deliverables_submit' => '1',
+                'drive_folder_url' => 'https://drive.google.com/drive/folders/too-early',
+            ])
+            ->assertUnprocessable();
+
+        $collab->refresh();
+        $this->assertNull($collab->live_post_url);
+        $this->assertNull($collab->drive_folder_url);
+        $this->assertFalse($collab->posted_within_72h_with_link);
+        $this->assertFalse($collab->clean_video_saved_to_drive);
+
+        // 3. Social Media Agent, Social Media Editor, AND Operations Manager ALL receive 403 on ALL approval actions & see quiet waiting bar
+        foreach ([$this->socialAgent, $this->specialist, $this->opsManager] as $nonAdmin) {
+            $this->actingAs($nonAdmin)
+                ->get(route('kpi.social-media.influencers.show', $collab))
+                ->assertOk()
+                ->assertSee('Submitted on 20 Nov 2026. Waiting for Admin approval.')
+                ->assertDontSee('name="decision" value="approve"', false)
+                ->assertDontSee('Request Changes')
+                ->assertDontSee('Copy Branch Brief')
+                ->assertDontSee('name="live_post_url"', false)
+                ->assertDontSee('name="drive_folder_url"', false);
+
+            $this->actingAs($nonAdmin)
+                ->post(route('kpi.social-media.influencers.decision', $collab), [
+                    'decision' => 'approve',
+                ])
+                ->assertForbidden();
+
+            $this->actingAs($nonAdmin)
+                ->post(route('kpi.social-media.influencers.decision', $collab), [
+                    'decision' => 'request_changes',
+                    'approval_notes' => 'Should fail',
+                ])
+                ->assertForbidden();
+
+            $this->actingAs($nonAdmin)
+                ->post(route('kpi.social-media.influencers.decision', $collab), [
+                    'decision' => 'decline',
+                ])
+                ->assertForbidden();
+
+            $this->actingAs($nonAdmin)
+                ->post(route('kpi.social-media.influencers.decision', $collab), [
+                    'decision' => 'reopen',
+                ])
+                ->assertForbidden();
+
+            $this->actingAs($nonAdmin)
+                ->patch(route('kpi.social-media.influencers.approve', $collab), [
+                    'audience_approved_by_management' => 1,
+                ])
+                ->assertForbidden();
+
+            $this->actingAs($nonAdmin)
+                ->patch(route('kpi.social-media.influencers.update', $collab), [
+                    'approval_status' => 'approved',
+                ])
+                ->assertForbidden();
+        }
+
+        // 4. Admin requests changes -> Agent edits & resubmits -> resets to pending_approval; Editor stays strictly read-only (`403`)
+        $this->actingAs($this->admin)
+            ->post(route('kpi.social-media.influencers.decision', $collab), [
+                'decision' => 'request_changes',
+                'approval_notes' => 'Please keep to 2 services only.',
+            ])
+            ->assertRedirect(route('kpi.social-media.influencers.show', $collab));
+
+        $collab->refresh();
+        $this->assertSame(SocialMediaInfluencerCollab::APPROVAL_CHANGES, $collab->approval_status);
+        $this->assertFalse($collab->audience_approved_by_management);
+        $this->assertSame('Please keep to 2 services only.', $collab->approval_notes);
+
+        $this->actingAs($this->socialAgent)
+            ->get(route('kpi.social-media.influencers.show', $collab))
+            ->assertOk()
+            ->assertSee('Please keep to 2 services only.')
+            ->assertSee('Edit &amp; Resubmit', false)
+            ->assertDontSee('name="live_post_url"', false);
+
+        // Social Media Editor cannot edit or resubmit Influencer briefs (`403`)
+        $this->actingAs($this->specialist)
+            ->get(route('kpi.social-media.influencers.edit', $collab))
+            ->assertForbidden();
+
+        // Edit page for Agent does NOT show request_date or approve-immediately inputs
+        $this->actingAs($this->socialAgent)
+            ->get(route('kpi.social-media.influencers.edit', $collab))
+            ->assertOk()
+            ->assertSee('Edit Collaboration Brief')
+            ->assertDontSee('name="request_date"', false)
+            ->assertDontSee('name="audience_approved_by_management"', false);
+
+        Carbon::setTestNow(Carbon::parse('2026-11-21 10:00:00', 'Asia/Qatar'));
+
+        $this->actingAs($this->socialAgent)
+            ->put(route('kpi.social-media.influencers.update', $collab), [
+                '_form_edit' => '1',
+                '_redirect' => 'show',
+                'request_date' => '2026-12-31',
+                'influencer_name' => 'Hessa Al-Thani',
+                'handle' => '@hessabeautyqa',
+                'platform' => 'instagram',
+                'branch' => 'old_airport',
+                'visit_date' => '2026-11-22',
+                'service_1_id' => $svcNails->id,
+                'service_2_id' => $svcHair->id,
+                'service_3_id' => '',
+                'estimated_services_value_qar' => '1',
+            ])
+            ->assertRedirect(route('kpi.social-media.influencers.show', $collab));
+
+        $collab->refresh();
+        $this->assertSame(SocialMediaInfluencerCollab::APPROVAL_PENDING, $collab->approval_status);
+        $this->assertSame('2026-11-20', $collab->request_date->toDateString());
+        $this->assertSame('Laila Al-Kuwari', $collab->coordinator_name);
+        $this->assertNull($collab->service_3_id);
+        $this->assertNull($collab->service_3);
+        $this->assertSame('700.50', number_format((float) $collab->estimated_services_value_qar, 2, '.', ''));
+
+        // 5. Admin approves collaboration -> Agent sees Copy Branch Brief & Deliverables card, brief editing locked (403); Editor views read-only (no deliverable inputs)
+        $this->actingAs($this->admin)
+            ->post(route('kpi.social-media.influencers.decision', $collab), [
+                'decision' => 'approve',
+            ])
+            ->assertRedirect(route('kpi.social-media.influencers.show', $collab));
+
+        $collab->refresh();
+        $this->assertSame(SocialMediaInfluencerCollab::APPROVAL_APPROVED, $collab->approval_status);
+        $this->assertTrue($collab->audience_approved_by_management);
+        $this->assertSame($this->admin->id, $collab->approved_by);
+        $this->assertNotNull($collab->approved_at);
+
+        $this->actingAs($this->socialAgent)
+            ->get(route('kpi.social-media.influencers.show', $collab))
+            ->assertOk()
+            ->assertSee('Copy Branch Brief')
+            ->assertSee('Deliverables')
+            ->assertSee('name="live_post_url"', false)
+            ->assertSee('name="drive_folder_url"', false)
+            ->assertSee('Save Deliverables')
+            ->assertDontSee('Pending your review')
+            ->assertDontSee('name="decision" value="approve"', false);
+
+        // Editor views approved brief read-only (NO deliverable inputs, `403` on deliverable submit)
+        $this->actingAs($this->specialist)
+            ->get(route('kpi.social-media.influencers.show', $collab))
+            ->assertOk()
+            ->assertSee('Deliverables')
+            ->assertDontSee('name="live_post_url"', false)
+            ->assertDontSee('name="drive_folder_url"', false);
+        $this->actingAs($this->specialist)
+            ->patch(route('kpi.social-media.influencers.update', $collab), [
+                '_deliverables_submit' => '1',
+                'live_post_url' => 'https://instagram.com/reel/blocked-editor',
+            ])
+            ->assertForbidden();
+
+        // Agent is blocked from editing brief details once approved (both GET edit & PATCH brief fields -> 403)
+        $this->actingAs($this->socialAgent)
+            ->get(route('kpi.social-media.influencers.edit', $collab))
+            ->assertForbidden();
+
+        $this->actingAs($this->socialAgent)
+            ->patch(route('kpi.social-media.influencers.update', $collab), [
+                'service_1_id' => $svcBrows->id,
+            ])
+            ->assertForbidden();
+
+        // 6. Agent saves Live Post URL first (auto-marks Step 2), then saves Drive Folder URL (auto-marks Step 3 -> Completed & Qualified, feeds Agent's 30% Influencer KPI!)
+        $this->actingAs($this->socialAgent)
+            ->patch(route('kpi.social-media.influencers.update', $collab), [
+                '_redirect' => 'show',
+                '_deliverables_submit' => '1',
+                'live_post_url' => 'https://instagram.com/reel/laleen-hessa-123',
+                'drive_folder_url' => '',
+            ])
+            ->assertRedirect(route('kpi.social-media.influencers.show', $collab));
+
+        $collab->refresh();
+        $this->assertTrue($collab->posted_within_72h_with_link);
+        $this->assertFalse($collab->clean_video_saved_to_drive);
+        $this->assertFalse($collab->is_qualified);
+
+        $this->actingAs($this->socialAgent)
+            ->patch(route('kpi.social-media.influencers.update', $collab), [
+                '_redirect' => 'show',
+                '_deliverables_submit' => '1',
+                'live_post_url' => 'https://instagram.com/reel/laleen-hessa-123',
+                'drive_folder_url' => 'https://drive.google.com/drive/folders/hessa-raw-clips',
+            ])
+            ->assertRedirect(route('kpi.social-media.influencers.show', $collab));
+
+        $collab->refresh();
+        $this->assertTrue($collab->is_qualified);
+        $this->assertSame(3, $collab->completedStepsCount());
+        $this->assertSame('700.50', number_format((float) $collab->estimated_services_value_qar, 2, '.', ''));
+        $this->assertSame('https://instagram.com/reel/laleen-hessa-123', $collab->live_post_url);
+        $this->assertSame('https://drive.google.com/drive/folders/hessa-raw-clips', $collab->drive_folder_url);
+
+        // Completed brief renders single-row emerald confirmation bar with clickable links & Edit Links toggle for Agent
+        $this->actingAs($this->socialAgent)
+            ->get(route('kpi.social-media.influencers.show', $collab))
+            ->assertOk()
+            ->assertSee('Completed')
+            ->assertSee('Live Post')
+            ->assertSee('Drive Folder')
+            ->assertSee('Edit Links');
+
+        // Verify SocialMediaKpiScoreService scores this exact qualified collaboration cleanly (1/4 = 25% = 7.5 / 30 pts)
+        $scoreService = app(SocialMediaKpiScoreService::class);
+        $kpi = $scoreService->buildAgentScorecard($month, $this->socialAgent)['pillars']['influencers'];
+        $this->assertSame(1, $kpi['old_airport_qualified']);
+        $this->assertSame(1, $kpi['qualified_capped']);
+        $this->assertEquals(25.0, $kpi['pct']);
+        $this->assertEquals(7.5, $kpi['points']);
+
+        // 7. Strict Admin-only delete lock once approved: Agent, Editor, AND Operations Manager receive 403; delete UI hidden for Ops Manager
+        $this->actingAs($this->socialAgent)
+            ->delete(route('kpi.social-media.influencers.destroy', $collab))
+            ->assertForbidden();
+
+        $this->actingAs($this->specialist)
+            ->delete(route('kpi.social-media.influencers.destroy', $collab))
+            ->assertForbidden();
+
+        $this->actingAs($this->opsManager)
+            ->delete(route('kpi.social-media.influencers.destroy', $collab))
+            ->assertForbidden();
+
+        $this->actingAs($this->opsManager)
+            ->get(route('kpi.social-media.influencers.show', $collab))
+            ->assertOk()
+            ->assertDontSee('aria-label="Delete collaboration"', false);
+
+        $this->assertDatabaseHas('social_media_influencer_collabs', ['id' => $collab->id]);
+
+        // Admin CAN permanently delete the approved collaboration
+        $this->actingAs($this->admin)
+            ->delete(route('kpi.social-media.influencers.destroy', $collab))
+            ->assertRedirect(route('kpi.social-media.influencers', ['month' => $month, 'specialist' => $this->socialAgent->id]));
+
+        $this->assertDatabaseMissing('social_media_influencer_collabs', ['id' => $collab->id]);
+
+        // 8. Admin can Decline & Reopen a pending brief (Ops Manager blocked with 403), keeping declined strictly unqualified (0 KPI credit)
+        $declinedCollab = SocialMediaInfluencerCollab::create([
+            'month_key' => $month,
+            'specialist_id' => $this->socialAgent->id,
+            'branch' => 'wakrah',
+            'influencer_name' => 'Off-Audience Account',
+            'handle' => '@offaudience',
+            'platform' => 'tiktok',
+            'approval_status' => SocialMediaInfluencerCollab::APPROVAL_PENDING,
+            'posted_within_72h_with_link' => true,
+            'clean_video_saved_to_drive' => true,
+            'created_by' => $this->socialAgent->id,
+        ]);
+
+        $this->actingAs($this->opsManager)
+            ->post(route('kpi.social-media.influencers.decision', $declinedCollab), [
+                'decision' => 'decline',
+            ])
+            ->assertForbidden();
+
+        $this->actingAs($this->admin)
+            ->post(route('kpi.social-media.influencers.decision', $declinedCollab), [
+                'decision' => 'decline',
+                'approval_notes' => 'Audience is outside Qatar target demographics.',
+            ])
+            ->assertRedirect(route('kpi.social-media.influencers.show', $declinedCollab));
+
+        $declinedCollab->refresh();
+        $this->assertSame(SocialMediaInfluencerCollab::APPROVAL_DECLINED, $declinedCollab->approval_status);
+        $this->assertFalse($declinedCollab->audience_approved_by_management);
+        $this->assertFalse($declinedCollab->is_qualified);
+        $this->assertSame(0, $scoreService->buildAgentScorecard($month, $this->socialAgent)['pillars']['influencers']['qualified_capped']);
+
+        // Declined brief shows Reopen for Review to Admin only
+        $this->actingAs($this->admin)
+            ->get(route('kpi.social-media.influencers.show', $declinedCollab))
+            ->assertOk()
+            ->assertSee('Audience is outside Qatar target demographics.')
+            ->assertSee('Reopen for Review')
+            ->assertDontSee('name="live_post_url"', false);
+
+        $this->actingAs($this->admin)
+            ->post(route('kpi.social-media.influencers.decision', $declinedCollab), [
+                'decision' => 'reopen',
+            ])
+            ->assertRedirect(route('kpi.social-media.influencers.show', $declinedCollab));
+        $this->assertSame(SocialMediaInfluencerCollab::APPROVAL_PENDING, $declinedCollab->fresh()->approval_status);
+    }
+
+    public function test_influencer_coordinator_dropdown_for_multiple_agents_and_empty_state_when_zero_agents(): void
+    {
+        $month = '2026-11';
+
+        // 1. Multiple active Social Media Agents -> form renders dropdown restricted ONLY to those agents (never Admin/Ops Manager/Editor)
+        $secondAgent = User::factory()->create([
+            'name' => 'Salma Social Agent',
+            'email' => 'salma.agent@laleen.qa',
+            'role' => 'social_media_agent',
+            'permissions' => User::defaultPermissionsForRole('social_media_agent'),
+            'is_active' => true,
+        ]);
+
+        $this->actingAs($this->admin)
+            ->get(route('kpi.social-media.influencers.create', ['month' => $month]))
+            ->assertOk()
+            ->assertSee('<select id="f_coordinator" name="specialist_id"', false)
+            ->assertSee('Laila Al-Kuwari')
+            ->assertSee('Salma Social Agent')
+            ->assertDontSee('Maya Al-Mansoor'); // Editor must NOT appear in Coordinator dropdown!
+
+        // Admin selects the second agent -> coordinator_name and specialist_id bind directly from that agent record
+        $this->actingAs($this->admin)
+            ->post(route('kpi.social-media.influencers.store'), [
+                '_redirect' => 'show',
+                'month_key' => $month,
+                'specialist_id' => $secondAgent->id,
+                'branch' => 'wakrah',
+                'influencer_name' => 'Salma Doha',
+                'handle' => '@salmadoha',
+                'platform' => 'tiktok',
+                'visit_date' => '2026-11-25',
+            ])
+            ->assertRedirect();
+
+        $multiCollab = SocialMediaInfluencerCollab::where('influencer_name', 'Salma Doha')->firstOrFail();
+        $this->assertSame($secondAgent->id, $multiCollab->specialist_id);
+        $this->assertSame('Salma Social Agent', $multiCollab->coordinator_name);
+
+        // 2. Zero active Social Media Agents (even while an active Editor exists!) -> muted placeholder without crashing or showing Editor/Admin
+        User::where('role', 'social_media_agent')->update(['is_active' => false]);
+
+        $this->actingAs($this->admin)
+            ->get(route('kpi.social-media.influencers.create', ['month' => $month]))
+            ->assertOk()
+            ->assertSee('No Social Media Agent assigned')
+            ->assertDontSee('<select id="f_coordinator"', false);
+
+        $this->actingAs($this->admin)
+            ->post(route('kpi.social-media.influencers.store'), [
+                '_redirect' => 'show',
+                'month_key' => $month,
+                'branch' => 'old_airport',
+                'influencer_name' => 'Zero Agent Visit',
+                'handle' => '@zeroagent',
+                'platform' => 'instagram',
+                'visit_date' => '2026-11-26',
+            ])
+            ->assertRedirect();
+
+        $zeroCollab = SocialMediaInfluencerCollab::where('influencer_name', 'Zero Agent Visit')->firstOrFail();
+        $this->assertNull($zeroCollab->specialist_id);
+        $this->assertNull($zeroCollab->coordinator_name);
+    }
+
+    public function test_organic_social_leads_scoped_agent_rbac_auto_kpi5_dedup_disqualify_and_paid_ads_isolation(): void
+    {
+        $month = '2026-11';
+        $todayQatar = '2026-11-20';
+        $scoreService = app(SocialMediaKpiScoreService::class);
+
+        // Configure Month 2+ Target Mode (target = 10 qualified queries -> each qualified unique phone = 4.5 / 45 pts)
+        SocialMediaKpiSetting::create([
+            'month_key' => $month,
+            'user_id' => null,
+            'min_offer_stories_per_day' => 2,
+            'inbound_queries_target' => 10,
+            'influencers_per_branch_target' => 2,
+            'is_baseline_month' => false,
+            'employment_stage' => SocialMediaKpiSetting::STAGE_CONFIRMED,
+            'updated_by' => $this->admin->id,
+        ]);
+
+        // Create a WhatsApp / Chat Agent
+        $chatAgent = User::factory()->create([
+            'name' => 'Areeba WhatsApp Agent',
+            'email' => 'areeba.wa@laleen.qa',
+            'role' => 'agent',
+            'permissions' => User::defaultPermissionsForRole('agent'),
+            'is_active' => true,
+        ]);
+
+        // Seed an unrelated Paid Meta Ads lead & AdLeadEntry to verify strict isolation
+        $paidAdEntry = AdLeadEntry::create([
+            'date' => $todayQatar,
+            'customer_name' => 'Paid Meta Prospect',
+            'phone' => '+97466611122',
+            'category' => 'Hair Treatment',
+            'branch' => null,
+            'status' => 'new',
+        ]);
+        $paidLead = Lead::create([
+            'phone' => '66611122',
+            'ad_lead_id' => $paidAdEntry->id,
+            'source' => 'Paid Ads · Hair Treatment',
+            'category' => 'inquiry',
+            'service_interest' => ['Keratin'],
+            'next_followup_date' => $todayQatar,
+            'customer_remarks' => 'Paid Meta lead - must stay invisible to social agent',
+        ]);
+
+        // 0. Standard `+ Add Lead` Modal Restoration & Separate `+ Add Social Lead` / `Social Leads` Tab for Admin & WhatsApp Agents:
+        $adminLeadsResp = $this->actingAs($this->admin)->get(route('leads.index'))->assertOk();
+        $adminLeadsResp
+            ->assertSee('id="openAddSocialLeadBtn"', false)
+            ->assertSee('id="openAddAdLeadShortcutBtn"', false)
+            ->assertSee('data-bs-target="#addLeadModal"', false)
+            ->assertSee('id="addSocialLeadModal"', false)
+            ->assertSee('id="addLeadModal"', false)
+            ->assertSee('id="socialLeadsPill"', false)
+            ->assertSee('Social Leads');
+
+        // Verify `#addLeadSource` inside the restored `+ Add Lead` modal contains ONLY WhatsApp, Walk-in, Referral (NO organic options)
+        // AND verify `+ Add Lead` & `+ Add Ad Lead` still render `Category` and `Branch` untouched
+        $adminHtml = $adminLeadsResp->getContent();
+        $this->assertMatchesRegularExpression('/<select[^>]*id="addLeadSource"[^>]*>(.*?)<\/select>/s', $adminHtml);
+        preg_match('/<select[^>]*id="addLeadSource"[^>]*>(.*?)<\/select>/s', $adminHtml, $sourceSelectMatch);
+        $sourceSelectHtml = $sourceSelectMatch[1] ?? '';
+        $this->assertStringContainsString('WhatsApp', $sourceSelectHtml);
+        $this->assertStringContainsString('Walk-in', $sourceSelectHtml);
+        $this->assertStringContainsString('Referral', $sourceSelectHtml);
+        $this->assertStringNotContainsString('organic_instagram', $sourceSelectHtml);
+        $this->assertStringNotContainsString('organic_tiktok', $sourceSelectHtml);
+        $this->assertStringNotContainsString('organic_facebook', $sourceSelectHtml);
+        $this->assertStringNotContainsString('Organic Instagram', $sourceSelectHtml);
+
+        // Verify `#addLeadModal` still renders Category and Branch inputs
+        $this->assertMatchesRegularExpression('/id="addLeadModal".*?<!-- Add Social Lead Modal/s', $adminHtml);
+        preg_match('/id="addLeadModal".*?<!-- Add Social Lead Modal/s', $adminHtml, $addLeadModalMatch);
+        $addLeadModalHtml = $addLeadModalMatch[0] ?? '';
+        $this->assertStringContainsString('name="category"', $addLeadModalHtml);
+        $this->assertStringContainsString('name="branch"', $addLeadModalHtml);
+
+        // Verify `#addSocialLeadModal` renders ONLY Phone, Name/Handle, Platform (3 organic options), and Notes — NO Category or Branch!
+        $this->assertMatchesRegularExpression('/id="addSocialLeadModal".*?<\/form>/s', $adminHtml);
+        preg_match('/id="addSocialLeadModal".*?<\/form>/s', $adminHtml, $socialModalMatch);
+        $socialModalHtml = $socialModalMatch[0] ?? '';
+        $this->assertStringContainsString('WhatsApp Phone', $socialModalHtml);
+        $this->assertStringContainsString('Customer Name / Social Handle', $socialModalHtml);
+        $this->assertStringContainsString('Organic Instagram', $socialModalHtml);
+        $this->assertStringContainsString('Organic TikTok', $socialModalHtml);
+        $this->assertStringContainsString('Organic Facebook', $socialModalHtml);
+        $this->assertStringContainsString('DM / Service Notes', $socialModalHtml);
+        $this->assertStringNotContainsString('name="category"', $socialModalHtml);
+        $this->assertStringNotContainsString('name="branch"', $socialModalHtml);
+        $this->assertStringNotContainsString('addSocialLeadCategory', $socialModalHtml);
+        $this->assertStringNotContainsString('addSocialLeadBranch', $socialModalHtml);
+
+        // Verify `#adLeadEntryModal` still renders Category and Branch untouched
+        $this->assertMatchesRegularExpression('/id="adLeadEntryModal".*?<\/form>/s', $adminHtml);
+        preg_match('/id="adLeadEntryModal".*?<\/form>/s', $adminHtml, $adModalMatch);
+        $adModalHtml = $adModalMatch[0] ?? '';
+        $this->assertStringContainsString('name="category"', $adModalHtml);
+        $this->assertStringContainsString('Branch', $adModalHtml);
+
+        // Standard `POST /leads` rejects organic sources server-side (must use dedicated `POST /leads/social`)
+        $this->actingAs($chatAgent)
+            ->post(route('leads.store'), [
+                'customer_name' => 'Wrong Route Organic',
+                'country_code' => '974',
+                'phone_number' => '55544433',
+                'category' => 'inquiry',
+                'source' => 'organic_instagram',
+                'service_interest' => ['HydraFacial'],
+                'next_followup_date' => $todayQatar,
+            ])
+            ->assertSessionHasErrors('source');
+
+        // Standard `POST /leads` still creates regular WhatsApp leads identically as before
+        $this->actingAs($chatAgent)
+            ->post(route('leads.store'), [
+                'customer_name' => 'Regular WA Prospect',
+                'country_code' => '974',
+                'phone_number' => '55500011',
+                'category' => 'inquiry',
+                'source' => 'WhatsApp',
+                'branch' => 'old_airport',
+                'service_interest' => ['HydraFacial'],
+                'next_followup_date' => $todayQatar,
+            ])
+            ->assertRedirect();
+
+        $regularWaLead = Lead::where('phone', '55500011')->where('source', 'WhatsApp')->firstOrFail();
+
+        // 0b. Social Media Editor is strictly blocked (`403`) from CRM Leads & Social Leads!
+        $this->actingAs($this->specialist)->get(route('leads.index'))->assertForbidden();
+        $this->actingAs($this->specialist)->post(route('leads.social.store'), [
+            'customer_name' => 'Editor Blocked Lead',
+            'country_code' => '974',
+            'phone_number' => '55577788',
+            'source' => 'organic_instagram',
+        ])->assertForbidden();
+
+        // 1. Scoped Social Media Agent Access in CRM Leads:
+        //    - Agent sees ONLY Social Leads + `+ Add Social Lead` (`#addSocialLeadModal`), NEVER sees `#addLeadModal`, `+ Add Ad Lead`, Analytics, Follow-ups bell, Morning Money Brief, Paid Ads lead, or regular WhatsApp lead
+        $this->actingAs($this->socialAgent)
+            ->get(route('leads.index'))
+            ->assertOk()
+            ->assertSee('Social Leads')
+            ->assertSee('Add Social Lead')
+            ->assertSee('id="openAddSocialLeadBtn"', false)
+            ->assertSee('id="addSocialLeadModal"', false)
+            ->assertSee(route('leads.index'), false)
+            ->assertDontSee('id="addLeadModal"', false)
+            ->assertDontSee('id="openAddAdLeadShortcutBtn"', false)
+            ->assertDontSee('id="adLeadEntryModal"', false)
+            ->assertDontSee('id="pendingFollowupsBellBtn"', false)
+            ->assertDontSee('id="morningMoneyBriefBanner"', false)
+            ->assertDontSee(route('leads.analytics'), false)
+            ->assertDontSee('66611122')
+            ->assertDontSee('55500011')
+            ->assertDontSee('Paid Meta lead - must stay invisible to social agent');
+
+        //    - Agent gets 403 trying to access Paid Ads lead by direct URL/ID, analytics, edit, status change, delete, or standard `leads.store`
+        $this->actingAs($this->socialAgent)->get(route('leads.show', $paidLead))->assertForbidden();
+        $this->actingAs($this->socialAgent)->get(route('leads.analytics'))->assertForbidden();
+        $this->actingAs($this->socialAgent)->get(route('leads.edit', $paidLead))->assertForbidden();
+        $this->actingAs($this->socialAgent)->put(route('leads.update', $paidLead), ['customer_name' => 'Hack'])->assertForbidden();
+        $this->actingAs($this->socialAgent)->patchJson(route('leads.needful-done', $paidLead), ['needful_done' => 'yes'])->assertForbidden();
+        $this->actingAs($this->socialAgent)->delete(route('leads.destroy', $paidLead))->assertForbidden();
+
+        //    - Agent gets 403 on standard `leads.store`, and 403 trying to tamper with source or status on `leads.social.store`
+        $this->actingAs($this->socialAgent)
+            ->post(route('leads.store'), [
+                'customer_name' => 'Blocked Standard Store',
+                'country_code' => '974',
+                'phone_number' => '55510000',
+                'category' => 'inquiry',
+                'source' => 'WhatsApp',
+                'service_interest' => ['HydraFacial'],
+                'next_followup_date' => $todayQatar,
+            ])
+            ->assertForbidden();
+
+        $this->actingAs($this->socialAgent)
+            ->post(route('leads.social.store'), [
+                'customer_name' => 'Tamper Source',
+                'country_code' => '974',
+                'phone_number' => '55510001',
+                'source' => 'Meta Ads',
+            ])
+            ->assertForbidden();
+
+        $this->actingAs($this->socialAgent)
+            ->post(route('leads.social.store'), [
+                'customer_name' => 'Tamper Status',
+                'country_code' => '974',
+                'phone_number' => '55510002',
+                'source' => 'organic_instagram',
+                'needful_done' => 'yes',
+            ])
+            ->assertForbidden();
+
+        //    - Agent logs a valid `organic_instagram` DM handoff via dedicated `POST leads.social.store` with ONLY phone, name, platform, and notes (NO category or branch!) -> succeeds cleanly with Pending status and null category/branch
+        $this->actingAs($this->socialAgent)
+            ->post(route('leads.social.store'), [
+                'customer_name' => 'Noor (@noor.qa)',
+                'country_code' => '974',
+                'phone_number' => '55512345',
+                'source' => 'organic_instagram',
+                'customer_remarks' => 'Asked for weekend slot via IG DM',
+            ])
+            ->assertRedirect(route('leads.index', ['tab' => 'social_leads']));
+
+        $organicIgLead = Lead::where('phone', '55512345')->where('source', 'organic_instagram')->firstOrFail();
+        $this->assertSame($todayQatar, $organicIgLead->next_followup_date->toDateString());
+        $this->assertNull($organicIgLead->needful_done);
+        $this->assertNull($organicIgLead->category);
+        $this->assertNull($organicIgLead->categories);
+        $this->assertNull($organicIgLead->branch);
+        $this->assertSame(Lead::INBOUND_QUAL_PENDING, $organicIgLead->inbound_qualification_status);
+        $this->assertSame($this->socialAgent->id, $organicIgLead->logged_by_user_id);
+        $this->assertFalse($organicIgLead->isPaidAdLead());
+        $this->assertFalse($organicIgLead->isFromAds());
+
+        // Agent STILL gets 403 trying to change status, edit, or delete her own organic lead after logging
+        $this->actingAs($this->socialAgent)->get(route('leads.edit', $organicIgLead))->assertForbidden();
+        $this->actingAs($this->socialAgent)->put(route('leads.update', $organicIgLead), ['customer_name' => 'Edit Fail'])->assertForbidden();
+        $this->actingAs($this->socialAgent)->patchJson(route('leads.needful-done', $organicIgLead), ['needful_done' => 'yes'])->assertForbidden();
+        $this->actingAs($this->socialAgent)->delete(route('leads.destroy', $organicIgLead))->assertForbidden();
+
+        // Agent sees her organic lead in Social Leads view (with `Organic IG`, `Pending`, and `Pending WA`, without Paid Ads or regular WhatsApp lead!)
+        $this->actingAs($this->socialAgent)
+            ->get(route('leads.index'))
+            ->assertOk()
+            ->assertSee('55512345')
+            ->assertSee('Noor (@noor.qa)')
+            ->assertSee('Organic IG')
+            ->assertSee('Pending WA')
+            ->assertDontSee('66611122')
+            ->assertDontSee('55500011');
+
+        // Admin & Chat Agent see ONLY organic social leads inside the dedicated `Social Leads` filter tab (`?tab=social_leads`),
+        // AND the Social Lead inline status dropdown & Edit modal render ONLY 2 options (`Pending` & `Contacted`)!
+        $socialTabResp = $this->actingAs($chatAgent)
+            ->get(route('leads.index', ['tab' => 'social_leads']))
+            ->assertOk()
+            ->assertViewHas('activeTab', 'social_leads')
+            ->assertViewHas('leads', function ($leads) use ($organicIgLead, $paidLead) {
+                $ids = $leads->pluck('id')->all();
+
+                return in_array($organicIgLead->id, $ids, true)
+                    && !in_array($paidLead->id, $ids, true)
+                    && $leads->every(fn (Lead $l) => $l->isOrganicSocialLead());
+            });
+
+        $socialTabHtml = $socialTabResp->getContent();
+        $this->assertMatchesRegularExpression('/<table[^>]*leads-compact-table[^>]*>(.*?)<\/table>/s', $socialTabHtml);
+        preg_match('/<table[^>]*leads-compact-table[^>]*>(.*?)<\/table>/s', $socialTabHtml, $socialTableMatch);
+        $socialTableHtml = $socialTableMatch[1] ?? '';
+        $this->assertStringContainsString('55512345', $socialTableHtml);
+        $this->assertStringContainsString('Noor (@noor.qa)', $socialTableHtml);
+        $this->assertStringContainsString('Organic IG', $socialTableHtml);
+        $this->assertStringContainsString('Pending WA', $socialTableHtml);
+        $this->assertStringNotContainsString('66611122', $socialTableHtml);
+        $this->assertStringNotContainsString('55500011', $socialTableHtml);
+
+        // Extract inline status dropdown for the Social Lead -> STRICTLY ONLY 2 options: `Pending` and `Contacted`
+        $socialInlineSelectPattern = '/<select[^>]*data-lead-id="' . $organicIgLead->id . '"[^>]*>(.*?)<\/select>/s';
+        $this->assertMatchesRegularExpression($socialInlineSelectPattern, $socialTableHtml);
+        preg_match($socialInlineSelectPattern, $socialTableHtml, $socialSelectMatch);
+        $socialSelectHtml = $socialSelectMatch[1] ?? '';
+        $this->assertSame(2, preg_match_all('/<option\b/i', $socialSelectHtml));
+        $this->assertStringContainsString('>Pending<', $socialSelectHtml);
+        $this->assertStringContainsString('value="yes"', $socialSelectHtml);
+        $this->assertStringContainsString('>Contacted<', $socialSelectHtml);
+        $this->assertStringNotContainsString('value="no"', $socialSelectHtml);
+        $this->assertStringNotContainsString('value="disqualified"', $socialSelectHtml);
+        $this->assertStringNotContainsString('Not Interested', $socialSelectHtml);
+        $this->assertStringNotContainsString('Disqualified', $socialSelectHtml);
+
+        // Extract Edit modal status dropdown for the Social Lead -> STRICTLY ONLY 2 options: `Pending` and `Contacted`
+        $socialEditSelectPattern = '/<select[^>]*id="editSocialLeadStatus-' . $organicIgLead->id . '"[^>]*>(.*?)<\/select>/s';
+        $this->assertMatchesRegularExpression($socialEditSelectPattern, $socialTabHtml);
+        preg_match($socialEditSelectPattern, $socialTabHtml, $socialEditSelectMatch);
+        $socialEditSelectHtml = $socialEditSelectMatch[1] ?? '';
+        $this->assertSame(2, preg_match_all('/<option\b/i', $socialEditSelectHtml));
+        $this->assertStringContainsString('>Pending<', $socialEditSelectHtml);
+        $this->assertStringContainsString('>Contacted<', $socialEditSelectHtml);
+        $this->assertStringNotContainsString('value="no"', $socialEditSelectHtml);
+        $this->assertStringNotContainsString('value="disqualified"', $socialEditSelectHtml);
+
+        // Verify regular lead (`WhatsApp`) and Paid Ad lead STILL render ALL original status options in `Due Today` untouched!
+        $dueTodayResp = $this->actingAs($chatAgent)
+            ->get(route('leads.index', ['tab' => 'due_today']))
+            ->assertOk()
+            ->assertSee('55512345')
+            ->assertSee('Organic IG');
+        $dueTodayHtml = $dueTodayResp->getContent();
+
+        foreach ([$regularWaLead, $paidLead] as $nonSocialLead) {
+            $nonSocialSelectPattern = '/<select[^>]*data-lead-id="' . $nonSocialLead->id . '"[^>]*>(.*?)<\/select>/s';
+            $this->assertMatchesRegularExpression($nonSocialSelectPattern, $dueTodayHtml);
+            preg_match($nonSocialSelectPattern, $dueTodayHtml, $nsMatch);
+            $nsSelectHtml = $nsMatch[1] ?? '';
+            $this->assertSame(4, preg_match_all('/<option\b/i', $nsSelectHtml));
+            $this->assertStringContainsString('— Pending', $nsSelectHtml);
+            $this->assertStringContainsString('value="yes"', $nsSelectHtml);
+            $this->assertStringContainsString('value="no"', $nsSelectHtml);
+            $this->assertStringContainsString('value="disqualified"', $nsSelectHtml);
+        }
+
+        // 2. Social Lead Status Validation Isolation (422 on disallowed statuses) & Automatic Inbound Queries Sync:
+        foreach (['no', 'disqualified', 'booked'] as $disallowedStatus) {
+            $this->actingAs($chatAgent)
+                ->patchJson(route('leads.needful-done', $organicIgLead), [
+                    'needful_done' => $disallowedStatus,
+                ])
+                ->assertUnprocessable()
+                ->assertJsonValidationErrors('needful_done');
+        }
+        $this->actingAs($chatAgent)
+            ->putJson(route('leads.update', $organicIgLead), [
+                'customer_name' => 'Noor (@noor.qa)',
+                'country_code' => '974',
+                'phone_number' => '55512345',
+                'next_followup_date' => $todayQatar,
+                'needful_done' => 'no',
+            ])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('needful_done');
+
+        $organicIgLead->refresh();
+        $this->assertNull($organicIgLead->needful_done);
+        $this->assertSame(Lead::INBOUND_QUAL_PENDING, $organicIgLead->inbound_qualification_status);
+
+        // Regular WhatsApp leads STILL allow `no` and `disqualified` transitions cleanly (zero impact!)
+        $this->actingAs($chatAgent)
+            ->patchJson(route('leads.needful-done', $regularWaLead), ['needful_done' => 'no'])
+            ->assertOk();
+        $this->actingAs($chatAgent)
+            ->patchJson(route('leads.needful-done', $regularWaLead), ['needful_done' => 'disqualified'])
+            ->assertOk();
+        $this->assertSame('disqualified', $regularWaLead->fresh()->needful_done);
+
+        // While `pending`, Agent's Inbound Queries count is STILL 0 (pending_count = 1)
+        $beforeContact = $scoreService->buildAgentScorecard($month, $this->socialAgent)['pillars']['inbound_queries'];
+        $this->assertSame(0, $beforeContact['total_qualified']);
+        $this->assertSame(1, $beforeContact['pending_count']);
+        $this->assertEquals(0.0, $beforeContact['points']);
+
+        // WhatsApp / Chat Agent marks the Social Lead as `Contacted` (`needful_done = 'yes'`) -> auto-flips to `qualified` & increments Agent's 45% KPI!
+        $this->actingAs($chatAgent)
+            ->patchJson(route('leads.needful-done', $organicIgLead), [
+                'needful_done' => 'yes',
+            ])
+            ->assertOk()
+            ->assertJson([
+                'success' => true,
+                'inbound_qualification_status' => Lead::INBOUND_QUAL_QUALIFIED,
+            ]);
+
+        $organicIgLead->refresh();
+        $this->assertSame('yes', $organicIgLead->needful_done);
+        $this->assertSame(Lead::INBOUND_QUAL_QUALIFIED, $organicIgLead->inbound_qualification_status);
+
+        // Toggling back to `Pending` (`''`) cleanly flips back to `pending` (and back to `Contacted` re-qualifies)
+        $this->actingAs($chatAgent)
+            ->patchJson(route('leads.needful-done', $organicIgLead), ['needful_done' => ''])
+            ->assertOk()
+            ->assertJson(['success' => true, 'inbound_qualification_status' => Lead::INBOUND_QUAL_PENDING]);
+        $this->assertSame(0, $scoreService->buildAgentScorecard($month, $this->socialAgent)['pillars']['inbound_queries']['total_qualified']);
+
+        $this->actingAs($chatAgent)
+            ->patchJson(route('leads.needful-done', $organicIgLead), ['needful_done' => 'yes'])
+            ->assertOk()
+            ->assertJson(['success' => true, 'inbound_qualification_status' => Lead::INBOUND_QUAL_QUALIFIED]);
+
+        // `Social Leads` tab now shows `Qualified` pill for this lead
+        $this->actingAs($chatAgent)
+            ->get(route('leads.index', ['tab' => 'social_leads']))
+            ->assertOk()
+            ->assertSee('Qualified');
+
+        $afterContact = $scoreService->buildAgentScorecard($month, $this->socialAgent)['pillars']['inbound_queries'];
+        $this->assertSame(1, $afterContact['total_qualified']);
+        $this->assertSame(0, $afterContact['pending_count']);
+        $this->assertSame(1, $afterContact['platforms']['instagram']['total']);
+        $this->assertEquals(10.0, $afterContact['pct']);
+        $this->assertEquals(4.5, $afterContact['points']); // 1/10 * 45 = 4.5 pts
+
+        // Chat Agent can also log an Organic TikTok Social Lead via `+ Add Social Lead` (`leads.social.store`)
+        $this->actingAs($chatAgent)
+            ->post(route('leads.social.store'), [
+                'customer_name' => 'Sara Bio Click',
+                'country_code' => '974',
+                'phone_number' => '55567890',
+                'source' => 'organic_tiktok',
+                'customer_remarks' => 'Direct WhatsApp from TikTok bio link',
+            ])
+            ->assertRedirect(route('leads.index', ['tab' => 'social_leads']));
+
+        $directTikTokLead = Lead::where('phone', '55567890')->where('source', 'organic_tiktok')->firstOrFail();
+        $this->assertNull($directTikTokLead->category);
+        $this->assertNull($directTikTokLead->branch);
+        $this->assertSame(Lead::INBOUND_QUAL_PENDING, $directTikTokLead->inbound_qualification_status);
+
+        // Simulate Calendar booking on TikTok lead -> auto-qualifies & counted in Booked From Organic
+        $directTikTokLead->update(['needful_done' => 'booked', 'next_followup_date' => null]);
+        $directTikTokLead->refresh();
+        $this->assertSame(Lead::INBOUND_QUAL_QUALIFIED, $directTikTokLead->inbound_qualification_status);
+
+        // 3. Anti-Gaming +974 Monthly Deduplication & Pending Exclusion:
+        $this->actingAs($this->socialAgent)
+            ->post(route('leads.social.store'), [
+                'customer_name' => 'Noor Repeat DM',
+                'country_code' => '974',
+                'phone_number' => '+974 55512345',
+                'source' => 'organic_instagram',
+                'customer_remarks' => 'Repeat inquiry on Gel Polish',
+            ])
+            ->assertRedirect(route('leads.index', ['tab' => 'social_leads']));
+
+        $duplicateLead = Lead::where('phone', '55512345')->where('id', '!=', $organicIgLead->id)->firstOrFail();
+        $this->actingAs($chatAgent)
+            ->patchJson(route('leads.needful-done', $duplicateLead), ['needful_done' => 'yes'])
+            ->assertOk();
+
+        // An uncontacted (`Pending`) Facebook Social Lead does NOT count toward KPI!
+        $this->actingAs($this->socialAgent)
+            ->post(route('leads.social.store'), [
+                'customer_name' => 'Lina Pending FB',
+                'country_code' => '974',
+                'phone_number' => '55599999',
+                'source' => 'organic_facebook',
+                'customer_remarks' => 'Awaiting WhatsApp contact',
+            ])
+            ->assertRedirect(route('leads.index', ['tab' => 'social_leads']));
+
+        $pendingFbLead = Lead::where('phone', '55599999')->where('source', 'organic_facebook')->firstOrFail();
+        $this->assertNull($pendingFbLead->needful_done);
+        $this->assertSame(Lead::INBOUND_QUAL_PENDING, $pendingFbLead->inbound_qualification_status);
+
+        // Verify Inbound Queries totals: ONLY 2 unique qualified phones (`55512345` counted ONCE + `55567890`), 0 FB qualified, 1 Booked (50%), 1 Pending, 1 Duplicate!
+        $finalInbound = $scoreService->buildAgentScorecard($month, $this->socialAgent)['pillars']['inbound_queries'];
+        $this->assertSame(2, $finalInbound['total_qualified']);
+        $this->assertSame(1, $finalInbound['platforms']['instagram']['total']);
+        $this->assertSame(1, $finalInbound['platforms']['tiktok']['total']);
+        $this->assertSame(0, $finalInbound['platforms']['facebook']['total']);
+        $this->assertSame(1, $finalInbound['booked_count']);
+        $this->assertEquals(50.0, $finalInbound['booked_conversion_pct']);
+        $this->assertSame(1, $finalInbound['pending_count']);
+        $this->assertSame(1, $finalInbound['duplicate_count']);
+        $this->assertEquals(9.0, $finalInbound['points']); // 2/10 * 45 = 9.0 pts
+
+        // 4. Paid Ads Isolation: Organic leads NEVER create AdLeadEntry rows or alter Ads Conversion Report totals
+        $this->assertSame(1, AdLeadEntry::count());
+        $adsReport = new KpiAdsConversionReport([
+            'date_from' => Carbon::parse('2026-11-01'),
+            'date_to' => Carbon::parse('2026-11-30'),
+        ]);
+        $adsTotals = $adsReport->totals();
+        $this->assertSame(1, (int) $adsTotals['total_leads']);
+        $this->assertSame(0, (int) $adsTotals['total_bookings']);
+
+        // 5. Read-Only Automated Page: `/marketing/content/inbound-queries` renders live synced leads, Duplicate pill, Open Social Leads CTA for Admin & Agent (hidden for Editor!)
+        $this->actingAs($this->admin)
+            ->get('/marketing/content/inbound-queries?month=' . $month)
+            ->assertOk()
+            ->assertSee('Qualified Inbound Queries')
+            ->assertSee('Qualified Queries')
+            ->assertSee('Booked From Organic')
+            ->assertSee('50.0% conversion')
+            ->assertSee('Platform Split')
+            ->assertSee('auto-synced from CRM Leads')
+            ->assertSee('Open Social Leads')
+            ->assertSee('Noor (@noor.qa)')
+            ->assertSee('Sara Bio Click')
+            ->assertSee('Lina Pending FB')
+            ->assertSee('Duplicate')
+            ->assertDontSee('Log Queries')
+            ->assertDontSee('id="logInboundQueryModal"', false);
+
+        $this->actingAs($this->socialAgent)
+            ->get('/marketing/content/inbound-queries?month=' . $month)
+            ->assertOk()
+            ->assertSee('Open Social Leads');
+
+        $this->actingAs($this->specialist)
+            ->get('/marketing/content/inbound-queries?month=' . $month)
+            ->assertOk()
+            ->assertDontSee('Open Social Leads');
+    }
+
+    /**
+     * Fast helper to seed unique qualified Organic Social CRM Lead rows for Agent's Inbound Queries scoring tests.
+     */
+    private function seedQualifiedOrganicLeads(string $monthKey, int $igCount, int $ttCount, int $fbCount, int $phoneStart = 50000001): void
+    {
+        $ts = Carbon::createFromFormat('Y-m-d', $monthKey . '-12', 'Asia/Qatar')->setTime(12, 0, 0)->utc()->toDateTimeString();
+        $rows = [];
+        $phoneCursor = $phoneStart;
+
+        $plan = [
+            'organic_instagram' => $igCount,
+            'organic_tiktok' => $ttCount,
+            'organic_facebook' => $fbCount,
+        ];
+
+        foreach ($plan as $source => $count) {
+            for ($i = 0; $i < $count; $i++) {
+                $rows[] = [
+                    'phone' => (string) $phoneCursor++,
+                    'logged_by_user_id' => $this->socialAgent->id,
+                    'category' => 'inquiry',
+                    'categories' => json_encode(['inquiry']),
+                    'source' => $source,
+                    'inbound_qualification_status' => Lead::INBOUND_QUAL_QUALIFIED,
+                    'branch' => 'old_airport',
+                    'service_interest' => json_encode(['Offer Inquiry / General Inquiry']),
+                    'needful_done' => 'yes',
+                    'created_at' => $ts,
+                    'updated_at' => $ts,
+                ];
+            }
+        }
+
+        if ($rows !== []) {
+            DB::table('leads')->insert($rows);
+        }
     }
 }

@@ -4,7 +4,7 @@
 @section('content')
 @php
     $pContent = $scorecard['pillars']['content_execution'];
-    $specialistIdVal = $selectedSpecialist?->id;
+    $specialistIdVal = $selectedEditor?->id;
 
     $reqTotal = (int) ($pContent['graphic_requests_total'] ?? 0);
     $reqCompleted = (int) ($pContent['graphic_requests_completed'] ?? 0);
@@ -65,7 +65,7 @@
         initialPreset: @js(old('timeframe_preset', '48h')),
         initialCustomDue: @js(old('custom_due_at', $defaultCustomDue)),
         canManage: {{ $canManage ? 'true' : 'false' }},
-        canUpload: {{ $canLogSpecialistWork ? 'true' : 'false' }}
+        canUpload: {{ $canUploadGraphics ? 'true' : 'false' }}
     })"
     @keydown.escape.window="closeAllModals()"
 >
@@ -86,9 +86,9 @@
                 @if ($statusFilter !== 'all')
                     <input type="hidden" name="status" value="{{ $statusFilter }}">
                 @endif
-                @if ($canManage && $specialists->count() > 1)
-                    <select name="specialist" class="form-select sm-control sm-control-compact" onchange="this.form.submit()" aria-label="Select Specialist">
-                        @foreach ($specialists as $sp)
+                @if ($canManage && $editors->count() > 1)
+                    <select name="specialist" class="form-select sm-control sm-control-compact" onchange="this.form.submit()" aria-label="Select Editor">
+                        @foreach ($editors as $sp)
                             <option value="{{ $sp->id }}" {{ $specialistIdVal === $sp->id ? 'selected' : '' }}>{{ $sp->name }}</option>
                         @endforeach
                     </select>
@@ -270,7 +270,7 @@
                                         </div>
 
                                         <div class="d-inline-flex align-items-center justify-content-end flex-wrap gap-1">
-                                            @if ($canLogSpecialistWork && $req->isPendingOrRevision())
+                                            @if ($canUploadGraphics && $req->isPendingOrRevision())
                                                 <button
                                                     type="button"
                                                     class="gp-action-rose"
@@ -481,9 +481,9 @@
     @endif
 
     {{-- =====================================================================
-         MODAL 2: UPLOAD & COMPLETE (Specialist + Admin / Operations Manager)
+         MODAL 2: UPLOAD & COMPLETE (Social Media Editor + Admin / Operations Manager)
          ===================================================================== --}}
-    @if ($canLogSpecialistWork)
+    @if ($canUploadGraphics)
         <template x-teleport="body">
             <div
                 id="uploadCompleteGraphicModal"

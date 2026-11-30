@@ -33,6 +33,7 @@ class SocialMediaKpiSetting extends Model
         'min_stories_per_day',
         'min_offer_stories_per_day',
         'inbound_queries_target',
+        'influencers_per_branch_target',
         'is_baseline_month',
         'employment_stage',
         'working_hours',
@@ -45,6 +46,7 @@ class SocialMediaKpiSetting extends Model
         'min_stories_per_day' => 'integer',
         'min_offer_stories_per_day' => 'integer',
         'inbound_queries_target' => 'integer',
+        'influencers_per_branch_target' => 'integer',
         'is_baseline_month' => 'boolean',
     ];
 
@@ -129,6 +131,7 @@ class SocialMediaKpiSetting extends Model
             'min_stories_per_day' => null,
             'min_offer_stories_per_day' => 2,
             'inbound_queries_target' => null,
+            'influencers_per_branch_target' => 2,
             'is_baseline_month' => false,
             'employment_stage' => self::STAGE_TRIAL,
             'working_hours' => null,

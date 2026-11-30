@@ -58,7 +58,7 @@
                             </select>
                         </div>
                         <div class="col-md-6">
-                            <label class="form-label">Category Statuses <span class="text-danger">*</span></label>
+                            <label class="form-label">Category Statuses @if (!$lead->isOrganicSocialLead())<span class="text-danger">*</span>@endif</label>
                             @php
                                 $activeLeadCategories = $lead->categories_list;
                             @endphp
@@ -85,6 +85,43 @@
                             <input type="date" name="next_followup_date" class="form-control next-followup-date-input" required
                                 value="{{ optional($lead->next_followup_date)->format('Y-m-d') }}">
                         </div>
+
+                        <div class="col-md-6">
+                            <label class="form-label">Source</label>
+                            <select name="source" class="form-select">
+                                <option value="">-- Select Source --</option>
+                                @foreach (\App\Models\Lead::STANDARD_LEAD_SOURCES as $srcKey => $srcLabel)
+                                    <option value="{{ $srcKey }}" {{ $lead->source === $srcKey ? 'selected' : '' }}>{{ $srcLabel }}</option>
+                                @endforeach
+                                @if (filled($lead->source) && !array_key_exists($lead->source, \App\Models\Lead::STANDARD_LEAD_SOURCES))
+                                    <option value="{{ $lead->source }}" selected>{{ $lead->organicSourceLabel() ?: $lead->source }}</option>
+                                @endif
+                            </select>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label">Branch</label>
+                            <select name="branch" class="form-select">
+                                <option value="">-- Select Branch --</option>
+                                <option value="old_airport" {{ $lead->branch === 'old_airport' ? 'selected' : '' }}>Old Airport</option>
+                                <option value="wakrah" {{ $lead->branch === 'wakrah' ? 'selected' : '' }}>Al Wakrah</option>
+                            </select>
+                        </div>
+
+                        @if ($lead->isOrganicSocialLead())
+                            <div class="col-md-6">
+                                <label class="form-label" for="editSocialLeadStatus-{{ $lead->id }}">Status</label>
+                                @if ($lead->needful_done === 'booked')
+                                    <div class="form-control-plaintext py-1">
+                                        <span class="needful-done-badge needful-booked">✅ Booked</span>
+                                    </div>
+                                @else
+                                    <select id="editSocialLeadStatus-{{ $lead->id }}" name="needful_done" class="form-select">
+                                        <option value="" {{ !$lead->needful_done ? 'selected' : '' }}>Pending</option>
+                                        <option value="yes" {{ $lead->needful_done === 'yes' ? 'selected' : '' }}>Contacted</option>
+                                    </select>
+                                @endif
+                            </div>
+                        @endif
 
                         <div class="col-12">
                             <label class="form-label">Customer Remarks</label>

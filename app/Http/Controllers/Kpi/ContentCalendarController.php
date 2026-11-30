@@ -99,11 +99,19 @@ class ContentCalendarController extends Controller
         ]);
     }
 
+    private function requireCalendarEdit(Request $request): void
+    {
+        if ($request->user()?->isSocialMediaAgent()) {
+            abort(403, 'Social Media Agent has read-only access to the Weekly Content Calendar.');
+        }
+    }
+
     /**
      * Upload a 1-Week Social Media Content Plan PDF and extract structured metadata + 7 daily deliverables via Gemini.
      */
     public function importPdf(Request $request, WeeklyContentPlanPdfParser $parser)
     {
+        $this->requireCalendarEdit($request);
         $validated = $request->validate([
             'week_start_date' => 'required|date',
             'plan_pdf' => 'required_without:pdf|nullable|file|mimes:pdf|max:10240',
@@ -235,6 +243,8 @@ class ContentCalendarController extends Controller
      */
     public function destroyWeek(Request $request)
     {
+        abort_unless($request->user()?->isAdmin(), 403, 'Only Admin can delete a weekly content plan.');
+
         $validated = $request->validate([
             'week_start_date' => 'required|date',
         ]);
@@ -274,6 +284,8 @@ class ContentCalendarController extends Controller
      */
     public function updateWeekMeta(Request $request)
     {
+        $this->requireCalendarEdit($request);
+
         $validated = $request->validate([
             'week_start_date' => 'required|date',
             'strategy_objective' => 'nullable|string|max:10000',
@@ -360,6 +372,8 @@ class ContentCalendarController extends Controller
      */
     public function updateDayInline(Request $request, SocialContentPlan $plan)
     {
+        $this->requireCalendarEdit($request);
+
         $validated = $request->validate([
             'branch' => ['nullable', Rule::in(SocialContentPlan::BRANCHES)],
             'target_branch' => ['nullable', Rule::in(SocialContentPlan::BRANCHES)],
@@ -482,6 +496,8 @@ class ContentCalendarController extends Controller
 
     public function updateWeek(Request $request)
     {
+        $this->requireCalendarEdit($request);
+
         $validated = $request->validate([
             'week_start_date' => 'required|date',
             'days' => 'nullable|array',
@@ -645,6 +661,8 @@ class ContentCalendarController extends Controller
      */
     public function toggleStatus(Request $request, SocialContentPlan $plan)
     {
+        $this->requireCalendarEdit($request);
+
         $validated = $request->validate([
             'field' => ['nullable', Rule::in(['posted', 'status', 'story_verified', 'reel', 'stories', 'skip_reel'])],
             'proof_url' => 'nullable|string|max:2048',

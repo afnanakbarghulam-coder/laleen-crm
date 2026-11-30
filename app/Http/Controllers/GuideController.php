@@ -63,9 +63,9 @@ class GuideController extends Controller
             } elseif ($requestedPreview === 'marketing_specialist') {
                 $requestedPreview = 'marketing';
             }
-            if ($requestedPreview === 'social_media_editor') {
-                $previewRole = 'social_media_editor';
-                $effectiveUser = $this->makePreviewPersona('social_media_editor');
+            if (in_array($requestedPreview, ['social_media_editor', 'social_media_agent'], true)) {
+                $previewRole = $requestedPreview;
+                $effectiveUser = $this->makePreviewPersona($requestedPreview);
             } elseif ($requestedPreview !== '' && array_key_exists($requestedPreview, self::PREVIEW_ROLES) && $requestedPreview !== 'all') {
                 $previewRole = $requestedPreview;
                 $effectiveUser = $this->makePreviewPersona($requestedPreview);
@@ -230,6 +230,13 @@ class GuideController extends Controller
                 'is_active' => true,
                 'permissions' => User::defaultPermissionsForRole('social_media_editor'),
             ],
+            'social_media_agent' => [
+                'name' => 'Social Media Agent',
+                'email' => 'social-agent-preview@laleen.local',
+                'role' => 'social_media_agent',
+                'is_active' => true,
+                'permissions' => User::defaultPermissionsForRole('social_media_agent'),
+            ],
             'frontdesk' => [
                 'name' => 'Reception',
                 'email' => 'frontdesk-preview@laleen.local',
@@ -283,6 +290,13 @@ class GuideController extends Controller
             ];
         }
 
+        if ($previewRole === 'social_media_agent') {
+            return [
+                'label' => 'Social Media Agent View',
+                'tone' => 'amber',
+            ];
+        }
+
         if ($previewRole !== null && isset(self::PREVIEW_ROLES[$previewRole])) {
             return [
                 'label' => self::PREVIEW_ROLES[$previewRole] . ' View',
@@ -323,6 +337,10 @@ class GuideController extends Controller
             return ['label' => 'Social Media Editor', 'tone' => 'champagne'];
         }
 
+        if ($role === 'social_media_agent') {
+            return ['label' => 'Social Media Agent', 'tone' => 'champagne'];
+        }
+
         if (preg_match('/\b(ayan|sana)\b/i', (string) $user->name)) {
             return ['label' => 'Marketing & Content', 'tone' => 'champagne'];
         }
@@ -357,7 +375,7 @@ class GuideController extends Controller
         }
 
         if (
-            (in_array($role, ['marketing_specialist', 'social_media_editor'], true) || preg_match('/\b(ayan|sana)\b/i', $name))
+            (in_array($role, ['marketing_specialist', 'social_media_editor', 'social_media_agent', 'social_media_specialist'], true) || preg_match('/\b(ayan|sana)\b/i', $name))
             && isset($playbooks['marketing_content'])
         ) {
             return 'marketing_content';
@@ -732,7 +750,7 @@ class GuideController extends Controller
         // =====================================================================
         // PLAYBOOK 4: PAID ADS & ORGANIC CONTENT (marketing_content)
         // =====================================================================
-        if ($isAdmin || in_array($role, ['marketing_specialist', 'social_media_editor'], true) || ($this->userCanView($user, 'kpis') && $role !== 'agent')) {
+        if ($isAdmin || in_array($role, ['marketing_specialist', 'social_media_editor', 'social_media_agent', 'social_media_specialist'], true) || ($this->userCanView($user, 'kpis') && $role !== 'agent')) {
             $replySlaStep3 = $isAdmin
                 ? ['title' => 'Admin Breach Log', 'desc' => 'Log verified >2h incidents on Sana\'s card with screenshot.']
                 : ['title' => 'Keep Zero Late', 'desc' => 'Maintain 0 late replies across Sana and Ayan scorecards.'];

@@ -199,6 +199,7 @@ Route::middleware(['auth', 'active', 'portal-isolated'])->group(function () {
     Route::middleware('module:leads,edit')->group(function () {
         Route::get('/leads/create', [LeadController::class, 'create'])->name('leads.create');
         Route::post('/leads', [LeadController::class, 'store'])->name('leads.store');
+        Route::post('/leads/social', [LeadController::class, 'storeSocial'])->name('leads.social.store');
         Route::get('/leads/{lead}/edit', [LeadController::class, 'edit'])->name('leads.edit');
         Route::put('/leads/{lead}', [LeadController::class, 'update'])->name('leads.update');
         Route::patch('/leads/{lead}/needful-done', [LeadController::class, 'updateNeedfulDone'])->name('leads.needful-done');
@@ -529,13 +530,16 @@ Route::middleware(['auth', 'active', 'portal-isolated'])->group(function () {
 
     // ---- Direct Marketing Hub, Ads Hub & Content Workspace URL Aliases ----
     Route::middleware('module:operations|kpis')->get('/marketing', [KpiHubController::class, 'marketing']);
-    Route::middleware('module:operations|kpis')->get('/marketing/ads', [KpiHubController::class, 'marketingAds'])->name('marketing.ads.index');
+    Route::middleware(['module:operations|kpis', 'deny-social-media'])->get('/marketing/ads', [KpiHubController::class, 'marketingAds'])->name('marketing.ads.index');
     Route::prefix('marketing/content')->group(function () {
         Route::get('/', [SocialMediaKpiController::class, 'index'])->name('marketing.content.index');
         Route::get('/graphic-posts', [SocialMediaKpiController::class, 'contentExecution'])->name('marketing.content.graphic-posts');
         Route::get('/asset-management', [SocialMediaKpiController::class, 'assetManagement']);
         Route::get('/dm-management', [SocialMediaKpiController::class, 'dmManagement']);
         Route::get('/influencers', [SocialMediaKpiController::class, 'influencers']);
+        Route::get('/influencers/create', [SocialMediaKpiController::class, 'createInfluencer']);
+        Route::get('/influencers/{collab}', [SocialMediaKpiController::class, 'showInfluencer'])->whereNumber('collab');
+        Route::get('/influencers/{collab}/edit', [SocialMediaKpiController::class, 'editInfluencer'])->whereNumber('collab');
         Route::get('/inbound-queries', [SocialMediaKpiController::class, 'inboundQueries']);
         Route::middleware('module:operations|kpis')->get('/content-calendar', [ContentCalendarController::class, 'index']);
     });
@@ -568,6 +572,9 @@ Route::middleware(['auth', 'active', 'portal-isolated'])->group(function () {
             Route::get('/graphic-posts', [SocialMediaKpiController::class, 'contentExecution'])->name('graphic-posts');
             Route::get('/dm-management', [SocialMediaKpiController::class, 'dmManagement'])->name('dm-management');
             Route::get('/influencers', [SocialMediaKpiController::class, 'influencers'])->name('influencers');
+            Route::get('/influencers/create', [SocialMediaKpiController::class, 'createInfluencer'])->name('influencers.create');
+            Route::get('/influencers/{collab}', [SocialMediaKpiController::class, 'showInfluencer'])->whereNumber('collab')->name('influencers.show');
+            Route::get('/influencers/{collab}/edit', [SocialMediaKpiController::class, 'editInfluencer'])->whereNumber('collab')->name('influencers.edit');
             Route::get('/inbound-queries', [SocialMediaKpiController::class, 'inboundQueries'])->name('inbound-queries');
             Route::middleware('module:operations|kpis')->get('/content-calendar', [ContentCalendarController::class, 'index'])->name('content-calendar');
 
@@ -589,42 +596,45 @@ Route::middleware(['auth', 'active', 'portal-isolated'])->group(function () {
             Route::post('/dm-checks', [SocialMediaKpiController::class, 'storeDmSpotCheck'])->name('dm-checks.store');
             Route::delete('/dm-checks/{check}', [SocialMediaKpiController::class, 'destroyDmSpotCheck'])->name('dm-checks.destroy');
             Route::post('/influencers', [SocialMediaKpiController::class, 'storeInfluencer'])->name('influencers.store');
-            Route::patch('/influencers/{collab}', [SocialMediaKpiController::class, 'updateInfluencer'])->name('influencers.update');
-            Route::patch('/influencers/{collab}/approve', [SocialMediaKpiController::class, 'toggleInfluencerApproval'])->name('influencers.approve');
-            Route::delete('/influencers/{collab}', [SocialMediaKpiController::class, 'destroyInfluencer'])->name('influencers.destroy');
+            Route::match(['put', 'patch'], '/influencers/{collab}', [SocialMediaKpiController::class, 'updateInfluencer'])->whereNumber('collab')->name('influencers.update');
+            Route::patch('/influencers/{collab}/approve', [SocialMediaKpiController::class, 'toggleInfluencerApproval'])->whereNumber('collab')->name('influencers.approve');
+            Route::post('/influencers/{collab}/decision', [SocialMediaKpiController::class, 'decideInfluencerApproval'])->whereNumber('collab')->name('influencers.decision');
+            Route::delete('/influencers/{collab}', [SocialMediaKpiController::class, 'destroyInfluencer'])->whereNumber('collab')->name('influencers.destroy');
             Route::post('/inbound-queries', [SocialMediaKpiController::class, 'storeInboundQuery'])->name('inbound-queries.store');
             Route::delete('/inbound-queries/{query}', [SocialMediaKpiController::class, 'destroyInboundQuery'])->name('inbound-queries.destroy');
         });
         Route::middleware('module:operations|kpis')->get('/customer-service', [KpiHubController::class, 'customerService'])->name('customer-service.index');
         Route::middleware('module:operations|kpis')->get('/salon-staff', [KpiHubController::class, 'salonStaff'])->name('salon-staff.index');
 
-        Route::middleware('module:operations|kpis')->get('/ads', [AdsConversionController::class, 'index'])->name('ads.index');
-        Route::middleware('module:operations|kpis,edit')->post('/ads', [AdsConversionController::class, 'store'])->name('ads.store');
-        Route::middleware('module:operations|kpis')->get('/ads/{report}', [AdsConversionController::class, 'show'])->name('ads.show');
-        Route::middleware('module:operations|kpis,edit')->delete('/ads/{report}', [AdsConversionController::class, 'destroy'])->name('ads.destroy');
+        Route::middleware('deny-social-media')->group(function () {
+            Route::middleware('module:operations|kpis')->get('/ads', [AdsConversionController::class, 'index'])->name('ads.index');
+            Route::middleware('module:operations|kpis,edit')->post('/ads', [AdsConversionController::class, 'store'])->name('ads.store');
+            Route::middleware('module:operations|kpis')->get('/ads/{report}', [AdsConversionController::class, 'show'])->name('ads.show');
+            Route::middleware('module:operations|kpis,edit')->delete('/ads/{report}', [AdsConversionController::class, 'destroy'])->name('ads.destroy');
 
-        Route::middleware('throttle:30,1')->post('/ad-metrics/upload-csv', [AdCampaignMetricsController::class, 'uploadCsv'])->name('ad-metrics.upload-csv');
-        Route::middleware('throttle:30,1')->post('/ad-metrics/extract', [AdCampaignMetricsController::class, 'extractPreview'])->name('ad-metrics.extract');
-        Route::post('/ad-metrics/confirm', [AdCampaignMetricsController::class, 'confirmImport'])->name('ad-metrics.confirm');
-        Route::delete('/ad-metrics/{adCampaignMetric}', [AdCampaignMetricsController::class, 'destroy'])->name('ad-metrics.destroy');
+            Route::middleware('throttle:30,1')->post('/ad-metrics/upload-csv', [AdCampaignMetricsController::class, 'uploadCsv'])->name('ad-metrics.upload-csv');
+            Route::middleware('throttle:30,1')->post('/ad-metrics/extract', [AdCampaignMetricsController::class, 'extractPreview'])->name('ad-metrics.extract');
+            Route::post('/ad-metrics/confirm', [AdCampaignMetricsController::class, 'confirmImport'])->name('ad-metrics.confirm');
+            Route::delete('/ad-metrics/{adCampaignMetric}', [AdCampaignMetricsController::class, 'destroy'])->name('ad-metrics.destroy');
 
-        Route::middleware('module:operations|kpis')->get('/ads-plan', [MonthlyAdController::class, 'index'])->name('ads-plan.index');
-        Route::middleware('module:operations|kpis,edit')->post('/ads-plan', [MonthlyAdController::class, 'store'])->name('ads-plan.store');
-        Route::middleware('module:operations|kpis,edit')->match(['put', 'patch'], '/ads-plan/{monthlyAd}', [MonthlyAdController::class, 'update'])->name('ads-plan.update');
-        Route::middleware('module:operations|kpis,edit')->patch('/ads-plan/{monthlyAd}/complete-planning', [MonthlyAdController::class, 'completePlanning'])->name('ads-plan.complete-planning');
-        Route::middleware('module:operations|kpis,edit')->patch('/ads-plan/{monthlyAd}/complete-production', [MonthlyAdController::class, 'completeProduction'])->name('ads-plan.complete-production');
-        Route::middleware('module:operations|kpis,edit')->patch('/ads-plan/{monthlyAd}/scale', [MonthlyAdController::class, 'scaleAd'])->name('ads-plan.scale');
-        Route::middleware('module:operations|kpis,edit')->patch('/ads-plan/{monthlyAd}/kill', [MonthlyAdController::class, 'killAd'])->name('ads-plan.kill');
-        Route::middleware('module:operations|kpis,edit')->delete('/ads-plan/{monthlyAd}', [MonthlyAdController::class, 'destroy'])->name('ads-plan.destroy');
+            Route::middleware('module:operations|kpis')->get('/ads-plan', [MonthlyAdController::class, 'index'])->name('ads-plan.index');
+            Route::middleware('module:operations|kpis,edit')->post('/ads-plan', [MonthlyAdController::class, 'store'])->name('ads-plan.store');
+            Route::middleware('module:operations|kpis,edit')->match(['put', 'patch'], '/ads-plan/{monthlyAd}', [MonthlyAdController::class, 'update'])->name('ads-plan.update');
+            Route::middleware('module:operations|kpis,edit')->patch('/ads-plan/{monthlyAd}/complete-planning', [MonthlyAdController::class, 'completePlanning'])->name('ads-plan.complete-planning');
+            Route::middleware('module:operations|kpis,edit')->patch('/ads-plan/{monthlyAd}/complete-production', [MonthlyAdController::class, 'completeProduction'])->name('ads-plan.complete-production');
+            Route::middleware('module:operations|kpis,edit')->patch('/ads-plan/{monthlyAd}/scale', [MonthlyAdController::class, 'scaleAd'])->name('ads-plan.scale');
+            Route::middleware('module:operations|kpis,edit')->patch('/ads-plan/{monthlyAd}/kill', [MonthlyAdController::class, 'killAd'])->name('ads-plan.kill');
+            Route::middleware('module:operations|kpis,edit')->delete('/ads-plan/{monthlyAd}', [MonthlyAdController::class, 'destroy'])->name('ads-plan.destroy');
 
-        Route::middleware('module:operations|kpis')->get('/ad-leads/suggestions', [AdLeadEntryController::class, 'suggestions'])->name('ad-leads.suggestions');
-        Route::middleware('module:operations|kpis|leads')->get('/ad-leads/categories', [AdLeadEntryController::class, 'categories'])->name('ad-leads.categories');
-        Route::middleware('module:operations|kpis|leads,edit')->post('/ad-leads', [AdLeadEntryController::class, 'store'])->name('ad-leads.store');
-        Route::middleware(['module:operations|kpis|leads', 'throttle:20,1'])->post('/ad-leads/ai-script', [AiScriptController::class, 'generate'])->name('ad-leads.ai-script.inline');
-        Route::middleware(['module:operations|kpis|leads', 'throttle:20,1'])->post('/ad-leads/{adLeadEntry}/ai-script', [AiScriptController::class, 'generate'])->name('ad-leads.ai-script');
-        Route::middleware('module:operations|kpis|leads,edit')->post('/ad-leads/{adLeadEntry}/send-to-followups', [AdLeadEntryController::class, 'sendToFollowUps'])->name('ad-leads.send-to-followups');
-        Route::middleware('module:operations|kpis,edit')->put('/ad-leads/{adLeadEntry}', [AdLeadEntryController::class, 'update'])->name('ad-leads.update');
-        Route::middleware('module:operations|kpis,edit')->delete('/ad-leads/{adLeadEntry}', [AdLeadEntryController::class, 'destroy'])->name('ad-leads.destroy');
+            Route::middleware('module:operations|kpis')->get('/ad-leads/suggestions', [AdLeadEntryController::class, 'suggestions'])->name('ad-leads.suggestions');
+            Route::middleware('module:operations|kpis|leads')->get('/ad-leads/categories', [AdLeadEntryController::class, 'categories'])->name('ad-leads.categories');
+            Route::middleware('module:operations|kpis|leads,edit')->post('/ad-leads', [AdLeadEntryController::class, 'store'])->name('ad-leads.store');
+            Route::middleware(['module:operations|kpis|leads', 'throttle:20,1'])->post('/ad-leads/ai-script', [AiScriptController::class, 'generate'])->name('ad-leads.ai-script.inline');
+            Route::middleware(['module:operations|kpis|leads', 'throttle:20,1'])->post('/ad-leads/{adLeadEntry}/ai-script', [AiScriptController::class, 'generate'])->name('ad-leads.ai-script');
+            Route::middleware('module:operations|kpis|leads,edit')->post('/ad-leads/{adLeadEntry}/send-to-followups', [AdLeadEntryController::class, 'sendToFollowUps'])->name('ad-leads.send-to-followups');
+            Route::middleware('module:operations|kpis,edit')->put('/ad-leads/{adLeadEntry}', [AdLeadEntryController::class, 'update'])->name('ad-leads.update');
+            Route::middleware('module:operations|kpis,edit')->delete('/ad-leads/{adLeadEntry}', [AdLeadEntryController::class, 'destroy'])->name('ad-leads.destroy');
+        });
 
         Route::middleware('module:operations|kpis')->get('/agents', [AgentTargetController::class, 'index'])->name('agents.index');
         Route::middleware(['module:operations|kpis,edit', 'role:admin,owner,super_admin'])->post('/agents', [AgentTargetController::class, 'store'])->name('agents.store');

@@ -26,11 +26,13 @@
             <p class="text-muted small mb-0">Social media KPIs, weekly content calendar, influencers, and inbound queries.</p>
         </a>
 
-        <a href="{{ route('marketing.ads.index') }}" class="kpi-hub-card mkt-pillar-card">
-            <div class="kpi-hub-icon"><i class="bx bx-trending-up"></i></div>
-            <h6 class="mb-2">Ads</h6>
-            <p class="text-muted small mb-0">Paid ad conversion reports and monthly creative testing plans.</p>
-        </a>
+        @unless (auth()->user()?->isSocialMediaTeam())
+            <a href="{{ route('marketing.ads.index') }}" class="kpi-hub-card mkt-pillar-card">
+                <div class="kpi-hub-icon"><i class="bx bx-trending-up"></i></div>
+                <h6 class="mb-2">Ads</h6>
+                <p class="text-muted small mb-0">Paid ad conversion reports and monthly creative testing plans.</p>
+            </a>
+        @endunless
     </div>
 
     <style>

@@ -5,10 +5,27 @@
 @php
     $pDrive = $scorecard['pillars']['drive_audits'];
     $audits = $scorecard['records']['drive_audits'];
-    $specialistIdVal = $selectedSpecialist?->id;
+    $specialistIdVal = $selectedEditor?->id;
+
+    $totalChecks = (int) ($pDrive['total_audits'] ?? 0);
+    $passedChecks = (int) ($pDrive['passed_audits'] ?? 0);
+    $failedChecks = (int) ($pDrive['failed_audits'] ?? 0);
+    $passRate = $totalChecks > 0 ? (int) round(($passedChecks / $totalChecks) * 100) : 0;
+    $failedUnfiledTotal = (int) $audits->where('passed', false)->sum('unfiled_clips_count');
 @endphp
 
-<div class="sm-canvas" x-data="{ modalOpen: {{ ($canManage && $errors->any()) ? 'true' : 'false' }} }" @keydown.escape.window="modalOpen = false">
+<div
+    class="sm-canvas"
+    x-data="{
+        modalOpen: {{ ($canManage && $errors->any()) ? 'true' : 'false' }},
+        within48h: {{ old('within_48h_sla', '1') == '1' ? 'true' : 'false' }},
+        unfiledClips: {{ (int) old('unfiled_clips_count', 0) }},
+        get willPass() {
+            return this.within48h && Number(this.unfiledClips || 0) === 0;
+        }
+    }"
+    @keydown.escape.window="modalOpen = false"
+>
     {{-- Top Header --}}
     <header class="sm-header">
         <div>
@@ -23,9 +40,9 @@
 
         <div class="sm-header-actions">
             <form method="GET" action="{{ route('kpi.social-media.asset-management') }}" class="d-flex align-items-center gap-2 m-0">
-                @if ($canManage && $specialists->count() > 1)
-                    <select name="specialist" class="form-select sm-control sm-control-compact" onchange="this.form.submit()" aria-label="Select Specialist">
-                        @foreach ($specialists as $sp)
+                @if ($canManage && $editors->count() > 1)
+                    <select name="specialist" class="form-select sm-control sm-control-compact" onchange="this.form.submit()" aria-label="Select Editor">
+                        @foreach ($editors as $sp)
                             <option value="{{ $sp->id }}" {{ $specialistIdVal === $sp->id ? 'selected' : '' }}>{{ $sp->name }}</option>
                         @endforeach
                     </select>
@@ -43,24 +60,42 @@
         </div>
     </header>
 
-    {{-- Operational Stat Strip --}}
+    {{-- Simplified Plain-English 3-Column Summary Bar --}}
     <section class="sm-stat-strip" aria-label="Asset Management Summary">
         <div class="sm-stat-cell">
-            <div class="sm-stat-label">Drive Checks</div>
-            <div class="sm-stat-value sm-num">{{ number_format((int) $pDrive['total_audits']) }}</div>
-            <div class="sm-stat-sub sm-num">{{ $pDrive['passed_audits'] }} passed &middot; {{ $pDrive['failed_audits'] }} flagged</div>
+            <div class="sm-stat-label">Total Checks</div>
+            <div class="sm-stat-value sm-num">{{ number_format($totalChecks) }}</div>
+            <div class="sm-stat-sub">logged in {{ $scorecard['month_label'] }}</div>
         </div>
         <div class="sm-stat-cell">
-            <div class="sm-stat-label">48h Filing SLA</div>
-            <div class="sm-stat-value sm-num">
-                {{ number_format((int) ($pDrive['within_48h_count'] ?? 0)) }}@if ($pDrive['total_audits'] > 0) <small>/ {{ number_format((int) $pDrive['total_audits']) }}</small>@endif
+            <div class="sm-stat-label">Passed</div>
+            <div class="sm-stat-value sm-num" style="color: {{ $passedChecks > 0 ? '#6ee7b7' : '#f8efe6' }};">
+                {{ number_format($passedChecks) }}
             </div>
-            <div class="sm-stat-sub">raw &amp; final clips organized within 48h</div>
+            <div class="sm-stat-sub sm-num">
+                @if ($totalChecks > 0)
+                    {{ $passRate }}% &middot; organized within 48h
+                @else
+                    no checks logged yet
+                @endif
+            </div>
         </div>
         <div class="sm-stat-cell">
-            <div class="sm-stat-label">Unfiled Clips</div>
-            <div class="sm-stat-value sm-num">{{ number_format((int) $pDrive['unfiled_clips_total']) }}</div>
-            <div class="sm-stat-sub">flagged in {{ $scorecard['month_label'] }}</div>
+            <div class="sm-stat-label">Failed</div>
+            <div class="sm-stat-value sm-num" style="color: {{ $failedChecks > 0 ? '#DDA29E' : '#7d6962' }};">
+                {{ number_format($failedChecks) }}
+            </div>
+            <div class="sm-stat-sub sm-num">
+                @if ($failedChecks > 0)
+                    @if ($failedUnfiledTotal > 0)
+                        {{ number_format($failedUnfiledTotal) }} unfiled {{ \Illuminate\Support\Str::plural('clip', $failedUnfiledTotal) }}
+                    @else
+                        late or unfiled clips
+                    @endif
+                @else
+                    all checks passed
+                @endif
+            </div>
         </div>
     </section>
 
@@ -74,7 +109,7 @@
                             <th>Audit Date</th>
                             <th>Result</th>
                             <th class="text-end">Unfiled Clips</th>
-                            <th>48h SLA</th>
+                            <th>48h Rule</th>
                             <th>Notes</th>
                             <th>Checked By</th>
                             @if ($canManage)
@@ -94,17 +129,17 @@
                                 <td class="text-end sm-num">{{ $audit->unfiled_clips_count }}</td>
                                 <td>
                                     <span class="sm-muted" style="color: {{ $audit->within_48h_sla ? '#6ee7b7' : '#fda4af' }};">
-                                        {{ $audit->within_48h_sla ? 'Within 48h' : 'Missed 48h' }}
+                                        {{ $audit->within_48h_sla ? 'Within 48h' : 'Late' }}
                                     </span>
                                 </td>
                                 <td class="sm-muted">{{ $audit->notes ?: '—' }}</td>
                                 <td class="sm-muted">{{ $audit->checker?->name ?: 'Admin' }}</td>
                                 @if ($canManage)
                                     <td class="text-end">
-                                        <form method="POST" action="{{ route('kpi.social-media.drive-audits.destroy', $audit) }}" class="m-0" onsubmit="return confirm('Delete this Friday Drive Audit?')">
+                                        <form method="POST" action="{{ route('kpi.social-media.drive-audits.destroy', $audit) }}" class="m-0" onsubmit="return confirm('Delete this Drive check?')">
                                             @csrf
                                             @method('DELETE')
-                                            <button type="submit" class="sm-del-btn" title="Delete" aria-label="Delete audit">
+                                            <button type="submit" class="sm-del-btn" title="Delete" aria-label="Delete check">
                                                 <i class="bx bx-trash"></i>
                                             </button>
                                         </form>
@@ -147,8 +182,8 @@
                 <div class="sm-modal-panel" @click.stop>
                     <div class="sm-modal-head">
                         <div>
-                            <h3 class="sm-modal-title" id="logDriveAuditTitle">Log Friday Drive Audit</h3>
-                            <p class="sm-modal-sub">Verify raw clips &amp; finals are neatly filed within the 48h SLA.</p>
+                            <h3 class="sm-modal-title" id="logDriveAuditTitle">Log Drive Check</h3>
+                            <p class="sm-modal-sub">Passes automatically when files are organized within 48 hours with 0 unfiled clips.</p>
                         </div>
                         <button type="button" class="sm-modal-close" @click="modalOpen = false" aria-label="Close">
                             <i class="bx bx-x"></i>
@@ -160,6 +195,7 @@
                         @if ($specialistIdVal)
                             <input type="hidden" name="specialist_id" value="{{ $specialistIdVal }}">
                         @endif
+                        <input type="hidden" name="within_48h_sla" :value="within48h ? '1' : '0'">
 
                         <div class="sm-modal-body">
                             @if ($errors->any())
@@ -168,26 +204,36 @@
 
                             <div class="row g-3">
                                 <div class="col-md-6">
-                                    <label class="sm-field-lbl" for="da_date">Audit Date (Friday)</label>
+                                    <label class="sm-field-lbl" for="da_date">Check Date (Friday)</label>
                                     <input id="da_date" type="date" name="audit_date" value="{{ old('audit_date', $defaultFriday) }}" class="form-control sm-control" required>
                                 </div>
                                 <div class="col-md-6">
-                                    <label class="sm-field-lbl" for="da_passed">Audit Result</label>
-                                    <select id="da_passed" name="passed" class="form-select sm-control">
-                                        <option value="1" {{ old('passed', '1') == '1' ? 'selected' : '' }}>Pass</option>
-                                        <option value="0" {{ old('passed') === '0' ? 'selected' : '' }}>Fail</option>
-                                    </select>
-                                </div>
-                                <div class="col-md-6">
                                     <label class="sm-field-lbl" for="da_unfiled">Unfiled Clips</label>
-                                    <input id="da_unfiled" type="number" name="unfiled_clips_count" min="0" value="{{ old('unfiled_clips_count', 0) }}" class="form-control sm-control">
+                                    <input
+                                        id="da_unfiled"
+                                        type="number"
+                                        name="unfiled_clips_count"
+                                        min="0"
+                                        x-model.number="unfiledClips"
+                                        class="form-control sm-control"
+                                        required
+                                    >
                                 </div>
-                                <div class="col-md-6">
-                                    <label class="sm-field-lbl" for="da_sla">Within 48h SLA</label>
-                                    <select id="da_sla" name="within_48h_sla" class="form-select sm-control">
-                                        <option value="1" {{ old('within_48h_sla', '1') == '1' ? 'selected' : '' }}>Yes (&le;48h)</option>
-                                        <option value="0" {{ old('within_48h_sla') === '0' ? 'selected' : '' }}>No (Late)</option>
-                                    </select>
+                                <div class="col-12">
+                                    <label class="sm-check-lbl">
+                                        <input type="checkbox" x-model="within48h">
+                                        <span>Organized within 48 hours (48h Rule)</span>
+                                    </label>
+                                </div>
+                                <div class="col-12">
+                                    <div class="d-flex justify-content-between align-items-center pt-2" style="border-top: 1px solid rgba(255, 255, 255, 0.06);">
+                                        <span class="sm-muted">Auto-calculated Result</span>
+                                        <span
+                                            class="sm-status-pill"
+                                            :class="willPass ? 'is-emerald' : 'is-rose'"
+                                            x-text="willPass ? 'Result: Pass' : 'Result: Fail'"
+                                        ></span>
+                                    </div>
                                 </div>
                                 <div class="col-12">
                                     <label class="sm-field-lbl" for="da_notes">Notes</label>
@@ -198,7 +244,7 @@
 
                         <div class="sm-modal-foot">
                             <button type="button" class="sm-btn-ghost" @click="modalOpen = false">Cancel</button>
-                            <button type="submit" class="sm-btn-primary">Save Audit</button>
+                            <button type="submit" class="sm-btn-primary">Save Check</button>
                         </div>
                     </form>
                 </div>

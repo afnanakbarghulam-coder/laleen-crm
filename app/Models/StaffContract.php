@@ -430,6 +430,17 @@ EOT;
             ];
         }
 
+        // First-class Social Media Agent role
+        if ($role === 'social_media_agent') {
+            return [
+                'tag' => 'Social Media Agent',
+                'template_key' => 'remote_chat_creative',
+                'role_title' => 'Social Media Agent',
+                'branch' => 'remote',
+                'currency' => 'PKR',
+            ];
+        }
+
         // Marketing / Creative / Content / Video / E-commerce
         if (
             preg_match('/\b(marketing|content|creative|video|editor|social|ads|seo)\b/i', $haystack)

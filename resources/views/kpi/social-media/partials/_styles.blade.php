@@ -948,6 +948,692 @@
         border: 1px solid rgba(255, 255, 255, 0.08);
     }
 
+    /* ---- Influencer 6-Section Form & Collaboration Brief (laleen-minimal-ui) ---- */
+    .sm-canvas-narrow {
+        max-width: 960px;
+    }
+
+    .inf-surface {
+        background: linear-gradient(180deg, rgba(33, 21, 26, 0.9) 0%, rgba(20, 13, 17, 0.95) 100%);
+        border: 1px solid rgba(229, 184, 168, 0.14);
+        border-radius: 18px;
+        overflow: visible;
+    }
+
+    .inf-section {
+        padding: 24px 28px;
+        border-top: 1px solid rgba(255, 255, 255, 0.06);
+    }
+
+    .inf-section:first-child {
+        border-top: none;
+    }
+
+    .inf-section-head {
+        display: flex;
+        align-items: baseline;
+        gap: 10px;
+        margin-bottom: 18px;
+    }
+
+    .inf-section-num {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 24px;
+        height: 24px;
+        border-radius: 999px;
+        font-size: 0.73rem;
+        font-weight: 700;
+        color: #160f13;
+        background: linear-gradient(135deg, #e5b8a8 0%, #c67b6f 100%);
+        flex-shrink: 0;
+    }
+
+    .inf-section-title {
+        font-family: 'Playfair Display', Georgia, serif;
+        font-size: 1.06rem;
+        font-weight: 600;
+        color: #f8efe6;
+        margin: 0;
+    }
+
+    .inf-form-foot {
+        display: flex;
+        justify-content: flex-end;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 10px;
+        padding: 18px 28px;
+        border-top: 1px solid rgba(255, 255, 255, 0.07);
+        background: rgba(255, 255, 255, 0.015);
+        border-radius: 0 0 18px 18px;
+    }
+
+    .inf-readonly-field {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        min-height: 41px;
+        padding: 9px 13px;
+        border-radius: 10px;
+        background: rgba(255, 255, 255, 0.025);
+        border: 1px solid rgba(229, 184, 168, 0.14);
+        font-size: 0.86rem;
+        font-weight: 500;
+        color: #f8efe6;
+    }
+
+    .inf-readonly-field.is-empty {
+        color: #9c857d;
+        font-style: italic;
+        font-weight: 400;
+    }
+
+    .inf-role-tag {
+        font-size: 0.68rem;
+        font-weight: 600;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+        color: #e5b8a8;
+        background: rgba(229, 184, 168, 0.1);
+        border: 1px solid rgba(229, 184, 168, 0.18);
+        border-radius: 999px;
+        padding: 2px 9px;
+        white-space: nowrap;
+    }
+
+    /* Searchable Dark-Luxury CRM Service Combobox */
+    .inf-svc-combo {
+        position: relative;
+    }
+
+    .inf-svc-input-wrap {
+        position: relative;
+        display: flex;
+        align-items: center;
+    }
+
+    .inf-svc-input {
+        padding-right: 34px !important;
+    }
+
+    .inf-svc-input.has-selection {
+        border-color: rgba(229, 184, 168, 0.34) !important;
+    }
+
+    .inf-svc-clear {
+        position: absolute;
+        right: 8px;
+        top: 50%;
+        transform: translateY(-50%);
+        width: 22px;
+        height: 22px;
+        border-radius: 999px;
+        border: none;
+        background: rgba(255, 255, 255, 0.07);
+        color: #d7c3bc;
+        font-size: 0.95rem;
+        line-height: 1;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+        transition: background 0.14s ease, color 0.14s ease;
+    }
+
+    .inf-svc-clear:hover {
+        background: rgba(251, 113, 133, 0.22);
+        color: #fda4af;
+    }
+
+    .inf-svc-selected-meta {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        margin-top: 6px;
+        padding: 0 2px;
+        font-size: 0.74rem;
+        color: #9c857d;
+    }
+
+    .inf-svc-dropdown {
+        position: absolute;
+        left: 0;
+        right: 0;
+        top: calc(100% + 6px);
+        z-index: 70;
+        background: #1c1216;
+        border: 1px solid rgba(229, 184, 168, 0.24);
+        border-radius: 12px;
+        box-shadow: 0 18px 40px rgba(0, 0, 0, 0.58);
+        max-height: 248px;
+        overflow-y: auto;
+        padding: 6px;
+    }
+
+    .inf-svc-option {
+        width: 100%;
+        border: none;
+        background: transparent;
+        text-align: left;
+        padding: 9px 11px;
+        border-radius: 8px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        color: #f8efe6;
+        cursor: pointer;
+        transition: background 0.12s ease;
+    }
+
+    .inf-svc-option:hover,
+    .inf-svc-option.is-selected {
+        background: rgba(229, 184, 168, 0.13);
+    }
+
+    .inf-svc-opt-main {
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+    }
+
+    .inf-svc-opt-name {
+        font-size: 0.83rem;
+        font-weight: 500;
+        color: #f8efe6;
+        line-height: 1.3;
+    }
+
+    .inf-svc-opt-cat {
+        font-size: 0.71rem;
+        color: #9c857d;
+        margin-top: 2px;
+    }
+
+    .inf-svc-opt-price {
+        font-size: 0.79rem;
+        font-weight: 600;
+        color: #e5b8a8;
+        white-space: nowrap;
+        flex-shrink: 0;
+    }
+
+    .inf-svc-empty {
+        padding: 12px;
+        text-align: center;
+        font-size: 0.8rem;
+        color: #9c857d;
+    }
+
+    .inf-total-bar {
+        margin-top: 20px;
+        padding-top: 16px;
+        border-top: 1px solid rgba(255, 255, 255, 0.06);
+        display: flex;
+        justify-content: space-between;
+        align-items: baseline;
+        flex-wrap: wrap;
+        gap: 12px;
+    }
+
+    .inf-total-breakdown {
+        font-size: 0.79rem;
+        color: #b8a29a;
+        line-height: 1.45;
+    }
+
+    .inf-total-figure {
+        font-size: 1.28rem;
+        font-weight: 700;
+        color: #f8efe6;
+        letter-spacing: -0.01em;
+        white-space: nowrap;
+    }
+
+    .inf-kv-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 16px 28px;
+    }
+
+    @media (max-width: 767px) {
+        .inf-kv-grid {
+            grid-template-columns: 1fr;
+        }
+        .inf-section {
+            padding: 20px 18px;
+        }
+    }
+
+    .inf-kv-label {
+        font-size: 0.7rem;
+        font-weight: 600;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        color: #9c857d;
+        margin-bottom: 4px;
+    }
+
+    .inf-kv-val {
+        font-size: 0.87rem;
+        color: #f8efe6;
+        line-height: 1.45;
+    }
+
+    /* ---- Overflow Menu (⋯) ---- */
+    .inf-overflow {
+        position: relative;
+    }
+
+    .inf-overflow-btn {
+        width: 38px;
+        height: 38px;
+        border-radius: 10px;
+        border: 1px solid rgba(255, 255, 255, 0.11);
+        background: rgba(255, 255, 255, 0.03);
+        color: #d7c3bc;
+        font-size: 1.15rem;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+        transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease;
+    }
+
+    .inf-overflow-btn:hover {
+        border-color: rgba(229, 184, 168, 0.36);
+        color: #f8efe6;
+        background: rgba(255, 255, 255, 0.06);
+    }
+
+    .inf-overflow-menu {
+        position: absolute;
+        right: 0;
+        top: calc(100% + 6px);
+        min-width: 172px;
+        z-index: 80;
+        background: #1c1216;
+        border: 1px solid rgba(229, 184, 168, 0.22);
+        border-radius: 12px;
+        box-shadow: 0 18px 40px rgba(0, 0, 0, 0.58);
+        padding: 6px;
+    }
+
+    .inf-overflow-item {
+        width: 100%;
+        border: none;
+        background: transparent;
+        color: #f8efe6 !important;
+        text-decoration: none !important;
+        font-size: 0.82rem;
+        font-weight: 500;
+        padding: 8px 11px;
+        border-radius: 8px;
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        cursor: pointer;
+        transition: background 0.12s ease;
+    }
+
+    .inf-overflow-item:hover {
+        background: rgba(229, 184, 168, 0.12);
+    }
+
+    .inf-overflow-item.is-danger {
+        color: #fda4af !important;
+    }
+
+    .inf-overflow-item.is-danger:hover {
+        background: rgba(251, 113, 133, 0.14);
+    }
+
+    .inf-overflow-sep {
+        height: 1px;
+        background: rgba(255, 255, 255, 0.07);
+        margin: 5px 4px;
+    }
+
+    /* ---- Borderless 3-Dot Progressive Track ---- */
+    .inf-track {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        margin: 0 0 18px;
+        padding: 4px 2px;
+    }
+
+    .inf-track-step {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        white-space: nowrap;
+        flex-shrink: 0;
+    }
+
+    .inf-track-dot {
+        width: 24px;
+        height: 24px;
+        border-radius: 999px;
+        font-size: 0.72rem;
+        font-weight: 700;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        background: rgba(255, 255, 255, 0.06);
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        color: #9c857d;
+    }
+
+    .inf-track-lbl {
+        font-size: 0.78rem;
+        font-weight: 500;
+        color: #9c857d;
+    }
+
+    .inf-track-step.is-active .inf-track-dot {
+        background: linear-gradient(135deg, #e5b8a8 0%, #c67b6f 100%);
+        border-color: transparent;
+        color: #160f13;
+    }
+
+    .inf-track-step.is-active .inf-track-lbl {
+        color: #f8efe6;
+        font-weight: 600;
+    }
+
+    .inf-track-step.is-done .inf-track-dot {
+        background: rgba(52, 211, 153, 0.16);
+        border-color: rgba(52, 211, 153, 0.4);
+        color: #6ee7b7;
+        font-size: 0.9rem;
+    }
+
+    .inf-track-step.is-done .inf-track-lbl {
+        color: #d7c3bc;
+    }
+
+    .inf-track-step.is-declined .inf-track-dot {
+        background: rgba(251, 113, 133, 0.16);
+        border-color: rgba(251, 113, 133, 0.36);
+        color: #fda4af;
+        font-size: 0.9rem;
+    }
+
+    .inf-track-line {
+        flex: 1 1 auto;
+        height: 1px;
+        background: rgba(255, 255, 255, 0.09);
+        min-width: 24px;
+    }
+
+    .inf-track-line.is-done {
+        background: rgba(110, 231, 183, 0.34);
+    }
+
+    /* ---- Single Contextual Workflow Action Card ---- */
+    .inf-action-card {
+        background: linear-gradient(180deg, rgba(35, 22, 28, 0.92) 0%, rgba(21, 14, 18, 0.96) 100%);
+        border: 1px solid rgba(229, 184, 168, 0.18);
+        border-radius: 16px;
+        padding: 20px 24px;
+        margin-bottom: 22px;
+    }
+
+    .inf-action-card.is-amber {
+        border-color: rgba(252, 211, 77, 0.28);
+        background: linear-gradient(180deg, rgba(44, 32, 22, 0.82) 0%, rgba(24, 17, 16, 0.94) 100%);
+    }
+
+    .inf-action-card.is-emerald {
+        border-color: rgba(52, 211, 153, 0.28);
+        background: linear-gradient(180deg, rgba(20, 36, 32, 0.78) 0%, rgba(16, 22, 22, 0.94) 100%);
+    }
+
+    .inf-action-card.is-muted {
+        border-color: rgba(251, 113, 133, 0.22);
+    }
+
+    .inf-action-row {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 14px 18px;
+    }
+
+    .inf-action-kicker {
+        font-size: 0.7rem;
+        font-weight: 700;
+        letter-spacing: 0.07em;
+        text-transform: uppercase;
+    }
+
+    .inf-action-msg {
+        font-size: 0.89rem;
+        color: #f8efe6;
+        line-height: 1.45;
+    }
+
+    .inf-action-btns {
+        display: inline-flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 10px;
+    }
+
+    .inf-text-link {
+        border: none;
+        background: transparent;
+        padding: 6px 8px;
+        font-size: 0.82rem;
+        font-weight: 500;
+        color: #b8a29a;
+        cursor: pointer;
+        text-decoration: none;
+        transition: color 0.14s ease;
+    }
+
+    .inf-text-link:hover {
+        color: #f8efe6;
+    }
+
+    .inf-text-link.is-danger {
+        color: #c78b95;
+    }
+
+    .inf-text-link.is-danger:hover {
+        color: #fda4af;
+    }
+
+    .inf-inline-drawer {
+        margin-top: 16px;
+        padding-top: 16px;
+        border-top: 1px solid rgba(255, 255, 255, 0.07);
+    }
+
+    .inf-field-hint {
+        font-size: 0.74rem;
+        color: #9c857d;
+        margin-top: 5px;
+    }
+
+    .inf-qualified-bar {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 10px;
+        font-size: 0.86rem;
+    }
+
+    .inf-q-item {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        color: #b8a29a;
+        font-weight: 500;
+    }
+
+    .inf-q-item.is-ok {
+        color: #6ee7b7;
+        font-weight: 600;
+    }
+
+    .inf-q-link {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        color: #e5b8a8 !important;
+        font-weight: 500;
+        text-decoration: none !important;
+    }
+
+    .inf-q-link:hover {
+        color: #f8efe6 !important;
+        text-decoration: underline !important;
+    }
+
+    .inf-q-sep {
+        color: rgba(255, 255, 255, 0.22);
+    }
+
+    /* ---- Condensed Unified Brief Details Card ---- */
+    .inf-brief-group {
+        padding: 22px 26px;
+        border-top: 1px solid rgba(255, 255, 255, 0.06);
+    }
+
+    .inf-brief-group:first-child {
+        border-top: none;
+    }
+
+    .inf-brief-group-title {
+        font-size: 0.72rem;
+        font-weight: 700;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: #e5b8a8;
+        margin: 0 0 14px;
+    }
+
+    .inf-services-summary {
+        display: flex;
+        justify-content: space-between;
+        align-items: flex-start;
+        flex-wrap: wrap;
+        gap: 16px 24px;
+    }
+
+    .inf-svc-chips {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+    }
+
+    .inf-svc-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        padding: 6px 12px;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.04);
+        border: 1px solid rgba(229, 184, 168, 0.16);
+        font-size: 0.81rem;
+        color: #f8efe6;
+    }
+
+    .inf-svc-chip-price {
+        font-size: 0.75rem;
+        color: #e5b8a8;
+        font-weight: 600;
+    }
+
+    .inf-services-total {
+        text-align: right;
+    }
+
+    @media (max-width: 767px) {
+        .inf-brief-group {
+            padding: 18px;
+        }
+        .inf-services-total {
+            text-align: left;
+        }
+        .inf-track {
+            gap: 8px;
+        }
+        .inf-track-lbl {
+            font-size: 0.72rem;
+        }
+    }
+
+    .inf-verify-strip {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        background: linear-gradient(180deg, rgba(33, 21, 26, 0.9) 0%, rgba(20, 13, 17, 0.95) 100%);
+        border: 1px solid rgba(229, 184, 168, 0.14);
+        border-radius: 16px;
+        margin-bottom: 24px;
+        overflow: hidden;
+    }
+
+    .inf-verify-cell {
+        padding: 20px 22px;
+        border-right: 1px solid rgba(255, 255, 255, 0.06);
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        gap: 12px;
+    }
+
+    .inf-verify-cell:last-child {
+        border-right: none;
+    }
+
+    @media (max-width: 991px) {
+        .inf-verify-strip {
+            grid-template-columns: 1fr;
+        }
+        .inf-verify-cell {
+            border-right: none;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+        }
+        .inf-verify-cell:last-child {
+            border-bottom: none;
+        }
+    }
+
+    @media print {
+        .inf-surface,
+        .inf-verify-strip {
+            background: #ffffff !important;
+            color: #111111 !important;
+            border-color: #d4cbc6 !important;
+        }
+        .inf-section-title,
+        .inf-brief-group-title,
+        .inf-kv-val,
+        .inf-total-figure,
+        .inf-svc-chip {
+            color: #111111 !important;
+        }
+        .inf-svc-chip {
+            background: #f5f2f0 !important;
+            border-color: #d4cbc6 !important;
+        }
+        .inf-kv-label,
+        .inf-svc-chip-price {
+            color: #5c4e4a !important;
+        }
+        .inf-no-print {
+            display: none !important;
+        }
+    }
+
     @media print {
         .sm-header-actions,
         .sm-back-link,

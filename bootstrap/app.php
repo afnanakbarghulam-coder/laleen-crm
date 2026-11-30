@@ -28,6 +28,7 @@ return Application::configure(basePath: dirname(__DIR__))
             'module' => \App\Http\Middleware\EnsureModulePermission::class,
             'active' => \App\Http\Middleware\EnsureActiveUser::class,
             'portal-isolated' => \App\Http\Middleware\RestrictSalonStaffToPortal::class,
+            'deny-social-media' => \App\Http\Middleware\DenySocialMediaRoles::class,
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions) {

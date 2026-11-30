@@ -35,7 +35,10 @@
     $dmMeta = $dmCount . ' ' . \Illuminate\Support\Str::plural('check', $dmCount) . ' this month';
 
     $inboundCount = (int) ($pInbound['total_qualified'] ?? 0);
-    $inboundMeta = number_format($inboundCount) . ' ' . \Illuminate\Support\Str::plural('query', $inboundCount) . ' logged';
+    $inboundPending = (int) ($pInbound['pending_count'] ?? 0);
+    $inboundMeta = $inboundPending > 0
+        ? (number_format($inboundCount) . ' qualified · ' . number_format($inboundPending) . ' pending')
+        : (number_format($inboundCount) . ' qualified ' . \Illuminate\Support\Str::plural('query', $inboundCount));
 
     $workspaceCards = [
         [
@@ -63,7 +66,7 @@
             'icon' => 'bx-group',
             'title' => 'Influencer Collaborations',
             'desc' => 'Manage Doha influencer approvals, branch visits, deliverables, and Drive files.',
-            'meta' => 'Old Airport ' . $pInf['old_airport_qualified'] . '/2 · Al Wakrah ' . $pInf['wakrah_qualified'] . '/2',
+            'meta' => 'Old Airport ' . $pInf['old_airport_qualified'] . '/' . max(1, (int) ($pInf['old_airport_target'] ?? 2)) . ' · Al Wakrah ' . $pInf['wakrah_qualified'] . '/' . max(1, (int) ($pInf['wakrah_target'] ?? 2)),
             'url' => route('kpi.social-media.influencers', $baseQuery),
         ],
         [
@@ -76,7 +79,7 @@
         [
             'icon' => 'bx-trending-up',
             'title' => 'Qualified Inbound Queries',
-            'desc' => 'Log organic WhatsApp link clicks and DM handoffs by platform.',
+            'desc' => 'Auto-synced organic DM handoffs and WhatsApp inquiries from CRM Leads.',
             'meta' => $inboundMeta,
             'url' => route('kpi.social-media.inbound-queries', $baseQuery),
         ],
@@ -180,9 +183,6 @@
                     <form method="POST" action="{{ route('kpi.social-media.settings.save') }}">
                         @csrf
                         <input type="hidden" name="month_key" value="{{ $selectedMonth }}">
-                        @if ($specialistIdVal)
-                            <input type="hidden" name="user_id" value="{{ $specialistIdVal }}">
-                        @endif
 
                         <div class="sm-modal-body">
                             @if ($errors->any())
@@ -218,9 +218,17 @@
                                             <input type="checkbox" name="is_baseline_month" value="1" {{ old('is_baseline_month', $setting->is_baseline_month) ? 'checked' : '' }}>
                                             <span style="color: #f8efe6; font-weight: 600;">Month 1 Baseline Mode</span>
                                         </label>
-                                        <p class="sm-muted mb-2">Inbound Queries are recorded without penalizing the Executive KPI score while enabled.</p>
-                                        <label class="sm-field-lbl" for="sm_inbound_target">Month 2+ Inbound Queries Target</label>
-                                        <input id="sm_inbound_target" type="number" name="inbound_queries_target" min="1" max="100000" value="{{ old('inbound_queries_target', $setting->inbound_queries_target) }}" placeholder="Leave empty for Baseline, or enter e.g. 120" class="form-control sm-control">
+                                        <p class="sm-muted mb-3">Inbound Queries are recorded without penalizing the Social Media Agent KPI score while enabled.</p>
+                                        <div class="row g-3">
+                                            <div class="col-md-6">
+                                                <label class="sm-field-lbl" for="sm_inbound_target">Month 2+ Inbound Queries Target</label>
+                                                <input id="sm_inbound_target" type="number" name="inbound_queries_target" min="1" max="100000" value="{{ old('inbound_queries_target', $setting->inbound_queries_target) }}" placeholder="e.g. 120" class="form-control sm-control">
+                                            </div>
+                                            <div class="col-md-6">
+                                                <label class="sm-field-lbl" for="sm_inf_branch_target">Influencers / Branch Target</label>
+                                                <input id="sm_inf_branch_target" type="number" name="influencers_per_branch_target" min="1" max="20" value="{{ old('influencers_per_branch_target', $setting->influencers_per_branch_target ?? 2) }}" class="form-control sm-control" required>
+                                            </div>
+                                        </div>
                                     </div>
                                 </div>
                                 <div class="col-md-6">

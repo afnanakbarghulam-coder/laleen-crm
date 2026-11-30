@@ -120,7 +120,7 @@
                             $hdrUser = auth()->user();
                             $showMyProfileLink = $hdrUser && (
                                 $hdrUser->isSalonStaff()
-                                || in_array(strtolower((string) $hdrUser->role), ['agent', 'manager', 'admin', 'owner', 'super_admin', 'staff', 'marketing_specialist', 'social_media_editor'], true)
+                                || in_array(strtolower((string) $hdrUser->role), ['agent', 'manager', 'admin', 'owner', 'super_admin', 'staff', 'marketing_specialist', 'social_media_editor', 'social_media_agent', 'social_media_specialist'], true)
                                 || ($hdrUser->relationLoaded('staff') ? $hdrUser->staff !== null : $hdrUser->staff()->exists())
                             );
                         @endphp

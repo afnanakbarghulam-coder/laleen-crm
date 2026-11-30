@@ -855,13 +855,13 @@ class StaffPortalFullUpgradeTest extends TestCase
             ->assertOk();
         $hubVms = $hubResp->viewData('scorecardViewModels');
 
-        // 2. Verify exact 1-to-1 parity across ALL 8 executive/operational staff members
+        // 2. Verify exact 1-to-1 parity across ALL executive/operational staff members
         $parityTargets = [
             'laden' => [$ladenUser, $ladenStaff],
             'areeba' => [$areebaUser, $areebaStaff],
             'zoya' => [$zoyaUser, $zoyaStaff],
             'arbab' => [$arbabUser, $arbabStaff],
-            'sana' => [$sanaUser, $sanaStaff],
+            'sm_editor_' . $sanaUser->id => [$sanaUser, $sanaStaff],
             'ayan' => [$ayanUser, $ayanStaff],
             'ahana' => [$ahanaUser, $ahanaStaff],
             'rhea' => [$rheaUser, $rheaStaff],

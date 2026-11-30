@@ -274,15 +274,19 @@ class StaffAccessRolesAndModulePermissionsTest extends TestCase
         $this->assertSame('Social Media Editor', $editor->roleBadgeLabel());
         $this->assertSame(route('kpi.hub'), $editor->defaultLandingUrl());
 
-        // 1. No Access returns 403 across Dashboard, Finance, Staff, Leads, Clients, Legal Tasks
+        // 1. No Access returns 403 across Dashboard, Finance, Staff, Leads, Clients, Legal Tasks, and Paid Ads
         $this->actingAs($editor)->get(route('dashboard'))->assertForbidden();
         $this->actingAs($editor)->get(route('appointments.revenue.index'))->assertForbidden();
         $this->actingAs($editor)->get(route('staffs.index'))->assertForbidden();
         $this->actingAs($editor)->get(route('leads.index'))->assertForbidden();
+        $this->actingAs($editor)->get(route('leads.analytics'))->assertForbidden();
         $this->actingAs($editor)->get(route('customers.index'))->assertForbidden();
         $this->actingAs($editor)->get(route('legal.tasks.index'))->assertForbidden();
+        $this->actingAs($editor)->get(route('marketing.ads.index'))->assertForbidden();
+        $this->actingAs($editor)->get(route('kpi.ads.index'))->assertForbidden();
+        $this->actingAs($editor)->get(route('kpi.ads-plan.index'))->assertForbidden();
 
-        // 2. Sidebar on Content Calendar renders only KPIs, Services, Products, and Guide
+        // 2. Sidebar on Content Calendar renders KPIs, Services, Products, and Guide (NO Leads / Paid Ads / Finance)
         $calResp = $this->actingAs($editor)->get(route('kpi.content-calendar.index'))->assertOk();
         $calResp->assertSee(route('kpi.hub'), false);
         $calResp->assertSee(route('services.index'), false);
@@ -354,6 +358,85 @@ class StaffAccessRolesAndModulePermissionsTest extends TestCase
             ->get(route('kpi.content-calendar.index'))
             ->assertOk()
             ->assertDontSee(route('guide.index'), false);
+    }
+
+    public function test_social_media_agent_role_end_to_end_enforces_scoped_social_leads_content_access_and_paid_ads_block(): void
+    {
+        $preset = User::defaultPermissionsForRole('social_media_agent');
+
+        $this->assertSame('edit', $preset['kpis']);
+        $this->assertSame('edit', $preset['operations']);
+        $this->assertSame('edit', $preset['leads']);
+        $this->assertSame('view', $preset['services']);
+        $this->assertSame('view', $preset['products']);
+        $this->assertSame('view', $preset['guide']);
+        $this->assertSame('none', $preset['dashboard']);
+        $this->assertSame('none', $preset['finance']);
+        $this->assertSame('none', $preset['staff']);
+        $this->assertSame('none', $preset['clients']);
+        $this->assertSame('none', $preset['legal_tasks']);
+
+        $this->actingAs($this->superAdmin)->post(route('users.store'), [
+            'name' => 'Laila Outreach',
+            'email' => 'laila.agent@laleen.qa',
+            'password' => 'SecretPass123!',
+            'password_confirmation' => 'SecretPass123!',
+            'role' => 'social_media_agent',
+            'permissions' => $preset,
+        ])->assertRedirect(route('users.index'));
+
+        $agent = User::where('email', 'laila.agent@laleen.qa')->firstOrFail();
+        $this->assertSame('social_media_agent', $agent->role);
+        $this->assertTrue($agent->isSocialMediaAgent());
+        $this->assertTrue($agent->isSocialMediaTeam());
+        $this->assertSame('Social Media Agent', $agent->roleBadgeLabel());
+        $this->assertSame(route('kpi.hub'), $agent->defaultLandingUrl());
+
+        // 1. Blocked (403) across Dashboard, Finance, Staff, Clients, Legal Tasks, Leads Analytics, and Paid Ads
+        $this->actingAs($agent)->get(route('dashboard'))->assertForbidden();
+        $this->actingAs($agent)->get(route('appointments.revenue.index'))->assertForbidden();
+        $this->actingAs($agent)->get(route('staffs.index'))->assertForbidden();
+        $this->actingAs($agent)->get(route('leads.analytics'))->assertForbidden();
+        $this->actingAs($agent)->get(route('customers.index'))->assertForbidden();
+        $this->actingAs($agent)->get(route('legal.tasks.index'))->assertForbidden();
+        $this->actingAs($agent)->get(route('marketing.ads.index'))->assertForbidden();
+        $this->actingAs($agent)->get(route('kpi.ads.index'))->assertForbidden();
+        $this->actingAs($agent)->get(route('kpi.ads-plan.index'))->assertForbidden();
+
+        // 2. Scoped Social Leads access (`200 OK`) & Full 6-card Content Hub access (`200 OK`)
+        $this->actingAs($agent)
+            ->get(route('leads.index'))
+            ->assertOk()
+            ->assertSee('Social Leads')
+            ->assertSee('Add Social Lead');
+
+        $contentHub = $this->actingAs($agent)
+            ->get(route('kpi.social-media.index'))
+            ->assertOk()
+            ->assertSee('Weekly Content Calendar')
+            ->assertSee('Graphic Posts')
+            ->assertSee('Asset Management')
+            ->assertSee('Influencer Collaborations')
+            ->assertSee('DM &amp; Comment Management', false)
+            ->assertSee('Qualified Inbound Queries');
+        $this->assertSame(6, substr_count($contentHub->getContent(), 'sm-ws-card"'));
+
+        // 3. Weekly Content Calendar is readable (`200 OK`) but read-only (`403` on mutations)
+        $weekStart = now('Asia/Qatar')->startOfWeek(Carbon::MONDAY)->toDateString();
+        $this->actingAs($agent)->get(route('kpi.content-calendar.index'))->assertOk();
+        $this->actingAs($agent)->post(route('kpi.content-calendar.update'), [
+            'week_start_date' => $weekStart,
+            'days' => [],
+        ])->assertForbidden();
+
+        // 4. Guide & Staff Contracts integration
+        $guideResp = $this->actingAs($agent)->get(route('guide.index'))->assertOk();
+        $guideResp->assertSee('data-initial-tab="marketing_content"', false);
+        $guideResp->assertSee('Social Media Agent');
+
+        $contractProfile = StaffContract::resolveUserContractProfile($agent);
+        $this->assertSame('Social Media Agent', $contractProfile['tag']);
+        $this->assertSame('Social Media Agent', $contractProfile['role_title']);
     }
 
     public function test_backward_compatibility_preserves_legacy_user_permissions_until_customized(): void

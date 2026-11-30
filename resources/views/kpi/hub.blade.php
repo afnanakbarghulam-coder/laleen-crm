@@ -311,7 +311,7 @@
                                 <option value="ayan">Ayan &mdash; Marketing &amp; Ads ({{ number_format($ayanOverallPct, 0) }}%)</option>
                                 @if ($socialMediaList->isNotEmpty())
                                     @foreach ($socialMediaList as $smOpt)
-                                        <option value="{{ $smOpt['owner_key'] }}">{{ $smOpt['name'] }} &mdash; Social Media Specialist ({{ number_format((float) $smOpt['overall_score'], 0) }}%)</option>
+                                        <option value="{{ $smOpt['owner_key'] }}">{{ $smOpt['name'] }} &mdash; {{ $smOpt['role_label'] ?? 'Social Media' }} ({{ number_format((float) $smOpt['overall_score'], 0) }}%)</option>
                                     @endforeach
                                 @else
                                     <option value="sana">Sana &mdash; Organic Content &amp; Social ({{ number_format($sanaOverallPct, 0) }}%)</option>
@@ -637,7 +637,7 @@
                         </div>
                     </article>
 
-                    {{-- SOCIAL MEDIA SPECIALISTS (DYNAMIC 5-PILLAR 100-POINT SCORECARD) OR LEGACY SANA FALLBACK --}}
+                    {{-- SPLIT SOCIAL MEDIA SCORECARDS (EDITOR 45/35/20 + AGENT 45/30/25) OR LEGACY SANA FALLBACK --}}
                     @if ($socialMediaList->isNotEmpty())
                         @foreach ($socialMediaList as $sm)
                             @php
@@ -648,18 +648,23 @@
                                     'amber' => 'tag-champagne',
                                     default => 'tag-ruby',
                                 };
+                                $isAgentRoleCard = ($sm['role_key'] ?? '') === 'social_media_agent';
+                                $isAssignedRole = array_key_exists('is_assigned', $sm) ? (bool) $sm['is_assigned'] : true;
+                                $smRoleTitle = (string) ($sm['role_label'] ?? ($isAgentRoleCard ? 'Social Media Agent' : 'Social Media Editor'));
                                 $smPillars = $sm['pillars'] ?? [];
+                                $smCal = $smPillars['calendar_execution'] ?? [];
+                                $smGfx = $smPillars['graphic_posts'] ?? [];
                                 $smDrive = $smPillars['drive_audits'] ?? [];
-                                $smContent = $smPillars['content_execution'] ?? [];
-                                $smDm = $smPillars['dm_management'] ?? [];
-                                $smInf = $smPillars['influencers'] ?? [];
                                 $smInbound = $smPillars['inbound_queries'] ?? [];
+                                $smInf = $smPillars['influencers'] ?? [];
+                                $smDm = $smPillars['dm_management'] ?? [];
+                                $smInfTotalTarget = max(2, (int) ($smInf['total_target'] ?? 4));
                             @endphp
                             <article class="luxe-kpi-card luxe-staff-master-card"
                                      data-select-owner="{{ $sm['owner_key'] }}"
                                      role="button"
                                      tabindex="0"
-                                     title="Click to inspect {{ $sm['name'] }}'s 5 Social Media KPIs">
+                                     title="Click to inspect {{ $sm['name'] }}'s 3-pillar {{ $smRoleTitle }} scorecard">
                                 <div class="luxe-card-top">
                                     <div class="luxe-icon-orb {{ $healthOrbClass($smScore) }} luxe-avatar-initials">
                                         {{ $sm['initials'] }}
@@ -671,7 +676,9 @@
 
                                 <div>
                                     <h3 class="luxe-staff-name">{{ $sm['name'] }}</h3>
-                                    <div class="luxe-staff-role">Social Media Specialist &middot; {{ $sm['employment_stage_label'] ?? '2-Week Free Trial' }}</div>
+                                    <div class="luxe-staff-role">
+                                        {{ $smRoleTitle }} &middot; {{ $isAssignedRole ? ($sm['employment_stage_label'] ?? '2-Week Free Trial') : 'Unassigned' }}
+                                    </div>
                                 </div>
 
                                 <div class="luxe-card-hero">
@@ -679,18 +686,27 @@
                                 </div>
 
                                 <div class="luxe-card-delta">
-                                    <span class="{{ !empty($smContent['passing']) ? 'hl-emerald' : 'hl-champagne' }}">
-                                        Content {{ !empty($smContent['scored']) ? (number_format((float) $smContent['pct'], 0) . '%') : '—' }}
-                                    </span> &bull;
-                                    <span class="{{ !empty($smInf['passing']) ? 'hl-emerald' : 'hl-rose' }}">
-                                        Influencers {{ (int) ($smInf['qualified_capped'] ?? 0) }}/4
-                                    </span> &bull;
-                                    <span class="{{ !empty($smDm['passing']) ? 'hl-emerald' : 'hl-champagne' }}">
-                                        DM {{ !empty($smDm['scored']) ? (number_format((float) $smDm['pct'], 0) . '%') : '—' }}
-                                    </span> &bull;
-                                    <span>
-                                        Queries {{ number_format((int) ($smInbound['total_qualified'] ?? 0)) }}{{ !empty($smInbound['is_baseline']) ? ' (Baseline)' : ('/' . (int) ($smInbound['target'] ?? 0)) }}
-                                    </span>
+                                    @if ($isAgentRoleCard)
+                                        <span>
+                                            Queries {{ number_format((int) ($smInbound['total_qualified'] ?? 0)) }}{{ !empty($smInbound['is_baseline']) ? ' (Baseline)' : ('/' . number_format((int) ($smInbound['target'] ?? 0))) }}
+                                        </span> &bull;
+                                        <span class="{{ !empty($smInf['passing']) ? 'hl-emerald' : 'hl-rose' }}">
+                                            Influencers {{ (int) ($smInf['qualified_capped'] ?? 0) }}/{{ $smInfTotalTarget }}
+                                        </span> &bull;
+                                        <span class="{{ !empty($smDm['passing']) ? 'hl-emerald' : 'hl-champagne' }}">
+                                            DM SLA {{ !empty($smDm['scored']) ? (number_format((float) $smDm['pct'], 0) . '%') : '—' }}
+                                        </span>
+                                    @else
+                                        <span class="{{ !empty($smCal['passing']) ? 'hl-emerald' : 'hl-champagne' }}">
+                                            Calendar {{ !empty($smCal['scored']) ? (number_format((float) $smCal['pct'], 0) . '%') : '—' }}
+                                        </span> &bull;
+                                        <span class="{{ !empty($smGfx['passing']) ? 'hl-emerald' : 'hl-champagne' }}">
+                                            Graphics {{ !empty($smGfx['scored']) ? (number_format((float) $smGfx['pct'], 0) . '%') : '—' }}
+                                        </span> &bull;
+                                        <span class="{{ !empty($smDrive['passing']) ? 'hl-emerald' : 'hl-rose' }}">
+                                            Assets {{ !empty($smDrive['scored']) ? (number_format((float) $smDrive['pct'], 0) . '%') : '—' }}
+                                        </span>
+                                    @endif
                                 </div>
 
                                 <div class="luxe-card-viz viz-bar">
@@ -699,14 +715,14 @@
                                     </div>
                                     <div class="luxe-bar-scale">
                                         <span>0</span>
-                                        <span class="luxe-click-hint">Click to inspect 5 KPI pillars &rarr;</span>
+                                        <span class="luxe-click-hint">Click to inspect 3 KPI pillars &rarr;</span>
                                         <span>100</span>
                                     </div>
                                 </div>
                             </article>
                         @endforeach
                     @else
-                        {{-- LEGACY SANA FALLBACK (when no social_media_editor user is active) --}}
+                        {{-- LEGACY SANA FALLBACK (when no social_media_editor or social_media_agent user is active) --}}
                         <article class="luxe-kpi-card luxe-staff-master-card" data-select-owner="sana" role="button" tabindex="0" title="Click to inspect Sana's 2 KPIs">
                             <div class="luxe-card-top">
                                 <div class="luxe-icon-orb {{ $healthOrbClass($sanaOverallPct) }} luxe-avatar-initials">
