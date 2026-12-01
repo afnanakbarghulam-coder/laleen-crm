@@ -507,17 +507,18 @@ class AyanCustomerProfileAttributionTest extends TestCase
         $response->assertDontSee('scheduled on calendar');
         $response->assertSee(route('kpi.ads.index', ['month' => '2026-11']), false);
 
-        // Card 4 & Sana assertions: Day 12 (completedDays = 11 -> 11 Stories + floor(44/7)=6 Reels = 17 MTD target) -> '0/17 Content' & '0.0%'
+        // Sana assertions: Day 12 (completedDays = 11 -> 11 Stories + floor(44/7)=6 Reels = 17 MTD target) -> '0/17 Content' & '0.0%'
+        // Ayan has strictly 3 Paid Ads KPIs and NO social_oversight dependency
         $this->assertSame(2, $sana['elapsed_weeks']);
         $this->assertSame(17, $sana['cumulative_mtd_target']);
         $this->assertSame(0, $sana['mtd_items_completed']);
         $this->assertFalse($sana['replies_sla_passing']);
         $this->assertSame(0.0, (float) $sana['overall_score_pct']);
-        $this->assertSame(0.0, (float) $ayan['social_oversight_pct']);
-        $this->assertFalse($ayan['social_oversight_passing']);
+        $this->assertSame(3, $ayan['total_kpis_count']);
+        $this->assertArrayNotHasKey('social_oversight_pct', $ayan);
+        $this->assertArrayNotHasKey('social_oversight_passing', $ayan);
 
-        $response->assertSee('0/17 Content');
-        $response->assertDontSee('0/11 Content');
+        $response->assertDontSee('Content & Social SLA Oversight');
         $response->assertSee(route('kpi.content-calendar.index'), false);
         $response->assertDontSee('href="' . route('kpi.content.index') . '"', false);
 

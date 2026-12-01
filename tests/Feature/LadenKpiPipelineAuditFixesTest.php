@@ -456,19 +456,20 @@ class LadenKpiPipelineAuditFixesTest extends TestCase
         try {
             $now = now();
 
-            // 1. October complaint_date logged/updated in November -> MUST BE EXCLUDED from November MTD
+            // 1. October complaint_date already resolved in October -> MUST BE EXCLUDED from November MTD (even if updated_at touched in Nov)
             $octComplaint = StaffComplaint::create([
                 'complaint_date' => '2026-10-28',
                 'branch' => 'old_airport',
                 'customer_name' => 'October Incident',
                 'customer_phone' => '55700001',
                 'category' => 'Service Quality',
-                'description' => 'Late October complaint logged in Nov',
-                'what_happened' => 'Late October complaint logged in Nov',
-                'is_staff_mistake' => null,
+                'description' => 'Late October complaint resolved in Oct',
+                'what_happened' => 'Late October complaint resolved in Oct',
+                'is_staff_mistake' => false,
             ]);
             $octComplaint->forceFill([
-                'created_at' => $now->copy()->subHours(72),
+                'created_at' => Carbon::parse('2026-10-28 10:00:00'),
+                'resolved_at' => Carbon::parse('2026-10-29 10:00:00'),
                 'updated_at' => $now->copy()->subHours(72),
             ])->saveQuietly();
 

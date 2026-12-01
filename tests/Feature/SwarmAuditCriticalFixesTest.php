@@ -625,7 +625,7 @@ class SwarmAuditCriticalFixesTest extends TestCase
         ))->build())->keyBy('key');
 
         $ayanKpis = collect($cards['ayan']['kpis'])->keyBy('label');
-        $this->assertStringContainsString('QAR 2,500', $ayanKpis['Ad Revenue']['value_label']);
+        $this->assertStringContainsString('QAR 2,500', $ayanKpis['Old Airport Ads']['value_label']);
         $this->assertSame('100%', $ayanKpis['Ad Conversion']['value_label']);
 
         $zoyaKpis = collect($cards['zoya']['kpis'])->keyBy('label');

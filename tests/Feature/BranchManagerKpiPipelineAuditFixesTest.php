@@ -124,7 +124,10 @@ class BranchManagerKpiPipelineAuditFixesTest extends TestCase
         $this->assertSame(0.0, (float) $ahanaCard['mystery_shopper_avg_pct']);
         $this->assertSame(0.0, (float) $ahanaCard['mystery_shopper_attainment_pct']);
         $this->assertFalse($ahanaCard['mystery_shopper_passing']);
-        $this->assertSame(50.0, (float) $ahanaCard['overall_score_pct']);
+        $this->assertSame(100.0, (float) $ahanaCard['complaint_sla_pct']);
+        $this->assertTrue($ahanaCard['complaint_passing']);
+        $this->assertSame(3, $ahanaCard['total_kpis_count']);
+        $this->assertSame(round((100.0 + 0.0 + 100.0) / 3, 1), (float) $ahanaCard['overall_score_pct']);
 
         // 2. Admin creates & updates a Mystery Shopper evaluation -> created_by and updated_by recorded
         $storePayload = [

@@ -770,6 +770,7 @@ class StaffPortalController extends Controller
             ->with('staffMembers:id,name')
             ->whereIn('branch', $branches)
             ->whereNull('resolved_at')
+            ->whereNull('is_staff_mistake')
             ->orderByDesc('complaint_date')
             ->orderByDesc('id')
             ->limit(15)
@@ -789,7 +790,7 @@ class StaffPortalController extends Controller
                 'category' => $c->category,
                 'staff_names' => $c->staffMembers->pluck('name')->implode(', ') ?: 'Unassigned',
                 'status' => 'Pending Action',
-                'resolve_url' => route('staffs.index', ['tab' => 'complaints']),
+                'resolve_url' => route('staffs.index', ['tab' => 'complaints', 'complaints_branch' => $c->branch]),
             ])
             ->values()
             ->all();
@@ -818,6 +819,7 @@ class StaffPortalController extends Controller
             ->with('staffMembers:id,name')
             ->whereIn('branch', $branches)
             ->whereNull('resolved_at')
+            ->whereNull('is_staff_mistake')
             ->orderByDesc('complaint_date')
             ->orderByDesc('id')
             ->limit(15)
@@ -837,7 +839,7 @@ class StaffPortalController extends Controller
                 'category' => $c->category,
                 'staff_names' => $c->staffMembers->pluck('name')->implode(', ') ?: 'Unassigned',
                 'status' => 'Pending Action',
-                'resolve_url' => route('staffs.index', ['tab' => 'complaints']),
+                'resolve_url' => route('staffs.index', ['tab' => 'complaints', 'complaints_branch' => $c->branch]),
             ])
             ->values()
             ->all();

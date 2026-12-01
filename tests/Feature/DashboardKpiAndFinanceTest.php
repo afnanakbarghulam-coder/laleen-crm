@@ -269,12 +269,13 @@ class DashboardKpiAndFinanceTest extends TestCase
             'Chair Upsells',
             'Staff Evals',
             'Branch Audit',
-            'Ad Revenue',
+            'Branch Complaints',
+            'Old Airport Ads',
+            'Wakrah Ads',
             'Ad Conversion',
-            'Funnel Pace',
-            'Overdue Tasks',
-            'Ops Actions',
-            'SLA On-Time',
+            'Remote Teams',
+            'Avg Team Score',
+            'Follow-Ups Needed',
         ] as $kpiLabel) {
             $adminResponse->assertSee($kpiLabel);
         }
@@ -283,9 +284,10 @@ class DashboardKpiAndFinanceTest extends TestCase
         $cards = $adminResponse->viewData('teamScorecards');
         $this->assertCount(8, $cards);
 
-        // Every single card has strictly 3 KPIs and an integer rounded score
+        // Branch managers track 4 bars (Chair Upsells, Staff Evals, Branch Audit, Branch Complaints); all other cards have strictly 3 KPIs
         foreach ($cards as $card) {
-            $this->assertCount(3, $card['kpis'], "Expected strictly 3 KPIs on {$card['name']}");
+            $expectedCount = in_array($card['key'], ['ahana', 'rhea'], true) ? 4 : 3;
+            $this->assertCount($expectedCount, $card['kpis'], "Expected {$expectedCount} KPIs on {$card['name']}");
             $this->assertIsInt($card['overall_rounded']);
         }
 
@@ -299,8 +301,8 @@ class DashboardKpiAndFinanceTest extends TestCase
         $this->assertContains($ahanaCard['status'], ['Off Track', 'At Risk']);
         $this->assertSame('97%', $ahanaCard['kpis'][2]['value_label']); // 96.6% rounded cleanly to '97%'
 
-        // Sana & Arbab are 100% On Target -> Bottleneck auto-sorting puts all 'Off Track' / 'At Risk' cards BEFORE 'On Target' cards
-        $this->assertSame('On Target', $cardsByKey->get('arbab')['status']);
+        // Sana is 100% On Target, while Arbab reflects remote teams needing follow-up when remote teams have 0 data -> Bottleneck auto-sorting puts all 'Off Track' / 'At Risk' cards BEFORE 'On Target' cards
+        $this->assertSame('Off Track', $cardsByKey->get('arbab')['status']);
         $this->assertSame('On Target', $cardsByKey->get('sana')['status']);
         $this->assertSame('Off Track', $cards[0]['status']);
 

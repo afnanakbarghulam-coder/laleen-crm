@@ -39,6 +39,10 @@ class KpiExecutiveScorecardTest extends TestCase
 
     public function test_kpis_executive_scorecard_calculates_ayan_laden_and_sana_metrics_and_late_replies_sla(): void
     {
+        // Pin mid-month so week_start_date (Monday), subDays(2), and elapsed Mondays all remain deterministically in-month.
+        Carbon::setTestNow(Carbon::parse('2026-11-18 14:00:00', 'Asia/Qatar'));
+
+        try {
         $now = now();
         $weekMonday = $now->copy()->startOfWeek(Carbon::MONDAY)->toDateString();
 
@@ -379,12 +383,11 @@ class KpiExecutiveScorecardTest extends TestCase
         $this->assertSame(7500.0, (float) $scorecard['ayan']['wakrah_ad_revenue_qar']);
         $this->assertSame(50.0, (float) $scorecard['ayan']['wakrah_target_pct']);
         $this->assertSame(66.7, (float) $scorecard['ayan']['ad_conversion_pct']);
-        $this->assertSame(0, $scorecard['ayan']['social_late_replies_count']);
-        $this->assertTrue($scorecard['ayan']['social_oversight_passing']);
-        $this->assertSame(4, $scorecard['ayan']['total_kpis_count']);
+        $this->assertArrayNotHasKey('social_oversight_passing', $scorecard['ayan']);
+        $this->assertSame(3, $scorecard['ayan']['total_kpis_count']);
         $expectedWkMtdPct = min(100.0, round((7500.0 / max(1.0, $expectedMtdBranchTarget)) * 100, 1));
         $this->assertSame($expectedWkMtdPct, (float) $scorecard['ayan']['wakrah_mtd_pct']);
-        $this->assertSame(round((100.0 + $expectedWkMtdPct + 100.0 + 100.0) / 4, 1), (float) $scorecard['ayan']['overall_score_pct']);
+        $this->assertSame(round((100.0 + $expectedWkMtdPct + 100.0) / 3, 1), (float) $scorecard['ayan']['overall_score_pct']);
 
         // Assert Laden's metrics (26/day team bookings prorated MTD, 85% chat eval, 30% lead conversion, 48h complaint SLA)
         $this->assertSame(26, $scorecard['laden']['daily_booking_target']);
@@ -423,7 +426,7 @@ class KpiExecutiveScorecardTest extends TestCase
         $this->assertSame(2, $scorecard['sana']['passing_kpis_count']);
         $this->assertSame(100.0, (float) $scorecard['sana']['overall_score_pct']);
 
-        // Assert Ahana's metrics (Old Airport Branch Manager: 100% Monday Staff Eval Compliance when >=1 Monday + 90.0% Mystery Shopper Avg)
+        // Assert Ahana's metrics (Old Airport Branch Manager: 100% Monday Staff Eval Compliance + 90.0% Mystery Shopper Avg + 100% Branch Complaints SLA)
         $nowQatar = now('Asia/Qatar');
         $expectedMondaysCount = count($mondaysInMtd);
         $expectedAhanaEvalPct = $expectedMondaysCount > 0 ? 100.0 : 0.0;
@@ -439,11 +442,15 @@ class KpiExecutiveScorecardTest extends TestCase
         $this->assertSame(90.0, (float) $scorecard['ahana']['mystery_shopper_avg_pct']);
         $this->assertSame(100.0, (float) $scorecard['ahana']['mystery_shopper_attainment_pct']);
         $this->assertTrue($scorecard['ahana']['mystery_shopper_passing']);
-        $this->assertSame($expectedMondaysCount > 0 ? 2 : 1, $scorecard['ahana']['passing_kpis_count']);
-        $this->assertSame(2, $scorecard['ahana']['total_kpis_count']);
-        $this->assertSame(round(($expectedAhanaEvalPct + 100.0) / 2, 1), (float) $scorecard['ahana']['overall_score_pct']);
+        $this->assertSame(1, $scorecard['ahana']['total_complaints_count']);
+        $this->assertSame(0, $scorecard['ahana']['open_complaints_count']);
+        $this->assertSame(100.0, (float) $scorecard['ahana']['complaint_sla_pct']);
+        $this->assertTrue($scorecard['ahana']['complaint_passing']);
+        $this->assertSame($expectedMondaysCount > 0 ? 3 : 2, $scorecard['ahana']['passing_kpis_count']);
+        $this->assertSame(3, $scorecard['ahana']['total_kpis_count']);
+        $this->assertSame(round(($expectedAhanaEvalPct + 100.0 + 100.0) / 3, 1), (float) $scorecard['ahana']['overall_score_pct']);
 
-        // Assert Rhea's metrics (Wakrah Branch Manager: 50% Monday Staff Eval Compliance when Mondays > 0 + 80.0% Mystery Shopper Avg)
+        // Assert Rhea's metrics (Wakrah Branch Manager: 50% Monday Staff Eval Compliance + 80.0% Mystery Shopper Avg + 0% Branch Complaints SLA due to 1 open Wakrah complaint)
         $expectedRheaMondays = (($nowQatar->isMonday() || $nowQatar->isTuesday()) && $expectedMondaysCount > 1)
             ? ($expectedMondaysCount - 1)
             : $expectedMondaysCount;
@@ -460,7 +467,12 @@ class KpiExecutiveScorecardTest extends TestCase
         $this->assertFalse($scorecard['rhea']['mystery_shopper_passing']);
         $expectedRheaMysteryAttainment = min(100.0, round((80.0 / 85.0) * 100, 1));
         $this->assertSame($expectedRheaMysteryAttainment, (float) $scorecard['rhea']['mystery_shopper_attainment_pct']);
-        $this->assertSame(round(($expectedRheaEvalPct + $expectedRheaMysteryAttainment) / 2, 1), (float) $scorecard['rhea']['overall_score_pct']);
+        $this->assertSame(1, $scorecard['rhea']['total_complaints_count']);
+        $this->assertSame(1, $scorecard['rhea']['open_complaints_count']);
+        $this->assertSame(0.0, (float) $scorecard['rhea']['complaint_sla_pct']);
+        $this->assertFalse($scorecard['rhea']['complaint_passing']);
+        $this->assertSame(3, $scorecard['rhea']['total_kpis_count']);
+        $this->assertSame(round(($expectedRheaEvalPct + $expectedRheaMysteryAttainment + 0.0) / 3, 1), (float) $scorecard['rhea']['overall_score_pct']);
 
         // Assert Areeba's metrics (13 bookings today = 100% today target, 13 / (13 * days_elapsed) MTD quota)
         $this->assertSame('Areeba', $scorecard['areeba']['owner']);
@@ -506,8 +518,7 @@ class KpiExecutiveScorecardTest extends TestCase
         $afterInc = $this->actingAs($this->admin)->get(route('kpi.hub', ['month' => $now->format('Y-m')]))->viewData('scorecard');
         $this->assertSame(1, $afterInc['sana']['late_replies_count']);
         $this->assertFalse($afterInc['sana']['replies_sla_passing']);
-        $this->assertSame(1, $afterInc['ayan']['social_late_replies_count']);
-        $this->assertFalse($afterInc['ayan']['social_oversight_passing']);
+        $this->assertSame(3, $afterInc['ayan']['total_kpis_count']);
 
         // 5. Test POST /kpis/late-replies decrement -> restores 0 late replies & PASS status
         $this->actingAs($this->admin)
@@ -521,7 +532,6 @@ class KpiExecutiveScorecardTest extends TestCase
         $afterDec = $this->actingAs($this->admin)->get(route('kpi.hub', ['month' => $now->format('Y-m')]))->viewData('scorecard');
         $this->assertSame(0, $afterDec['sana']['late_replies_count']);
         $this->assertTrue($afterDec['sana']['replies_sla_passing']);
-        $this->assertTrue($afterDec['ayan']['social_oversight_passing']);
 
         // 6. Verify standalone GET /operations loads the clean 3-department Operations Hub and legacy /kpis/operations redirects
         $opsResponse = $this->actingAs($this->admin)->get(route('operations.index'));
@@ -550,6 +560,9 @@ class KpiExecutiveScorecardTest extends TestCase
         $salonStaffResponse->assertSee('Salon Staff Evaluation');
         $salonStaffResponse->assertSee('Branch Evaluation');
         $salonStaffResponse->assertDontSee('Staff Sales Performance');
+        } finally {
+            Carbon::setTestNow();
+        }
     }
 
     public function test_all_nine_boss_approved_kpi_and_operations_fixes(): void

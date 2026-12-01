@@ -261,6 +261,12 @@ class StaffController extends Controller
 
         // ---- HR & Disciplinary (Complaints & Deductions) ----
         $complaintsStaffFilter = $request->filled('complaints_staff') ? (int) $request->complaints_staff : null;
+        $rawComplaintsBranch = strtolower(trim((string) $request->input('complaints_branch', '')));
+        $complaintsBranchFilter = match ($rawComplaintsBranch) {
+            'old_airport' => 'old_airport',
+            'wakrah', 'al_wakrah' => 'wakrah',
+            default => null,
+        };
         $complaintsSearch = $request->filled('complaints_search') ? trim((string) $request->input('complaints_search')) : null;
         $complaintsDate = $request->filled('complaints_date') ? $request->input('complaints_date') : null;
         $complaintsFrom = $request->filled('complaints_from') ? $request->input('complaints_from') : null;
@@ -272,6 +278,7 @@ class StaffController extends Controller
 
         $hrFilterParams = array_filter([
             'complaints_staff' => $complaintsStaffFilter,
+            'complaints_branch' => $complaintsBranchFilter,
             'complaints_search' => $complaintsSearch,
             'complaints_date' => $complaintsDate,
             'complaints_from' => $complaintsFrom,
@@ -283,6 +290,10 @@ class StaffController extends Controller
 
         $complaints = StaffComplaint::with(['staffMembers', 'customer', 'service', 'deductions.staff', 'notices.staff'])
             ->when($complaintsStaffFilter, fn ($q) => $q->whereHas('staffMembers', fn ($s) => $s->where('staff.id', $complaintsStaffFilter)))
+            ->when($complaintsBranchFilter, function ($q) use ($complaintsBranchFilter) {
+                $aliases = $complaintsBranchFilter === 'wakrah' ? ['wakrah', 'al_wakrah'] : ['old_airport'];
+                $q->whereIn('branch', $aliases);
+            })
             ->when($complaintsSearch, function ($q) use ($complaintsSearch) {
                 $q->where(function ($sub) use ($complaintsSearch) {
                     $sub->where('reference_number', 'like', "%{$complaintsSearch}%")

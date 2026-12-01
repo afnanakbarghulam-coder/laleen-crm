@@ -88,8 +88,7 @@ class StaffKpiScorecardService
             periodStart: $window['period_start'],
             periodEnd: $window['period_end'],
             daysInMonth: $window['days_in_month'],
-            daysElapsed: $window['days_elapsed'],
-            sanaData: $sanaData
+            daysElapsed: $window['days_elapsed']
         );
 
         $ladenData = $this->buildLadenSection(
@@ -149,10 +148,16 @@ class StaffKpiScorecardService
             daysInMonth: $window['days_in_month']
         );
 
+        $socialMediaRows = $this->buildSocialMediaSpecialistSections($selectedMonth);
+
         $arbabData = $this->buildArbabSection(
+            selectedMonth: $selectedMonth,
             periodStart: $window['period_start'],
             periodEnd: $window['period_end'],
-            referenceDate: $window['reference_date']
+            referenceDate: $window['reference_date'],
+            ayanData: $ayanData,
+            ladenData: $ladenData,
+            socialMediaRows: $socialMediaRows
         );
 
         $sundusData = $this->buildSundusSection(
@@ -173,8 +178,6 @@ class StaffKpiScorecardService
             monthEnd: $monthEnd,
             referenceDate: $window['reference_date']
         );
-
-        $socialMediaRows = $this->buildSocialMediaSpecialistSections($selectedMonth);
 
         return [
             'month' => $selectedMonth,
@@ -202,6 +205,50 @@ class StaffKpiScorecardService
     }
 
     /**
+     * Lightweight single-source-of-truth helper for Home Dashboard (`DashboardScorecardBuilder`)
+     * computing strictly the Ops Lead Remote Team KPI Attainment summary without extra branch/salon queries.
+     *
+     * @return array<string, mixed>
+     */
+    public function buildOpsLeadRemoteTeamSummary(
+        string $selectedMonth,
+        Carbon $monthStart,
+        Carbon $monthEnd,
+        bool $isCurrentMonth
+    ): array {
+        $window = $this->resolvePeriodWindow($selectedMonth, $monthStart, $monthEnd, $isCurrentMonth);
+
+        $ayanData = $this->buildAyanSection(
+            selectedMonth: $selectedMonth,
+            periodStart: $window['period_start'],
+            periodEnd: $window['period_end'],
+            daysInMonth: $window['days_in_month'],
+            daysElapsed: $window['days_elapsed']
+        );
+
+        $ladenData = $this->buildLadenSection(
+            periodStart: $window['period_start'],
+            periodEnd: $window['period_end'],
+            monthEnd: $monthEnd,
+            isCurrentMonth: $isCurrentMonth,
+            daysInMonth: $window['days_in_month'],
+            daysElapsed: $window['days_elapsed']
+        );
+
+        $socialMediaRows = $this->buildSocialMediaSpecialistSections($selectedMonth);
+
+        return $this->buildArbabSection(
+            selectedMonth: $selectedMonth,
+            periodStart: $window['period_start'],
+            periodEnd: $window['period_end'],
+            referenceDate: $window['reference_date'],
+            ayanData: $ayanData,
+            ladenData: $ladenData,
+            socialMediaRows: $socialMediaRows
+        );
+    }
+
+    /**
      * Build the presentation view-models (header meta + exact KPI cards) for ALL executive & salon staff owners on `/kpis`.
      *
      * @param  array<string, mixed>  $scorecard
@@ -217,7 +264,7 @@ class StaffKpiScorecardService
             'rhea' => $this->presentBranchManager('rhea', $scorecard['rhea'], $ctx, $viewer),
             'laden' => $this->presentLaden($scorecard['laden'], $ctx, $viewer),
             'arbab' => $this->presentArbab($scorecard['arbab'], $ctx, $viewer),
-            'ayan' => $this->presentAyan($scorecard['ayan'], $scorecard['sana'], $ctx, $viewer),
+            'ayan' => $this->presentAyan($scorecard['ayan'], $ctx, $viewer),
             'sana' => $this->presentSana($scorecard['sana'], $ctx, $viewer),
             'areeba' => $this->presentChatAgent('areeba', $scorecard['areeba'], $ctx, $viewer),
             'zoya' => $this->presentChatAgent('zoya', $scorecard['zoya'], $ctx, $viewer),
@@ -402,23 +449,14 @@ class StaffKpiScorecardService
         }
 
         if ($key === 'ayan') {
-            $sanaData = $this->buildSanaSection(
-                $window['period_start'],
-                $window['period_end'],
-                $monthStart,
-                $isCurrentMonth,
-                $window['days_elapsed'],
-                $window['short_period_badge']
-            );
             $data = $this->buildAyanSection(
                 $selectedMonth,
                 $window['period_start'],
                 $window['period_end'],
                 $window['days_in_month'],
-                $window['days_elapsed'],
-                $sanaData
+                $window['days_elapsed']
             );
-            $vm = $this->presentAyan($data, $sanaData, $ctx, $effectiveViewer);
+            $vm = $this->presentAyan($data, $ctx, $effectiveViewer);
             $vm['display_name'] = $displayName;
             $vm['role_subtitle'] = "{$roleLabel} — {$data['total_kpis_count']} Executive KPIs";
             $vm['raw'] = $data;
@@ -537,14 +575,34 @@ class StaffKpiScorecardService
         }
 
         if ($key === 'arbab') {
-            $data = $this->buildArbabSection(
+            $ayanData = $this->buildAyanSection(
+                selectedMonth: $selectedMonth,
                 periodStart: $window['period_start'],
                 periodEnd: $window['period_end'],
-                referenceDate: $window['reference_date']
+                daysInMonth: $window['days_in_month'],
+                daysElapsed: $window['days_elapsed']
+            );
+            $ladenData = $this->buildLadenSection(
+                periodStart: $window['period_start'],
+                periodEnd: $window['period_end'],
+                monthEnd: $monthEnd,
+                isCurrentMonth: $isCurrentMonth,
+                daysInMonth: $window['days_in_month'],
+                daysElapsed: $window['days_elapsed']
+            );
+            $socialMediaRows = $this->buildSocialMediaSpecialistSections($selectedMonth);
+
+            $data = $this->buildArbabSection(
+                selectedMonth: $selectedMonth,
+                periodStart: $window['period_start'],
+                periodEnd: $window['period_end'],
+                referenceDate: $window['reference_date'],
+                ayanData: $ayanData,
+                ladenData: $ladenData,
+                socialMediaRows: $socialMediaRows
             );
             $vm = $this->presentArbab($data, $ctx, $effectiveViewer, $displayName);
             $vm['display_name'] = $displayName;
-            $vm['role_subtitle'] = "{$roleLabel} — {$data['total_kpis_count']} Operational KPIs";
             $vm['raw'] = $data;
 
             return $vm;
@@ -873,8 +931,7 @@ class StaffKpiScorecardService
         Carbon $periodStart,
         Carbon $periodEnd,
         int $daysInMonth,
-        int $daysElapsed,
-        array $sanaData
+        int $daysElapsed
     ): array {
         $adLeadColumns = ['id', 'date', 'customer_id', 'phone', 'branch', 'ticket_amount', 'category', 'lead_id'];
         if (Schema::hasTable('ad_lead_entries') && Schema::hasColumn('ad_lead_entries', 'old_airport_amount')) {
@@ -919,22 +976,19 @@ class StaffKpiScorecardService
         $scalingAdsCount = $monthlyAds->where('phase', 'Scaling')->count();
         $testingAdsCount = $monthlyAds->where('phase', 'Testing')->count();
 
-        $ayanKpi3Pct = (float) ($sanaData['overall_score_pct'] ?? 0);
-        $ayanKpi3Passing = ((int) ($sanaData['below_floor_count'] ?? 1) === 0);
-        $effectiveLateReplies = (int) ($sanaData['late_replies_count'] ?? 0);
-
         $oaRevPassing = ($oaAdRevenueQar >= $mtdBranchAdTarget);
         $wkRevPassing = ($wkAdRevenueQar >= $mtdBranchAdTarget);
         $ayanConvPassing = ($adConversionPct >= self::AYAN_AD_CONVERSION_TARGET_PCT);
 
-        $ayanPassingCount = ($oaRevPassing ? 1 : 0) + ($wkRevPassing ? 1 : 0) + ($ayanConvPassing ? 1 : 0) + ($ayanKpi3Passing ? 1 : 0);
-        $ayanTotalKpis = 4;
+        // Strictly 3 Paid Ads Executive KPIs: Old Airport Ad Revenue, Wakrah Ad Revenue, Ad Booking Conversion
+        $ayanPassingCount = ($oaRevPassing ? 1 : 0) + ($wkRevPassing ? 1 : 0) + ($ayanConvPassing ? 1 : 0);
+        $ayanTotalKpis = 3;
         $ayanFailingCount = $ayanTotalKpis - $ayanPassingCount;
-        $ayanOverallScorePct = round(($oaAdMtdPct + $wkAdMtdPct + $adConversionAchievementPct + $ayanKpi3Pct) / 4, 1);
+        $ayanOverallScorePct = round(($oaAdMtdPct + $wkAdMtdPct + $adConversionAchievementPct) / 3, 1);
 
         return [
             'owner' => 'Ayan',
-            'role' => 'Marketing, Ads Revenue & Content Oversight',
+            'role' => 'Marketing & Ads Lead',
             'branch_target_qar' => self::AYAN_BRANCH_AD_REVENUE_TARGET_QAR,
             'combined_target_qar' => self::AYAN_COMBINED_AD_REVENUE_TARGET_QAR,
             'daily_branch_target_qar' => $dailyBranchAdTarget,
@@ -958,12 +1012,10 @@ class StaffKpiScorecardService
             'ad_conversion_pct' => $adConversionPct,
             'ad_conversion_target_pct' => self::AYAN_AD_CONVERSION_TARGET_PCT,
             'ad_conversion_achievement_pct' => $adConversionAchievementPct,
+            'ad_conversion_passing' => $ayanConvPassing,
             'monthly_ads_total' => $monthlyAds->count(),
             'scaling_ads_count' => $scalingAdsCount,
             'testing_ads_count' => $testingAdsCount,
-            'social_oversight_pct' => $ayanKpi3Pct,
-            'social_late_replies_count' => $effectiveLateReplies,
-            'social_oversight_passing' => $ayanKpi3Passing,
             'overall_score_pct' => $ayanOverallScorePct,
             'passing_kpis_count' => $ayanPassingCount,
             'total_kpis_count' => $ayanTotalKpis,
@@ -1060,71 +1112,27 @@ class StaffKpiScorecardService
                 ->count()
             : 0;
 
-        // KPI 4: Complaint Resolution SLA (<= 48 Hours)
-        $monthComplaints = Schema::hasTable('staff_complaints')
-            ? StaffComplaint::with('notices')
-                ->whereDate('complaint_date', '>=', $periodStart->toDateString())
-                ->whereDate('complaint_date', '<=', $periodEnd->toDateString())
-                ->get()
-            : collect();
+        // KPI 4: Complaint Resolution SLA (<= 48 Hours) — includes unresolved complaints carried over from prior months
+        $complaintStats = $this->computeComplaintSlaMetrics(
+            periodStart: $periodStart,
+            periodEnd: $periodEnd,
+            isCurrentMonth: $isCurrentMonth,
+            branch: null,
+            requireZeroOpenToPass: false
+        );
 
-        $totalComplaintsCount = $monthComplaints->count();
-        $resolvedWithin48hCount = 0;
-        $breachingResolvedCount = 0;
-        $openWithin48hCount = 0;
-        $openComplaintsCount = 0;
-        $breachingOpenCount = 0;
-        $oldestOpenAgeHours = 0;
-
-        foreach ($monthComplaints as $complaint) {
-            $complaintDateStr = $complaint->complaint_date
-                ? Carbon::parse($complaint->complaint_date)->toDateString()
-                : ($complaint->created_at ? Carbon::parse($complaint->created_at)->toDateString() : $periodStart->toDateString());
-
-            if (filled($complaint->complaint_time)) {
-                $slaStartAt = Carbon::parse($complaintDateStr . ' ' . trim((string) $complaint->complaint_time));
-            } elseif ($complaint->created_at && Carbon::parse($complaint->created_at)->toDateString() === $complaintDateStr) {
-                $slaStartAt = Carbon::parse($complaint->created_at);
-            } else {
-                $slaStartAt = Carbon::parse($complaintDateStr)->startOfDay();
-                if ($complaint->created_at && Carbon::parse($complaint->created_at)->lt($slaStartAt)) {
-                    $slaStartAt = Carbon::parse($complaint->created_at);
-                }
-            }
-
-            $isResolved = ($complaint->is_staff_mistake !== null || $complaint->notices->isNotEmpty());
-
-            if ($isResolved) {
-                $resolvedAt = $complaint->resolved_at
-                    ? Carbon::parse($complaint->resolved_at)
-                    : ($complaint->updated_at ? Carbon::parse($complaint->updated_at) : $slaStartAt);
-                $resolutionHours = max(0.0, $slaStartAt->diffInMinutes($resolvedAt, false) / 60.0);
-                if ($resolutionHours <= self::LADEN_COMPLAINT_SLA_HOURS) {
-                    $resolvedWithin48hCount++;
-                } else {
-                    $breachingResolvedCount++;
-                }
-            } else {
-                $openComplaintsCount++;
-                $openElapsedHours = max(0.0, $slaStartAt->diffInMinutes(now(), false) / 60.0);
-                $ageHours = (int) floor($openElapsedHours);
-                if ($ageHours > $oldestOpenAgeHours) {
-                    $oldestOpenAgeHours = $ageHours;
-                }
-                if ($openElapsedHours > self::LADEN_COMPLAINT_SLA_HOURS) {
-                    $breachingOpenCount++;
-                } else {
-                    $openWithin48hCount++;
-                }
-            }
-        }
-
-        $compliantComplaintsCount = $resolvedWithin48hCount + $openWithin48hCount;
-        $complaintSlaPct = $totalComplaintsCount > 0
-            ? round(($compliantComplaintsCount / $totalComplaintsCount) * 100, 1)
-            : 100.0;
-
-        $ladenComplaintPassing = ($breachingResolvedCount === 0 && $breachingOpenCount === 0);
+        $totalComplaintsCount = $complaintStats['total_complaints_count'];
+        $carriedOverComplaintsCount = $complaintStats['carried_over_complaints_count'];
+        $carriedOverOpenCount = $complaintStats['carried_over_open_complaints_count'];
+        $resolvedWithin48hCount = $complaintStats['resolved_within_48h_count'];
+        $breachingResolvedCount = $complaintStats['breaching_resolved_count'];
+        $openWithin48hCount = $complaintStats['open_within_48h_count'];
+        $openComplaintsCount = $complaintStats['open_complaints_count'];
+        $breachingOpenCount = $complaintStats['breaching_open_count'];
+        $oldestOpenAgeHours = $complaintStats['oldest_open_age_hours'];
+        $compliantComplaintsCount = $complaintStats['compliant_complaints_count'];
+        $complaintSlaPct = $complaintStats['complaint_sla_pct'];
+        $ladenComplaintPassing = $complaintStats['complaint_passing'];
 
         $ladenPassingCount = ($ladenBookingPassing ? 1 : 0)
             + ($ladenChatPassing ? 1 : 0)
@@ -1171,6 +1179,8 @@ class StaffKpiScorecardService
             'overdue_followups_count' => $overdueFollowupsCount,
             'complaint_sla_hours' => self::LADEN_COMPLAINT_SLA_HOURS,
             'total_complaints_count' => $totalComplaintsCount,
+            'carried_over_complaints_count' => $carriedOverComplaintsCount,
+            'carried_over_open_complaints_count' => $carriedOverOpenCount,
             'resolved_within_48h_count' => $resolvedWithin48hCount,
             'breaching_resolved_count' => $breachingResolvedCount,
             'open_within_48h_count' => $openWithin48hCount,
@@ -1403,7 +1413,12 @@ class StaffKpiScorecardService
 
         $mysteryShopperPassing = ($auditsCountMtd > 0 && $mysteryShopperAvgPct >= self::BRANCH_MYSTERY_SHOPPER_TARGET_PCT);
 
-        // KPI 3: Branch-Scoped Stock Management Health & MTD Activity
+        // KPI 3: Branch Complaints Resolution SLA (<= 48h, strictly branch-scoped, with prior-month carry-over)
+        $complaints = $this->computeBranchComplaintSlaMetrics($branch, $periodStart, $periodEnd, $isCurrentMonth);
+        $complaintSlaPct = (float) $complaints['complaint_sla_pct'];
+        $complaintPassing = (bool) $complaints['complaint_passing'];
+
+        // KPI 4 (conditional when stock items configured): Branch-Scoped Stock Management Health & MTD Activity
         $stock = $this->computeBranchStockMetrics($branch, $periodStart, $periodEnd);
         $hasStockData = (bool) $stock['has_stock_data'];
         $stockHealthPct = $stock['stock_health_pct'];
@@ -1412,13 +1427,16 @@ class StaffKpiScorecardService
         if ($hasStockData && $stockHealthPct !== null) {
             $passingCount = ($evalCompliancePassing ? 1 : 0)
                 + ($mysteryShopperPassing ? 1 : 0)
+                + ($complaintPassing ? 1 : 0)
                 + ($stockPassing ? 1 : 0);
-            $totalKpis = 3;
-            $overallPct = round(($evalCompliancePct + $mysteryShopperAttainmentPct + (float) $stockHealthPct) / 3, 1);
+            $totalKpis = 4;
+            $overallPct = round(($evalCompliancePct + $mysteryShopperAttainmentPct + $complaintSlaPct + (float) $stockHealthPct) / 4, 1);
         } else {
-            $passingCount = ($evalCompliancePassing ? 1 : 0) + ($mysteryShopperPassing ? 1 : 0);
-            $totalKpis = 2;
-            $overallPct = round(($evalCompliancePct + $mysteryShopperAttainmentPct) / 2, 1);
+            $passingCount = ($evalCompliancePassing ? 1 : 0)
+                + ($mysteryShopperPassing ? 1 : 0)
+                + ($complaintPassing ? 1 : 0);
+            $totalKpis = 3;
+            $overallPct = round(($evalCompliancePct + $mysteryShopperAttainmentPct + $complaintSlaPct) / 3, 1);
         }
         $failingCount = $totalKpis - $passingCount;
 
@@ -1437,6 +1455,16 @@ class StaffKpiScorecardService
             'mystery_shopper_target_pct' => self::BRANCH_MYSTERY_SHOPPER_TARGET_PCT,
             'mystery_shopper_attainment_pct' => $mysteryShopperAttainmentPct,
             'mystery_shopper_passing' => $mysteryShopperPassing,
+            'total_complaints_count' => $complaints['total_complaints_count'],
+            'carried_over_complaints_count' => $complaints['carried_over_complaints_count'],
+            'carried_over_open_complaints_count' => $complaints['carried_over_open_complaints_count'],
+            'resolved_within_48h_count' => $complaints['resolved_within_48h_count'],
+            'breaching_resolved_count' => $complaints['breaching_resolved_count'],
+            'open_complaints_count' => $complaints['open_complaints_count'],
+            'breaching_open_count' => $complaints['breaching_open_count'],
+            'oldest_open_age_hours' => $complaints['oldest_open_age_hours'],
+            'complaint_sla_pct' => $complaintSlaPct,
+            'complaint_passing' => $complaintPassing,
             'stock_branch' => $stock['stock_branch'],
             'stock_has_data' => $hasStockData,
             'stock_tracked_items_count' => $stock['tracked_items_count'],
@@ -1455,6 +1483,204 @@ class StaffKpiScorecardService
             'total_kpis_count' => $totalKpis,
             'below_floor_count' => $failingCount,
             'is_passing_all' => $failingCount === 0,
+        ];
+    }
+
+    /**
+     * Public helper for Home Dashboard (`DashboardScorecardBuilder`) & Branch Managers
+     * so Branch Complaints SLA + prior-month carry-over math has a single source of truth.
+     *
+     * @return array<string, mixed>
+     */
+    public function computeBranchComplaintSlaMetrics(
+        string $branch,
+        Carbon $periodStart,
+        Carbon $periodEnd,
+        bool $isCurrentMonth
+    ): array {
+        return $this->computeComplaintSlaMetrics(
+            periodStart: $periodStart,
+            periodEnd: $periodEnd,
+            isCurrentMonth: $isCurrentMonth,
+            branch: $branch,
+            requireZeroOpenToPass: true
+        );
+    }
+
+    /**
+     * Shared Complaint Resolution SLA evaluator (<= 48h) with unresolved prior-month carry-over.
+     * - When `$branch === null` (Laden): company-wide complaints; current-month open < 48h stays compliant,
+     *   while carried-over open or > 48h open complaints breach SLA until resolved.
+     * - When `$branch !== null` & `$requireZeroOpenToPass === true` (Branch Managers): strictly branch-scoped;
+     *   passes (100%) ONLY when `open_complaints_count === 0` AND all resolved complaints met <= 48h SLA.
+     *
+     * @return array<string, mixed>
+     */
+    private function computeComplaintSlaMetrics(
+        Carbon $periodStart,
+        Carbon $periodEnd,
+        bool $isCurrentMonth,
+        ?string $branch = null,
+        bool $requireZeroOpenToPass = false
+    ): array {
+        $periodStartDate = $periodStart->toDateString();
+        $periodEndDate = $periodEnd->toDateString();
+        $periodStartTs = $periodStart->copy()->startOfDay();
+        $periodEndTs = $periodEnd->copy()->endOfDay();
+        $evalCutoff = $isCurrentMonth ? now() : $periodEndTs->copy();
+
+        $branchAliases = null;
+        if ($branch !== null) {
+            $normalizedBranch = strtolower(trim($branch));
+            $branchAliases = in_array($normalizedBranch, ['wakrah', 'al_wakrah'], true)
+                ? ['wakrah', 'al_wakrah']
+                : [$normalizedBranch];
+        }
+
+        $candidateComplaints = Schema::hasTable('staff_complaints')
+            ? StaffComplaint::with('notices')
+                ->when($branchAliases !== null, fn ($q) => $q->whereIn('branch', $branchAliases))
+                ->where(function ($q) use ($periodStartDate, $periodEndDate, $periodStartTs, $periodEndTs) {
+                    // 1. Created / dated inside the selected month
+                    $q->where(function ($inMonth) use ($periodStartDate, $periodEndDate, $periodStartTs, $periodEndTs) {
+                        $inMonth->where(function ($byDate) use ($periodStartDate, $periodEndDate) {
+                            $byDate->whereNotNull('complaint_date')
+                                ->whereDate('complaint_date', '>=', $periodStartDate)
+                                ->whereDate('complaint_date', '<=', $periodEndDate);
+                        })->orWhere(function ($byCreated) use ($periodStartTs, $periodEndTs) {
+                            $byCreated->whereNull('complaint_date')
+                                ->whereBetween('created_at', [$periodStartTs, $periodEndTs]);
+                        });
+                    })
+                    // 2. OR created / dated in a previous month AND still unresolved or resolved during/after the selected month
+                    ->orWhere(function ($prior) use ($periodStartDate, $periodStartTs) {
+                        $prior->where(function ($beforeMonth) use ($periodStartDate, $periodStartTs) {
+                            $beforeMonth->where(function ($d) use ($periodStartDate) {
+                                $d->whereNotNull('complaint_date')
+                                    ->whereDate('complaint_date', '<', $periodStartDate);
+                            })->orWhere(function ($c) use ($periodStartTs) {
+                                $c->whereNull('complaint_date')
+                                    ->where('created_at', '<', $periodStartTs);
+                            });
+                        })->where(function ($activeInMonth) use ($periodStartTs) {
+                            $activeInMonth->where(function ($openQ) {
+                                $openQ->whereNull('resolved_at')
+                                    ->whereNull('is_staff_mistake');
+                            })->orWhere('resolved_at', '>=', $periodStartTs)
+                                ->orWhere(function ($legacyResolved) use ($periodStartTs) {
+                                    $legacyResolved->whereNull('resolved_at')
+                                        ->whereNotNull('is_staff_mistake')
+                                        ->where('updated_at', '>=', $periodStartTs);
+                                });
+                        });
+                    });
+                })
+                ->get()
+            : collect();
+
+        $totalComplaintsCount = 0;
+        $carriedOverComplaintsCount = 0;
+        $carriedOverOpenCount = 0;
+        $resolvedWithin48hCount = 0;
+        $breachingResolvedCount = 0;
+        $openWithin48hCount = 0;
+        $openComplaintsCount = 0;
+        $breachingOpenCount = 0;
+        $oldestOpenAgeHours = 0;
+
+        foreach ($candidateComplaints as $complaint) {
+            $complaintDateStr = $complaint->complaint_date
+                ? Carbon::parse($complaint->complaint_date)->toDateString()
+                : ($complaint->created_at ? Carbon::parse($complaint->created_at)->toDateString() : $periodStartDate);
+
+            $isCarriedOver = $complaintDateStr < $periodStartDate;
+
+            if (filled($complaint->complaint_time)) {
+                $slaStartAt = Carbon::parse($complaintDateStr . ' ' . trim((string) $complaint->complaint_time));
+            } elseif ($complaint->created_at && Carbon::parse($complaint->created_at)->toDateString() === $complaintDateStr) {
+                $slaStartAt = Carbon::parse($complaint->created_at);
+            } else {
+                $slaStartAt = Carbon::parse($complaintDateStr)->startOfDay();
+                if ($complaint->created_at && Carbon::parse($complaint->created_at)->lt($slaStartAt)) {
+                    $slaStartAt = Carbon::parse($complaint->created_at);
+                }
+            }
+
+            $isResolvedEver = ($complaint->resolved_at !== null || $complaint->is_staff_mistake !== null || $complaint->notices->isNotEmpty());
+            $resolvedAt = null;
+            $isResolvedAsOfPeriod = false;
+
+            if ($isResolvedEver) {
+                $resolvedAt = $complaint->resolved_at
+                    ? Carbon::parse($complaint->resolved_at)
+                    : ($complaint->updated_at ? Carbon::parse($complaint->updated_at) : $slaStartAt);
+
+                // Prior-month complaint already resolved BEFORE the selected month started does NOT carry over
+                if ($isCarriedOver && $resolvedAt->lt($periodStartTs)) {
+                    continue;
+                }
+
+                $isResolvedAsOfPeriod = $isCurrentMonth
+                    ? $resolvedAt->lte($periodEndTs)
+                    : $resolvedAt->lte($evalCutoff);
+            }
+
+            $totalComplaintsCount++;
+            if ($isCarriedOver) {
+                $carriedOverComplaintsCount++;
+            }
+
+            if ($isResolvedAsOfPeriod && $resolvedAt !== null) {
+                $resolutionHours = max(0.0, $slaStartAt->diffInMinutes($resolvedAt, false) / 60.0);
+                if ($resolutionHours <= self::LADEN_COMPLAINT_SLA_HOURS) {
+                    $resolvedWithin48hCount++;
+                } else {
+                    $breachingResolvedCount++;
+                }
+            } else {
+                $openComplaintsCount++;
+                if ($isCarriedOver) {
+                    $carriedOverOpenCount++;
+                }
+                $openElapsedHours = max(0.0, $slaStartAt->diffInMinutes($evalCutoff, false) / 60.0);
+                $ageHours = (int) floor($openElapsedHours);
+                if ($ageHours > $oldestOpenAgeHours) {
+                    $oldestOpenAgeHours = $ageHours;
+                }
+
+                if ($requireZeroOpenToPass || $isCarriedOver || $openElapsedHours > self::LADEN_COMPLAINT_SLA_HOURS) {
+                    $breachingOpenCount++;
+                } else {
+                    $openWithin48hCount++;
+                }
+            }
+        }
+
+        $compliantComplaintsCount = $requireZeroOpenToPass
+            ? $resolvedWithin48hCount
+            : ($resolvedWithin48hCount + $openWithin48hCount);
+
+        $complaintSlaPct = $totalComplaintsCount > 0
+            ? round(($compliantComplaintsCount / $totalComplaintsCount) * 100, 1)
+            : 100.0;
+
+        $complaintPassing = $requireZeroOpenToPass
+            ? ($openComplaintsCount === 0 && $breachingResolvedCount === 0)
+            : ($breachingResolvedCount === 0 && $breachingOpenCount === 0 && $carriedOverOpenCount === 0);
+
+        return [
+            'total_complaints_count' => $totalComplaintsCount,
+            'carried_over_complaints_count' => $carriedOverComplaintsCount,
+            'carried_over_open_complaints_count' => $carriedOverOpenCount,
+            'resolved_within_48h_count' => $resolvedWithin48hCount,
+            'breaching_resolved_count' => $breachingResolvedCount,
+            'open_within_48h_count' => $openWithin48hCount,
+            'open_complaints_count' => $openComplaintsCount,
+            'breaching_open_count' => $breachingOpenCount,
+            'oldest_open_age_hours' => $oldestOpenAgeHours,
+            'compliant_complaints_count' => $compliantComplaintsCount,
+            'complaint_sla_pct' => $complaintSlaPct,
+            'complaint_passing' => $complaintPassing,
         ];
     }
 
@@ -1617,62 +1843,72 @@ class StaffKpiScorecardService
     }
 
     /**
-     * Build Arbab (Operations Lead) KPIs: Overdue Tasks, Ops Actions Completion, SLA On-Time.
-     * Matches DashboardScorecardBuilder::buildArbabCard() formulas cleanly.
+     * Resolve active Ops Lead display name dynamically from active `ops_lead` users,
+     * falling back cleanly to 'Arbab' when no active user record exists yet.
      */
-    private function buildArbabSection(Carbon $periodStart, Carbon $periodEnd, Carbon $referenceDate): array
+    private function resolveOpsLeadDisplayName(string $fallback = 'Arbab'): string
     {
+        if (!Schema::hasTable('users')) {
+            return $fallback;
+        }
+
+        $opsUser = User::query()
+            ->with('staff:id,user_id,name')
+            ->where('is_active', true)
+            ->whereRaw("LOWER(TRIM(COALESCE(role, ''))) = 'ops_lead'")
+            ->orderBy('id')
+            ->first(['id', 'name', 'email', 'role', 'is_active']);
+
+        if (!$opsUser) {
+            return $fallback;
+        }
+
+        $fullName = trim((string) ($opsUser->staff?->name ?: $opsUser->name));
+        if ($fullName === '') {
+            return $fallback;
+        }
+
+        $firstWord = explode(' ', $fullName)[0] ?? $fullName;
+        if (strcasecmp($firstWord, $fallback) === 0) {
+            return $fallback;
+        }
+
+        return $fullName;
+    }
+
+    /**
+     * Build the Ops Lead (`ops_lead` / Arbab) Remote Team KPI Attainment Scorecard.
+     * Auto-syncs 100% from existing live remote team scorecards (zero duplicate math):
+     *   1. Marketing & Ads Lead (Ayan — 3 Paid Ads KPIs)
+     *   2. Customer Service & Sales Lead (Laden — 4 CS/Sales KPIs, incl. carried-over complaints)
+     *   3. Social Media Editor (100-point scorecard; >= 85 Target Met = Passing)
+     *   4. Social Media Agent (100-point scorecard; >= 85 Target Met = Passing)
+     *
+     * Strict Pass Rule: Ops Lead passes ONLY when 100% of tracked remote teams are passing.
+     *
+     * @param  array<string, mixed>  $ayanData
+     * @param  array<string, mixed>  $ladenData
+     * @param  list<array<string, mixed>>  $socialMediaRows
+     * @return array<string, mixed>
+     */
+    private function buildArbabSection(
+        string $selectedMonth,
+        Carbon $periodStart,
+        Carbon $periodEnd,
+        Carbon $referenceDate,
+        array $ayanData,
+        array $ladenData,
+        array $socialMediaRows
+    ): array {
+        $ownerName = $this->resolveOpsLeadDisplayName('Arbab');
+
+        // Keep open Ops Tracker items for the Operations Lead portal summary table
         $currentMonday = $referenceDate->copy()->startOfWeek(Carbon::MONDAY)->startOfDay();
         OpsActionItem::$referenceWeekMonday = $currentMonday->toDateString();
 
-        $activeWeekItems = Schema::hasTable('ops_action_items')
-            ? OpsActionItem::forWeek($currentMonday)->get()
-            : collect();
-        $periodItems = Schema::hasTable('ops_action_items')
-            ? OpsActionItem::query()->whereBetween('created_at', [$periodStart, $periodEnd])->get()
-            : collect();
         $openItems = Schema::hasTable('ops_action_items')
             ? OpsActionItem::query()->where('is_completed', false)->executionOrder()->get()
             : collect();
-
-        /** @var Collection<int, OpsActionItem> $opsItems */
-        $opsItems = $activeWeekItems->concat($periodItems)->concat($openItems)->unique('id')->values();
-        $totalCount = $opsItems->count();
-        $completedCount = $opsItems->where('is_completed', true)->count();
-        $pendingCount = $openItems->count();
-        $overdueCount = $openItems->filter(fn (OpsActionItem $i) => (bool) $i->is_overdue)->count();
-        $urgentCount = $openItems->filter(fn (OpsActionItem $i) => $i->priority === 'urgent')->count();
-
-        $onTimeCount = $opsItems->filter(function (OpsActionItem $item): bool {
-            if (!$item->is_completed) {
-                return !$item->is_overdue;
-            }
-            if (!$item->completed_at) {
-                return true;
-            }
-
-            return Carbon::parse($item->completed_at)->lte($item->effectiveDueAt());
-        })->count();
-
-        if ($totalCount === 0) {
-            $zeroOverduePct = 100.0;
-            $completionPct = 100.0;
-            $slaPct = 100.0;
-        } else {
-            $zeroOverduePct = $overdueCount === 0
-                ? 100.0
-                : max(0.0, 45.0 - (($overdueCount - 1) * 20.0));
-            $completionPct = round(($completedCount / $totalCount) * 100, 1);
-            $slaPct = round(($onTimeCount / $totalCount) * 100, 1);
-        }
-
-        $overduePassing = ($overdueCount === 0);
-        $completionPassing = ($totalCount === 0 || $completionPct >= self::ARBAB_COMPLETION_TARGET_PCT);
-        $slaPassing = ($totalCount === 0 || $slaPct >= self::ARBAB_SLA_TARGET_PCT);
-
-        $passingCount = ($overduePassing ? 1 : 0) + ($completionPassing ? 1 : 0) + ($slaPassing ? 1 : 0);
-        $totalKpis = 3;
-        $overallPct = round(($zeroOverduePct + $completionPct + $slaPct) / 3, 1);
 
         $openItemList = $openItems->take(12)->map(fn (OpsActionItem $i) => [
             'id' => $i->id,
@@ -1684,28 +1920,274 @@ class StaffKpiScorecardService
             'assignees' => implode(', ', $i->assignee_list),
         ])->values()->all();
 
+        $remoteTeams = [];
+
+        // 1. Marketing & Ads Lead (Ayan — strictly 3 Paid Ads KPIs)
+        $ayanPct = (float) ($ayanData['overall_score_pct'] ?? 0.0);
+        $ayanPassing = !empty($ayanData['is_passing_all']);
+        $ayanPassCnt = (int) ($ayanData['passing_kpis_count'] ?? 0);
+        $ayanTotalCnt = (int) ($ayanData['total_kpis_count'] ?? 3);
+        $ayanGap = 'All 3 Ads KPIs passing';
+        if (!$ayanPassing) {
+            if (empty($ayanData['old_airport_mtd_passing']) && empty($ayanData['wakrah_mtd_passing'])) {
+                $ayanGap = "{$ayanPassCnt}/{$ayanTotalCnt} Ads KPIs · Branch ad revenue below target";
+            } elseif (empty($ayanData['old_airport_mtd_passing'])) {
+                $ayanGap = 'Old Airport Ad Revenue ' . number_format((float) ($ayanData['old_airport_mtd_pct'] ?? 0), 0) . '% of MTD target';
+            } elseif (empty($ayanData['wakrah_mtd_passing'])) {
+                $ayanGap = 'Wakrah Ad Revenue ' . number_format((float) ($ayanData['wakrah_mtd_pct'] ?? 0), 0) . '% of MTD target';
+            } else {
+                $ayanGap = 'Ad Conversion ' . number_format((float) ($ayanData['ad_conversion_pct'] ?? 0), 1) . '% (Target ≥ 20%)';
+            }
+        }
+        $remoteTeams[] = $this->formatRemoteTeamRow(
+            teamKey: 'ayan',
+            teamLabel: 'Marketing & Ads Lead',
+            staffName: (string) ($ayanData['owner'] ?? 'Ayan'),
+            ownerKey: 'ayan',
+            inHub: true,
+            scorePct: $ayanPct,
+            scoreUnit: '%',
+            passing: $ayanPassing,
+            gapCallout: $ayanGap,
+            icon: 'trending-up'
+        );
+
+        // 2. Customer Service & Sales Lead (Laden — 4 CS/Sales KPIs including carried-over complaints; rolls up chat agents without double-counting)
+        $ladenPct = (float) ($ladenData['overall_score_pct'] ?? 0.0);
+        $ladenPassing = !empty($ladenData['is_passing_all']);
+        $openCmp = (int) ($ladenData['open_complaints_count'] ?? 0);
+        $carriedOpenCmp = (int) ($ladenData['carried_over_open_complaints_count'] ?? 0);
+        $ladenGap = 'All 4 CS & Sales KPIs passing';
+        if (!$ladenPassing) {
+            if (empty($ladenData['complaint_passing']) && $openCmp > 0) {
+                $ladenGap = "{$openCmp} Open " . Str::plural('Complaint', $openCmp)
+                    . ($carriedOpenCmp > 0 ? " ({$carriedOpenCmp} carried over)" : '');
+            } elseif (empty($ladenData['booking_passing'])) {
+                $ladenGap = 'Bookings ' . (int) ($ladenData['mtd_bookings_count'] ?? 0)
+                    . '/' . (int) ($ladenData['mtd_target_bookings'] ?? 0) . ' MTD';
+            } elseif (empty($ladenData['chat_passing'])) {
+                $ladenGap = 'Chat QA ' . number_format((float) ($ladenData['chat_eval_avg_pct'] ?? 0), 1) . '% (Target ≥ 85%)';
+            } elseif (empty($ladenData['lead_conv_passing'])) {
+                $ladenGap = 'Lead Conv ' . number_format((float) ($ladenData['lead_conversion_pct'] ?? 0), 1) . '% (Target ≥ 30%)';
+            } else {
+                $ladenGap = 'Complaint SLA ' . number_format((float) ($ladenData['complaint_sla_pct'] ?? 0), 0) . '%';
+            }
+        }
+        $remoteTeams[] = $this->formatRemoteTeamRow(
+            teamKey: 'laden',
+            teamLabel: 'Customer Service & Sales Lead',
+            staffName: (string) ($ladenData['owner'] ?? 'Laden'),
+            ownerKey: 'laden',
+            inHub: true,
+            scorePct: $ladenPct,
+            scoreUnit: '%',
+            passing: $ladenPassing,
+            gapCallout: $ladenGap,
+            icon: 'users-check'
+        );
+
+        // 3 & 4. Social Media Editor + Social Media Agent (reusing live $socialMediaRows with zero duplicate math)
+        $smTrackingRows = $socialMediaRows;
+        $smInHub = !empty($socialMediaRows);
+
+        if (!$smInHub) {
+            $smService = $this->socialMediaService();
+            $edFallback = $smService->buildEditorScorecard($selectedMonth, null);
+            $edFallback['owner_key'] = 'sm_editor_unassigned';
+            $edFallback['name'] = 'Unassigned';
+            $edFallback['role_key'] = 'social_media_editor';
+            $edFallback['role_label'] = 'Social Media Editor';
+            $edFallback['is_assigned'] = false;
+
+            $agFallback = $smService->buildAgentScorecard($selectedMonth, null);
+            $agFallback['owner_key'] = 'sm_agent_unassigned';
+            $agFallback['name'] = 'Unassigned';
+            $agFallback['role_key'] = 'social_media_agent';
+            $agFallback['role_label'] = 'Social Media Agent';
+            $agFallback['is_assigned'] = false;
+
+            $smTrackingRows = [$edFallback, $agFallback];
+        }
+
+        foreach ($smTrackingRows as $smRow) {
+            $isAgent = ($smRow['role_key'] ?? '') === 'social_media_agent';
+            $smScore = (float) ($smRow['overall_score'] ?? 0.0);
+            $smHasActivity = !empty($smRow['has_any_activity']);
+            $smPassing = $smHasActivity && $smScore >= SocialMediaKpiScoreService::PASSING_THRESHOLD_PCT;
+            $isAssigned = array_key_exists('is_assigned', $smRow) ? (bool) $smRow['is_assigned'] : true;
+            $staffDisplay = $isAssigned ? (string) ($smRow['name'] ?? ($isAgent ? 'Social Media Agent' : 'Social Media Editor')) : 'Unassigned';
+
+            $smGap = $isAgent
+                ? $this->resolveSocialMediaAgentGap($smRow, $smPassing)
+                : $this->resolveSocialMediaEditorGap($smRow, $smPassing);
+
+            $remoteTeams[] = $this->formatRemoteTeamRow(
+                teamKey: (string) ($smRow['owner_key'] ?? ($isAgent ? 'sm_agent' : 'sm_editor')),
+                teamLabel: $isAgent ? 'Social Media Agent' : 'Social Media Editor',
+                staffName: $staffDisplay,
+                ownerKey: (string) ($smRow['owner_key'] ?? ($isAgent ? 'sm_agent_unassigned' : 'sm_editor_unassigned')),
+                inHub: $smInHub,
+                scorePct: $smScore,
+                scoreUnit: '/ 100',
+                passing: $smPassing,
+                gapCallout: $smGap,
+                icon: $isAgent ? 'message-circle' : 'instagram'
+            );
+        }
+
+        $totalTeams = count($remoteTeams);
+        $teamsPassing = count(array_filter($remoteTeams, static fn (array $t): bool => !empty($t['passing'])));
+        $teamsNeedingAttention = max(0, $totalTeams - $teamsPassing);
+        $attainmentPct = $totalTeams > 0
+            ? round(($teamsPassing / $totalTeams) * 100, 1)
+            : 0.0;
+        $avgRemoteScorePct = $totalTeams > 0
+            ? round(array_sum(array_column($remoteTeams, 'score_pct')) / $totalTeams, 1)
+            : 0.0;
+        $isPassingAll = ($totalTeams > 0 && $teamsPassing === $totalTeams);
+
         return [
-            'owner' => 'Arbab',
-            'role' => 'Operations Lead',
-            'total_count' => $totalCount,
-            'completed_count' => $completedCount,
-            'pending_count' => $pendingCount,
-            'overdue_count' => $overdueCount,
-            'urgent_count' => $urgentCount,
-            'on_time_count' => $onTimeCount,
-            'zero_overdue_pct' => $zeroOverduePct,
-            'completion_pct' => $completionPct,
-            'sla_pct' => $slaPct,
-            'overdue_passing' => $overduePassing,
-            'completion_passing' => $completionPassing,
-            'sla_passing' => $slaPassing,
-            'overall_score_pct' => $overallPct,
-            'passing_kpis_count' => $passingCount,
-            'total_kpis_count' => $totalKpis,
-            'below_floor_count' => $totalKpis - $passingCount,
-            'is_passing_all' => $passingCount === $totalKpis,
+            'owner' => $ownerName,
+            'role' => 'Remote Operations Oversight',
+            'teams_passing_count' => $teamsPassing,
+            'total_remote_teams_count' => $totalTeams,
+            'teams_needing_attention_count' => $teamsNeedingAttention,
+            'avg_remote_team_score_pct' => $avgRemoteScorePct,
+            'status_label' => $isPassingAll ? 'Target Met' : 'Action Required',
+            'status_tone' => $isPassingAll ? 'emerald' : ($attainmentPct >= 50.0 ? 'amber' : 'rose'),
+            'overall_score_pct' => $attainmentPct,
+            'passing_kpis_count' => $teamsPassing,
+            'total_kpis_count' => $totalTeams,
+            'below_floor_count' => $teamsNeedingAttention,
+            'is_passing_all' => $isPassingAll,
+            'remote_teams' => $remoteTeams,
             'open_items' => $openItemList,
         ];
+    }
+
+    /**
+     * Format a single tracked remote team card payload for the Ops Lead scorecard.
+     *
+     * @return array<string, mixed>
+     */
+    private function formatRemoteTeamRow(
+        string $teamKey,
+        string $teamLabel,
+        string $staffName,
+        string $ownerKey,
+        bool $inHub,
+        float $scorePct,
+        string $scoreUnit,
+        bool $passing,
+        string $gapCallout,
+        string $icon
+    ): array {
+        if ($passing) {
+            $statusKey = 'passing';
+            $statusLabel = 'Passing';
+            $statusTone = 'emerald';
+        } elseif ($scorePct >= 70.0) {
+            $statusKey = 'needs_follow_up';
+            $statusLabel = 'Needs Follow-Up';
+            $statusTone = 'amber';
+        } else {
+            $statusKey = 'underperforming';
+            $statusLabel = 'Underperforming';
+            $statusTone = 'rose';
+        }
+
+        return [
+            'team_key' => $teamKey,
+            'team_label' => $teamLabel,
+            'staff_name' => $staffName,
+            'owner_key' => $ownerKey,
+            'in_hub' => $inHub,
+            'score_pct' => round($scorePct, 1),
+            'score_unit' => $scoreUnit,
+            'passing' => $passing,
+            'status_key' => $statusKey,
+            'status_label' => $statusLabel,
+            'status_tone' => $statusTone,
+            'gap_callout' => $gapCallout,
+            'icon' => $icon,
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $smRow
+     */
+    private function resolveSocialMediaEditorGap(array $smRow, bool $passing): string
+    {
+        if ($passing) {
+            return 'Target Met · Calendar, Graphics & Assets on track';
+        }
+
+        $pillars = $smRow['pillars'] ?? [];
+        $candidates = [];
+        foreach ([
+            'calendar_execution' => 'Calendar',
+            'graphic_posts' => 'Graphics',
+            'drive_audits' => 'Assets',
+        ] as $key => $label) {
+            $p = $pillars[$key] ?? [];
+            if (!empty($p['scored']) && $p['pct'] !== null) {
+                $candidates[] = ['pct' => (float) $p['pct'], 'text' => "{$label} " . number_format((float) $p['pct'], 0) . '%'];
+            }
+        }
+
+        if ($candidates === []) {
+            return 'No content activity logged yet';
+        }
+
+        usort($candidates, static fn (array $a, array $b): int => $a['pct'] <=> $b['pct']);
+
+        return $candidates[0]['text'];
+    }
+
+    /**
+     * @param  array<string, mixed>  $smRow
+     */
+    private function resolveSocialMediaAgentGap(array $smRow, bool $passing): string
+    {
+        if ($passing) {
+            return 'Target Met · Queries, Influencers & DM SLA on track';
+        }
+
+        $pillars = $smRow['pillars'] ?? [];
+        $candidates = [];
+
+        $pInbound = $pillars['inbound_queries'] ?? [];
+        if (empty($pInbound['is_baseline']) && !empty($pInbound['scored']) && $pInbound['pct'] !== null) {
+            $candidates[] = [
+                'pct' => (float) $pInbound['pct'],
+                'text' => 'Queries ' . (int) ($pInbound['total_qualified'] ?? 0) . '/' . (int) ($pInbound['target'] ?? 0),
+            ];
+        }
+
+        $pInf = $pillars['influencers'] ?? [];
+        if (!empty($pInf['scored']) && $pInf['pct'] !== null) {
+            $totalTarget = max(2, (int) ($pInf['total_target'] ?? 4));
+            $candidates[] = [
+                'pct' => (float) $pInf['pct'],
+                'text' => 'Influencers ' . (int) ($pInf['qualified_capped'] ?? 0) . "/{$totalTarget}",
+            ];
+        }
+
+        $pDm = $pillars['dm_management'] ?? [];
+        if (!empty($pDm['scored']) && $pDm['pct'] !== null) {
+            $candidates[] = [
+                'pct' => (float) $pDm['pct'],
+                'text' => 'DM SLA ' . number_format((float) $pDm['pct'], 0) . '%',
+            ];
+        }
+
+        if ($candidates === []) {
+            return 'No social agent activity logged yet';
+        }
+
+        usort($candidates, static fn (array $a, array $b): int => $a['pct'] <=> $b['pct']);
+
+        return $candidates[0]['text'];
     }
 
     /**
@@ -2351,7 +2833,7 @@ class StaffKpiScorecardService
         ];
     }
 
-    private function presentAyan(array $ayan, array $sana, array $ctx, ?User $viewer): array
+    private function presentAyan(array $ayan, array $ctx, ?User $viewer): array
     {
         $oaRev = (float) ($ayan['old_airport_ad_revenue_qar'] ?? 0);
         $oaMtdPct = (float) ($ayan['old_airport_mtd_pct'] ?? 0);
@@ -2366,21 +2848,11 @@ class StaffKpiScorecardService
         $adConvBarPct = (float) ($ayan['ad_conversion_achievement_pct'] ?? 0);
         $adConvPass = $adConv >= self::AYAN_AD_CONVERSION_TARGET_PCT;
 
-        $ayanOversightPct = (float) ($ayan['social_oversight_pct'] ?? 0);
-        $ayanOversightPass = !empty($ayan['social_oversight_passing']);
         $overallPct = (float) ($ayan['overall_score_pct'] ?? 0);
         $passing = (int) ($ayan['passing_kpis_count'] ?? 0);
-        $total = (int) ($ayan['total_kpis_count'] ?? 4);
-
-        $sanaPostedTotal = (int) ($sana['mtd_items_completed'] ?? 0);
-        $sanaCumulativeTarget = (int) ($sana['mtd_items_target'] ?? 0);
-        $contentPass = !empty($sana['content_passing']);
-        $repliesPass = !empty($sana['replies_sla_passing']);
-        $lateCount = (int) ($sana['late_replies_count'] ?? 0);
-        $sanaWeek = (string) ($sana['in_month_week_start'] ?? now('Asia/Qatar')->startOfWeek(Carbon::MONDAY)->toDateString());
+        $total = (int) ($ayan['total_kpis_count'] ?? 3);
 
         $adsUrl = $this->safeUrl($viewer, 'kpis', 'kpi.ads.index', ['month' => $ctx['month']]);
-        $contentUrl = $this->safeUrl($viewer, 'kpis', 'kpi.content-calendar.index', ['week' => $sanaWeek]);
 
         return [
             'owner_key' => 'ayan',
@@ -2395,7 +2867,7 @@ class StaffKpiScorecardService
             'overall_badge' => number_format($overallPct, 1) . "% Overall ({$passing}/{$total} Passing)",
             'orb_class' => self::healthOrbClass($overallPct),
             'tag_class' => $passing === $total ? 'tag-pass' : 'tag-ayan',
-            'columns' => 2,
+            'columns' => 3,
             'action_label' => $adsUrl ? 'Open Ads Conversion' : null,
             'action_url' => $adsUrl,
             'cards' => [
@@ -2460,27 +2932,6 @@ class StaffKpiScorecardService
                     'scale_left' => '0%',
                     'scale_right' => '20% Target',
                 ],
-                [
-                    'owner_key' => 'ayan',
-                    'icon' => 'instagram',
-                    'orb_class' => $ayanOversightPass ? 'orb-emerald' : 'orb-berry',
-                    'tag_label' => 'AYAN',
-                    'tag_class' => 'tag-ayan',
-                    'tag_url' => $contentUrl,
-                    'tag_title' => 'Open Content Plan',
-                    'label' => 'Content & Social SLA Oversight',
-                    'hero_main' => number_format($ayanOversightPct, 1) . '%',
-                    'hero_unit' => null,
-                    'delta_segments' => [
-                        ['text' => "{$sanaPostedTotal}/{$sanaCumulativeTarget} Content", 'class' => $contentPass ? 'hl-emerald' : 'hl-rose'],
-                        ['text' => ' • '],
-                        ['text' => "{$lateCount} Late Replies", 'class' => $repliesPass ? 'hl-emerald' : 'hl-ruby'],
-                    ],
-                    'bar_pct' => min(100.0, max(4.0, $ayanOversightPct)),
-                    'bar_class' => $ayanOversightPass ? 'fill-emerald' : 'fill-rose-gold',
-                    'scale_left' => '0%',
-                    'scale_right' => '100%',
-                ],
             ],
         ];
     }
@@ -2510,6 +2961,7 @@ class StaffKpiScorecardService
         $cmpPct = (float) ($laden['complaint_sla_pct'] ?? 100);
         $cmpPass = !empty($laden['complaint_passing']);
         $openCmp = (int) ($laden['open_complaints_count'] ?? 0);
+        $carriedOverOpen = (int) ($laden['carried_over_open_complaints_count'] ?? 0);
 
         $overallPct = (float) ($laden['overall_score_pct'] ?? 0);
         $passing = (int) ($laden['passing_kpis_count'] ?? 0);
@@ -2525,12 +2977,17 @@ class StaffKpiScorecardService
             'start_date' => $ctx['period_start'],
             'end_date' => $ctx['period_end'],
         ]);
-        $complaintsUrl = $this->safeUrl($viewer, 'staff', 'staffs.index', [
-            'tab' => 'complaints',
-            'complaints_from' => $ctx['period_start'],
-            'complaints_to' => $ctx['period_end'],
-        ]);
+        $complaintsParams = ['tab' => 'complaints'];
+        if ($carriedOverOpen === 0) {
+            $complaintsParams['complaints_from'] = $ctx['period_start'];
+            $complaintsParams['complaints_to'] = $ctx['period_end'];
+        }
+        $complaintsUrl = $this->safeUrl($viewer, 'staff', 'staffs.index', $complaintsParams);
         $kpiHubUrl = $this->safeUrl($viewer, 'kpis', 'kpi.hub', ['month' => $ctx['month']]);
+
+        $openCmpText = $carriedOverOpen > 0
+            ? "{$openCmp} Open ({$carriedOverOpen} carried over)"
+            : "{$openCmp} Open";
 
         return [
             'owner_key' => 'laden',
@@ -2626,7 +3083,7 @@ class StaffKpiScorecardService
                     'hero_main' => number_format($cmpPct, 0) . '%',
                     'hero_unit' => null,
                     'delta_segments' => [
-                        ['text' => "{$openCmp} Open", 'class' => $openCmp === 0 ? 'hl-emerald' : ($cmpPass ? 'hl-champagne' : 'hl-ruby')],
+                        ['text' => $openCmpText, 'class' => $openCmp === 0 ? 'hl-emerald' : ($cmpPass ? 'hl-champagne' : 'hl-ruby')],
                         ['text' => ' • ≤ 48h resolution'],
                     ],
                     'bar_pct' => min(100.0, max(4.0, $cmpPct)),
@@ -3049,7 +3506,7 @@ class StaffKpiScorecardService
                     'delta_segments' => [
                         ['text' => 'Target: '],
                         ['text' => '0 late replies', 'class' => $repliesPass ? 'hl-emerald' : 'hl-ruby'],
-                        ['text' => ' • Syncs to Ayan'],
+                        ['text' => ' • ≤ 2h response window'],
                     ],
                     'bar_pct' => $repliesPass ? 100.0 : 4.0,
                     'bar_class' => $repliesPass ? 'fill-emerald' : 'fill-rose-gold',
@@ -3086,6 +3543,12 @@ class StaffKpiScorecardService
         $mysteryAttain = (float) ($mgr['mystery_shopper_attainment_pct'] ?? 0);
         $mysteryPass = !empty($mgr['mystery_shopper_passing']);
 
+        $totalCmp = (int) ($mgr['total_complaints_count'] ?? 0);
+        $openCmp = (int) ($mgr['open_complaints_count'] ?? 0);
+        $carriedOverOpenCmp = (int) ($mgr['carried_over_open_complaints_count'] ?? 0);
+        $cmpPct = (float) ($mgr['complaint_sla_pct'] ?? 100.0);
+        $cmpPass = array_key_exists('complaint_passing', $mgr) ? (bool) $mgr['complaint_passing'] : true;
+
         $stockBranch = (string) ($mgr['stock_branch'] ?? (StockWeek::normalizeBranch($branch) ?? 'old_airport'));
         $stockHasData = !empty($mgr['stock_has_data']);
         $stockTracked = (int) ($mgr['stock_tracked_items_count'] ?? 0);
@@ -3099,7 +3562,7 @@ class StaffKpiScorecardService
 
         $overallPct = (float) ($mgr['overall_score_pct'] ?? 0);
         $passing = (int) ($mgr['passing_kpis_count'] ?? 0);
-        $total = (int) ($mgr['total_kpis_count'] ?? 2);
+        $total = (int) ($mgr['total_kpis_count'] ?? 3);
 
         $evalUrl = $this->safeUrl($viewer, 'kpis', 'kpi.evaluations.index', [
             'branch' => $branch,
@@ -3109,9 +3572,43 @@ class StaffKpiScorecardService
             'branch' => $branch,
             'month' => $ctx['month'],
         ]);
+        $complaintsParams = [
+            'tab' => 'complaints',
+            'complaints_branch' => $branch,
+            'complaints_to' => $ctx['period_end'],
+        ];
+        if ($carriedOverOpenCmp === 0) {
+            $complaintsParams['complaints_from'] = $ctx['period_start'];
+        }
+        $complaintsUrl = $this->safeUrl($viewer, 'staff', 'staffs.index', $complaintsParams);
         $stockUrl = $this->safeUrl($viewer, 'stock', 'stock.index', [
             'branch' => $stockBranch,
         ]);
+
+        $openCmpText = $openCmp > 0 && $carriedOverOpenCmp > 0
+            ? "{$openCmp} Open ({$carriedOverOpenCmp} carried over)"
+            : "{$openCmp} Open";
+
+        $complaintsCard = [
+            'owner_key' => $ownerKey,
+            'icon' => 'shield-check',
+            'orb_class' => $cmpPass ? 'orb-emerald' : ($openCmp > 0 ? 'orb-ruby' : 'orb-amber'),
+            'tag_label' => 'COMPLAINTS',
+            'tag_class' => $cmpPass ? 'tag-pass' : ($openCmp > 0 ? 'tag-ruby' : $tagClassKey),
+            'tag_url' => $complaintsUrl,
+            'tag_title' => "Open {$branchLabel} Branch Complaints",
+            'label' => 'Branch Complaints',
+            'hero_main' => number_format($cmpPct, 0) . '%',
+            'hero_unit' => ($totalCmp === 0 && $openCmp === 0) ? '0 Open' : null,
+            'delta_segments' => [
+                ['text' => $openCmpText, 'class' => $openCmp === 0 ? ($cmpPass ? 'hl-emerald' : 'hl-champagne') : 'hl-ruby'],
+                ['text' => " · {$totalCmp} total · ≤ 48h SLA"],
+            ],
+            'bar_pct' => min(100.0, max(4.0, $cmpPct)),
+            'bar_class' => $cmpPass ? 'fill-emerald' : ($openCmp > 0 ? 'fill-rose-gold' : 'fill-champagne'),
+            'scale_left' => '0%',
+            'scale_right' => '100% SLA',
+        ];
 
         $stockDeltaText = "{$stockLow} low · {$stockOut} out of stock";
         $stockActivitySuffix = " • {$stockUpdatesMtd} " . Str::plural('update', $stockUpdatesMtd) . ' MTD'
@@ -3161,7 +3658,7 @@ class StaffKpiScorecardService
             'overall_badge' => number_format($overallPct, 1) . "% Overall ({$passing}/{$total} Passing)",
             'orb_class' => self::healthOrbClass($overallPct),
             'tag_class' => $passing === $total ? 'tag-pass' : $tagClassKey,
-            'columns' => 3,
+            'columns' => 2,
             'action_label' => $evalUrl ? 'Open Staff Evaluations' : null,
             'action_url' => $evalUrl,
             'cards' => [
@@ -3206,6 +3703,7 @@ class StaffKpiScorecardService
                     'scale_left' => '0%',
                     'scale_right' => '85% Target',
                 ],
+                $complaintsCard,
                 $stockCard,
             ],
         ];
@@ -3324,106 +3822,111 @@ class StaffKpiScorecardService
         ?User $viewer,
         ?string $displayNameOverride = null
     ): array {
-        $totalCount = (int) ($arbab['total_count'] ?? 0);
-        $completedCount = (int) ($arbab['completed_count'] ?? 0);
-        $pendingCount = (int) ($arbab['pending_count'] ?? 0);
-        $overdueCount = (int) ($arbab['overdue_count'] ?? 0);
-        $urgentCount = (int) ($arbab['urgent_count'] ?? 0);
-        $onTimeCount = (int) ($arbab['on_time_count'] ?? 0);
-
-        $zeroOverduePct = (float) ($arbab['zero_overdue_pct'] ?? 100);
-        $completionPct = (float) ($arbab['completion_pct'] ?? 100);
-        $slaPct = (float) ($arbab['sla_pct'] ?? 100);
-
-        $overduePass = !empty($arbab['overdue_passing']);
-        $completionPass = !empty($arbab['completion_passing']);
-        $slaPass = !empty($arbab['sla_passing']);
-
-        $overallPct = (float) ($arbab['overall_score_pct'] ?? 0);
-        $passing = (int) ($arbab['passing_kpis_count'] ?? 0);
-        $total = (int) ($arbab['total_kpis_count'] ?? 3);
+        $ownerName = $displayNameOverride ?: (string) ($arbab['owner'] ?? 'Arbab');
+        $teamsPassing = (int) ($arbab['teams_passing_count'] ?? 0);
+        $totalTeams = (int) ($arbab['total_remote_teams_count'] ?? 0);
+        $teamsNeedingAttn = (int) ($arbab['teams_needing_attention_count'] ?? max(0, $totalTeams - $teamsPassing));
+        $attainmentPct = (float) ($arbab['overall_score_pct'] ?? 0.0);
+        $avgTeamScore = (float) ($arbab['avg_remote_team_score_pct'] ?? 0.0);
+        $isPassingAll = !empty($arbab['is_passing_all']);
+        $remoteTeams = $arbab['remote_teams'] ?? [];
 
         $opsUrl = $this->safeUrl($viewer, 'staff', 'staff.ops-tracker.index');
+        $month = (string) ($ctx['month'] ?? now('Asia/Qatar')->format('Y-m'));
+
+        $overallBadge = $isPassingAll
+            ? (number_format($attainmentPct, 1) . "% · Target Met ({$teamsPassing}/{$totalTeams} Remote Teams Passing)")
+            : (number_format($attainmentPct, 1) . "% · Action Required ({$teamsPassing}/{$totalTeams} Remote Teams Passing)");
+
+        $roleSubtitle = 'Remote Operations Oversight — Avg Team Score '
+            . number_format($avgTeamScore, 1) . '%'
+            . ($isPassingAll
+                ? ' · All remote teams on target'
+                : " · {$teamsNeedingAttn} " . Str::plural('team', $teamsNeedingAttn) . ' need follow-up');
+
+        $headerTagClass = $isPassingAll
+            ? 'tag-pass'
+            : ($attainmentPct >= 50.0 ? 'tag-champagne' : 'tag-ruby');
+
+        $cards = [];
+        foreach ($remoteTeams as $team) {
+            $scorePct = (float) ($team['score_pct'] ?? 0.0);
+            $scoreUnit = (string) ($team['score_unit'] ?? '%');
+            $isPassing = !empty($team['passing']);
+            $tone = (string) ($team['status_tone'] ?? ($isPassing ? 'emerald' : 'rose'));
+            $inHub = !empty($team['in_hub']);
+            $targetOwnerKey = (string) ($team['owner_key'] ?? '');
+
+            $orbClass = match ($tone) {
+                'emerald' => 'orb-emerald',
+                'amber' => 'orb-amber',
+                default => 'orb-ruby',
+            };
+            $tagClass = match ($tone) {
+                'emerald' => 'tag-pass',
+                'amber' => 'tag-champagne',
+                default => 'tag-ruby',
+            };
+            $barClass = match ($tone) {
+                'emerald' => 'fill-emerald',
+                'amber' => 'fill-champagne',
+                default => 'fill-rose-gold',
+            };
+            $hlClass = match ($tone) {
+                'emerald' => 'hl-emerald',
+                'amber' => 'hl-champagne',
+                default => 'hl-ruby',
+            };
+
+            $viewUrl = $inHub
+                ? $this->safeUrl($viewer, 'kpis', 'kpi.hub', ['month' => $month, 'owner' => $targetOwnerKey])
+                : $this->safeUrl($viewer, 'kpis', 'kpi.social-media.index', ['month' => $month]);
+
+            $cards[] = [
+                'owner_key' => 'arbab',
+                'icon' => (string) ($team['icon'] ?? 'users-check'),
+                'orb_class' => $orbClass,
+                'tag_label' => (string) ($team['status_label'] ?? ($isPassing ? 'Passing' : 'Needs Follow-Up')),
+                'tag_class' => $tagClass,
+                'tag_url' => null,
+                'label' => (string) ($team['team_label'] ?? 'Remote Team'),
+                'subnote' => (string) ($team['staff_name'] ?? 'Unassigned'),
+                'hero_main' => $scoreUnit === '%'
+                    ? (number_format($scorePct, 1) . '%')
+                    : number_format($scorePct, 1),
+                'hero_unit' => $scoreUnit === '%' ? null : $scoreUnit,
+                'delta_segments' => [
+                    ['text' => (string) ($team['gap_callout'] ?? ''), 'class' => $hlClass],
+                ],
+                'bar_pct' => min(100.0, max(4.0, $scorePct)),
+                'bar_class' => $barClass,
+                'scale_left' => $scoreUnit === '%' ? '0%' : '0',
+                'scale_right' => $scoreUnit === '%' ? '100%' : '100',
+                'footer_link_label' => $viewUrl ? 'View Scorecard' : null,
+                'footer_link_url' => $viewUrl,
+                'footer_select_owner' => ($viewUrl && $inHub) ? $targetOwnerKey : null,
+            ];
+        }
 
         return [
             'owner_key' => 'arbab',
-            'initials' => $this->initialsFor($displayNameOverride ?: 'Arbab'),
-            'name' => 'Arbab',
-            'display_name' => $displayNameOverride ?: 'Arbab',
-            'role_subtitle' => "Operations Lead — {$total} Operational KPIs",
+            'initials' => $this->initialsFor($ownerName),
+            'name' => $ownerName,
+            'display_name' => $ownerName,
+            'role_subtitle' => $roleSubtitle,
             'period_label' => $ctx['period_range_label'],
-            'overall_pct' => $overallPct,
-            'passing_count' => $passing,
-            'total_kpis' => $total,
-            'overall_badge' => number_format($overallPct, 1) . "% Overall ({$passing}/{$total} Passing)",
-            'orb_class' => self::healthOrbClass($overallPct),
-            'tag_class' => $passing === $total ? 'tag-pass' : 'tag-arbab',
-            'columns' => 3,
+            'overall_pct' => $attainmentPct,
+            'passing_count' => $teamsPassing,
+            'total_kpis' => $totalTeams,
+            'overall_badge' => $overallBadge,
+            'orb_class' => $isPassingAll ? 'orb-emerald' : self::healthOrbClass($attainmentPct),
+            'tag_class' => $headerTagClass,
+            'columns' => count($cards) <= 4 ? 2 : 3,
             'action_label' => $opsUrl ? 'Open Ops Tracker' : null,
             'action_url' => $opsUrl,
             'ops_items' => $arbab['open_items'] ?? [],
-            'cards' => [
-                [
-                    'owner_key' => 'arbab',
-                    'icon' => 'alert-triangle',
-                    'orb_class' => $overduePass ? 'orb-emerald' : 'orb-ruby',
-                    'tag_label' => 'ARBAB',
-                    'tag_class' => 'tag-arbab',
-                    'tag_url' => $opsUrl,
-                    'tag_title' => 'Open Ops Tracker',
-                    'label' => 'Overdue Tasks',
-                    'hero_main' => (string) $overdueCount,
-                    'hero_unit' => 'Overdue',
-                    'delta_segments' => [
-                        ['text' => "{$pendingCount} Open", 'class' => $overduePass ? 'hl-emerald' : 'hl-ruby'],
-                        ['text' => " • {$urgentCount} Urgent • Target: 0 overdue"],
-                    ],
-                    'bar_pct' => $overduePass ? 100.0 : max(6.0, $zeroOverduePct),
-                    'bar_class' => $overduePass ? 'fill-emerald' : 'fill-ruby',
-                    'scale_left' => '0%',
-                    'scale_right' => '0 Overdue Target',
-                ],
-                [
-                    'owner_key' => 'arbab',
-                    'icon' => 'tasks',
-                    'orb_class' => $completionPass ? 'orb-emerald' : 'orb-amber',
-                    'tag_label' => 'ARBAB',
-                    'tag_class' => 'tag-arbab',
-                    'tag_url' => $opsUrl,
-                    'tag_title' => 'Open Ops Tracker',
-                    'label' => 'Ops Actions',
-                    'hero_main' => (string) $completedCount,
-                    'hero_unit' => "/ {$totalCount}",
-                    'delta_segments' => [
-                        ['text' => number_format($completionPct, 1) . '%', 'class' => $completionPass ? 'hl-emerald' : 'hl-champagne'],
-                        ['text' => ' completed (Target: ≥ 85%)'],
-                    ],
-                    'bar_pct' => min(100.0, max(4.0, $completionPct)),
-                    'bar_class' => $completionPass ? 'fill-emerald' : 'fill-champagne',
-                    'scale_left' => '0%',
-                    'scale_right' => '85% Target',
-                ],
-                [
-                    'owner_key' => 'arbab',
-                    'icon' => 'check-circle',
-                    'orb_class' => $slaPass ? 'orb-emerald' : 'orb-rose',
-                    'tag_label' => 'ARBAB',
-                    'tag_class' => 'tag-arbab',
-                    'tag_url' => $opsUrl,
-                    'tag_title' => 'Open Ops Tracker',
-                    'label' => 'SLA On-Time',
-                    'hero_main' => ((int) round($slaPct)) . '%',
-                    'hero_unit' => null,
-                    'delta_segments' => [
-                        ['text' => "{$onTimeCount}/{$totalCount} on time", 'class' => $slaPass ? 'hl-emerald' : 'hl-rose'],
-                        ['text' => ' • Target: ≥ 85% SLA'],
-                    ],
-                    'bar_pct' => min(100.0, max(4.0, $slaPct)),
-                    'bar_class' => $slaPass ? 'fill-emerald' : 'fill-rose-gold',
-                    'scale_left' => '0%',
-                    'scale_right' => '100% SLA',
-                ],
-            ],
+            'remote_teams' => $remoteTeams,
+            'cards' => $cards,
         ];
     }
 

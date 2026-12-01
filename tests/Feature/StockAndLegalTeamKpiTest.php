@@ -121,12 +121,12 @@ class StockAndLegalTeamKpiTest extends TestCase
         $this->assertFalse($emptyScorecard['ahana']['stock_has_data']);
         $this->assertNull($emptyScorecard['ahana']['stock_health_pct']);
         $this->assertSame(0, $emptyScorecard['ahana']['stock_tracked_items_count']);
-        $this->assertSame(2, $emptyScorecard['ahana']['total_kpis_count']);
+        $this->assertSame(3, $emptyScorecard['ahana']['total_kpis_count']);
         $this->assertSame(100.0, (float) $emptyScorecard['ahana']['overall_score_pct']);
 
         $this->assertFalse($emptyScorecard['rhea']['stock_has_data']);
         $this->assertNull($emptyScorecard['rhea']['stock_health_pct']);
-        $this->assertSame(2, $emptyScorecard['rhea']['total_kpis_count']);
+        $this->assertSame(3, $emptyScorecard['rhea']['total_kpis_count']);
         $this->assertSame(100.0, (float) $emptyScorecard['rhea']['overall_score_pct']);
 
         // 2. Seed strictly branch-isolated stock items, weeks, entries, and movements
@@ -269,9 +269,9 @@ class StockAndLegalTeamKpiTest extends TestCase
         $this->assertSame(2, $ahana['stock_movements_mtd']);
         $this->assertSame(1, $ahana['stock_audits_submitted_mtd']);
         $this->assertSame(3, $ahana['stock_updates_mtd']);
-        $this->assertSame(3, $ahana['total_kpis_count']);
-        $this->assertSame(2, $ahana['passing_kpis_count']);
-        $this->assertSame(round((100.0 + 100.0 + 75.0) / 3, 1), (float) $ahana['overall_score_pct']);
+        $this->assertSame(4, $ahana['total_kpis_count']);
+        $this->assertSame(3, $ahana['passing_kpis_count']);
+        $this->assertSame(round((100.0 + 100.0 + 100.0 + 75.0) / 4, 1), (float) $ahana['overall_score_pct']);
 
         // Al Wakrah (Rhea): 1 healthy, 0 low, 1 out of stock = 50.0% (< 85% target), 1 update MTD (1 movement + 0 submitted audits)
         $rhea = $scorecard['rhea'];
@@ -287,9 +287,9 @@ class StockAndLegalTeamKpiTest extends TestCase
         $this->assertSame(1, $rhea['stock_movements_mtd']);
         $this->assertSame(0, $rhea['stock_audits_submitted_mtd']);
         $this->assertSame(1, $rhea['stock_updates_mtd']);
-        $this->assertSame(3, $rhea['total_kpis_count']);
-        $this->assertSame(2, $rhea['passing_kpis_count']);
-        $this->assertSame(round((100.0 + 100.0 + 50.0) / 3, 1), (float) $rhea['overall_score_pct']);
+        $this->assertSame(4, $rhea['total_kpis_count']);
+        $this->assertSame(3, $rhea['passing_kpis_count']);
+        $this->assertSame(round((100.0 + 100.0 + 100.0 + 50.0) / 4, 1), (float) $rhea['overall_score_pct']);
 
         // Rendered HTML contains exact sub-lines and branch-filtered /stock links
         $hubRes->assertSee('Branch Stock Health')

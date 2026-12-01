@@ -67,7 +67,7 @@ class DashboardScorecardBuilder
         $activeSmLegacy = $socialMediaService->activeLegacySpecialists();
 
         $cards = [
-            $this->buildAyanCard($periodDays, $daysInMonth, $sanaMetrics),
+            $this->buildAyanCard($periodDays, $daysInMonth),
         ];
 
         if ($activeSmEditors->isNotEmpty() || $activeSmAgents->isNotEmpty() || $activeSmLegacy->isNotEmpty()) {
@@ -546,12 +546,11 @@ class DashboardScorecardBuilder
     }
 
     /**
-     * Ayan (Paid Ads): Ad Revenue (QAR X / 15k), Ad Conversion (X%), Funnel Pace (X%)
+     * Ayan (Paid Ads): Old Airport Ads, Wakrah Ads, Ad Conversion — strictly 3 Paid Ads KPIs.
      *
-     * @param  array<string, mixed>  $sanaMetrics
      * @return array<string, mixed>
      */
-    private function buildAyanCard(int $periodDays, int $daysInMonth, array $sanaMetrics): array
+    private function buildAyanCard(int $periodDays, int $daysInMonth): array
     {
         $adLeadColumns = ['id', 'date', 'customer_id', 'phone', 'branch', 'ticket_amount', 'category', 'lead_id'];
         if (Schema::hasColumn('ad_lead_entries', 'old_airport_amount')) {
@@ -567,39 +566,33 @@ class DashboardScorecardBuilder
 
         $oaRevenue = round((float) $adLeads->sum(fn (AdLeadEntry $e) => $e->branchRevenue('old_airport')), 0);
         $wkRevenue = round((float) $adLeads->sum(fn (AdLeadEntry $e) => $e->branchRevenue('wakrah')), 0);
-        $totalAdRevenue = $oaRevenue + $wkRevenue;
 
         $branchProratedTarget = max(1.0, round((self::BRANCH_AD_MONTHLY_TARGET_QAR / $daysInMonth) * $periodDays, 0));
-        $combinedProratedTarget = max(1.0, $branchProratedTarget * 2);
 
-        $combinedAdPct = min(100.0, round(($totalAdRevenue / $combinedProratedTarget) * 100, 1));
         $oaAdPct = min(100.0, round(($oaRevenue / $branchProratedTarget) * 100, 1));
         $wkAdPct = min(100.0, round(($wkRevenue / $branchProratedTarget) * 100, 1));
-        $branchBalancePct = round(($oaAdPct + $wkAdPct) / 2, 1);
 
         $totalLeadsCount = $adLeads->count();
         $bookedLeadsCount = $adLeads->filter(fn (AdLeadEntry $e) => $e->isBooked())->count();
         $adConversionPct = $totalLeadsCount > 0 ? round(($bookedLeadsCount / $totalLeadsCount) * 100, 1) : 0.0;
         $adConversionAttainmentPct = min(100.0, round(($adConversionPct / self::AD_CONVERSION_TARGET_PCT) * 100, 1));
 
-        $funnelPacePct = round(($branchBalancePct + (float) $sanaMetrics['composite_pct']) / 2, 1);
-
         $kpis = [
             $this->makeKpiBar(
-                'Ad Revenue',
-                'QAR ' . number_format($totalAdRevenue, 0) . ' / ' . $this->formatCompactQarTarget($combinedProratedTarget),
-                $combinedAdPct,
+                'Old Airport Ads',
+                'QAR ' . number_format($oaRevenue, 0) . ' / ' . $this->formatCompactQarTarget($branchProratedTarget),
+                $oaAdPct,
                 true
+            ),
+            $this->makeKpiBar(
+                'Wakrah Ads',
+                'QAR ' . number_format($wkRevenue, 0) . ' / ' . $this->formatCompactQarTarget($branchProratedTarget),
+                $wkAdPct
             ),
             $this->makeKpiBar(
                 'Ad Conversion',
                 ((int) round($adConversionPct)) . '%',
                 $adConversionAttainmentPct
-            ),
-            $this->makeKpiBar(
-                'Funnel Pace',
-                ((int) round($funnelPacePct)) . '%',
-                $funnelPacePct
             ),
         ];
 
@@ -865,6 +858,28 @@ class DashboardScorecardBuilder
             ? min(100.0, round(($auditAvgPct / self::BRANCH_AUDIT_TARGET_PCT) * 100, 1))
             : 0.0;
 
+        // Branch Complaints Resolution SLA (strictly branch-scoped + prior-month carry-over)
+        $branchComplaints = app(StaffKpiScorecardService::class)->computeBranchComplaintSlaMetrics(
+            branch: $branch,
+            periodStart: $this->from,
+            periodEnd: $this->to,
+            isCurrentMonth: $isCurrentPeriod
+        );
+        $openCmp = (int) ($branchComplaints['open_complaints_count'] ?? 0);
+        $carriedOverOpen = (int) ($branchComplaints['carried_over_open_complaints_count'] ?? 0);
+        $cmpSlaPct = (float) ($branchComplaints['complaint_sla_pct'] ?? 100.0);
+        $cmpPassing = (bool) ($branchComplaints['complaint_passing'] ?? true);
+
+        if ($openCmp > 0) {
+            $cmpValueLabel = $carriedOverOpen > 0
+                ? "{$openCmp} Open ({$carriedOverOpen} carried over)"
+                : "{$openCmp} Open";
+        } elseif (!$cmpPassing) {
+            $cmpValueLabel = ((int) round($cmpSlaPct)) . '% SLA';
+        } else {
+            $cmpValueLabel = '0 Open';
+        }
+
         $kpis = [
             $this->makeKpiBar(
                 'Chair Upsells',
@@ -882,86 +897,115 @@ class DashboardScorecardBuilder
                 ((int) round($auditAvgPct)) . '%',
                 $auditAttainmentPct
             ),
+            $this->makeKpiBar(
+                'Branch Complaints',
+                $cmpValueLabel,
+                $cmpSlaPct,
+                false,
+                $cmpPassing
+            ),
         ];
 
-        return $this->finalizeCard(
+        $card = $this->finalizeCard(
             $key,
             $name,
             $role,
             $this->resolveKpiUrl('kpi.staff-sales.index', ['branch' => $branch]),
             $kpis
         );
+
+        // Open or SLA-breaching branch complaints prevent green 'On Target' status until resolved
+        if (!$cmpPassing && $card['status'] === 'On Target') {
+            $card['status'] = 'At Risk';
+            $card['status_color'] = 'amber';
+            $card['status_rank'] = 1;
+        }
+
+        return $card;
     }
 
     /**
-     * Arbab (Ops Lead): Overdue Tasks (N Overdue), Ops Actions (X / Y), SLA On-Time (X%)
+     * Ops Lead (Arbab): Remote Teams Passing (X / Y), Avg Team Score (X%), Follow-Ups Needed (N Teams).
+     * Auto-synced directly from `StaffKpiScorecardService::buildOpsLeadRemoteTeamSummary` (zero duplicate math).
      *
      * @return array<string, mixed>
      */
     private function buildArbabCard(): array
     {
-        $currentMonday = now()->startOfWeek(Carbon::MONDAY)->startOfDay();
-        $activeWeekItems = OpsActionItem::forWeek($currentMonday)->get();
-        $periodItems = OpsActionItem::query()
-            ->whereBetween('created_at', [$this->from, $this->to])
-            ->get();
+        $monthKey = $this->from->format('Y-m');
+        $monthStart = $this->from->copy()->startOfMonth()->startOfDay();
+        $monthEnd = $monthStart->copy()->endOfMonth()->endOfDay();
+        $isCurrentMonth = ($monthKey === now('Asia/Qatar')->format('Y-m'));
 
-        /** @var Collection<int, OpsActionItem> $opsItems */
-        $opsItems = $activeWeekItems->concat($periodItems)->unique('id')->values();
-        $totalCount = $opsItems->count();
-        $completedCount = $opsItems->where('is_completed', true)->count();
-        $overdueCount = $opsItems->filter(fn (OpsActionItem $i) => !$i->is_completed && $i->is_overdue)->count();
+        $arbab = app(StaffKpiScorecardService::class)->buildOpsLeadRemoteTeamSummary(
+            selectedMonth: $monthKey,
+            monthStart: $monthStart,
+            monthEnd: $monthEnd,
+            isCurrentMonth: $isCurrentMonth
+        );
 
-        $onTimeCount = $opsItems->filter(function (OpsActionItem $item): bool {
-            if (!$item->is_completed) {
-                return !$item->is_overdue;
-            }
-
-            if (!$item->completed_at) {
-                return true;
-            }
-
-            return Carbon::parse($item->completed_at)->lte($item->effectiveDueAt());
-        })->count();
-
-        if ($totalCount === 0) {
-            $zeroOverduePct = 0.0;
-            $completionPct = 0.0;
-            $slaPct = 0.0;
-        } else {
-            $zeroOverduePct = $overdueCount === 0
-                ? 100.0
-                : max(0.0, 45.0 - (($overdueCount - 1) * 20.0));
-            $completionPct = round(($completedCount / $totalCount) * 100, 1);
-            $slaPct = round(($onTimeCount / $totalCount) * 100, 1);
-        }
+        $ownerName = (string) ($arbab['owner'] ?? 'Arbab');
+        $teamsPassing = (int) ($arbab['teams_passing_count'] ?? 0);
+        $totalTeams = (int) ($arbab['total_remote_teams_count'] ?? 0);
+        $teamsNeedingAttn = (int) ($arbab['teams_needing_attention_count'] ?? max(0, $totalTeams - $teamsPassing));
+        $attainmentPct = (float) ($arbab['overall_score_pct'] ?? 0.0);
+        $avgTeamScore = (float) ($arbab['avg_remote_team_score_pct'] ?? 0.0);
+        $isPassingAll = !empty($arbab['is_passing_all']);
+        $followUpHealthPct = $totalTeams > 0
+            ? round((($totalTeams - $teamsNeedingAttn) / $totalTeams) * 100, 1)
+            : 0.0;
 
         $kpis = [
             $this->makeKpiBar(
-                'Overdue Tasks',
-                $overdueCount . ' Overdue',
-                $zeroOverduePct,
-                true
+                'Remote Teams',
+                "{$teamsPassing} / {$totalTeams} Passing",
+                $attainmentPct,
+                true,
+                $isPassingAll
             ),
             $this->makeKpiBar(
-                'Ops Actions',
-                $completedCount . ' / ' . $totalCount,
-                $completionPct
+                'Avg Team Score',
+                ((int) round($avgTeamScore)) . '%',
+                $avgTeamScore,
+                false,
+                $avgTeamScore >= 85.0
             ),
             $this->makeKpiBar(
-                'SLA On-Time',
-                ((int) round($slaPct)) . '%',
-                $slaPct
+                'Follow-Ups Needed',
+                $teamsNeedingAttn === 0 ? '0 Teams' : ($teamsNeedingAttn . ($teamsNeedingAttn === 1 ? ' Team' : ' Teams')),
+                $followUpHealthPct,
+                false,
+                $teamsNeedingAttn === 0
             ),
         ];
 
-        return $this->finalizeCard(
+        $url = $this->resolveKpiUrl('kpi.hub', ['month' => $monthKey, 'owner' => 'arbab']);
+        $card = $this->finalizeCard(
             'arbab',
-            'Arbab',
+            $ownerName,
             'Ops Lead',
-            $this->resolveOpsUrl(),
+            $url !== '#' ? $url : $this->resolveOpsUrl(),
             $kpis
         );
+
+        // Enforce strict Ops Lead pass rule: On Target ONLY when 100% of tracked remote teams are passing
+        $card['overall_pct'] = $attainmentPct;
+        $card['overall_rounded'] = (int) round($attainmentPct);
+        if ($isPassingAll) {
+            $card['status'] = 'On Target';
+            $card['status_color'] = 'green';
+            $card['status_rank'] = 2;
+        } elseif ($attainmentPct >= 50.0) {
+            $card['status'] = 'At Risk';
+            $card['status_color'] = 'amber';
+            $card['status_rank'] = 1;
+        } else {
+            $card['status'] = 'Off Track';
+            $card['status_color'] = 'red';
+            $card['status_rank'] = 0;
+        }
+
+        return $card;
     }
 
     private function resolveBranchManagerName(string $branch, string $fallback): string

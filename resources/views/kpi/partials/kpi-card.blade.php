@@ -190,7 +190,15 @@
         </div>
         <div class="luxe-bar-scale">
             <span>{{ $card['scale_left'] ?? '0%' }}</span>
-            <span>{{ $card['scale_right'] ?? '100%' }}</span>
+            @if (!empty($card['footer_link_url']) && !empty($card['footer_link_label']))
+                <a href="{{ $card['footer_link_url'] }}"
+                   @if (!empty($card['footer_select_owner'])) data-select-owner="{{ $card['footer_select_owner'] }}" @endif
+                   style="color: var(--lx-rose-gold, #e5b8a8); text-decoration: none; font-weight: 600; letter-spacing: 0.01em;">
+                    {{ $card['footer_link_label'] }} &rarr;
+                </a>
+            @else
+                <span>{{ $card['scale_right'] ?? '100%' }}</span>
+            @endif
         </div>
     </div>
 </article>

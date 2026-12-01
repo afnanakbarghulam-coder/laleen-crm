@@ -105,7 +105,7 @@ class SanaKpiPipelineAuditFixesTest extends TestCase
         $this->assertNotNull($log->screenshot_path);
         Storage::disk('public')->assertExists($log->screenshot_path);
 
-        // Verify Sana's Card 2 and Ayan's Card 4 both drop to SLA FAIL (Content=100% + Replies=0% => Overall=50.0%)
+        // Verify Sana's Card 2 drops to SLA FAIL (Content=100% + Replies=0% => Overall=50.0%) while Ayan stays strictly Paid Ads (3 KPIs)
         $adminHubAfter = $this->actingAs($this->admin)->get(route('kpi.hub', ['month' => '2026-11']));
         $adminHubAfter->assertOk();
         $scorecard = $adminHubAfter->viewData('scorecard');
@@ -113,9 +113,8 @@ class SanaKpiPipelineAuditFixesTest extends TestCase
         $this->assertSame(1, $scorecard['sana']['late_replies_count']);
         $this->assertFalse($scorecard['sana']['replies_sla_passing']);
         $this->assertSame(50.0, (float) $scorecard['sana']['overall_score_pct']);
-        $this->assertSame(1, $scorecard['ayan']['social_late_replies_count']);
-        $this->assertSame(50.0, (float) $scorecard['ayan']['social_oversight_pct']);
-        $this->assertFalse($scorecard['ayan']['social_oversight_passing']);
+        $this->assertSame(3, $scorecard['ayan']['total_kpis_count']);
+        $this->assertArrayNotHasKey('social_oversight_passing', $scorecard['ayan']);
 
         // Admin sees View Proof (1) AND Delete form
         $adminHubAfter->assertSee('View Proof (1)');
@@ -164,8 +163,7 @@ class SanaKpiPipelineAuditFixesTest extends TestCase
         $this->assertSame(0, $restored['sana']['late_replies_count']);
         $this->assertTrue($restored['sana']['replies_sla_passing']);
         $this->assertSame(100.0, (float) $restored['sana']['overall_score_pct']);
-        $this->assertTrue($restored['ayan']['social_oversight_passing']);
-        $this->assertSame(100.0, (float) $restored['ayan']['social_oversight_pct']);
+        $this->assertSame(3, $restored['ayan']['total_kpis_count']);
     }
 
     public function test_strict_same_month_isolation_excludes_straddling_oct_and_dec_days_and_preserves_monday_first_months(): void
@@ -309,8 +307,7 @@ class SanaKpiPipelineAuditFixesTest extends TestCase
         $this->assertSame(100.0, (float) $mondayMorning['sana']['weekly_execution_pct']);
         $this->assertTrue($mondayMorning['sana']['content_passing']);
         $this->assertSame(100.0, (float) $mondayMorning['sana']['overall_score_pct']);
-        $this->assertSame(100.0, (float) $mondayMorning['ayan']['social_oversight_pct']);
-        $this->assertTrue($mondayMorning['ayan']['social_oversight_passing']);
+        $this->assertSame(3, $mondayMorning['ayan']['total_kpis_count']);
 
         // 3. Category Excess Cap Check:
         // On Nov 8 (completedDays = 7 -> target = 4 Reels + 7 Stories = 11),

@@ -183,11 +183,15 @@ class StaffPortalFullUpgradeTest extends TestCase
         $opsOverview->assertSee('?tab=performance', false);
         $opsOverview->assertDontSee('?tab=leaves', false);
 
-        // Dedicated Performance tab displays exact KPIs-module Ops Lead scorecards + pending items table
+        // Dedicated Performance tab displays exact KPIs-module Ops Lead Remote Team Attainment scorecards + pending items table
         $opsResp = $this->actingAs($opsUser)->get('/my-profile?tab=performance')->assertOk();
-        $opsResp->assertSee('Overdue Tasks');
-        $opsResp->assertSee('Ops Actions');
-        $opsResp->assertSee('SLA On-Time');
+        $opsResp->assertSee('Remote Operations Oversight');
+        $opsResp->assertSee('Remote Teams Passing');
+        $opsResp->assertSee('Marketing &amp; Ads Lead', false);
+        $opsResp->assertSee('Customer Service &amp; Sales Lead', false);
+        $opsResp->assertSee('Social Media Editor');
+        $opsResp->assertSee('Social Media Agent');
+        $opsResp->assertSee('View Scorecard');
         $opsResp->assertSee('Pending Ops Tracker Items');
         $opsResp->assertSee('Audit Al Wakrah Towels Inventory');
         $opsResp->assertDontSee('Back to All Staff Scorecards');
