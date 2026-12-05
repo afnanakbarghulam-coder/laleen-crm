@@ -402,7 +402,7 @@ class KpiExecutiveScorecardTest extends TestCase
         $this->assertGreaterThanOrEqual(30.0, (float) $scorecard['laden']['lead_conversion_pct']);
         $this->assertSame('ON TRACK', $scorecard['laden']['lead_status_label']);
         $this->assertTrue($scorecard['laden']['lead_conv_passing']);
-        $this->assertArrayHasKey('unassigned_leads_count', $scorecard['laden']);
+        $this->assertArrayNotHasKey('unassigned_leads_count', $scorecard['laden']);
         $this->assertArrayHasKey('overdue_followups_count', $scorecard['laden']);
         $this->assertSame(2, $scorecard['laden']['total_complaints_count']);
         $this->assertSame(1, $scorecard['laden']['resolved_within_48h_count']);

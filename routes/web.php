@@ -207,6 +207,9 @@ Route::middleware(['auth', 'active', 'portal-isolated'])->group(function () {
         Route::get('/leads/create', [LeadController::class, 'create'])->name('leads.create');
         Route::post('/leads', [LeadController::class, 'store'])->name('leads.store');
         Route::post('/leads/social', [LeadController::class, 'storeSocial'])->name('leads.social.store');
+        Route::delete('/leads/bulk-destroy', [LeadController::class, 'bulkDestroy'])
+            ->middleware('role:admin,owner,super_admin')
+            ->name('leads.bulk-destroy');
         Route::get('/leads/{lead}/edit', [LeadController::class, 'edit'])->name('leads.edit');
         Route::put('/leads/{lead}', [LeadController::class, 'update'])->name('leads.update');
         Route::patch('/leads/{lead}/needful-done', [LeadController::class, 'updateNeedfulDone'])->name('leads.needful-done');

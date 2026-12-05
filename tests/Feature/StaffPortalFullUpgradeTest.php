@@ -921,6 +921,10 @@ class StaffPortalFullUpgradeTest extends TestCase
         $this->assertNotNull($complaintCard);
         $this->assertNull($complaintCard['tag_url'], 'Restricted user without staff access must not receive clickable /staffs link');
         $this->assertNotNull($leadCard['tag_url'], 'User with leads access should keep clickable /leads link');
+        $leadDeltaText = implode('', array_column($leadCard['delta_segments'], 'text'));
+        $this->assertSame('Target: ≥ 30.0% (1/2) • 1 Overdue', $leadDeltaText);
+        $ladenSelf->assertDontSee('Unassigned');
+        $ladenSelf->assertSee('1 Overdue');
         // Never leaks other staff members' KPIs
         $ladenSelf->assertDontSee('Old Airport Ad Revenue');
         $ladenSelf->assertDontSee('Organic Content Plan (MTD)');

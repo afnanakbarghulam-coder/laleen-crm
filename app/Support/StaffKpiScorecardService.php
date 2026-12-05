@@ -1094,15 +1094,6 @@ class StaffKpiScorecardService
         $leadConvAchievementPct = round(min(100.0, ($leadConversionPct / self::LADEN_LEAD_CONVERSION_TARGET_PCT) * 100), 1);
         $leadStatusLabel = $ladenLeadConvPassing ? 'ON TRACK' : 'BELOW FLOOR';
 
-        $openPipelineLeads = Schema::hasTable('leads')
-            ? Lead::query()
-                ->where(function ($q) {
-                    $q->whereNull('needful_done')->orWhereNotIn('needful_done', Lead::CLOSED_STATUSES);
-                })
-                ->get(['id', 'assigned_agent_id', 'next_followup_date'])
-            : collect();
-
-        $unassignedLeadsCount = $openPipelineLeads->whereNull('assigned_agent_id')->count();
         $overdueFollowupsCount = Schema::hasTable('leads')
             ? Lead::query()->overdue()->count()
             : 0;
@@ -1170,7 +1161,6 @@ class StaffKpiScorecardService
             'lead_conv_achievement_pct' => $leadConvAchievementPct,
             'lead_status_label' => $leadStatusLabel,
             'lead_conv_passing' => $ladenLeadConvPassing,
-            'unassigned_leads_count' => $unassignedLeadsCount,
             'overdue_followups_count' => $overdueFollowupsCount,
             'complaint_sla_hours' => self::LADEN_COMPLAINT_SLA_HOURS,
             'total_complaints_count' => $totalComplaintsCount,
@@ -2948,7 +2938,6 @@ class StaffKpiScorecardService
         $bookedLeads = (int) ($laden['booked_leads_count'] ?? 0);
         $totalLeads = (int) ($laden['total_leads_count'] ?? 0);
         $leadPass = !empty($laden['lead_conv_passing']);
-        $unassigned = (int) ($laden['unassigned_leads_count'] ?? 0);
         $overdue = (int) ($laden['overdue_followups_count'] ?? 0);
 
         $cmpPct = (float) ($laden['complaint_sla_pct'] ?? 100);
@@ -3054,8 +3043,6 @@ class StaffKpiScorecardService
                     'delta_segments' => [
                         ['text' => 'Target: '],
                         ['text' => "≥ 30.0% ({$bookedLeads}/{$totalLeads})", 'class' => $leadPass ? 'hl-emerald' : 'hl-champagne'],
-                        ['text' => ' • '],
-                        ['text' => "{$unassigned} Unassigned", 'class' => $unassigned > 0 ? 'hl-ruby' : 'hl-emerald'],
                         ['text' => ' • '],
                         ['text' => "{$overdue} Overdue", 'class' => $overdue > 0 ? 'hl-champagne' : 'hl-emerald'],
                     ],

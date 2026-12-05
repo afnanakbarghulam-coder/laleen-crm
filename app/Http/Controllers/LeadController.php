@@ -11,8 +11,11 @@ use App\Models\Service;
 use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 
 class LeadController extends Controller
 {
@@ -39,15 +42,21 @@ class LeadController extends Controller
         }
     }
 
-    public function index(Request $request)
+    /**
+     * Build the exact filtered Leads query shared between `index()` and admin
+     * `bulkDestroy()` (`select_all_filtered`) so both views always stay in sync.
+     */
+    private function buildFilteredLeadsQuery(Request $request, bool $withRelations = true): array
     {
         $user = $request->user();
-        $this->rejectSocialMediaEditor($user);
         $isOrganicEditor = $this->isScopedSocialLeadAgent($user);
         $today = Lead::salonToday();
         $todayDateStr = $today->toDateString();
 
-        $query = Lead::query()->with(['agent', 'customer', 'loggedBy:id,name', 'appointment:id,status', 'adLeadEntry:id,category,date', 'adLeadEntries:id,lead_id,category,date']);
+        $query = Lead::query();
+        if ($withRelations) {
+            $query->with(['agent', 'customer', 'loggedBy:id,name', 'appointment:id,status', 'adLeadEntry:id,category,date', 'adLeadEntries:id,lead_id,category,date']);
+        }
         if ($isOrganicEditor) {
             $query->organicSocial();
         }
@@ -78,8 +87,8 @@ class LeadController extends Controller
                     });
                 });
 
-            if (!$request->filled('agent_id') && Lead::shouldScopeFollowUpsToAssignedAgent($request->user())) {
-                $query->where('assigned_agent_id', $request->user()->id);
+            if (!$request->filled('agent_id') && Lead::shouldScopeFollowUpsToAssignedAgent($user)) {
+                $query->where('assigned_agent_id', $user->id);
             }
         } elseif ($alertFilter === 'overdue') {
             $activeTab = 'overdue';
@@ -108,7 +117,6 @@ class LeadController extends Controller
             $query->organicSocial();
         } elseif ($isDueTodayView) {
             // Default fresh /leads view: open leads whose next_followup_date equals today in Asia/Qatar
-            // (aligned cleanly with the Morning Money Brief "Due Today" counter).
             $activeTab = 'due_today';
             $activeFollowupDate = $todayDateStr;
             $query->whereNotNull('next_followup_date')
@@ -124,7 +132,7 @@ class LeadController extends Controller
         }
 
         if ($request->filled('category')) {
-            $query->whereHasCategory((array) $request->category);
+            $query->whereHasCategory((array) $request->input('category'));
         }
 
         if ($request->filled('service_interest')) {
@@ -137,23 +145,23 @@ class LeadController extends Controller
         }
 
         if ($request->filled('phone_number')) {
-            $normalizedPhone = Lead::normalizePhone($request->country_code, $request->phone_number);
+            $normalizedPhone = Lead::normalizePhone($request->input('country_code'), $request->input('phone_number'));
             $query->where('phone', 'like', '%' . $normalizedPhone . '%');
         }
 
         if ($request->filled('start_date')) {
-            $query->whereDate('created_at', '>=', $request->start_date);
+            $query->whereDate('created_at', '>=', $request->input('start_date'));
         }
 
         if ($request->filled('end_date')) {
-            $query->whereDate('created_at', '<=', $request->end_date);
+            $query->whereDate('created_at', '<=', $request->input('end_date'));
         }
 
         if ($request->filled('agent_id')) {
             if ($request->input('agent_id') === 'unassigned') {
                 $query->whereNull('assigned_agent_id');
             } else {
-                $query->where('assigned_agent_id', $request->agent_id);
+                $query->where('assigned_agent_id', $request->input('agent_id'));
             }
         }
 
@@ -163,6 +171,32 @@ class LeadController extends Controller
                 $query->where('source', $reqSource);
             }
         }
+
+        return [
+            'query' => $query,
+            'activeTab' => $activeTab,
+            'alertFilter' => $alertFilter,
+            'activeFollowupDate' => $activeFollowupDate,
+            'today' => $today,
+            'todayDateStr' => $todayDateStr,
+            'isOrganicEditor' => $isOrganicEditor,
+        ];
+    }
+
+    public function index(Request $request)
+    {
+        $user = $request->user();
+        $this->rejectSocialMediaEditor($user);
+
+        [
+            'query' => $query,
+            'activeTab' => $activeTab,
+            'alertFilter' => $alertFilter,
+            'activeFollowupDate' => $activeFollowupDate,
+            'today' => $today,
+            'todayDateStr' => $todayDateStr,
+            'isOrganicEditor' => $isOrganicEditor,
+        ] = $this->buildFilteredLeadsQuery($request, true);
 
         if ($alertFilter === 'pending_followups') {
             $query->orderBy('next_followup_date', 'asc')->orderByDesc('id');
@@ -182,6 +216,7 @@ class LeadController extends Controller
         };
 
         $leads = $query->get();
+        $totalFilteredCount = $leads->count();
         $socialLeadsCount = Schema::hasColumn('leads', 'source')
             ? Lead::query()->organicSocial()->count()
             : 0;
@@ -270,7 +305,8 @@ class LeadController extends Controller
             'adLeadCategories',
             'adLeadBranches',
             'socialLeadsCount',
-            'isOrganicEditor'
+            'isOrganicEditor',
+            'totalFilteredCount'
         ));
     }
 
@@ -774,6 +810,72 @@ class LeadController extends Controller
         $lead->delete();
 
         return redirect()->back()->with('success', 'Lead deleted successfully.');
+    }
+
+    /**
+     * Admin-only bulk deletion of selected leads (or all leads matching the
+     * active filtered view minus excluded IDs). Deletes models inside a
+     * database transaction so Lead::booted() deleting hooks fire cleanly.
+     */
+    public function bulkDestroy(Request $request)
+    {
+        abort_unless($request->user()?->isAdmin(), 403, 'Only administrators can bulk delete leads.');
+
+        $validated = $request->validate([
+            'ids' => ['nullable', 'array'],
+            'ids.*' => ['integer', 'exists:leads,id'],
+            'select_all_filtered' => ['nullable', 'boolean'],
+            'excluded_ids' => ['nullable', 'array'],
+            'excluded_ids.*' => ['integer'],
+        ]);
+
+        $selectAllFiltered = filter_var($validated['select_all_filtered'] ?? false, FILTER_VALIDATE_BOOLEAN);
+        $excludedIds = array_values(array_unique(array_map('intval', $validated['excluded_ids'] ?? [])));
+
+        if ($selectAllFiltered) {
+            ['query' => $filteredQuery] = $this->buildFilteredLeadsQuery($request, false);
+            if (!empty($excludedIds)) {
+                $filteredQuery->whereNotIn('id', $excludedIds);
+            }
+            $targetIds = $filteredQuery->pluck('id')->map(fn ($id) => (int) $id)->all();
+        } else {
+            $targetIds = array_values(array_unique(array_map('intval', $validated['ids'] ?? [])));
+        }
+
+        if (empty($targetIds)) {
+            throw ValidationException::withMessages([
+                'ids' => 'Select at least one lead to delete.',
+            ]);
+        }
+
+        $deletedCount = 0;
+
+        DB::transaction(function () use ($targetIds, &$deletedCount): void {
+            Lead::query()
+                ->whereIn('id', $targetIds)
+                ->orderBy('id')
+                ->chunkById(100, function ($chunk) use (&$deletedCount): void {
+                    foreach ($chunk as $lead) {
+                        if ($lead->delete()) {
+                            $deletedCount++;
+                        }
+                    }
+                });
+        });
+
+        $message = 'Deleted ' . number_format($deletedCount) . ' ' . Str::plural('lead', $deletedCount);
+
+        $request->session()->flash('success', $message);
+
+        if ($request->expectsJson()) {
+            return response()->json([
+                'success' => true,
+                'deleted_count' => $deletedCount,
+                'message' => $message,
+            ]);
+        }
+
+        return redirect()->back();
     }
 
     /**

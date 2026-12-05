@@ -438,15 +438,33 @@ class LadenKpiPipelineAuditFixesTest extends TestCase
         $scorecard = $response->viewData('scorecard');
         $this->assertSame(50.0, (float) $scorecard['laden']['lead_conversion_pct']);
         $this->assertSame(100.0, (float) $scorecard['laden']['lead_conv_achievement_pct']);
-        $this->assertTrue($scorecard['laden']['lead_conv_passing'], 'Unassigned/Overdue counts must not fail Lead Conversion Rate');
-        $this->assertSame(1, $scorecard['laden']['unassigned_leads_count']);
+        $this->assertTrue($scorecard['laden']['lead_conv_passing'], 'Overdue count must not fail Lead Conversion Rate');
+        $this->assertArrayNotHasKey('unassigned_leads_count', $scorecard['laden']);
         $this->assertSame(1, $scorecard['laden']['overdue_followups_count']);
+
+        $ladenVm = $response->viewData('scorecardViewModels')['laden'];
+        $leadCard = collect($ladenVm['cards'])->firstWhere('label', 'Lead Conversion Rate');
+        $this->assertNotNull($leadCard);
+        $leadDeltaText = implode('', array_column($leadCard['delta_segments'], 'text'));
+        $this->assertSame('Target: ≥ 30.0% (1/2) • 1 Overdue', $leadDeltaText);
+        $this->assertStringNotContainsString('Unassigned', $leadDeltaText);
 
         $html = $response->getContent();
         $this->assertStringContainsString('(1/2)', $html);
+        $this->assertStringContainsString('1 Overdue', $html);
+        $this->assertStringNotContainsString('1 Unassigned', $html);
+        $this->assertStringNotContainsString('0 Unassigned', $html);
+        $this->assertStringNotContainsString('&bull; &bull;', $html);
         $this->assertStringContainsString('50.0% Lead Conv', $html);
         $this->assertStringContainsString('start_date=' . $scorecard['period_start'], $html);
         $this->assertStringContainsString('complaints_from=' . $scorecard['period_start'], $html);
+
+        // Home Dashboard (`/dashboard`) also never renders Unassigned leads on Laden's scorecard
+        $dashResponse = $this->actingAs($this->admin)->get(route('dashboard'));
+        $dashResponse->assertOk()
+            ->assertDontSee('1 Unassigned')
+            ->assertDontSee('0 Unassigned')
+            ->assertSee('1 Overdue');
     }
 
     public function test_complaint_sla_filters_strictly_by_complaint_date_allows_open_under_48h_and_catches_backdated_breaches(): void

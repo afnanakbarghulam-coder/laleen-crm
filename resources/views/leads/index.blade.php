@@ -1115,10 +1115,280 @@
         border-color: #d98f83;
         color: #fff;
     }
+
+    /* ---- Admin-Only Bulk Select & Contextual Action Bar ---- */
+    .leads-compact-table.has-bulk-select thead th {
+        padding: 12px 7px !important;
+    }
+
+    .leads-compact-table.has-bulk-select tbody td {
+        padding: 14px 7px !important;
+    }
+
+    .leads-compact-table.has-bulk-select thead th:first-child,
+    .leads-compact-table.has-bulk-select tbody td:first-child {
+        width: 34px !important;
+        min-width: 34px !important;
+        padding-left: 14px !important;
+        padding-right: 4px !important;
+        text-align: center !important;
+    }
+
+    .leads-compact-table.has-bulk-select thead th:last-child,
+    .leads-compact-table.has-bulk-select tbody td:last-child {
+        padding-right: 14px !important;
+    }
+
+    .leads-compact-table.has-bulk-select .needful-done-select {
+        width: 130px !important;
+        max-width: 130px !important;
+    }
+
+    .leads-compact-table.has-bulk-select .lead-remarks-truncate {
+        max-width: 150px !important;
+    }
+
+    .leads-compact-table.has-bulk-select .lead-client-link {
+        max-width: 118px !important;
+    }
+
+    .leads-compact-table tbody tr.is-bulk-selected td {
+        background: rgba(221, 162, 158, 0.065) !important;
+    }
+
+    .lm-bulk-checkbox {
+        appearance: none;
+        -webkit-appearance: none;
+        display: inline-grid;
+        place-content: center;
+        width: 16px;
+        height: 16px;
+        margin: 0;
+        border-radius: 5px;
+        border: 1px solid rgba(255, 255, 255, 0.24);
+        background: rgba(255, 255, 255, 0.02);
+        cursor: pointer;
+        vertical-align: middle;
+        transition: background-color 160ms cubic-bezier(0.22, 1, 0.36, 1),
+            border-color 160ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .lm-bulk-checkbox:hover {
+        border-color: #dda29e;
+    }
+
+    .lm-bulk-checkbox:focus-visible {
+        outline: 2px solid rgba(221, 162, 158, 0.45);
+        outline-offset: 2px;
+    }
+
+    .lm-bulk-checkbox:checked,
+    .lm-bulk-checkbox:indeterminate {
+        background-color: #dda29e;
+        border-color: #dda29e;
+    }
+
+    .lm-bulk-checkbox:checked::after {
+        content: '';
+        width: 10px;
+        height: 10px;
+        background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%23160f13' stroke-width='2.1' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.2 6.3 4.8 8.9 9.8 3.2'/%3E%3C/svg%3E") center / contain no-repeat;
+    }
+
+    .lm-bulk-checkbox:indeterminate::after {
+        content: '';
+        width: 9px;
+        height: 2px;
+        border-radius: 999px;
+        background-color: #160f13;
+    }
+
+    .lm-bulk-bar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 10px 16px;
+        padding: 11px 22px;
+        background: rgba(221, 162, 158, 0.06);
+        border-bottom: 1px solid rgba(221, 162, 158, 0.16);
+        opacity: 0;
+        transform: translateY(-4px);
+        transition: opacity 160ms cubic-bezier(0.22, 1, 0.36, 1),
+            transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .lm-bulk-bar[hidden] {
+        display: none !important;
+    }
+
+    .lm-bulk-bar.is-visible {
+        opacity: 1;
+        transform: translateY(0);
+    }
+
+    .lm-bulk-bar-left {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 10px 14px;
+        font-size: 0.84rem;
+        color: #f8efe6;
+    }
+
+    .lm-bulk-count {
+        font-weight: 600;
+        color: #f8efe6;
+        font-variant-numeric: tabular-nums;
+    }
+
+    .lm-bulk-select-all-banner {
+        font-size: 0.82rem;
+        color: #b8a29a;
+    }
+
+    .lm-bulk-link-btn {
+        background: transparent;
+        border: 0;
+        padding: 0;
+        font-size: 0.82rem;
+        font-weight: 500;
+        color: #dda29e;
+        cursor: pointer;
+        text-decoration: none;
+        transition: color 160ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .lm-bulk-link-btn:hover,
+    .lm-bulk-link-btn:focus-visible {
+        color: #f8efe6;
+        text-decoration: underline;
+        outline: none;
+    }
+
+    .lm-bulk-clear-btn {
+        background: transparent;
+        border: 0;
+        padding: 0;
+        font-size: 0.82rem;
+        font-weight: 500;
+        color: #a69189;
+        cursor: pointer;
+        transition: color 160ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .lm-bulk-clear-btn:hover,
+    .lm-bulk-clear-btn:focus-visible {
+        color: #f8efe6;
+        outline: none;
+    }
+
+    .lm-bulk-delete-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        height: 33px;
+        padding: 0 14px;
+        border-radius: 8px;
+        border: 1px solid rgba(240, 140, 140, 0.36);
+        background: rgba(240, 140, 140, 0.12);
+        color: #f5b3b3;
+        font-size: 0.82rem;
+        font-weight: 600;
+        cursor: pointer;
+        white-space: nowrap;
+        transition: background-color 160ms cubic-bezier(0.22, 1, 0.36, 1),
+            border-color 160ms cubic-bezier(0.22, 1, 0.36, 1),
+            color 160ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .lm-bulk-delete-btn:hover,
+    .lm-bulk-delete-btn:focus-visible {
+        background: rgba(240, 140, 140, 0.22);
+        border-color: rgba(240, 140, 140, 0.58);
+        color: #ffffff;
+        outline: none;
+    }
+
+    .lm-bulk-modal .modal-content {
+        background: #1b1416;
+        border: 1px solid rgba(229, 184, 168, 0.16);
+        border-radius: 16px;
+        color: #f8efe6;
+        box-shadow: 0 24px 60px rgba(0, 0, 0, 0.58);
+    }
+
+    .lm-bulk-modal .modal-header {
+        border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+        padding: 18px 22px 14px;
+    }
+
+    .lm-bulk-modal .modal-title {
+        font-family: 'Poppins', sans-serif !important;
+        font-size: 1rem !important;
+        font-weight: 600 !important;
+        color: #f8efe6 !important;
+        letter-spacing: -0.005em;
+    }
+
+    .lm-bulk-modal .modal-body {
+        padding: 16px 22px 18px;
+        font-size: 0.875rem;
+        color: #b8a29a;
+        line-height: 1.55;
+    }
+
+    .lm-bulk-modal .modal-footer {
+        border-top: 1px solid rgba(255, 255, 255, 0.06);
+        padding: 14px 22px 18px;
+        gap: 10px;
+    }
+
+    .lm-bulk-confirm-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        height: 36px;
+        padding: 0 16px;
+        border-radius: 9px;
+        border: 1px solid rgba(240, 140, 140, 0.52);
+        background: #b94a48;
+        color: #ffffff;
+        font-size: 0.84rem;
+        font-weight: 600;
+        cursor: pointer;
+        transition: background-color 160ms cubic-bezier(0.22, 1, 0.36, 1), opacity 160ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .lm-bulk-confirm-btn:hover:not(:disabled) {
+        background: #cc5452;
+    }
+
+    .lm-bulk-confirm-btn:disabled {
+        opacity: 0.65;
+        cursor: not-allowed;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        .lm-bulk-checkbox,
+        .lm-bulk-bar,
+        .lm-bulk-link-btn,
+        .lm-bulk-clear-btn,
+        .lm-bulk-delete-btn,
+        .lm-bulk-confirm-btn {
+            transition-duration: 0.01ms !important;
+        }
+    }
 </style>
 @section('content')
 @php
     $isOrganicEditor = !empty($isOrganicEditor);
+    $canBulkDeleteLeads = (bool) (auth()->user()?->isAdmin() && !$isOrganicEditor);
+    $leadsTableColspan = $canBulkDeleteLeads ? 9 : 8;
+    $visibleLeadsCount = $leads->count();
+    $totalFilteredLeadsCount = (int) ($totalFilteredCount ?? $visibleLeadsCount);
     $hasPanelFilters = request()->hasAny(['category', 'service_interest', 'phone_number', 'start_date', 'end_date', 'agent_id']);
     $hasNonDefaultDate = !empty($activeFollowupDate) && $activeFollowupDate !== ($todayDateStr ?? '');
     $hasClearableFilter = $hasNonDefaultDate || $hasPanelFilters || !empty($alertFilter) || request()->filled('source');
@@ -1488,10 +1758,34 @@
                 @endif
             </div>
         </div>
+        @if ($canBulkDeleteLeads)
+            <div class="lm-bulk-bar" id="leadsBulkActionBar" hidden aria-live="polite">
+                <div class="lm-bulk-bar-left">
+                    <span class="lm-bulk-count lm-num" id="leadsBulkSelectedCount">0 selected</span>
+                    <span class="lm-bulk-select-all-banner" id="leadsBulkSelectAllBanner" hidden>
+                        <span id="leadsBulkSelectAllCopy"></span>
+                        <button type="button" class="lm-bulk-link-btn ms-1" id="leadsBulkSelectAllFilteredBtn"></button>
+                    </span>
+                    <button type="button" class="lm-bulk-clear-btn" id="leadsBulkClearBtn">Clear selection</button>
+                </div>
+                <button type="button" class="lm-bulk-delete-btn" id="leadsBulkDeleteBtn">
+                    Delete selected
+                </button>
+            </div>
+        @endif
         <div class="table-responsive">
-            <table class="table leads-compact-table w-full table-auto">
+            <table class="table leads-compact-table {{ $canBulkDeleteLeads ? 'has-bulk-select' : '' }} w-full table-auto">
                 <thead>
                     <tr>
+                        @if ($canBulkDeleteLeads)
+                            <th class="lm-bulk-col">
+                                <input type="checkbox"
+                                    id="selectAllLeadsCheckbox"
+                                    class="lm-bulk-checkbox"
+                                    aria-label="Select all visible leads"
+                                    {{ $visibleLeadsCount === 0 ? 'disabled' : '' }}>
+                            </th>
+                        @endif
                         <th class="whitespace-nowrap">DATE</th>
                         <th class="whitespace-nowrap">CONTACT</th>
                         <th class="whitespace-nowrap">CATEGORY</th>
@@ -1648,6 +1942,15 @@
                         }
                     }" style="border-top: none;">
                         <tr id="leadRow{{ $lead->id }}" @if (!$isBookedOrClosed && !$isOrganicEditor) @click="if (!isClosed) showAiPanel = !showAiPanel" style="cursor: pointer;" @endif>
+                            @if ($canBulkDeleteLeads)
+                                <td class="lm-bulk-col" @click.stop>
+                                    <input type="checkbox"
+                                        class="lm-bulk-checkbox lm-lead-row-checkbox"
+                                        value="{{ $lead->id }}"
+                                        data-lead-id="{{ $lead->id }}"
+                                        aria-label="Select lead {{ $lead->phone }}">
+                                </td>
+                            @endif
                             <!-- 1. DATE -->
                             <td class="px-2.5 py-2.5 whitespace-nowrap">
                                 <div class="d-inline-flex align-items-center gap-1 whitespace-nowrap">
@@ -1874,7 +2177,7 @@
                         </tr>
                         @if (!$isBookedOrClosed && !$isOrganicEditor)
                             <tr x-show="showAiPanel && !isClosed" x-cloak class="bg-dark bg-opacity-10">
-                                <td colspan="8" class="p-2" style="white-space: normal !important;">
+                                <td colspan="{{ $leadsTableColspan }}" class="p-2" style="white-space: normal !important;">
                                     <div class="d-flex flex-column gap-2 p-3 rounded border border-secondary border-opacity-25" style="background: rgba(20, 16, 14, 0.55);">
                                         <!-- Top Toolbar (1 single flex row) -->
                                         <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
@@ -2003,7 +2306,7 @@
                 @empty
                     <tbody class="table-border-bottom-0">
                         <tr>
-                            <td colspan="8" class="lm-empty-state">
+                            <td colspan="{{ $leadsTableColspan }}" class="lm-empty-state">
                                 <p class="lm-empty-title">No leads found</p>
                                 <p class="lm-empty-sub">Adjust your view or date filter, or add a new lead above.</p>
                             </td>
@@ -2016,6 +2319,27 @@
     </div>
 </div>
     <!--/ Lead Table Card -->
+
+    @if ($canBulkDeleteLeads)
+        <div class="modal fade lm-bulk-modal" id="bulkDeleteLeadsModal" tabindex="-1" aria-labelledby="bulkDeleteModalTitle" aria-hidden="true">
+            <div class="modal-dialog modal-dialog-centered modal-sm" style="max-width: 420px;">
+                <div class="modal-content">
+                    <div class="modal-header">
+                        <h5 class="modal-title" id="bulkDeleteModalTitle">Delete leads?</h5>
+                        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+                    </div>
+                    <div class="modal-body">
+                        <p class="mb-0" id="bulkDeleteModalCopy">This permanently removes the selected leads from Lead Management.</p>
+                        <div class="mt-2 small text-danger d-none" id="bulkDeleteModalError" role="alert"></div>
+                    </div>
+                    <div class="modal-footer">
+                        <button type="button" class="lm-btn-outline" data-bs-dismiss="modal" id="cancelBulkDeleteLeadsBtn">Cancel</button>
+                        <button type="button" class="lm-bulk-confirm-btn" id="confirmBulkDeleteLeadsBtn">Delete leads</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    @endif
 
     {{-- Edit modals render here rather than inside the table body above: a <form>
          placed directly in <tbody> (before any <tr>) gets corrupted by the browser's
@@ -2395,6 +2719,301 @@
                 });
             }
         })();
+
+        @if ($canBulkDeleteLeads)
+        (function initAdminBulkLeadDelete() {
+            const headerCheckbox = document.getElementById('selectAllLeadsCheckbox');
+            const rowCheckboxes = Array.from(document.querySelectorAll('.lm-lead-row-checkbox'));
+            const bulkBar = document.getElementById('leadsBulkActionBar');
+            const countLabel = document.getElementById('leadsBulkSelectedCount');
+            const selectAllBanner = document.getElementById('leadsBulkSelectAllBanner');
+            const selectAllCopy = document.getElementById('leadsBulkSelectAllCopy');
+            const selectAllBtn = document.getElementById('leadsBulkSelectAllFilteredBtn');
+            const clearBtn = document.getElementById('leadsBulkClearBtn');
+            const openDeleteBtn = document.getElementById('leadsBulkDeleteBtn');
+
+            const modalEl = document.getElementById('bulkDeleteLeadsModal');
+            const modalTitle = document.getElementById('bulkDeleteModalTitle');
+            const modalCopy = document.getElementById('bulkDeleteModalCopy');
+            const modalError = document.getElementById('bulkDeleteModalError');
+            const cancelBtn = document.getElementById('cancelBulkDeleteLeadsBtn');
+            const confirmBtn = document.getElementById('confirmBulkDeleteLeadsBtn');
+
+            if (!headerCheckbox || !bulkBar) return;
+
+            const totalFilteredCount = {{ $totalFilteredLeadsCount }};
+            const visibleCount = rowCheckboxes.length;
+            const bulkDestroyUrl = @json(route('leads.bulk-destroy'));
+
+            const selectedIds = new Set();
+            const excludedIds = new Set();
+            let selectAllFiltered = false;
+            let lastClickedIndex = null;
+            let isSubmitting = false;
+
+            function getEffectiveSelectedCount() {
+                if (selectAllFiltered) {
+                    return Math.max(0, totalFilteredCount - excludedIds.size);
+                }
+                return selectedIds.size;
+            }
+
+            function collectActiveFiltersFromUrl() {
+                const params = new URLSearchParams(window.location.search);
+                const payload = {};
+                params.forEach((value, key) => {
+                    if (key === 'focus_lead' || key === 'highlight_lead' || key === 'page') return;
+                    if (key.endsWith('[]')) {
+                        const cleanKey = key.slice(0, -2);
+                        if (!Array.isArray(payload[cleanKey])) payload[cleanKey] = [];
+                        payload[cleanKey].push(value);
+                    } else if (Object.prototype.hasOwnProperty.call(payload, key)) {
+                        if (!Array.isArray(payload[key])) payload[key] = [payload[key]];
+                        payload[key].push(value);
+                    } else {
+                        payload[key] = value;
+                    }
+                });
+                return payload;
+            }
+
+            function syncUi() {
+                let checkedVisibleCount = 0;
+
+                rowCheckboxes.forEach((cb) => {
+                    const id = Number(cb.dataset.leadId);
+                    const isChecked = selectAllFiltered ? !excludedIds.has(id) : selectedIds.has(id);
+                    cb.checked = isChecked;
+                    if (isChecked) checkedVisibleCount++;
+
+                    const row = cb.closest('tr');
+                    if (row) {
+                        row.classList.toggle('is-bulk-selected', isChecked);
+                    }
+                });
+
+                const effectiveCount = getEffectiveSelectedCount();
+
+                if (visibleCount === 0 || effectiveCount === 0) {
+                    headerCheckbox.checked = false;
+                    headerCheckbox.indeterminate = false;
+                } else if (checkedVisibleCount === visibleCount && (!selectAllFiltered || excludedIds.size === 0)) {
+                    headerCheckbox.checked = true;
+                    headerCheckbox.indeterminate = false;
+                } else {
+                    headerCheckbox.checked = false;
+                    headerCheckbox.indeterminate = true;
+                }
+
+                if (effectiveCount > 0) {
+                    countLabel.textContent = `${effectiveCount.toLocaleString()} selected`;
+                    if (bulkBar.hidden) {
+                        bulkBar.hidden = false;
+                        requestAnimationFrame(() => bulkBar.classList.add('is-visible'));
+                    } else {
+                        bulkBar.classList.add('is-visible');
+                    }
+                } else {
+                    bulkBar.classList.remove('is-visible');
+                    bulkBar.hidden = true;
+                }
+
+                if (selectAllBanner && selectAllCopy && selectAllBtn) {
+                    const isPaginatedView = totalFilteredCount > visibleCount && visibleCount > 0;
+                    if (isPaginatedView && selectAllFiltered) {
+                        selectAllBanner.hidden = false;
+                        selectAllCopy.textContent = excludedIds.size > 0
+                            ? `All ${totalFilteredCount.toLocaleString()} leads in this view selected (${excludedIds.size.toLocaleString()} excluded).`
+                            : `All ${totalFilteredCount.toLocaleString()} leads in this view selected.`;
+                        selectAllBtn.textContent = 'Select only this page';
+                    } else if (isPaginatedView && checkedVisibleCount === visibleCount) {
+                        selectAllBanner.hidden = false;
+                        selectAllCopy.textContent = `All ${visibleCount.toLocaleString()} leads on this page selected.`;
+                        selectAllBtn.textContent = `Select all ${totalFilteredCount.toLocaleString()} leads in this view`;
+                    } else {
+                        selectAllBanner.hidden = true;
+                    }
+                }
+            }
+
+            function clearSelection() {
+                selectedIds.clear();
+                excludedIds.clear();
+                selectAllFiltered = false;
+                lastClickedIndex = null;
+                syncUi();
+            }
+
+            headerCheckbox.addEventListener('change', function () {
+                if (headerCheckbox.checked) {
+                    selectAllFiltered = false;
+                    excludedIds.clear();
+                    rowCheckboxes.forEach((cb) => selectedIds.add(Number(cb.dataset.leadId)));
+                } else {
+                    clearSelection();
+                    return;
+                }
+                lastClickedIndex = null;
+                syncUi();
+            });
+
+            rowCheckboxes.forEach((cb, index) => {
+                cb.addEventListener('click', function (event) {
+                    event.stopPropagation();
+                    const targetChecked = cb.checked;
+
+                    const indicesToApply = [];
+                    if (event.shiftKey && lastClickedIndex !== null && lastClickedIndex !== index) {
+                        const start = Math.min(lastClickedIndex, index);
+                        const end = Math.max(lastClickedIndex, index);
+                        for (let i = start; i <= end; i++) {
+                            indicesToApply.push(i);
+                        }
+                    } else {
+                        indicesToApply.push(index);
+                    }
+
+                    indicesToApply.forEach((i) => {
+                        const id = Number(rowCheckboxes[i].dataset.leadId);
+                        if (selectAllFiltered) {
+                            if (targetChecked) {
+                                excludedIds.delete(id);
+                            } else {
+                                excludedIds.add(id);
+                            }
+                        } else {
+                            if (targetChecked) {
+                                selectedIds.add(id);
+                            } else {
+                                selectedIds.delete(id);
+                            }
+                        }
+                    });
+
+                    if (selectAllFiltered && getEffectiveSelectedCount() === 0) {
+                        selectAllFiltered = false;
+                        excludedIds.clear();
+                    }
+
+                    lastClickedIndex = index;
+                    syncUi();
+                });
+            });
+
+            if (selectAllBtn) {
+                selectAllBtn.addEventListener('click', function () {
+                    if (selectAllFiltered) {
+                        selectAllFiltered = false;
+                        excludedIds.clear();
+                        selectedIds.clear();
+                        rowCheckboxes.forEach((cb) => selectedIds.add(Number(cb.dataset.leadId)));
+                    } else {
+                        selectAllFiltered = true;
+                        excludedIds.clear();
+                    }
+                    syncUi();
+                });
+            }
+
+            if (clearBtn) {
+                clearBtn.addEventListener('click', clearSelection);
+            }
+
+            if (openDeleteBtn && modalEl) {
+                openDeleteBtn.addEventListener('click', function () {
+                    const count = getEffectiveSelectedCount();
+                    if (count <= 0) return;
+
+                    const noun = count === 1 ? 'lead' : 'leads';
+                    if (modalTitle) {
+                        modalTitle.textContent = `Delete ${count.toLocaleString()} ${noun}?`;
+                    }
+                    if (modalCopy) {
+                        modalCopy.textContent = count === 1
+                            ? 'This permanently removes the selected lead from Lead Management.'
+                            : 'This permanently removes the selected leads from Lead Management.';
+                    }
+                    if (confirmBtn) {
+                        confirmBtn.textContent = `Delete ${count.toLocaleString()} ${noun}`;
+                        confirmBtn.disabled = false;
+                    }
+                    if (cancelBtn) {
+                        cancelBtn.disabled = false;
+                    }
+                    if (modalError) {
+                        modalError.textContent = '';
+                        modalError.classList.add('d-none');
+                    }
+
+                    bootstrap.Modal.getOrCreateInstance(modalEl).show();
+                });
+            }
+
+            if (confirmBtn) {
+                confirmBtn.addEventListener('click', async function () {
+                    if (isSubmitting) return;
+                    const count = getEffectiveSelectedCount();
+                    if (count <= 0) return;
+
+                    isSubmitting = true;
+                    const noun = count === 1 ? 'lead' : 'leads';
+                    confirmBtn.disabled = true;
+                    if (cancelBtn) cancelBtn.disabled = true;
+                    confirmBtn.innerHTML = '<span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span><span>Deleting...</span>';
+                    if (modalError) {
+                        modalError.textContent = '';
+                        modalError.classList.add('d-none');
+                    }
+
+                    const payload = selectAllFiltered
+                        ? Object.assign(collectActiveFiltersFromUrl(), {
+                            select_all_filtered: true,
+                            excluded_ids: Array.from(excludedIds),
+                        })
+                        : { ids: Array.from(selectedIds) };
+
+                    const csrfToken = (window.LaleenCsrf && typeof window.LaleenCsrf.getToken === 'function')
+                        ? window.LaleenCsrf.getToken()
+                        : (document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || @json(csrf_token()));
+
+                    try {
+                        const response = await fetch(bulkDestroyUrl, {
+                            method: 'DELETE',
+                            headers: {
+                                'Content-Type': 'application/json',
+                                'Accept': 'application/json',
+                                'X-Requested-With': 'XMLHttpRequest',
+                                'X-CSRF-TOKEN': csrfToken,
+                            },
+                            body: JSON.stringify(payload),
+                        });
+
+                        const data = await response.json().catch(() => ({}));
+                        if (!response.ok || !data.success) {
+                            const errMsg = data.message
+                                || (data.errors && data.errors.ids && data.errors.ids[0])
+                                || 'Could not delete the selected leads. Please try again.';
+                            throw new Error(errMsg);
+                        }
+
+                        if (modalEl) {
+                            bootstrap.Modal.getOrCreateInstance(modalEl).hide();
+                        }
+                        window.location.reload();
+                    } catch (err) {
+                        isSubmitting = false;
+                        confirmBtn.disabled = false;
+                        if (cancelBtn) cancelBtn.disabled = false;
+                        confirmBtn.textContent = `Delete ${count.toLocaleString()} ${noun}`;
+                        if (modalError) {
+                            modalError.textContent = err && err.message ? err.message : 'Network error while deleting leads.';
+                            modalError.classList.remove('d-none');
+                        }
+                    }
+                });
+            }
+        })();
+        @endif
 
         function toggleLeadAlertAccordion(headerEl) {
             const body = headerEl.nextElementSibling;

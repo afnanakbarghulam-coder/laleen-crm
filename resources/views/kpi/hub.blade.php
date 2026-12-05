@@ -68,7 +68,6 @@
         $bookedLeadsCnt = (int) ($laden['booked_leads_count'] ?? 0);
         $totalLeadsCnt = (int) ($laden['total_leads_count'] ?? 0);
         $leadPass = !empty($laden['lead_conv_passing']);
-        $unassignedCnt = (int) ($laden['unassigned_leads_count'] ?? 0);
         $overdueCnt = (int) ($laden['overdue_followups_count'] ?? 0);
 
         $cmpPct = (float) ($laden['complaint_sla_pct'] ?? 100);
