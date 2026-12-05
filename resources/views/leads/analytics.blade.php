@@ -302,19 +302,12 @@
         line-height: 1.4;
     }
 
-    /* ---- C & D. Two-Column Analytics Split ---- */
-    .la-split {
-        display: grid;
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-        gap: 24px;
-        align-items: start;
-    }
-
+    /* ---- C. Full-Width Leads by Category Panel ---- */
     .la-panel {
         border-radius: 14px;
         border: 1px solid var(--la-hairline);
         background: var(--la-surface);
-        padding: 22px 24px;
+        padding: 24px 26px;
         min-width: 0;
     }
 
@@ -324,7 +317,7 @@
         justify-content: space-between;
         gap: 12px;
         padding-bottom: 14px;
-        margin-bottom: 18px;
+        margin-bottom: 20px;
         border-bottom: 1px solid var(--la-hairline);
     }
 
@@ -344,20 +337,19 @@
         white-space: nowrap;
     }
 
-    /* ---- C. Ranked Category Breakdown ---- */
     .la-category-list {
         list-style: none;
         margin: 0;
         padding: 0;
         display: flex;
         flex-direction: column;
-        gap: 16px;
+        gap: 18px;
     }
 
     .la-category-item {
         display: flex;
         flex-direction: column;
-        gap: 7px;
+        gap: 8px;
     }
 
     .la-category-top {
@@ -378,10 +370,15 @@
         white-space: nowrap;
     }
 
+    .la-category-item.is-empty-bucket .la-category-name {
+        color: var(--la-muted);
+        font-weight: 400;
+    }
+
     .la-category-figures {
         display: inline-flex;
         align-items: baseline;
-        gap: 10px;
+        gap: 8px;
         flex-shrink: 0;
         font-variant-numeric: tabular-nums;
     }
@@ -393,14 +390,16 @@
         white-space: nowrap;
     }
 
-    .la-category-share {
+    .la-category-item.is-empty-bucket .la-category-count {
         color: var(--la-muted);
         font-weight: 400;
     }
 
+    .la-category-share,
     .la-category-booked {
         font-size: 0.8125rem;
         color: var(--la-muted);
+        font-weight: 400;
         white-space: nowrap;
     }
 
@@ -419,123 +418,16 @@
         transition: width 160ms var(--la-ease);
     }
 
-    /* ---- D. Minimal Hairline Agent Table ---- */
-    .la-table-wrap {
-        width: 100%;
-        overflow-x: auto;
-        overflow-y: hidden;
-        -webkit-overflow-scrolling: touch;
-    }
-
-    .la-table {
-        width: 100%;
-        border-collapse: collapse;
-        margin: 0;
-    }
-
-    .la-table thead th {
-        font-family: var(--font-sans);
-        font-size: 0.8125rem;
-        font-weight: 500;
-        color: var(--la-muted);
-        text-transform: none !important;
-        letter-spacing: 0 !important;
-        padding: 0 10px 11px;
-        border-bottom: 1px solid var(--la-hairline);
-        white-space: nowrap;
-        background: transparent;
-    }
-
-    .la-table thead th:first-child {
-        padding-left: 0;
-        text-align: left;
-    }
-
-    .la-table thead th:last-child {
-        padding-right: 0;
-    }
-
-    .la-table tbody td {
-        font-size: 0.875rem;
-        color: var(--la-body);
-        padding: 13px 10px;
-        border-bottom: 1px solid var(--la-hairline);
-        vertical-align: middle;
-        background: transparent;
-    }
-
-    .la-table tbody tr:last-child td {
-        border-bottom: none;
-        padding-bottom: 2px;
-    }
-
-    .la-table tbody td:first-child {
-        padding-left: 0;
-        font-weight: 500;
-        color: var(--la-ink);
-    }
-
-    .la-table tbody td:last-child {
-        padding-right: 0;
-    }
-
-    .la-col-num {
-        text-align: right;
-        font-variant-numeric: tabular-nums;
-        white-space: nowrap;
-    }
-
-    .la-booked-cell {
-        display: inline-flex;
-        align-items: baseline;
-        justify-content: flex-end;
-        gap: 6px;
-    }
-
-    .la-booked-count {
-        font-weight: 500;
-        color: var(--la-ink);
-    }
-
-    .la-booked-rate {
+    .la-empty-note {
+        margin: 18px 0 0;
+        padding-top: 14px;
+        border-top: 1px solid var(--la-hairline);
         font-size: 0.8125rem;
         color: var(--la-muted);
-    }
-
-    .la-overdue-link {
-        color: var(--la-red);
-        font-weight: 600;
-        text-decoration: none;
-        padding: 2px 0;
-        border-bottom: 1px solid transparent;
-        transition: border-color 160ms var(--la-ease), color 160ms var(--la-ease);
-    }
-
-    .la-overdue-link:hover,
-    .la-overdue-link:focus-visible {
-        color: #f6b0b0;
-        border-bottom-color: rgba(240, 140, 140, 0.55);
-        outline: none;
-    }
-
-    .la-zero {
-        color: var(--la-muted);
-    }
-
-    .la-empty {
-        padding: 24px 0 8px;
-        font-size: 0.875rem;
-        color: var(--la-muted);
-        margin: 0;
     }
 
     /* ---- Responsive Breakpoints ---- */
     @media (max-width: 991.98px) {
-        .la-split {
-            grid-template-columns: minmax(0, 1fr);
-            gap: 18px;
-        }
-
         .la-range-meta {
             margin-left: 0;
         }
@@ -603,12 +495,6 @@
             flex-wrap: wrap;
             gap: 4px 10px;
         }
-
-        .la-table thead th,
-        .la-table tbody td {
-            padding-left: 8px;
-            padding-right: 6px;
-        }
     }
 
     @media (prefers-reduced-motion: reduce) {
@@ -631,13 +517,11 @@
             display: none !important;
         }
 
-        .la-title,
+        .la-page h1.la-title,
         .la-metric-value,
-        .la-section-title,
+        .la-page h2.la-section-title,
         .la-category-name,
-        .la-category-count,
-        .la-booked-count,
-        .la-table tbody td:first-child {
+        .la-category-count {
             color: #111111 !important;
         }
 
@@ -649,8 +533,7 @@
 
         .la-metric + .la-metric,
         .la-panel-header,
-        .la-table thead th,
-        .la-table tbody td {
+        .la-empty-note {
             border-color: #dddddd !important;
         }
 
@@ -659,9 +542,7 @@
         .la-section-meta,
         .la-category-share,
         .la-category-booked,
-        .la-booked-rate,
-        .la-zero,
-        .la-table thead th {
+        .la-empty-note {
             color: #555555 !important;
         }
 
@@ -669,8 +550,7 @@
             color: #15803d !important;
         }
 
-        .la-metric-value.is-overdue,
-        .la-overdue-link {
+        .la-metric-value.is-overdue {
             color: #b91c1c !important;
         }
     }
@@ -757,94 +637,46 @@
         </a>
     </section>
 
-    {{-- C & D. Two-Column Split: Leads by category + By agent --}}
-    <div class="la-split">
-        <section class="la-panel" aria-labelledby="laCategoryHeading">
-            <div class="la-panel-header">
-                <h2 class="la-section-title" id="laCategoryHeading">Leads by category</h2>
-                <span class="la-section-meta la-num">{{ number_format($totalLeads) }} total</span>
-            </div>
+    {{-- C. Full-Width Leads by Category --}}
+    <section class="la-panel" aria-labelledby="laCategoryHeading">
+        <div class="la-panel-header">
+            <h2 class="la-section-title" id="laCategoryHeading">Leads by category</h2>
+            <span class="la-section-meta la-num">{{ number_format($totalLeads) }} total</span>
+        </div>
 
-            @php
-                $barOpacities = [1.0, 0.78, 0.60, 0.45, 0.34, 0.26];
-            @endphp
+        @php
+            $barOpacities = [1.0, 0.78, 0.60, 0.45, 0.34, 0.26];
+        @endphp
 
-            @if (!empty($categoryBreakdown))
-                <ul class="la-category-list">
-                    @foreach ($categoryBreakdown as $idx => $cat)
-                        @php
-                            $barOpacity = $barOpacities[$idx] ?? 0.24;
-                        @endphp
-                        <li class="la-category-item"
-                            title="{{ $cat['label'] }}: {{ number_format($cat['count']) }} leads ({{ number_format($cat['share'], 1) }}%), {{ number_format($cat['booked']) }} booked">
-                            <div class="la-category-top">
-                                <span class="la-category-name">{{ $cat['label'] }}</span>
-                                <span class="la-category-figures">
-                                    <span class="la-category-count">
-                                        {{ number_format($cat['count']) }} <span class="la-category-share">&middot; {{ number_format($cat['share'], 1) }}%</span>
-                                    </span>
-                                    <span class="la-category-booked">{{ number_format($cat['booked']) }} booked</span>
-                                </span>
-                            </div>
-                            <div class="la-bar-track" aria-hidden="true">
-                                <div class="la-bar-fill" style="width: {{ $cat['bar_width'] }}%; opacity: {{ $barOpacity }};"></div>
-                            </div>
-                        </li>
-                    @endforeach
-                </ul>
-            @else
-                <p class="la-empty">No leads recorded in this period.</p>
-            @endif
-        </section>
+        <ul class="la-category-list">
+            @foreach ($categoryBreakdown as $idx => $cat)
+                @php
+                    $barOpacity = $barOpacities[$idx] ?? 0.24;
+                    $isEmptyBucket = ($cat['count'] ?? 0) === 0;
+                @endphp
+                <li class="la-category-item {{ $isEmptyBucket ? 'is-empty-bucket' : '' }}"
+                    data-category-key="{{ $cat['key'] }}"
+                    title="{{ $cat['label'] }}: {{ number_format($cat['count']) }} leads ({{ number_format($cat['share'], 1) }}%), {{ number_format($cat['booked']) }} booked">
+                    <div class="la-category-top">
+                        <span class="la-category-name">{{ $cat['label'] }}</span>
+                        <span class="la-category-figures">
+                            <span class="la-category-count">{{ number_format($cat['count']) }}</span>
+                            <span class="la-category-share">&middot; {{ number_format($cat['share'], 1) }}%</span>
+                            <span class="la-category-booked">&middot; {{ number_format($cat['booked']) }} booked</span>
+                        </span>
+                    </div>
+                    <div class="la-bar-track" aria-hidden="true">
+                        @if (!$isEmptyBucket)
+                            <div class="la-bar-fill" style="width: {{ $cat['bar_width'] }}%; opacity: {{ $barOpacity }};"></div>
+                        @endif
+                    </div>
+                </li>
+            @endforeach
+        </ul>
 
-        <section class="la-panel" aria-labelledby="laAgentHeading">
-            <div class="la-panel-header">
-                <h2 class="la-section-title" id="laAgentHeading">By agent</h2>
-                <span class="la-section-meta">Selected period and live overdue</span>
-            </div>
-
-            <div class="la-table-wrap">
-                <table class="la-table">
-                    <thead>
-                        <tr>
-                            <th>Agent</th>
-                            <th class="la-col-num">Leads</th>
-                            <th class="la-col-num">Booked</th>
-                            <th class="la-col-num">Overdue</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        @forelse ($agentLeaderboard ?? [] as $row)
-                            <tr>
-                                <td>{{ $row['name'] }}</td>
-                                <td class="la-col-num">{{ number_format($row['assigned']) }}</td>
-                                <td class="la-col-num">
-                                    <span class="la-booked-cell">
-                                        <span class="la-booked-count">{{ number_format($row['booked']) }}</span>
-                                        <span class="la-booked-rate">{{ number_format($row['conversion_rate'], 1) }}%</span>
-                                    </span>
-                                </td>
-                                <td class="la-col-num">
-                                    @if ($row['overdue'] > 0)
-                                        <a href="{{ route('leads.index', ['alert_filter' => 'overdue', 'agent_id' => $row['id'] ?? 'unassigned']) }}"
-                                            class="la-overdue-link"
-                                            title="View overdue pending leads for {{ $row['name'] }}">
-                                            {{ number_format($row['overdue']) }}
-                                        </a>
-                                    @else
-                                        <span class="la-zero">0</span>
-                                    @endif
-                                </td>
-                            </tr>
-                        @empty
-                            <tr>
-                                <td colspan="4" class="la-empty">No agents found.</td>
-                            </tr>
-                        @endforelse
-                    </tbody>
-                </table>
-            </div>
-        </section>
-    </div>
+        @if ($totalLeads === 0)
+            <p class="la-empty-note">No leads recorded in this period.</p>
+        @endif
+    </section>
 </div>
 @endsection

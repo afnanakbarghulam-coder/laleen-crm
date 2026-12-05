@@ -301,8 +301,9 @@ class LeadsModulePatchesTest extends TestCase
         $response->assertSee('Converted to booking');
         $response->assertSee('Overdue');
         $response->assertSee('Leads by category');
-        $response->assertSee('By agent');
-        $response->assertSee('Nadia Youssef');
+        $response->assertSee('Social leads');
+        $response->assertDontSee('By agent');
+        $response->assertDontSee('Nadia Youssef');
         $response->assertDontSee('Win-Back Rate');
         $response->assertDontSee('Lead Conversion Outcomes');
         $response->assertDontSee('Follow-up Performance');

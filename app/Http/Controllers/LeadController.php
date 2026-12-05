@@ -818,10 +818,32 @@ class LeadController extends Controller
 
         $totalLeads = $leads->count();
 
+        $socialLeads = $leads->filter(fn (Lead $l) => $l->isOrganicSocialLead());
+        $nonSocialLeads = $leads->reject(fn (Lead $l) => $l->isOrganicSocialLead());
+
+        $bucketed = [];
+        foreach (Lead::CATEGORIES as $key => $label) {
+            $bucketed[$key] = collect();
+        }
+        $uncategorizedLeads = collect();
+
+        foreach ($nonSocialLeads as $lead) {
+            $primary = Lead::resolvePrimaryCategory($lead->categories_list);
+            if ($primary === null && array_key_exists((string) $lead->category, Lead::CATEGORIES)) {
+                $primary = (string) $lead->category;
+            }
+
+            if ($primary !== null && isset($bucketed[$primary])) {
+                $bucketed[$primary]->push($lead);
+            } else {
+                $uncategorizedLeads->push($lead);
+            }
+        }
+
         $categoryCounts = [];
         $categoryBreakdown = [];
         foreach (Lead::CATEGORIES as $key => $label) {
-            $matching = $leads->filter(fn (Lead $l) => $l->hasCategory($key));
+            $matching = $bucketed[$key];
             $count = $matching->count();
             $categoryCounts[$key] = $count;
 
@@ -834,11 +856,24 @@ class LeadController extends Controller
                     'booked' => $matching->filter(fn (Lead $l) => $l->isBookedConversion())->count(),
                     'share' => $share,
                     'bar_width' => max(2.0, min(100.0, $share)),
+                    'always_visible' => false,
                 ];
             }
         }
 
-        $uncategorizedLeads = $leads->filter(fn (Lead $l) => empty($l->categories_list));
+        $socialCount = $socialLeads->count();
+        $socialShare = $totalLeads > 0 ? round(($socialCount / $totalLeads) * 100, 1) : 0.0;
+        $categoryCounts['social_leads'] = $socialCount;
+        $categoryBreakdown[] = [
+            'key' => 'social_leads',
+            'label' => 'Social leads',
+            'count' => $socialCount,
+            'booked' => $socialLeads->filter(fn (Lead $l) => $l->isBookedConversion())->count(),
+            'share' => $socialShare,
+            'bar_width' => $socialCount > 0 ? max(2.0, min(100.0, $socialShare)) : 0.0,
+            'always_visible' => true,
+        ];
+
         $uncategorized = $uncategorizedLeads->count();
         if ($uncategorized > 0) {
             $share = $totalLeads > 0 ? round(($uncategorized / $totalLeads) * 100, 1) : 0.0;
@@ -849,6 +884,7 @@ class LeadController extends Controller
                 'booked' => $uncategorizedLeads->filter(fn (Lead $l) => $l->isBookedConversion())->count(),
                 'share' => $share,
                 'bar_width' => max(2.0, min(100.0, $share)),
+                'always_visible' => false,
             ];
         }
 
@@ -856,7 +892,7 @@ class LeadController extends Controller
             return [$b['count'], $b['booked'], $a['label']] <=> [$a['count'], $a['booked'], $b['label']];
         });
 
-        $categoryLabels = array_merge(array_values(Lead::CATEGORIES), ['Uncategorized']);
+        $categoryLabels = array_merge(array_values(Lead::CATEGORIES), ['Social leads', 'Uncategorized']);
         $categorySeries = array_merge(array_values($categoryCounts), [$uncategorized]);
 
         $needfulCounts = [
@@ -875,57 +911,9 @@ class LeadController extends Controller
         $winBackRate = $winBackTotal > 0 ? round(($winBackBooked / $winBackTotal) * 100, 1) : 0.0;
 
         $overdueCount = Lead::query()->overdue()->count();
-        $overdueByAgent = Lead::query()
-            ->overdue()
-            ->whereNotNull('assigned_agent_id')
-            ->selectRaw('assigned_agent_id, COUNT(*) as aggregate')
-            ->groupBy('assigned_agent_id')
-            ->pluck('aggregate', 'assigned_agent_id');
-        $unassignedOverdue = Lead::query()->overdue()->whereNull('assigned_agent_id')->count();
-
         $followupPerformance = [
             'overdue' => $overdueCount,
         ];
-
-        $agents = User::where('role', 'agent')->orderBy('name')->get();
-
-        $agentLeaderboard = $agents->map(function (User $agent) use ($leads, $overdueByAgent) {
-            $agentLeads = $leads->where('assigned_agent_id', $agent->id);
-            $assigned = $agentLeads->count();
-            $booked = $agentLeads->filter(fn (Lead $l) => $l->isBookedConversion())->count();
-            $contacted = $agentLeads->filter(fn (Lead $l) => !$l->isBookedConversion() && $l->needful_done === 'yes')->count();
-            $rate = $assigned > 0 ? round(($booked / $assigned) * 100, 1) : 0.0;
-
-            return [
-                'id' => $agent->id,
-                'name' => $agent->name,
-                'assigned' => $assigned,
-                'booked' => $booked,
-                'contacted' => $contacted,
-                'conversion_rate' => $rate,
-                'overdue' => (int) ($overdueByAgent->get($agent->id, 0)),
-            ];
-        })
-            ->sortByDesc(fn ($row) => [$row['booked'], $row['conversion_rate'], $row['assigned']])
-            ->values();
-
-        $unassignedLeads = $leads->whereNull('assigned_agent_id');
-        if ($unassignedLeads->isNotEmpty() || $unassignedOverdue > 0) {
-            $unassignedCount = $unassignedLeads->count();
-            $unassignedBooked = $unassignedLeads->filter(fn (Lead $l) => $l->isBookedConversion())->count();
-            $unassignedContacted = $unassignedLeads->filter(fn (Lead $l) => !$l->isBookedConversion() && $l->needful_done === 'yes')->count();
-            $unassignedRate = $unassignedCount > 0 ? round(($unassignedBooked / $unassignedCount) * 100, 1) : 0.0;
-
-            $agentLeaderboard->push([
-                'id' => null,
-                'name' => 'Unassigned / Front Desk',
-                'assigned' => $unassignedCount,
-                'booked' => $unassignedBooked,
-                'contacted' => $unassignedContacted,
-                'conversion_rate' => $unassignedRate,
-                'overdue' => $unassignedOverdue,
-            ]);
-        }
 
         return view('leads.analytics', compact(
             'period',
@@ -947,7 +935,6 @@ class LeadController extends Controller
             'winBackBooked',
             'winBackRate',
             'followupPerformance',
-            'agentLeaderboard',
             'overdueCount'
         ));
     }
