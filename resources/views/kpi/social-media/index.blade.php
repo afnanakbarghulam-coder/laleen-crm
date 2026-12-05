@@ -92,9 +92,15 @@
          ===================================================================== --}}
     <header class="sm-header">
         <div>
-            <a href="{{ route('kpi.marketing.index') }}" class="sm-back-link">
-                <i class="bx bx-left-arrow-alt"></i> Marketing
-            </a>
+            @if (auth()->user()?->canView('operations') || auth()->user()?->canView('kpis'))
+                <a href="{{ route('kpi.marketing.index') }}" class="sm-back-link">
+                    <i class="bx bx-left-arrow-alt"></i> Marketing
+                </a>
+            @elseif (auth()->user()?->isSalonStaff() && \Illuminate\Support\Facades\Route::has('portal.profile'))
+                <a href="{{ route('portal.profile') }}" class="sm-back-link">
+                    <i class="bx bx-left-arrow-alt"></i> My Profile
+                </a>
+            @endif
             <h1 class="sm-display-title">Content</h1>
             <p class="sm-subtitle">
                 Manage weekly schedules, graphic posts, Drive assets, influencers, DMs, and organic inquiries.

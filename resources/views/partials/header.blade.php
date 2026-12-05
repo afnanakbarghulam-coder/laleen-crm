@@ -18,7 +18,11 @@
 
         if (str_starts_with($routeName, 'kpi.')) {
             $seg = explode('.', $routeName)[1] ?? 'hub';
-            if ($seg !== 'hub' && $seg !== 'operations') {
+            if ($seg === 'content-calendar') {
+                $backTarget = route('kpi.social-media.index');
+            } elseif ($seg === 'social-media' && $routeName === 'kpi.social-media.index') {
+                $backTarget = auth()->user()?->canView('operations') ? route('kpi.operations') : null;
+            } elseif ($seg !== 'hub' && $seg !== 'operations') {
                 $rootUrl = \Illuminate\Support\Facades\Route::has("kpi.$seg.index")
                     ? route("kpi.$seg.index")
                     : route('kpi.operations');

@@ -242,7 +242,7 @@
                         @endif
                         <span class="wcc-muted-text">(Logged by {{ $breachLog->logger?->name ?? 'Admin' }})</span>
                     </span>
-                    @if ($ccProofUrl)
+                    @if ($ccProofUrl && auth()->user()?->canView('kpis'))
                         <a href="{{ $ccProofUrl }}" target="_blank" rel="noopener" class="wcc-text-action">View Screenshot &nearr;</a>
                     @endif
                 </div>

@@ -761,21 +761,23 @@ class SocialMediaKpiSystemTest extends TestCase
             $this->actingAs($teamMember)->delete(route('kpi.social-media.influencers.destroy', $collab))->assertForbidden();
         }
 
-        // 6. Other roles (Salon Staff, Chat Agent, Legal Team) are strictly blocked (403)
-        foreach (['salon_staff', 'agent', 'legal_team'] as $blockedRole) {
-            $blockedUser = User::factory()->create([
-                'name' => "Blocked {$blockedRole}",
-                'email' => "blocked.{$blockedRole}@laleen.qa",
-                'role' => $blockedRole,
-                'permissions' => User::defaultPermissionsForRole($blockedRole),
+        // 6. Other authenticated roles (Salon Staff, Chat Agent, Legal Team) CAN view Marketing Content read-only (200 OK),
+        //    while remaining strictly blocked (403) from mutations and management actions
+        foreach (['salon_staff', 'agent', 'legal_team'] as $viewerRole) {
+            $viewerUser = User::factory()->create([
+                'name' => "Viewer {$viewerRole}",
+                'email' => "viewer.{$viewerRole}@laleen.qa",
+                'role' => $viewerRole,
+                'permissions' => User::defaultPermissionsForRole($viewerRole),
                 'is_active' => true,
             ]);
 
-            $this->actingAs($blockedUser)
+            $this->actingAs($viewerUser)
                 ->get(route('kpi.social-media.index', ['month' => $month]))
-                ->assertForbidden();
+                ->assertOk()
+                ->assertDontSee('id="socialMediaKpiSettingsModal"', false);
 
-            $this->actingAs($blockedUser)
+            $this->actingAs($viewerUser)
                 ->post(route('kpi.social-media.content-logs.store'), [
                     'week_start' => '2026-11-09',
                     'platform' => 'instagram',
@@ -969,18 +971,20 @@ class SocialMediaKpiSystemTest extends TestCase
             route('kpi.social-media.dm-management', ['month' => $month, 'specialist' => $this->socialAgent->id]),
         ], $agentUrls);
 
-        // 7. Blocked roles receive 403 across all 5 Level 2 routes as well
-        $blocked = User::factory()->create([
-            'name' => 'Blocked Staff',
-            'email' => 'blocked.l2@laleen.qa',
+        // 7. Other authenticated roles (including salon_staff) get 200 OK across all 5 Level 2 routes in read-only mode
+        $viewer = User::factory()->create([
+            'name' => 'Salon Viewer',
+            'email' => 'viewer.l2@laleen.qa',
             'role' => 'salon_staff',
             'permissions' => User::defaultPermissionsForRole('salon_staff'),
             'is_active' => true,
         ]);
         foreach ($moduleRoutes as $routeName) {
-            $this->actingAs($blocked)
+            $this->actingAs($viewer)
                 ->get(route($routeName, ['month' => $month]))
-                ->assertForbidden();
+                ->assertOk()
+                ->assertDontSee('id="logDriveAuditModal"', false)
+                ->assertDontSee('id="logDmSpotCheckModal"', false);
         }
     }
 
@@ -1520,18 +1524,23 @@ class SocialMediaKpiSystemTest extends TestCase
             ->assertDontSee('aria-label="Delete request"', false)
             ->assertDontSee('value="DELETE"', false);
 
-        // 6c. Unauthorized roles (`salon_staff`, `agent`, `legal_team`) get 403 on workspace + file download
-        foreach (['salon_staff', 'agent', 'legal_team'] as $blockedRole) {
-            $blocked = User::factory()->create([
-                'name' => "Blocked GP {$blockedRole}",
-                'email' => "blocked.gp.{$blockedRole}@laleen.qa",
-                'role' => $blockedRole,
-                'permissions' => User::defaultPermissionsForRole($blockedRole),
+        // 6c. Other authenticated roles (`salon_staff`, `agent`, `legal_team`) can view uploaded graphic previews (200 OK)
+        //     without triggering broken image 403s, while remaining strictly blocked (403) from deleting graphic requests
+        foreach (['salon_staff', 'agent', 'legal_team'] as $viewerRole) {
+            $viewer = User::factory()->create([
+                'name' => "Viewer GP {$viewerRole}",
+                'email' => "viewer.gp.{$viewerRole}@laleen.qa",
+                'role' => $viewerRole,
+                'permissions' => User::defaultPermissionsForRole($viewerRole),
                 'is_active' => true,
             ]);
 
-            $this->actingAs($blocked)
+            $this->actingAs($viewer)
                 ->get(route('kpi.social-media.graphic-posts.file', ['graphicRequest' => $req1->id, 'index' => 0]))
+                ->assertOk();
+
+            $this->actingAs($viewer)
+                ->delete(route('kpi.social-media.graphic-posts.destroy', $req1))
                 ->assertForbidden();
         }
 

@@ -76,6 +76,29 @@
             color: #9e8780;
         }
 
+        .portal-nav-link {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            padding: 6px 14px;
+            border-radius: 999px;
+            border: 1px solid rgba(229, 184, 168, 0.24);
+            background: rgba(229, 184, 168, 0.08);
+            color: #f3e4dd;
+            font-size: 12.5px;
+            font-weight: 500;
+            text-decoration: none;
+            transition: background 160ms cubic-bezier(0.22, 1, 0.36, 1),
+                        border-color 160ms cubic-bezier(0.22, 1, 0.36, 1),
+                        color 160ms cubic-bezier(0.22, 1, 0.36, 1);
+        }
+
+        .portal-nav-link:hover {
+            background: rgba(229, 184, 168, 0.16);
+            border-color: rgba(229, 184, 168, 0.45);
+            color: #ffffff;
+        }
+
         .portal-logout-btn {
             display: inline-flex;
             align-items: center;
@@ -116,6 +139,12 @@
             </a>
 
             <div class="d-flex align-items-center gap-2">
+                @if (\Illuminate\Support\Facades\Route::has('marketing.content.index'))
+                    <a href="{{ route('marketing.content.index') }}" class="portal-nav-link">
+                        <i class="bx bx-palette"></i>
+                        <span>Marketing Content</span>
+                    </a>
+                @endif
                 <form method="POST" action="{{ route('logout') }}" class="m-0">
                     @csrf
                     <button type="submit" class="portal-logout-btn">

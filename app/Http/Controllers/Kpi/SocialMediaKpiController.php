@@ -1622,15 +1622,6 @@ class SocialMediaKpiController extends Controller
         if (!$user) {
             abort(403);
         }
-
-        $role = strtolower(trim((string) $user->role));
-        $allowed = $this->isManager($user)
-            || $user->isSocialMediaTeam()
-            || $role === 'marketing_specialist';
-
-        if (!$allowed) {
-            abort(403, 'You do not have permission to access Marketing Content workspaces.');
-        }
     }
 
     private function requireManager(?User $user): void

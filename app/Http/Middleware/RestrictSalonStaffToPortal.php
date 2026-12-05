@@ -28,13 +28,23 @@ class RestrictSalonStaffToPortal
 
         $path = ltrim($request->path(), '/');
 
-        // Always allow portal routes, staff contract portal links, read-only Monthly Offers, policy-checked own document/certificate downloads, logout, and healthcheck.
+        // Always allow portal routes, staff contract portal links, read-only Monthly Offers, Marketing Content workspaces, policy-checked own document/certificate downloads, logout, and healthcheck.
         if (
             $path === 'my-profile'
             || str_starts_with($path, 'my-profile/')
             || str_starts_with($path, 'my-contract/')
             || ($request->isMethod('GET') && ($path === 'monthly-offers' || $path === 'offers'))
             || ($request->isMethod('GET') && preg_match('#^monthly-offers/\d+/graphic/download$#', $path) === 1)
+            || ($request->isMethod('GET') && (
+                $path === 'kpis/social-media-kpis'
+                || str_starts_with($path, 'kpis/social-media-kpis/')
+                || $path === 'marketing/content'
+                || str_starts_with($path, 'marketing/content/')
+                || $path === 'marketing/social-media-kpis'
+                || str_starts_with($path, 'marketing/social-media-kpis/')
+                || $path === 'kpis/content-calendar'
+                || $path === 'kpis/content'
+            ))
             || preg_match('#^staff-documents/\d+/download$#', $path) === 1
             || preg_match('#^staff-leaves/\d+/certificate$#', $path) === 1
             || $path === 'logout'

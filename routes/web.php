@@ -551,7 +551,7 @@ Route::middleware(['auth', 'active', 'portal-isolated'])->group(function () {
         Route::get('/influencers/{collab}', [SocialMediaKpiController::class, 'showInfluencer'])->whereNumber('collab');
         Route::get('/influencers/{collab}/edit', [SocialMediaKpiController::class, 'editInfluencer'])->whereNumber('collab');
         Route::get('/inbound-queries', [SocialMediaKpiController::class, 'inboundQueries']);
-        Route::middleware('module:operations|kpis')->get('/content-calendar', [ContentCalendarController::class, 'index']);
+        Route::get('/content-calendar', [ContentCalendarController::class, 'index']);
     });
     Route::prefix('marketing/social-media-kpis')->group(function () {
         Route::get('/', [SocialMediaKpiController::class, 'index']);
@@ -561,7 +561,7 @@ Route::middleware(['auth', 'active', 'portal-isolated'])->group(function () {
         Route::get('/dm-management', [SocialMediaKpiController::class, 'dmManagement']);
         Route::get('/influencers', [SocialMediaKpiController::class, 'influencers']);
         Route::get('/inbound-queries', [SocialMediaKpiController::class, 'inboundQueries']);
-        Route::middleware('module:operations|kpis')->get('/content-calendar', [ContentCalendarController::class, 'index']);
+        Route::get('/content-calendar', [ContentCalendarController::class, 'index']);
     });
 
     // ---- KPIs & Operational Sub-Views ----
@@ -586,7 +586,7 @@ Route::middleware(['auth', 'active', 'portal-isolated'])->group(function () {
             Route::get('/influencers/{collab}', [SocialMediaKpiController::class, 'showInfluencer'])->whereNumber('collab')->name('influencers.show');
             Route::get('/influencers/{collab}/edit', [SocialMediaKpiController::class, 'editInfluencer'])->whereNumber('collab')->name('influencers.edit');
             Route::get('/inbound-queries', [SocialMediaKpiController::class, 'inboundQueries'])->name('inbound-queries');
-            Route::middleware('module:operations|kpis')->get('/content-calendar', [ContentCalendarController::class, 'index'])->name('content-calendar');
+            Route::get('/content-calendar', [ContentCalendarController::class, 'index'])->name('content-calendar');
 
             Route::post('/settings', [SocialMediaKpiController::class, 'saveSettings'])->name('settings.save');
             Route::post('/drive-audits', [SocialMediaKpiController::class, 'storeDriveAudit'])->name('drive-audits.store');
@@ -666,7 +666,7 @@ Route::middleware(['auth', 'active', 'portal-isolated'])->group(function () {
         Route::middleware(['module:operations|kpis,edit', 'role:admin,owner,super_admin'])->put('/chat-eval/{report}', [ChatEvaluationController::class, 'update'])->name('chat-eval.update');
         Route::middleware(['module:operations|kpis,edit', 'role:admin,owner,super_admin'])->delete('/chat-eval/{report}', [ChatEvaluationController::class, 'destroy'])->name('chat-eval.destroy');
 
-        Route::middleware('module:operations|kpis')->get('/content', [ContentKpiController::class, 'index'])->name('content.index');
+        Route::get('/content', [ContentKpiController::class, 'index'])->name('content.index');
         Route::middleware('module:operations|kpis,edit')->post('/content', [ContentKpiController::class, 'store'])->name('content.store');
         Route::middleware('module:operations|kpis')->get('/content/{report}', [ContentKpiController::class, 'show'])->name('content.show');
         Route::middleware('module:operations|kpis,edit')->delete('/content/{report}', [ContentKpiController::class, 'destroy'])->name('content.destroy');
@@ -675,7 +675,7 @@ Route::middleware(['auth', 'active', 'portal-isolated'])->group(function () {
         Route::middleware('module:operations|kpis,edit')->put('/content-entries/{contentEntry}', [ContentEntryController::class, 'update'])->name('content-entries.update');
         Route::middleware('module:operations|kpis,edit')->delete('/content-entries/{contentEntry}', [ContentEntryController::class, 'destroy'])->name('content-entries.destroy');
 
-        Route::middleware('module:operations|kpis')->get('/content-calendar', [ContentCalendarController::class, 'index'])->name('content-calendar.index');
+        Route::get('/content-calendar', [ContentCalendarController::class, 'index'])->name('content-calendar.index');
         Route::middleware('module:operations|kpis,edit')->post('/content-calendar', [ContentCalendarController::class, 'updateWeek'])->name('content-calendar.update');
         Route::middleware('module:operations|kpis,edit')->delete('/content-calendar', [ContentCalendarController::class, 'destroyWeek'])->name('content-calendar.destroy-week');
         Route::middleware('module:operations|kpis,edit')->post('/content-calendar/import-pdf', [ContentCalendarController::class, 'importPdf'])->name('content-calendar.import-pdf');
