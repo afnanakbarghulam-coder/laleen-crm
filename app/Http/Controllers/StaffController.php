@@ -260,12 +260,34 @@ class StaffController extends Controller
         $shiftDayTotals = collect($rawShiftDayTotals)->map(fn ($m) => round($m / 60, 1))->all();
 
         // ---- HR & Disciplinary (Complaints & Deductions) ----
+        // Reuse the full complaints list already fetched for the deduction quick-add dropdown
+        // so computing overall total & dynamic branch options adds zero extra SQL queries.
+        $openComplaints = StaffComplaint::with('staffMembers')->orderByDesc('complaint_date')->get();
+        $totalComplaintsCount = $openComplaints->count();
+
+        $complaintBranchOptions = StaffComplaint::BRANCHES;
+        foreach ($openComplaints->pluck('branch')->filter()->unique() as $storedBranch) {
+            $trimmedBranch = trim((string) $storedBranch);
+            if ($trimmedBranch === '') {
+                continue;
+            }
+            $normStored = strtolower(str_replace([' ', '-'], '_', $trimmedBranch));
+            if (in_array($normStored, ['old_airport', 'wakrah', 'al_wakrah'], true)) {
+                continue;
+            }
+            if (!array_key_exists($trimmedBranch, $complaintBranchOptions)) {
+                $complaintBranchOptions[$trimmedBranch] = $trimmedBranch;
+            }
+        }
+
         $complaintsStaffFilter = $request->filled('complaints_staff') ? (int) $request->complaints_staff : null;
-        $rawComplaintsBranch = strtolower(trim((string) $request->input('complaints_branch', '')));
-        $complaintsBranchFilter = match ($rawComplaintsBranch) {
+        $rawComplaintsBranchInput = trim((string) $request->input('complaints_branch', ''));
+        $normComplaintsBranch = strtolower(str_replace([' ', '-'], '_', $rawComplaintsBranchInput));
+        $complaintsBranchFilter = match ($normComplaintsBranch) {
             'old_airport' => 'old_airport',
             'wakrah', 'al_wakrah' => 'wakrah',
-            default => null,
+            '' => null,
+            default => array_key_exists($rawComplaintsBranchInput, $complaintBranchOptions) ? $rawComplaintsBranchInput : null,
         };
         $complaintsSearch = $request->filled('complaints_search') ? trim((string) $request->input('complaints_search')) : null;
         $complaintsDate = $request->filled('complaints_date') ? $request->input('complaints_date') : null;
@@ -291,8 +313,13 @@ class StaffController extends Controller
         $complaints = StaffComplaint::with(['staffMembers', 'customer', 'service', 'deductions.staff', 'notices.staff'])
             ->when($complaintsStaffFilter, fn ($q) => $q->whereHas('staffMembers', fn ($s) => $s->where('staff.id', $complaintsStaffFilter)))
             ->when($complaintsBranchFilter, function ($q) use ($complaintsBranchFilter) {
-                $aliases = $complaintsBranchFilter === 'wakrah' ? ['wakrah', 'al_wakrah'] : ['old_airport'];
-                $q->whereIn('branch', $aliases);
+                if ($complaintsBranchFilter === 'old_airport') {
+                    $q->whereRaw("LOWER(TRIM(branch)) IN ('old_airport', 'old airport', 'old-airport')");
+                } elseif ($complaintsBranchFilter === 'wakrah') {
+                    $q->whereRaw("LOWER(TRIM(branch)) IN ('wakrah', 'al_wakrah', 'al wakrah', 'al-wakrah')");
+                } else {
+                    $q->whereRaw('LOWER(TRIM(branch)) = ?', [strtolower($complaintsBranchFilter)]);
+                }
             })
             ->when($complaintsSearch, function ($q) use ($complaintsSearch) {
                 $q->where(function ($sub) use ($complaintsSearch) {
@@ -309,6 +336,8 @@ class StaffController extends Controller
             ->paginate(15, ['*'], 'complaints_page')
             ->appends(array_merge($hrFilterParams, ['tab' => 'complaints']));
 
+        $filteredComplaintsCount = $complaints->total();
+
         $deductions = StaffDeduction::with(['staff', 'complaint'])
             ->when($complaintsStaffFilter, fn ($q) => $q->where('staff_id', $complaintsStaffFilter))
             ->when($deductionsDate, fn ($q) => $q->whereDate('deduction_date', $deductionsDate))
@@ -319,7 +348,6 @@ class StaffController extends Controller
             ->appends(array_merge($hrFilterParams, ['tab' => 'deductions']));
 
         // For the deduction quick-add's "link to penalty" dropdown.
-        $openComplaints = StaffComplaint::with('staffMembers')->orderByDesc('complaint_date')->get();
         $openComplaintOptions = $openComplaints->map(fn ($c) => [
             'id' => $c->id,
             'reference_number' => $c->reference_number,
@@ -693,7 +721,8 @@ class StaffController extends Controller
             'opsAssigneeOptions', 'opsMonday', 'opsSunday', 'opsPrevWeek', 'opsNextWeek', 'opsIsCurrentWeek',
             'opsScopes', 'opsSlaOptions',
             'staffContracts', 'contractTemplates', 'contractSalonMembers', 'contractAccessMembers', 'isAdminViewer',
-            'complaints', 'deductions', 'complaintsStaffFilter', 'complaintsSearch',
+            'complaints', 'deductions', 'complaintsStaffFilter', 'complaintsBranchFilter',
+            'complaintBranchOptions', 'totalComplaintsCount', 'filteredComplaintsCount', 'complaintsSearch',
             'complaintsDate', 'complaintsFrom', 'complaintsTo',
             'deductionsDate', 'deductionsFrom', 'deductionsTo',
             'openComplaints', 'openComplaintOptions',

@@ -649,6 +649,305 @@
     }
 
     /* ---------------- HR & DISCIPLINARY MINIMALISTIC POLISH ---------------- */
+    #hr-subpane-complaints {
+        --cmp-surface: rgba(255, 255, 255, 0.022);
+        --cmp-hairline: rgba(255, 255, 255, 0.07);
+        --cmp-hairline-strong: rgba(255, 255, 255, 0.14);
+        --cmp-ink: #f8efe6;
+        --cmp-muted: #a69189;
+        --cmp-accent: #dda29e;
+        --cmp-accent-ink: #160f13;
+        --cmp-ease: cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    #hr-subpane-complaints .cmp-num {
+        font-variant-numeric: tabular-nums;
+    }
+
+    #hr-subpane-complaints .cmp-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 10px 16px;
+        margin-bottom: 14px;
+    }
+
+    #hr-subpane-complaints .cmp-header-left {
+        display: flex;
+        align-items: baseline;
+        flex-wrap: wrap;
+        gap: 4px 14px;
+        min-width: 0;
+    }
+
+    #hr-subpane-complaints h1.cmp-title {
+        font-family: var(--font-serif);
+        font-size: 1.5rem;
+        font-weight: 600;
+        letter-spacing: -0.015em;
+        line-height: 1.22;
+        color: var(--cmp-ink) !important;
+        margin: 0;
+    }
+
+    #hr-subpane-complaints .cmp-count-summary {
+        font-size: 0.875rem;
+        font-weight: 400;
+        color: var(--cmp-muted);
+        font-variant-numeric: tabular-nums;
+        line-height: 1.4;
+        margin: 0;
+    }
+
+    #hr-subpane-complaints .cmp-btn-primary {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        height: 36px;
+        padding: 0 15px;
+        border-radius: 9px;
+        border: 1px solid rgba(221, 162, 158, 0.5);
+        background: var(--cmp-accent);
+        color: var(--cmp-accent-ink);
+        font-family: var(--font-sans);
+        font-size: 0.875rem;
+        font-weight: 600;
+        white-space: nowrap;
+        cursor: pointer;
+        transition: background-color 160ms var(--cmp-ease), border-color 160ms var(--cmp-ease);
+    }
+
+    #hr-subpane-complaints .cmp-btn-primary:hover,
+    #hr-subpane-complaints .cmp-btn-primary:focus-visible {
+        background: #e6b3af;
+        border-color: rgba(221, 162, 158, 0.72);
+        outline: none;
+    }
+
+    #hr-subpane-complaints .cmp-filter-bar {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 10px;
+        padding: 10px 14px;
+        margin-bottom: 16px;
+        border-radius: 10px;
+        border: 1px solid var(--cmp-hairline);
+        background: var(--cmp-surface);
+    }
+
+    #hr-subpane-complaints .cmp-search-wrap {
+        position: relative;
+        flex: 1 1 200px;
+        min-width: 175px;
+    }
+
+    #hr-subpane-complaints .cmp-search-icon {
+        position: absolute;
+        left: 11px;
+        top: 50%;
+        transform: translateY(-50%);
+        font-size: 0.95rem;
+        color: var(--cmp-muted);
+        pointer-events: none;
+    }
+
+    #hr-subpane-complaints .cmp-control {
+        height: 36px;
+        padding: 0 11px;
+        border-radius: 8px;
+        border: 1px solid var(--cmp-hairline-strong);
+        background: #1b1513;
+        color: var(--cmp-ink);
+        font-family: var(--font-sans);
+        font-size: 0.875rem;
+        font-weight: 400;
+        font-variant-numeric: tabular-nums;
+        line-height: 1.3;
+        color-scheme: dark;
+        min-width: 0;
+        transition: border-color 160ms var(--cmp-ease), background-color 160ms var(--cmp-ease);
+    }
+
+    #hr-subpane-complaints .cmp-control::placeholder {
+        color: var(--cmp-muted);
+        opacity: 0.85;
+    }
+
+    #hr-subpane-complaints .cmp-control:hover {
+        border-color: rgba(221, 162, 158, 0.34);
+    }
+
+    #hr-subpane-complaints .cmp-control:focus {
+        outline: none;
+        border-color: var(--cmp-accent);
+        background: #201917;
+    }
+
+    #hr-subpane-complaints .cmp-search-input {
+        width: 100%;
+        padding-left: 33px;
+    }
+
+    #hr-subpane-complaints select.cmp-control {
+        padding: 0 28px 0 11px;
+        line-height: 34px;
+        vertical-align: middle;
+        cursor: pointer;
+    }
+
+    #hr-subpane-complaints .cmp-branch-select {
+        flex: 0 1 146px;
+        min-width: 134px;
+    }
+
+    #hr-subpane-complaints .cmp-staff-select {
+        flex: 0 1 162px;
+        min-width: 138px;
+    }
+
+    #hr-subpane-complaints .cmp-date-field {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        flex: 0 0 auto;
+    }
+
+    #hr-subpane-complaints .cmp-date-label {
+        font-size: 0.8125rem;
+        font-weight: 500;
+        color: var(--cmp-muted);
+        text-transform: none;
+        letter-spacing: 0;
+        margin: 0;
+        white-space: nowrap;
+    }
+
+    #hr-subpane-complaints .cmp-date-input {
+        width: 136px;
+    }
+
+    #hr-subpane-complaints .cmp-filter-actions {
+        display: inline-flex;
+        align-items: center;
+        gap: 10px;
+        margin-left: auto;
+        flex-shrink: 0;
+    }
+
+    #hr-subpane-complaints .cmp-btn-apply {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        height: 36px;
+        padding: 0 14px;
+        border-radius: 8px;
+        border: 1px solid var(--cmp-hairline-strong);
+        background: rgba(255, 255, 255, 0.045);
+        color: var(--cmp-ink);
+        font-family: var(--font-sans);
+        font-size: 0.875rem;
+        font-weight: 500;
+        white-space: nowrap;
+        cursor: pointer;
+        transition: background-color 160ms var(--cmp-ease), border-color 160ms var(--cmp-ease), color 160ms var(--cmp-ease);
+    }
+
+    #hr-subpane-complaints .cmp-btn-apply:hover,
+    #hr-subpane-complaints .cmp-btn-apply:focus-visible {
+        background: rgba(255, 255, 255, 0.085);
+        border-color: rgba(221, 162, 158, 0.4);
+        color: #ffffff;
+        outline: none;
+    }
+
+    #hr-subpane-complaints .cmp-reset-link {
+        font-size: 0.8125rem;
+        font-weight: 500;
+        color: var(--cmp-muted);
+        text-decoration: none;
+        padding: 4px 2px;
+        white-space: nowrap;
+        transition: color 160ms var(--cmp-ease);
+    }
+
+    #hr-subpane-complaints .cmp-reset-link:hover,
+    #hr-subpane-complaints .cmp-reset-link:focus-visible {
+        color: var(--cmp-ink);
+        outline: none;
+    }
+
+    #hr-subpane-complaints .cmp-table-bar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 10px 16px;
+        border-bottom: 1px solid var(--cmp-hairline);
+        font-size: 0.8125rem;
+        color: var(--cmp-muted);
+    }
+
+    @media (min-width: 1280px) {
+        #hr-subpane-complaints .cmp-filter-bar {
+            flex-wrap: nowrap;
+        }
+    }
+
+    @media (max-width: 767.98px) {
+        #hr-subpane-complaints h1.cmp-title {
+            font-size: 1.35rem;
+        }
+
+        #hr-subpane-complaints .cmp-filter-bar {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 10px;
+            padding: 12px;
+        }
+
+        #hr-subpane-complaints .cmp-search-wrap,
+        #hr-subpane-complaints .cmp-filter-actions {
+            grid-column: 1 / -1;
+            min-width: 0;
+        }
+
+        #hr-subpane-complaints .cmp-branch-select,
+        #hr-subpane-complaints .cmp-staff-select {
+            width: 100%;
+            min-width: 0;
+        }
+
+        #hr-subpane-complaints .cmp-date-field {
+            flex-direction: column;
+            align-items: stretch;
+            gap: 4px;
+            min-width: 0;
+        }
+
+        #hr-subpane-complaints .cmp-date-input {
+            width: 100%;
+        }
+
+        #hr-subpane-complaints .cmp-filter-actions {
+            margin-left: 0;
+        }
+
+        #hr-subpane-complaints .cmp-btn-apply {
+            flex: 1 1 auto;
+        }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        #hr-subpane-complaints *,
+        #hr-subpane-complaints *::before,
+        #hr-subpane-complaints *::after {
+            transition-duration: 0.01ms !important;
+        }
+    }
+
     #staff-pane-complaints .hr-filter-bar .form-label {
         font-size: 11px;
         text-transform: uppercase;
@@ -1755,19 +2054,47 @@
 
         {{-- Isolated Sub-Tab 1: Complaints & Feedback (Default Active) --}}
         <div id="hr-subpane-complaints" class="hr-sub-pane {{ $currentHrSub === 'complaints' ? '' : 'd-none' }}">
-        <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
-            <div>
-                <h6 class="fw-bold mb-0">Complaints &amp; Feedback</h6>
-                <p class="text-muted small mb-0">Click any incident row to expand its Full Incident Detail, What Happened &amp; Corrective Action, and HR Resolution panel.</p>
+        @php
+            $cmpTotalCount = (int) ($totalComplaintsCount ?? 0);
+            $cmpFilteredCount = (int) ($filteredComplaintsCount ?? $complaints->total());
+            $cmpBranchOpts = $complaintBranchOptions ?? \App\Models\StaffComplaint::BRANCHES;
+            $cmpSelectedBranchLabel = !empty($complaintsBranchFilter)
+                ? ($cmpBranchOpts[$complaintsBranchFilter] ?? $complaintsBranchFilter)
+                : null;
+            $cmpHasNonBranchFilter = (bool) ($complaintsStaffFilter || $complaintsSearch || $complaintsDate || $complaintsFrom || $complaintsTo);
+            $cmpHasAnyFilter = (bool) ($complaintsBranchFilter || $cmpHasNonBranchFilter);
+            $cmpFilteredNoun = \Illuminate\Support\Str::plural('complaint', $cmpFilteredCount);
+            $cmpTotalNoun = \Illuminate\Support\Str::plural('complaint', $cmpTotalCount);
+
+            if (!$cmpHasAnyFilter) {
+                $cmpSummaryText = 'Total: ' . number_format($cmpTotalCount) . ' ' . $cmpTotalNoun;
+            } elseif ($cmpSelectedBranchLabel && !$cmpHasNonBranchFilter) {
+                $cmpSummaryText = $cmpSelectedBranchLabel . ': ' . number_format($cmpFilteredCount) . ' ' . $cmpFilteredNoun . ' (' . number_format($cmpTotalCount) . ' total)';
+            } elseif ($cmpSelectedBranchLabel) {
+                $cmpSummaryText = $cmpSelectedBranchLabel . ': ' . number_format($cmpFilteredCount) . ' of ' . number_format($cmpTotalCount) . ' total';
+            } else {
+                $cmpSummaryText = 'Showing ' . number_format($cmpFilteredCount) . ' of ' . number_format($cmpTotalCount) . ' total';
+            }
+
+            $cmpTableCountText = $cmpHasAnyFilter
+                ? number_format($cmpFilteredCount) . ' of ' . number_format($cmpTotalCount)
+                : number_format($cmpTotalCount) . ' ' . $cmpTotalNoun;
+        @endphp
+
+        <div class="cmp-header">
+            <div class="cmp-header-left">
+                <h1 class="cmp-title">Complaints &amp; Feedback</h1>
+                <p class="cmp-count-summary" id="complaintsCountSummary">{{ $cmpSummaryText }}</p>
             </div>
             @moduleEdit('staff_management')
-                <button type="button" class="btn btn-sm btn-primary" data-bs-toggle="modal" data-bs-target="#logComplaintModal">
-                    <i class="bx bx-plus me-1"></i> Log Complaint
+                <button type="button" class="cmp-btn-primary" id="openLogComplaintBtn" data-bs-toggle="modal" data-bs-target="#logComplaintModal">
+                    <i class="bx bx-plus" aria-hidden="true"></i>
+                    <span>Log Complaint</span>
                 </button>
             @endmoduleEdit
         </div>
 
-        <form method="GET" action="{{ route('staffs.index') }}" id="complaintsFilterForm" class="row g-2 align-items-end hr-filter-bar mb-2">
+        <form method="GET" action="{{ route('staffs.index') }}" id="complaintsFilterForm" class="cmp-filter-bar">
             <input type="hidden" name="tab" value="complaints">
             @if ($deductionsDate)
                 <input type="hidden" name="deductions_date" value="{{ $deductionsDate }}">
@@ -1779,36 +2106,70 @@
                 <input type="hidden" name="deductions_to" value="{{ $deductionsTo }}">
             @endif
 
-            <div class="col-sm-6 col-md-3">
-                <label class="form-label">Search Ref # / Client</label>
-                <input type="text" name="complaints_search" id="complaintsSearchInput" class="form-control form-control-sm" value="{{ $complaintsSearch }}" placeholder="e.g. CMP-2026-001">
+            <div class="cmp-search-wrap">
+                <i class="bx bx-search cmp-search-icon" aria-hidden="true"></i>
+                <input type="text"
+                    name="complaints_search"
+                    id="complaintsSearchInput"
+                    class="cmp-control cmp-search-input"
+                    value="{{ $complaintsSearch }}"
+                    placeholder="Search ref # or client"
+                    aria-label="Search ref # or client">
             </div>
-            <div class="col-sm-6 col-md-3">
-                <label class="form-label">Staff member</label>
-                <select name="complaints_staff" class="form-select form-select-sm">
-                    <option value="">All staff</option>
-                    @foreach ($allStaff as $s)
-                        <option value="{{ $s->id }}" {{ $complaintsStaffFilter === $s->id ? 'selected' : '' }}>{{ $s->name }}</option>
-                    @endforeach
-                </select>
+
+            <select name="complaints_branch"
+                id="complaintsBranchSelect"
+                class="cmp-control cmp-branch-select"
+                aria-label="Branch">
+                <option value="">All branches</option>
+                @foreach ($cmpBranchOpts as $branchKey => $branchName)
+                    <option value="{{ $branchKey }}" {{ ($complaintsBranchFilter ?? null) === $branchKey ? 'selected' : '' }}>{{ $branchName }}</option>
+                @endforeach
+            </select>
+
+            <select name="complaints_staff"
+                id="complaintsStaffSelect"
+                class="cmp-control cmp-staff-select"
+                aria-label="Staff member">
+                <option value="">All staff</option>
+                @foreach ($allStaff as $s)
+                    <option value="{{ $s->id }}" {{ $complaintsStaffFilter === $s->id ? 'selected' : '' }}>{{ $s->name }}</option>
+                @endforeach
+            </select>
+
+            <div class="cmp-date-field">
+                <label class="cmp-date-label" for="complaintsFromInput">From</label>
+                <input type="date"
+                    id="complaintsFromInput"
+                    name="complaints_from"
+                    class="cmp-control cmp-date-input"
+                    value="{{ $complaintsFrom ?: $complaintsDate }}">
             </div>
-            <div class="col-sm-4 col-md-2">
-                <label class="form-label">From Date</label>
-                <input type="date" name="complaints_from" class="form-control form-control-sm" value="{{ $complaintsFrom ?: $complaintsDate }}">
+
+            <div class="cmp-date-field">
+                <label class="cmp-date-label" for="complaintsToInput">To</label>
+                <input type="date"
+                    id="complaintsToInput"
+                    name="complaints_to"
+                    class="cmp-control cmp-date-input"
+                    value="{{ $complaintsTo ?: $complaintsDate }}">
             </div>
-            <div class="col-sm-4 col-md-2">
-                <label class="form-label">To Date</label>
-                <input type="date" name="complaints_to" class="form-control form-control-sm" value="{{ $complaintsTo ?: $complaintsDate }}">
-            </div>
-            <div class="col-sm-4 col-md-2 d-flex gap-2">
-                <button type="submit" class="btn btn-sm btn-primary w-100">Filter</button>
-                @if ($complaintsStaffFilter || $complaintsSearch || $complaintsDate || $complaintsFrom || $complaintsTo)
-                    <a href="{{ route('staffs.index', array_filter(['tab' => 'complaints', 'deductions_date' => $deductionsDate, 'deductions_from' => $deductionsFrom, 'deductions_to' => $deductionsTo])) }}" class="btn btn-sm btn-outline-secondary w-100">Reset</a>
+
+            <div class="cmp-filter-actions">
+                <button type="submit" class="cmp-btn-apply" id="complaintsApplyFilterBtn">Apply</button>
+                @if ($cmpHasAnyFilter)
+                    <a href="{{ route('staffs.index', array_filter(['tab' => 'complaints', 'deductions_date' => $deductionsDate, 'deductions_from' => $deductionsFrom, 'deductions_to' => $deductionsTo])) }}"
+                        class="cmp-reset-link"
+                        id="complaintsResetFilterLink">Reset</a>
                 @endif
             </div>
         </form>
 
         <div class="card hr-table-card p-0 mb-2">
+            <div class="cmp-table-bar">
+                <span>Click a row to expand</span>
+                <span class="cmp-num" id="complaintsTableCount">{{ $cmpTableCountText }}</span>
+            </div>
             <div class="table-responsive">
                 <table class="table team-table mb-0" id="complaintsTable">
                     <thead>
@@ -2204,6 +2565,9 @@
                     @if ($complaintsStaffFilter)
                         <input type="hidden" name="complaints_staff" value="{{ $complaintsStaffFilter }}">
                     @endif
+                    @if (!empty($complaintsBranchFilter))
+                        <input type="hidden" name="complaints_branch" value="{{ $complaintsBranchFilter }}">
+                    @endif
                     @if ($complaintsSearch)
                         <input type="hidden" name="complaints_search" value="{{ $complaintsSearch }}">
                     @endif
@@ -2228,7 +2592,7 @@
                     <div class="d-flex gap-2">
                         <button type="submit" class="btn btn-sm btn-primary px-3">Filter</button>
                         @if ($deductionsDate || $deductionsFrom || $deductionsTo)
-                            <a href="{{ route('staffs.index', array_filter(['tab' => 'deductions', 'complaints_staff' => $complaintsStaffFilter, 'complaints_search' => $complaintsSearch, 'complaints_date' => $complaintsDate, 'complaints_from' => $complaintsFrom, 'complaints_to' => $complaintsTo])) }}" class="btn btn-sm btn-outline-secondary">Reset</a>
+                            <a href="{{ route('staffs.index', array_filter(['tab' => 'deductions', 'complaints_staff' => $complaintsStaffFilter, 'complaints_branch' => $complaintsBranchFilter ?? null, 'complaints_search' => $complaintsSearch, 'complaints_date' => $complaintsDate, 'complaints_from' => $complaintsFrom, 'complaints_to' => $complaintsTo])) }}" class="btn btn-sm btn-outline-secondary">Reset</a>
                         @endif
                     </div>
                 </form>
