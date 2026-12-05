@@ -68,9 +68,12 @@ class LeadController extends Controller
         if ($alertFilter === 'pending_followups') {
             $activeTab = 'pending_followups';
             $query->whereNotNull('next_followup_date')
-                ->whereDate('next_followup_date', '<=', $todayDateStr)
-                ->where(function ($q) {
-                    $q->whereNull('needful_done')->orWhereNotIn('needful_done', Lead::CLOSED_STATUSES);
+                ->where(function ($q) use ($todayDateStr, $today) {
+                    $q->where(function ($dueToday) use ($todayDateStr) {
+                        $dueToday->whereDate('next_followup_date', $todayDateStr)->open();
+                    })->orWhere(function ($overdue) use ($today) {
+                        $overdue->overdue($today);
+                    });
                 });
 
             if (!$request->filled('agent_id') && Lead::shouldScopeFollowUpsToAssignedAgent($request->user())) {
@@ -78,11 +81,7 @@ class LeadController extends Controller
             }
         } elseif ($alertFilter === 'overdue') {
             $activeTab = 'overdue';
-            $query->whereNotNull('next_followup_date')
-                ->whereDate('next_followup_date', '<', $todayDateStr)
-                ->where(function ($q) {
-                    $q->whereNull('needful_done')->orWhereNotIn('needful_done', Lead::CLOSED_STATUSES);
-                });
+            $query->overdue($today);
         } elseif ($alertFilter === 'unscheduled') {
             $activeTab = 'unscheduled';
             $query->whereHasCategory(['no_show', 'cancel'])
@@ -1088,7 +1087,7 @@ class LeadController extends Controller
             if ($lead->hasCategory(['cancel', 'no_show'])) {
                 $bonus += 60;
             }
-            if ($lead->next_followup_date && $lead->next_followup_date->lt($today)) {
+            if ($lead->next_followup_date && $lead->next_followup_date->lt($today) && $lead->isPendingStatus()) {
                 $bonus += 50;
             } elseif ($lead->next_followup_date && $lead->next_followup_date->isSameDay($today)) {
                 $bonus += 40;
@@ -1297,17 +1296,12 @@ class LeadController extends Controller
     }
 
     /**
-     * Leads whose next follow-up date has passed and haven't been closed
-     * (Booked or Not Interested/Lost), including cancelled reschedules.
+     * Strictly untouched Pending leads whose next follow-up date has passed
+     * (in Asia/Qatar timezone). Excludes Contacted / In Progress ('yes') and closed statuses.
      */
     private function overdueLeadsQuery()
     {
-        return Lead::with(['agent', 'customer'])
-            ->whereNotNull('next_followup_date')
-            ->whereDate('next_followup_date', '<', Lead::salonToday()->toDateString())
-            ->where(function ($q) {
-                $q->whereNull('needful_done')->orWhereNotIn('needful_done', Lead::CLOSED_STATUSES);
-            });
+        return Lead::with(['agent', 'customer'])->overdue();
     }
 
     /**

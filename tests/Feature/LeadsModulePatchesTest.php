@@ -907,13 +907,13 @@ class LeadsModulePatchesTest extends TestCase
             'next_followup_date' => today(),
         ]);
 
-        // Lead 2: Overdue, Keratin (600 QAR)
+        // Lead 2: Overdue (untouched Pending), Keratin (600 QAR)
         Lead::create([
             'phone' => '55110002',
             'customer_id' => $c2->id,
             'category' => 'inquiry',
             'service_interest' => ['Keratin'],
-            'needful_done' => 'yes',
+            'needful_done' => null,
             'next_followup_date' => today()->subDays(2),
         ]);
 
@@ -984,7 +984,7 @@ class LeadsModulePatchesTest extends TestCase
             'categories' => ['follow_up'],
             'service_interest' => ['Balayage', 'Facial'],
             'customer_remarks' => 'Wanted evening slot next week',
-            'needful_done' => 'yes',
+            'needful_done' => null,
             'next_followup_date' => today()->subDays(2),
         ]);
         $lead2->created_at = now()->subDays(4);

@@ -91,14 +91,14 @@ class LeadsPendingFollowupsBellTest extends TestCase
             'next_followup_date' => today(),
         ]);
 
-        // 2. Assigned to Zoya: Overdue (2 days ago)
+        // 2. Assigned to Zoya: Overdue untouched Pending (2 days ago)
         Lead::create([
             'phone' => '55100002',
             'customer_id' => $c2->id,
             'assigned_agent_id' => $this->agentZoya->id,
             'category' => 'follow_up',
             'service_interest' => ['Balayage', 'Blowdry'],
-            'needful_done' => 'yes',
+            'needful_done' => null,
             'next_followup_date' => today()->subDays(2),
         ]);
 

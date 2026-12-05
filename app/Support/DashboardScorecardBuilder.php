@@ -713,10 +713,7 @@ class DashboardScorecardBuilder
 
         $bookingsPct = min(100.0, round(($mtdBookings / $mtdTarget) * 100, 1));
 
-        $overdueLeadsCount = Lead::open()
-            ->whereNotNull('next_followup_date')
-            ->whereDate('next_followup_date', '<', today()->toDateString())
-            ->count();
+        $overdueLeadsCount = Lead::query()->overdue()->count();
 
         $overdueSweepPct = $overdueLeadsCount === 0
             ? 100.0

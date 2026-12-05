@@ -2156,15 +2156,23 @@
             const closedStatuses = ['booked', 'no', 'disqualified'];
             const wasClosed = closedStatuses.includes(oldStatus);
             const isNowClosed = closedStatuses.includes(newStatus);
+            const isPendingStatus = (val) => {
+                const clean = String(val ?? '').trim().toLowerCase();
+                return clean === '' || clean === 'pending';
+            };
+            const wasPending = isPendingStatus(oldStatus);
+            const isNowPending = isPendingStatus(newStatus);
 
             let overdueIds = [];
             let unscheduledIds = [];
             try { overdueIds = JSON.parse(bar.dataset.overdueIds || '[]'); } catch (e) {}
             try { unscheduledIds = JSON.parse(bar.dataset.unscheduledIds || '[]'); } catch (e) {}
 
+            const isOverdueLead = overdueIds.includes(idNum);
+
             const overdueEl = document.getElementById('overdueLeadsPillCount');
-            if (overdueEl && overdueIds.includes(idNum) && wasClosed !== isNowClosed) {
-                const cur = Math.max(0, (parseInt(overdueEl.textContent, 10) || 0) + (isNowClosed ? -1 : 1));
+            if (overdueEl && isOverdueLead && wasPending !== isNowPending) {
+                const cur = Math.max(0, (parseInt(overdueEl.textContent, 10) || 0) + (isNowPending ? 1 : -1));
                 overdueEl.textContent = cur;
                 overdueEl.classList.toggle('is-overdue-alert', cur > 0);
             }
@@ -2186,14 +2194,17 @@
             }
 
             const bellWrap = document.getElementById('pendingFollowupsBellWrap');
-            if (bellWrap && wasClosed !== isNowClosed) {
+            const bellDelta = isOverdueLead
+                ? (wasPending !== isNowPending ? (isNowPending ? 1 : -1) : 0)
+                : (wasClosed !== isNowClosed ? (isNowClosed ? -1 : 1) : 0);
+            if (bellWrap && bellDelta !== 0) {
                 let pendingIds = [];
                 try { pendingIds = JSON.parse(bellWrap.dataset.pendingIds || '[]'); } catch (e) {}
                 if (pendingIds.includes(idNum)) {
                     const bellCountEl = document.getElementById('pendingFollowupsBellCount');
                     const bellBtnEl = document.getElementById('pendingFollowupsBellBtn');
                     if (bellCountEl) {
-                        const nextCount = Math.max(0, (parseInt(bellCountEl.textContent, 10) || 0) + (isNowClosed ? -1 : 1));
+                        const nextCount = Math.max(0, (parseInt(bellCountEl.textContent, 10) || 0) + bellDelta);
                         bellCountEl.textContent = nextCount;
                         bellCountEl.classList.toggle('has-pending', nextCount > 0);
                         bellCountEl.classList.toggle('is-clear', nextCount === 0);
@@ -2205,6 +2216,15 @@
                         if (sidebarBadge) {
                             sidebarBadge.textContent = nextCount;
                             sidebarBadge.style.display = nextCount > 0 ? '' : 'none';
+                        }
+                    }
+                    const summaryTag = document.getElementById('pendingFollowupsSummaryTag');
+                    if (summaryTag) {
+                        const match = summaryTag.textContent.match(/(\d+)\s*due today\s*[·•]\s*(\d+)\s*overdue/i);
+                        if (match) {
+                            const dueTodayNum = Math.max(0, parseInt(match[1], 10) + (isOverdueLead ? 0 : bellDelta));
+                            const overdueNum = Math.max(0, parseInt(match[2], 10) + (isOverdueLead ? bellDelta : 0));
+                            summaryTag.textContent = `${dueTodayNum} due today · ${overdueNum} overdue`;
                         }
                     }
                 }

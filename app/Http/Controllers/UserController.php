@@ -70,7 +70,7 @@ class UserController extends Controller
             ->count();
 
         $leadsDueToday = Lead::open()->whereDate('next_followup_date', $todayStr)->count();
-        $leadsOverdue = Lead::open()->whereNotNull('next_followup_date')->whereDate('next_followup_date', '<', $todayStr)->count();
+        $leadsOverdue = Lead::query()->overdue()->count();
         $leadsUnscheduled = Lead::open()->whereNull('next_followup_date')->count();
         $leadsActionQueue = $leadsDueToday + $leadsOverdue + $leadsUnscheduled;
         $totalLeads = Lead::open()->count();

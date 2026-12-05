@@ -1104,13 +1104,7 @@ class StaffKpiScorecardService
 
         $unassignedLeadsCount = $openPipelineLeads->whereNull('assigned_agent_id')->count();
         $overdueFollowupsCount = Schema::hasTable('leads')
-            ? Lead::query()
-                ->whereNotNull('next_followup_date')
-                ->whereDate('next_followup_date', '<', today())
-                ->where(function ($q) {
-                    $q->whereNull('needful_done')->orWhereNotIn('needful_done', Lead::CLOSED_STATUSES);
-                })
-                ->count()
+            ? Lead::query()->overdue()->count()
             : 0;
 
         // KPI 4: Complaint Resolution SLA (<= 48 Hours) — includes unresolved complaints carried over from prior months

@@ -651,6 +651,41 @@ class Lead extends Model
     }
 
     /**
+     * Strictly untouched Pending leads (`needful_done` is null, empty, or legacy 'pending') —
+     * excludes Contacted / In Progress ('yes'), Booked, Lost, and Disqualified.
+     */
+    public function scopePendingStatus($query)
+    {
+        return $query->where(function ($q) {
+            $q->whereNull('needful_done')
+                ->orWhereRaw("TRIM(needful_done) = ''")
+                ->orWhereRaw("LOWER(TRIM(needful_done)) = 'pending'");
+        });
+    }
+
+    /**
+     * Single source of truth for Overdue leads across the entire CRM:
+     * 1. `next_followup_date < today` (in Asia/Qatar timezone), AND
+     * 2. Status is strictly untouched Pending (excludes Contacted / In Progress 'yes' and all closed statuses).
+     */
+    public function scopeOverdue($query, ?Carbon $asOfDate = null)
+    {
+        $todayDateStr = ($asOfDate ? $asOfDate->copy() : static::salonToday())->toDateString();
+
+        return $query
+            ->whereNotNull('next_followup_date')
+            ->whereDate('next_followup_date', '<', $todayDateStr)
+            ->pendingStatus();
+    }
+
+    public function isPendingStatus(): bool
+    {
+        $clean = strtolower(trim((string) ($this->needful_done ?? '')));
+
+        return $clean === '' || $clean === 'pending';
+    }
+
+    /**
      * Determine whether Pending Follow-ups should be scoped strictly to
      * assigned_agent_id (individual Chat Agents) vs full queue (Admin,
      * Customer Service Lead / Sales Lead / Ops Lead, Managers, etc.).
@@ -686,18 +721,24 @@ class Lead extends Model
     }
 
     /**
-     * Role-scoped query of open leads with a follow-up due today or overdue
-     * (including cancelled-booking reschedules that still need follow-up).
+     * Role-scoped query of leads requiring follow-up:
+     * - Due Today: all open leads due today (untouched behavior), OR
+     * - Overdue: strictly untouched Pending leads whose follow-up date has passed.
      */
     public static function pendingFollowUpsQuery(?User $user = null)
     {
-        $todayDateStr = static::salonToday()->toDateString();
+        $today = static::salonToday();
+        $todayDateStr = $today->toDateString();
 
         $query = static::query()
             ->whereNotNull('next_followup_date')
-            ->whereDate('next_followup_date', '<=', $todayDateStr)
-            ->where(function ($q) {
-                $q->whereNull('needful_done')->orWhereNotIn('needful_done', self::CLOSED_STATUSES);
+            ->where(function ($q) use ($todayDateStr, $today) {
+                $q->where(function ($dueToday) use ($todayDateStr) {
+                    $dueToday->whereDate('next_followup_date', $todayDateStr)
+                        ->open();
+                })->orWhere(function ($overdue) use ($today) {
+                    $overdue->overdue($today);
+                });
             });
 
         if ($user && ($user->isSocialMediaAgent() || $user->isLegacySocialMediaSpecialist())) {
