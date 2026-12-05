@@ -20,7 +20,9 @@ class LeadController extends Controller
         'today' => 'Today',
         'yesterday' => 'Yesterday',
         'this_week' => 'This Week',
+        'last_7_days' => 'Last 7 Days',
         'this_month' => 'This Month',
+        'last_30_days' => 'Last 30 Days',
         'last_month' => 'Last Month',
         'all_time' => 'All Time',
     ];
@@ -148,7 +150,11 @@ class LeadController extends Controller
         }
 
         if ($request->filled('agent_id')) {
-            $query->where('assigned_agent_id', $request->agent_id);
+            if ($request->input('agent_id') === 'unassigned') {
+                $query->whereNull('assigned_agent_id');
+            } else {
+                $query->where('assigned_agent_id', $request->agent_id);
+            }
         }
 
         if ($request->filled('source') && Schema::hasColumn('leads', 'source')) {
@@ -813,10 +819,42 @@ class LeadController extends Controller
         $totalLeads = $leads->count();
 
         $categoryCounts = [];
+        $categoryBreakdown = [];
         foreach (Lead::CATEGORIES as $key => $label) {
-            $categoryCounts[$key] = $leads->filter(fn(Lead $l) => $l->hasCategory($key))->count();
+            $matching = $leads->filter(fn (Lead $l) => $l->hasCategory($key));
+            $count = $matching->count();
+            $categoryCounts[$key] = $count;
+
+            if ($count > 0) {
+                $share = $totalLeads > 0 ? round(($count / $totalLeads) * 100, 1) : 0.0;
+                $categoryBreakdown[] = [
+                    'key' => $key,
+                    'label' => $label,
+                    'count' => $count,
+                    'booked' => $matching->filter(fn (Lead $l) => $l->isBookedConversion())->count(),
+                    'share' => $share,
+                    'bar_width' => max(2.0, min(100.0, $share)),
+                ];
+            }
         }
-        $uncategorized = $leads->filter(fn(Lead $l) => empty($l->categories_list))->count();
+
+        $uncategorizedLeads = $leads->filter(fn (Lead $l) => empty($l->categories_list));
+        $uncategorized = $uncategorizedLeads->count();
+        if ($uncategorized > 0) {
+            $share = $totalLeads > 0 ? round(($uncategorized / $totalLeads) * 100, 1) : 0.0;
+            $categoryBreakdown[] = [
+                'key' => 'uncategorized',
+                'label' => 'Uncategorized',
+                'count' => $uncategorized,
+                'booked' => $uncategorizedLeads->filter(fn (Lead $l) => $l->isBookedConversion())->count(),
+                'share' => $share,
+                'bar_width' => max(2.0, min(100.0, $share)),
+            ];
+        }
+
+        usort($categoryBreakdown, static function (array $a, array $b): int {
+            return [$b['count'], $b['booked'], $a['label']] <=> [$a['count'], $a['booked'], $b['label']];
+        });
 
         $categoryLabels = array_merge(array_values(Lead::CATEGORIES), ['Uncategorized']);
         $categorySeries = array_merge(array_values($categoryCounts), [$uncategorized]);
@@ -831,23 +869,25 @@ class LeadController extends Controller
         $bookedLeadsCount = $needfulCounts['booked'];
         $conversionRate = $totalLeads > 0 ? round(($bookedLeadsCount / $totalLeads) * 100, 1) : 0.0;
 
-        $winBackPool = $leads->filter(fn(Lead $l) => $l->hasCategory(['cancel', 'no_show']));
+        $winBackPool = $leads->filter(fn (Lead $l) => $l->hasCategory(['cancel', 'no_show']));
         $winBackTotal = $winBackPool->count();
         $winBackBooked = $winBackPool->filter(fn (Lead $l) => $l->isBookedConversion())->count();
         $winBackRate = $winBackTotal > 0 ? round(($winBackBooked / $winBackTotal) * 100, 1) : 0.0;
 
-        $today = today();
-        $allLeads = Lead::with('appointment:id,status')->get();
-        $overdueLeadsLive = $this->overdueLeadsQuery()->get();
+        $overdueCount = Lead::query()->overdue()->count();
+        $overdueByAgent = Lead::query()
+            ->overdue()
+            ->whereNotNull('assigned_agent_id')
+            ->selectRaw('assigned_agent_id, COUNT(*) as aggregate')
+            ->groupBy('assigned_agent_id')
+            ->pluck('aggregate', 'assigned_agent_id');
+        $unassignedOverdue = Lead::query()->overdue()->whereNull('assigned_agent_id')->count();
+
         $followupPerformance = [
-            'overdue' => $overdueLeadsLive->count(),
-            'completed' => $allLeads->filter(fn (Lead $l) => $l->isBookedConversion())->count(),
-            'upcoming' => $allLeads->filter(fn($l) => $l->next_followup_date && $l->next_followup_date->gte($today) && !$l->isBookedConversion() && !in_array($l->needful_done, Lead::CLOSED_STATUSES, true))->count(),
-            'no_date' => $allLeads->whereNull('next_followup_date')->filter(fn($l) => !$l->isBookedConversion() && !in_array($l->needful_done, Lead::CLOSED_STATUSES, true))->count(),
+            'overdue' => $overdueCount,
         ];
 
         $agents = User::where('role', 'agent')->orderBy('name')->get();
-        $overdueByAgent = $overdueLeadsLive->groupBy('assigned_agent_id')->map->count();
 
         $agentLeaderboard = $agents->map(function (User $agent) use ($leads, $overdueByAgent) {
             $agentLeads = $leads->where('assigned_agent_id', $agent->id);
@@ -866,11 +906,11 @@ class LeadController extends Controller
                 'overdue' => (int) ($overdueByAgent->get($agent->id, 0)),
             ];
         })
-            ->sortByDesc(fn($row) => [$row['booked'], $row['conversion_rate'], $row['assigned']])
+            ->sortByDesc(fn ($row) => [$row['booked'], $row['conversion_rate'], $row['assigned']])
             ->values();
 
         $unassignedLeads = $leads->whereNull('assigned_agent_id');
-        if ($unassignedLeads->isNotEmpty()) {
+        if ($unassignedLeads->isNotEmpty() || $unassignedOverdue > 0) {
             $unassignedCount = $unassignedLeads->count();
             $unassignedBooked = $unassignedLeads->filter(fn (Lead $l) => $l->isBookedConversion())->count();
             $unassignedContacted = $unassignedLeads->filter(fn (Lead $l) => !$l->isBookedConversion() && $l->needful_done === 'yes')->count();
@@ -883,13 +923,9 @@ class LeadController extends Controller
                 'booked' => $unassignedBooked,
                 'contacted' => $unassignedContacted,
                 'conversion_rate' => $unassignedRate,
-                'overdue' => (int) ($overdueByAgent->get('', 0)),
+                'overdue' => $unassignedOverdue,
             ]);
         }
-
-        $aiDiagnosis = $this->buildAnalyticsDiagnosis($from, $to, $leads, $agentLeaderboard, $overdueLeadsLive);
-        $overdueCount = (int) ($followupPerformance['overdue'] ?? 0);
-        $openPipelineQar = (int) ($aiDiagnosis['metrics']['recoverable_qar'] ?? 0);
 
         return view('leads.analytics', compact(
             'period',
@@ -900,6 +936,7 @@ class LeadController extends Controller
             'isCustomRange',
             'totalLeads',
             'categoryCounts',
+            'categoryBreakdown',
             'categoryLabels',
             'categorySeries',
             'uncategorized',
@@ -911,9 +948,7 @@ class LeadController extends Controller
             'winBackRate',
             'followupPerformance',
             'agentLeaderboard',
-            'aiDiagnosis',
-            'overdueCount',
-            'openPipelineQar'
+            'overdueCount'
         ));
     }
 
@@ -1286,6 +1321,8 @@ class LeadController extends Controller
             'today' => [$now->copy()->startOfDay(), $now->copy()->endOfDay()],
             'yesterday' => [$now->copy()->subDay()->startOfDay(), $now->copy()->subDay()->endOfDay()],
             'this_week' => [$now->copy()->startOfWeek(Carbon::SUNDAY), $now->copy()->endOfDay()],
+            'last_7_days' => [$now->copy()->subDays(6)->startOfDay(), $now->copy()->endOfDay()],
+            'last_30_days' => [$now->copy()->subDays(29)->startOfDay(), $now->copy()->endOfDay()],
             'last_month' => [$now->copy()->subMonthNoOverflow()->startOfMonth(), $now->copy()->subMonthNoOverflow()->endOfMonth()],
             'all_time' => [
                 ($earliest = Lead::min('created_at')) ? Carbon::parse($earliest)->startOfDay() : $now->copy()->startOfMonth(),

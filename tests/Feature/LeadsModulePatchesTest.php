@@ -297,11 +297,16 @@ class LeadsModulePatchesTest extends TestCase
         $response->assertViewHas('winBackTotal', 1);
         $response->assertViewHas('winBackBooked', 1);
         $response->assertViewHas('winBackRate', 100.0);
-        $response->assertSee('Booked Appointments (Conversion Rate)');
-        $response->assertSee('Win-Back Rate (Cancel / No-Show)');
-        $response->assertSee('Lead Conversion Outcomes');
-        $response->assertSee('Agent Closing Leaderboard');
+        $response->assertSee('Total leads');
+        $response->assertSee('Converted to booking');
+        $response->assertSee('Overdue');
+        $response->assertSee('Leads by category');
+        $response->assertSee('By agent');
         $response->assertSee('Nadia Youssef');
+        $response->assertDontSee('Win-Back Rate');
+        $response->assertDontSee('Lead Conversion Outcomes');
+        $response->assertDontSee('Follow-up Performance');
+        $response->assertDontSee('AI Funnel Diagnosis');
     }
 
     public function test_patch_5_ai_script_injects_days_old_angle_and_salon_client_history(): void
@@ -993,26 +998,18 @@ class LeadsModulePatchesTest extends TestCase
         $startDate = now()->subDays(10)->format('Y-m-d');
         $endDate = now()->format('Y-m-d');
 
-        // 1. GET /leads/analytics renders the AI Funnel Diagnosis card with real metrics
+        // 1. GET /leads/analytics renders cleanly without AI Funnel Diagnosis while preserving live overdue count
         $pageResponse = $this->actingAs($user)->get('/leads/analytics?start_date=' . $startDate . '&end_date=' . $endDate);
         $pageResponse->assertOk()
             ->assertViewHas('overdueCount', 1)
-            ->assertViewHas('openPipelineQar', 1550)
-            ->assertSee('isOpen: false', false)
-            ->assertSee('@click.stop="isOpen = true; refreshDiagnosis()"', false)
-            ->assertSee('id="diagBottleneckText"', false)
-            ->assertSee('id="diagSpeedAlertText"', false)
-            ->assertSee('id="diagRecoveryPlayText"', false)
-            ->assertSee('⚡ 1 Overdue')
-            ->assertSee('💰 ~1,550 QAR Open Pipeline')
-            ->assertSee('AI Funnel Diagnosis')
-            ->assertSee('Why Are We Losing Leads?')
-            ->assertSee('🎯 Bottleneck Detected')
-            ->assertSee('⚡ Agent Speed Alert')
-            ->assertSee('💰 Cash Recovery Play')
-            ->assertSee('Balayage')
-            ->assertSee('Said 650 QAR is too expensive right now')
-            ->assertSee('1,550 QAR'); // 650 + (650 + 250) = 1,550 QAR
+            ->assertViewMissing('aiDiagnosis')
+            ->assertViewMissing('openPipelineQar')
+            ->assertDontSee('AI Funnel Diagnosis')
+            ->assertDontSee('Why Are We Losing Leads?')
+            ->assertDontSee('id="aiFunnelDiagnosisCard"', false)
+            ->assertSee('Total leads')
+            ->assertSee('Converted to booking')
+            ->assertSee('Overdue');
 
         // 2. POST /leads/analytics/ai-diagnosis returns HTTP 200 with structured sections
         $apiResponse = $this->actingAs($user)->postJson(route('leads.analytics.ai-diagnosis'), [

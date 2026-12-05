@@ -1,246 +1,699 @@
 @extends('layouts.app')
 
-@section('title', 'Leads Analytics')
+@section('title', 'Lead Analytics')
 
+@section('content')
 <style>
-    :root {
-        --la-border: rgba(217, 143, 131,0.16);
-        --la-border-strong: rgba(217, 143, 131,0.3);
-        --la-muted: #c9a39a;
-        --la-ink: #e79a91;
-        --la-primary: #d98f83;
+    .la-page {
+        --la-surface: rgba(255, 255, 255, 0.022);
+        --la-surface-hover: rgba(255, 255, 255, 0.045);
+        --la-hairline: rgba(255, 255, 255, 0.07);
+        --la-hairline-strong: rgba(255, 255, 255, 0.13);
+        --la-ink: #f8efe6;
+        --la-body: #e7dbd5;
+        --la-muted: #a69189;
+        --la-accent: #dda29e;
+        --la-accent-ink: #160f13;
+        --la-green: #6ee7b7;
+        --la-red: #f08c8c;
+        --la-ease: cubic-bezier(0.22, 1, 0.36, 1);
+
+        max-width: 1180px;
+        margin: 0 auto;
+        padding: 4px 2px 36px;
+        color: var(--la-body);
+        font-family: var(--font-sans);
     }
 
+    .la-num {
+        font-variant-numeric: tabular-nums;
+    }
+
+    /* ---- Page Header ---- */
     .la-header {
         display: flex;
-        align-items: flex-start;
+        align-items: center;
         justify-content: space-between;
         flex-wrap: wrap;
         gap: 12px;
-        margin-bottom: 18px;
+        margin-bottom: 20px;
     }
 
-    .la-header h4 { margin-bottom: 2px; }
-    .la-header p { color: var(--la-muted); margin-bottom: 0; font-size: 13.5px; }
+    .la-page h1.la-title {
+        font-family: var(--font-serif);
+        font-size: 1.75rem;
+        font-weight: 600;
+        letter-spacing: -0.015em;
+        line-height: 1.2;
+        color: var(--la-ink) !important;
+        margin: 0;
+    }
 
-    .la-filter-card {
-        background: rgba(36, 30, 28, 0.6);
-        backdrop-filter: blur(16px);
-        -webkit-backdrop-filter: blur(16px);
-        border: 1px solid var(--la-border);
-        border-radius: 16px;
-        padding: 14px 18px;
-        margin-bottom: 20px;
+    .la-back-link {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        height: 36px;
+        padding: 0 13px;
+        border-radius: 9px;
+        border: 1px solid var(--la-hairline-strong);
+        background: transparent;
+        color: var(--la-body);
+        font-size: 0.875rem;
+        font-weight: 500;
+        text-decoration: none;
+        white-space: nowrap;
+        transition: background-color 160ms var(--la-ease), border-color 160ms var(--la-ease), color 160ms var(--la-ease);
+    }
+
+    .la-back-link:hover,
+    .la-back-link:focus-visible {
+        background: var(--la-surface-hover);
+        border-color: rgba(221, 162, 158, 0.38);
+        color: var(--la-ink);
+        outline: none;
+    }
+
+    /* ---- A. Compact Single-Line Filter Bar ---- */
+    .la-filter-bar {
         display: flex;
         align-items: center;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 12px 16px;
+        padding: 12px 16px;
+        margin-bottom: 20px;
+        border-radius: 12px;
+        border: 1px solid var(--la-hairline);
+        background: var(--la-surface);
+    }
+
+    .la-filter-form {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 10px 14px;
+        margin: 0;
+    }
+
+    .la-field {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+    }
+
+    .la-field-label {
+        font-size: 0.8125rem;
+        font-weight: 500;
+        color: var(--la-muted);
+        white-space: nowrap;
+        margin: 0;
+        text-transform: none;
+        letter-spacing: 0;
+    }
+
+    .la-control {
+        height: 36px;
+        padding: 0 11px;
+        border-radius: 8px;
+        border: 1px solid var(--la-hairline-strong);
+        background: #1b1513;
+        color: var(--la-ink);
+        font-family: var(--font-sans);
+        font-size: 0.875rem;
+        font-weight: 400;
+        font-variant-numeric: tabular-nums;
+        line-height: 1.3;
+        transition: border-color 160ms var(--la-ease), background-color 160ms var(--la-ease);
+    }
+
+    .la-control:hover {
+        border-color: rgba(221, 162, 158, 0.32);
+    }
+
+    .la-control:focus {
+        outline: none;
+        border-color: var(--la-accent);
+        background: #201917;
+    }
+
+    select.la-control {
+        padding: 0 28px 0 11px;
+        line-height: 34px;
+        vertical-align: middle;
+        cursor: pointer;
+        color-scheme: dark;
+    }
+
+    input[type="date"].la-control {
+        color-scheme: dark;
+    }
+
+    .la-filter-actions {
+        display: inline-flex;
+        align-items: center;
+        gap: 10px;
+    }
+
+    .la-btn-apply {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        height: 36px;
+        padding: 0 16px;
+        border-radius: 8px;
+        border: 1px solid rgba(221, 162, 158, 0.5);
+        background: var(--la-accent);
+        color: var(--la-accent-ink);
+        font-family: var(--font-sans);
+        font-size: 0.875rem;
+        font-weight: 600;
+        cursor: pointer;
+        white-space: nowrap;
+        transition: opacity 160ms var(--la-ease), background-color 160ms var(--la-ease);
+    }
+
+    .la-btn-apply:hover,
+    .la-btn-apply:focus-visible {
+        background: #e6b3af;
+        outline: none;
+    }
+
+    .la-reset-link {
+        font-size: 0.8125rem;
+        font-weight: 500;
+        color: var(--la-muted);
+        text-decoration: none;
+        padding: 4px 2px;
+        transition: color 160ms var(--la-ease);
+    }
+
+    .la-reset-link:hover,
+    .la-reset-link:focus-visible {
+        color: var(--la-ink);
+        outline: none;
+    }
+
+    .la-range-meta {
+        font-size: 0.8125rem;
+        color: var(--la-muted);
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+        margin-left: auto;
+    }
+
+    /* ---- B. 3-Metric Summary Strip ---- */
+    .la-summary-strip {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        border-radius: 14px;
+        border: 1px solid var(--la-hairline);
+        background: var(--la-surface);
+        overflow: hidden;
+        margin-bottom: 24px;
+    }
+
+    .la-metric {
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        padding: 22px 26px;
+        min-width: 0;
+    }
+
+    .la-metric + .la-metric {
+        border-left: 1px solid var(--la-hairline);
+    }
+
+    .la-metric-link {
+        text-decoration: none;
+        color: inherit;
+        cursor: pointer;
+        transition: background-color 160ms var(--la-ease);
+    }
+
+    .la-metric-link:hover,
+    .la-metric-link:focus-visible {
+        background: var(--la-surface-hover);
+        outline: none;
+    }
+
+    .la-metric-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        margin-bottom: 10px;
+    }
+
+    .la-metric-label {
+        font-size: 0.8125rem;
+        font-weight: 500;
+        color: var(--la-muted);
+        text-transform: none;
+        letter-spacing: 0;
+        line-height: 1.35;
+    }
+
+    .la-metric-arrow {
+        font-size: 0.875rem;
+        color: var(--la-muted);
+        transition: transform 160ms var(--la-ease), color 160ms var(--la-ease);
+    }
+
+    .la-metric-link:hover .la-metric-arrow,
+    .la-metric-link:focus-visible .la-metric-arrow {
+        color: var(--la-ink);
+        transform: translate(2px, -2px);
+    }
+
+    .la-metric-value-row {
+        display: flex;
+        align-items: baseline;
         gap: 10px;
         flex-wrap: wrap;
     }
 
-    .la-date-input {
-        height: 36px;
-        border: 1px solid var(--la-border-strong);
-        border-radius: 9px;
-        padding: 0 10px;
-        font-size: 13px;
+    .la-metric-value {
+        font-size: 2rem;
         font-weight: 600;
+        letter-spacing: -0.02em;
+        line-height: 1.12;
         color: var(--la-ink);
-        background-color: #241e1c;
+        font-variant-numeric: tabular-nums;
     }
 
-    .la-kpi-card {
-        background: rgba(36, 30, 28, 0.6);
-        backdrop-filter: blur(16px);
-        -webkit-backdrop-filter: blur(16px);
-        border: 1px solid var(--la-border);
-        border-radius: 16px;
-        padding: 18px 20px;
-        height: 100%;
+    .la-metric-value.is-overdue {
+        color: var(--la-red);
     }
 
-    .la-kpi-top {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        margin-bottom: 10px;
-    }
-
-    .la-kpi-label {
-        font-size: 12px;
-        font-weight: 700;
-        text-transform: uppercase;
-        letter-spacing: .03em;
-        color: var(--la-muted);
-    }
-
-    .la-kpi-icon {
-        width: 38px;
-        height: 38px;
-        border-radius: 10px;
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        font-size: 18px;
-        flex-shrink: 0;
-    }
-
-    .la-kpi-value {
-        font-size: 26px;
-        font-weight: 700;
-        color: var(--la-ink);
-        letter-spacing: -.01em;
+    .la-metric-rate {
+        font-size: 1rem;
+        font-weight: 600;
+        color: var(--la-green);
+        font-variant-numeric: tabular-nums;
         line-height: 1.2;
     }
 
-    .la-kpi-sub {
-        margin-top: 10px;
-        font-size: 12.5px;
+    .la-metric-sub {
+        margin-top: 8px;
+        font-size: 0.8125rem;
         color: var(--la-muted);
+        line-height: 1.4;
     }
 
-    .la-chart-card {
-        background: rgba(36, 30, 28, 0.6);
-        backdrop-filter: blur(16px);
-        -webkit-backdrop-filter: blur(16px);
-        border: 1px solid var(--la-border);
-        border-radius: 16px;
-        padding: 18px 20px;
-        height: 100%;
+    /* ---- C & D. Two-Column Analytics Split ---- */
+    .la-split {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 24px;
+        align-items: start;
     }
 
-    .la-chart-card h6 { font-weight: 700; margin-bottom: 2px; }
-    .la-chart-card .la-chart-sub { font-size: 12.5px; color: var(--la-muted); margin-bottom: 10px; }
-
-    .la-filter-label {
-        font-size: 11px;
-        font-weight: 700;
-        text-transform: uppercase;
-        letter-spacing: 0.04em;
-        color: var(--la-muted);
-    }
-
-    .la-rate-badge {
-        display: inline-flex;
-        align-items: center;
-        padding: 3px 9px;
-        border-radius: 999px;
-        font-size: 12px;
-        font-weight: 700;
-    }
-
-    .la-rate-badge.rate-good {
-        background: rgba(74, 222, 128, 0.15);
-        color: #4ade80;
-        border: 1px solid rgba(74, 222, 128, 0.35);
-    }
-
-    .la-rate-badge.rate-warn {
-        background: rgba(234, 179, 8, 0.15);
-        color: #eab308;
-        border: 1px solid rgba(234, 179, 8, 0.35);
-    }
-
-    .la-diagnosis-card {
-        background: linear-gradient(135deg, rgba(36, 28, 25, 0.85) 0%, rgba(26, 20, 18, 0.92) 100%);
-        border: 1px solid rgba(201, 166, 107, 0.32);
-        border-left: 4px solid #c9a66b;
+    .la-panel {
         border-radius: 14px;
-        margin-bottom: 16px;
-        box-shadow: 0 4px 18px rgba(0, 0, 0, 0.2);
+        border: 1px solid var(--la-hairline);
+        background: var(--la-surface);
+        padding: 22px 24px;
+        min-width: 0;
     }
 
-    .la-diag-header {
-        cursor: pointer;
-        user-select: none;
-        transition: background 0.15s ease;
-        border-radius: 10px;
+    .la-panel-header {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 12px;
+        padding-bottom: 14px;
+        margin-bottom: 18px;
+        border-bottom: 1px solid var(--la-hairline);
     }
 
-    .la-diag-header:hover {
-        background: rgba(255, 255, 255, 0.02);
-    }
-
-    .la-diag-preview-pill {
-        display: inline-flex;
-        align-items: center;
-        gap: 4px;
-        padding: 2px 9px;
-        border-radius: 999px;
-        font-size: 11.5px;
+    .la-page h2.la-section-title {
+        font-family: var(--font-sans);
+        font-size: 1rem;
         font-weight: 600;
-        background: rgba(255, 255, 255, 0.06);
-        border: 1px solid rgba(255, 255, 255, 0.12);
-        color: #f2e6e2;
+        color: var(--la-ink) !important;
+        letter-spacing: -0.005em;
+        line-height: 1.3;
+        margin: 0;
+    }
+
+    .la-section-meta {
+        font-size: 0.8125rem;
+        color: var(--la-muted);
         white-space: nowrap;
     }
 
-    .la-diag-item {
-        background: rgba(255, 255, 255, 0.03);
-        border: 1px solid rgba(255, 255, 255, 0.08);
-        border-radius: 12px;
-        padding: 12px 14px;
-        height: 100%;
-    }
-
-    .la-diag-badge {
-        display: inline-flex;
-        align-items: center;
-        gap: 5px;
-        padding: 3px 10px;
-        border-radius: 999px;
-        font-size: 11px;
-        font-weight: 700;
-        text-transform: uppercase;
-        letter-spacing: 0.03em;
-        margin-bottom: 8px;
-    }
-
-    .la-diag-badge.diag-bottleneck {
-        background: rgba(217, 143, 131, 0.18);
-        color: #f4b2a7;
-        border: 1px solid rgba(217, 143, 131, 0.35);
-    }
-
-    .la-diag-badge.diag-speed {
-        background: rgba(245, 158, 11, 0.16);
-        color: #fcd34d;
-        border: 1px solid rgba(245, 158, 11, 0.35);
-    }
-
-    .la-diag-badge.diag-recovery {
-        background: rgba(74, 222, 128, 0.15);
-        color: #86efac;
-        border: 1px solid rgba(74, 222, 128, 0.35);
-    }
-
-    .la-diag-text {
-        font-size: 13px;
-        line-height: 1.5;
-        color: #f2e6e2;
+    /* ---- C. Ranked Category Breakdown ---- */
+    .la-category-list {
+        list-style: none;
         margin: 0;
+        padding: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+    }
+
+    .la-category-item {
+        display: flex;
+        flex-direction: column;
+        gap: 7px;
+    }
+
+    .la-category-top {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 12px;
+    }
+
+    .la-category-name {
+        font-size: 0.875rem;
+        font-weight: 500;
+        color: var(--la-ink);
+        line-height: 1.35;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    .la-category-figures {
+        display: inline-flex;
+        align-items: baseline;
+        gap: 10px;
+        flex-shrink: 0;
+        font-variant-numeric: tabular-nums;
+    }
+
+    .la-category-count {
+        font-size: 0.875rem;
+        font-weight: 500;
+        color: var(--la-ink);
+        white-space: nowrap;
+    }
+
+    .la-category-share {
+        color: var(--la-muted);
+        font-weight: 400;
+    }
+
+    .la-category-booked {
+        font-size: 0.8125rem;
+        color: var(--la-muted);
+        white-space: nowrap;
+    }
+
+    .la-bar-track {
+        width: 100%;
+        height: 4px;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.06);
+        overflow: hidden;
+    }
+
+    .la-bar-fill {
+        height: 100%;
+        border-radius: 999px;
+        background: var(--la-accent);
+        transition: width 160ms var(--la-ease);
+    }
+
+    /* ---- D. Minimal Hairline Agent Table ---- */
+    .la-table-wrap {
+        width: 100%;
+        overflow-x: auto;
+        overflow-y: hidden;
+        -webkit-overflow-scrolling: touch;
+    }
+
+    .la-table {
+        width: 100%;
+        border-collapse: collapse;
+        margin: 0;
+    }
+
+    .la-table thead th {
+        font-family: var(--font-sans);
+        font-size: 0.8125rem;
+        font-weight: 500;
+        color: var(--la-muted);
+        text-transform: none !important;
+        letter-spacing: 0 !important;
+        padding: 0 10px 11px;
+        border-bottom: 1px solid var(--la-hairline);
+        white-space: nowrap;
+        background: transparent;
+    }
+
+    .la-table thead th:first-child {
+        padding-left: 0;
+        text-align: left;
+    }
+
+    .la-table thead th:last-child {
+        padding-right: 0;
+    }
+
+    .la-table tbody td {
+        font-size: 0.875rem;
+        color: var(--la-body);
+        padding: 13px 10px;
+        border-bottom: 1px solid var(--la-hairline);
+        vertical-align: middle;
+        background: transparent;
+    }
+
+    .la-table tbody tr:last-child td {
+        border-bottom: none;
+        padding-bottom: 2px;
+    }
+
+    .la-table tbody td:first-child {
+        padding-left: 0;
+        font-weight: 500;
+        color: var(--la-ink);
+    }
+
+    .la-table tbody td:last-child {
+        padding-right: 0;
+    }
+
+    .la-col-num {
+        text-align: right;
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+    }
+
+    .la-booked-cell {
+        display: inline-flex;
+        align-items: baseline;
+        justify-content: flex-end;
+        gap: 6px;
+    }
+
+    .la-booked-count {
+        font-weight: 500;
+        color: var(--la-ink);
+    }
+
+    .la-booked-rate {
+        font-size: 0.8125rem;
+        color: var(--la-muted);
+    }
+
+    .la-overdue-link {
+        color: var(--la-red);
+        font-weight: 600;
+        text-decoration: none;
+        padding: 2px 0;
+        border-bottom: 1px solid transparent;
+        transition: border-color 160ms var(--la-ease), color 160ms var(--la-ease);
+    }
+
+    .la-overdue-link:hover,
+    .la-overdue-link:focus-visible {
+        color: #f6b0b0;
+        border-bottom-color: rgba(240, 140, 140, 0.55);
+        outline: none;
+    }
+
+    .la-zero {
+        color: var(--la-muted);
+    }
+
+    .la-empty {
+        padding: 24px 0 8px;
+        font-size: 0.875rem;
+        color: var(--la-muted);
+        margin: 0;
+    }
+
+    /* ---- Responsive Breakpoints ---- */
+    @media (max-width: 991.98px) {
+        .la-split {
+            grid-template-columns: minmax(0, 1fr);
+            gap: 18px;
+        }
+
+        .la-range-meta {
+            margin-left: 0;
+        }
+    }
+
+    @media (max-width: 767.98px) {
+        .la-page {
+            padding: 2px 0 28px;
+        }
+
+        .la-page h1.la-title {
+            font-size: 1.5rem;
+        }
+
+        .la-filter-bar {
+            padding: 14px;
+        }
+
+        .la-filter-form {
+            width: 100%;
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 10px;
+        }
+
+        .la-field-preset,
+        .la-filter-actions {
+            grid-column: 1 / -1;
+        }
+
+        .la-field {
+            flex-direction: column;
+            align-items: stretch;
+            gap: 5px;
+            min-width: 0;
+        }
+
+        .la-control {
+            width: 100%;
+            min-width: 0;
+        }
+
+        .la-btn-apply {
+            flex: 1 1 auto;
+        }
+
+        .la-summary-strip {
+            grid-template-columns: minmax(0, 1fr);
+        }
+
+        .la-metric {
+            padding: 18px 20px;
+        }
+
+        .la-metric + .la-metric {
+            border-left: none;
+            border-top: 1px solid var(--la-hairline);
+        }
+
+        .la-panel {
+            padding: 18px 16px;
+        }
+
+        .la-category-top {
+            flex-wrap: wrap;
+            gap: 4px 10px;
+        }
+
+        .la-table thead th,
+        .la-table tbody td {
+            padding-left: 8px;
+            padding-right: 6px;
+        }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        .la-page *,
+        .la-page *::before,
+        .la-page *::after {
+            transition-duration: 0.01ms !important;
+        }
+    }
+
+    @media print {
+        .la-page {
+            color: #111111;
+            max-width: 100%;
+            padding: 0;
+        }
+
+        .la-back-link,
+        .la-filter-bar {
+            display: none !important;
+        }
+
+        .la-title,
+        .la-metric-value,
+        .la-section-title,
+        .la-category-name,
+        .la-category-count,
+        .la-booked-count,
+        .la-table tbody td:first-child {
+            color: #111111 !important;
+        }
+
+        .la-summary-strip,
+        .la-panel {
+            background: #ffffff !important;
+            border-color: #dddddd !important;
+        }
+
+        .la-metric + .la-metric,
+        .la-panel-header,
+        .la-table thead th,
+        .la-table tbody td {
+            border-color: #dddddd !important;
+        }
+
+        .la-metric-label,
+        .la-metric-sub,
+        .la-section-meta,
+        .la-category-share,
+        .la-category-booked,
+        .la-booked-rate,
+        .la-zero,
+        .la-table thead th {
+            color: #555555 !important;
+        }
+
+        .la-metric-rate {
+            color: #15803d !important;
+        }
+
+        .la-metric-value.is-overdue,
+        .la-overdue-link {
+            color: #b91c1c !important;
+        }
     }
 </style>
 
-@section('content')
-
+<div class="la-page">
     <div class="la-header">
-        <div>
-            <h4>Leads Analytics</h4>
-            <p>Conversion outcomes, win-back performance, live follow-up health, and agent closing leaderboard.</p>
-        </div>
-        <a href="{{ route('leads.index') }}" class="btn btn-outline-secondary">
-            <i class="bx bx-arrow-back me-1"></i> Back to Leads
+        <h1 class="la-title">Lead analytics</h1>
+        <a href="{{ route('leads.index') }}" class="la-back-link">
+            <i class="bx bx-arrow-back" aria-hidden="true"></i>
+            <span>Back to leads</span>
         </a>
     </div>
 
-    <div class="la-filter-card justify-content-between">
-        <form method="GET" action="{{ route('leads.analytics') }}" id="laFilterForm" class="d-flex align-items-center gap-3 flex-wrap mb-0">
-            <div class="d-flex align-items-center gap-2">
-                <label class="la-filter-label mb-0">Preset</label>
-                <select name="period" class="la-date-input"
+    {{-- A. Compact Single-Line Filter Bar --}}
+    <div class="la-filter-bar">
+        <form method="GET" action="{{ route('leads.analytics') }}" id="laFilterForm" class="la-filter-form">
+            <div class="la-field la-field-preset">
+                <label class="la-field-label" for="laPeriod">Date preset</label>
+                <select id="laPeriod" name="period" class="la-control"
                     onchange="const f = document.getElementById('laFilterForm'); f.querySelector('[name=start_date]').value=''; f.querySelector('[name=end_date]').value=''; f.submit();">
                     @if (!empty($isCustomRange))
-                        <option value="custom" selected disabled>Custom Date Range</option>
+                        <option value="custom" selected disabled>Custom range</option>
                     @endif
                     @foreach (\App\Http\Controllers\LeadController::PERIOD_LABELS as $key => $label)
                         <option value="{{ $key }}" {{ $period === $key ? 'selected' : '' }}>{{ $label }}</option>
@@ -248,300 +701,150 @@
                 </select>
             </div>
 
-            <div class="d-flex align-items-center gap-2">
-                <label class="la-filter-label mb-0" for="laStartDate">From</label>
-                <input type="date" id="laStartDate" name="start_date" class="la-date-input" value="{{ $startDate ?? '' }}">
+            <div class="la-field">
+                <label class="la-field-label" for="laStartDate">From</label>
+                <input type="date" id="laStartDate" name="start_date" class="la-control" value="{{ $startDate ?? '' }}">
             </div>
 
-            <div class="d-flex align-items-center gap-2">
-                <label class="la-filter-label mb-0" for="laEndDate">To</label>
-                <input type="date" id="laEndDate" name="end_date" class="la-date-input" value="{{ $endDate ?? '' }}">
+            <div class="la-field">
+                <label class="la-field-label" for="laEndDate">To</label>
+                <input type="date" id="laEndDate" name="end_date" class="la-control" value="{{ $endDate ?? '' }}">
             </div>
 
-            <div class="d-flex align-items-center gap-2">
-                <button type="submit" class="btn btn-sm btn-primary px-3" style="height: 36px;">
-                    <i class="bx bx-filter-alt me-1"></i> Apply Filter
-                </button>
+            <div class="la-filter-actions">
+                <button type="submit" class="la-btn-apply">Apply</button>
                 @if (!empty($isCustomRange))
-                    <a href="{{ route('leads.analytics') }}" class="btn btn-sm btn-outline-secondary d-inline-flex align-items-center" style="height: 36px;">
-                        Reset
-                    </a>
+                    <a href="{{ route('leads.analytics') }}" class="la-reset-link">Reset</a>
                 @endif
             </div>
         </form>
-        <span class="text-muted small">{{ $from->format('d M Y') }} &ndash; {{ $to->format('d M Y') }} &middot; leads created in this range</span>
+
+        <span class="la-range-meta">{{ $from->format('d M Y') }} to {{ $to->format('d M Y') }}</span>
     </div>
 
-    <!-- KPI CARDS -->
-    <div class="row g-3 mb-3">
-        <div class="col-md-6 col-xl-3">
-            <div class="la-kpi-card">
-                <div class="la-kpi-top">
-                    <span class="la-kpi-label">Total Leads</span>
-                    <span class="la-kpi-icon" style="background:rgba(217,143,131,.1); color:var(--la-primary);"><i class="bx bx-user-plus"></i></span>
-                </div>
-                <div class="la-kpi-value">{{ number_format($totalLeads) }}</div>
-                <div class="la-kpi-sub">Created in selected period</div>
+    {{-- B. 3-Metric Summary Strip --}}
+    <section class="la-summary-strip" aria-label="Lead summary metrics">
+        <div class="la-metric">
+            <div class="la-metric-head">
+                <span class="la-metric-label">Total leads</span>
             </div>
-        </div>
-        <div class="col-md-6 col-xl-3">
-            <div class="la-kpi-card">
-                <div class="la-kpi-top">
-                    <span class="la-kpi-label">Booked Appointments (Conversion Rate)</span>
-                    <span class="la-kpi-icon" style="background:rgba(74,222,128,.12); color:#4ade80;"><i class="bx bx-calendar-check"></i></span>
-                </div>
-                <div class="d-flex align-items-baseline gap-2">
-                    <div class="la-kpi-value" style="color:#4ade80;">{{ number_format($conversionRate ?? 0, 1) }}%</div>
-                    <span class="small text-muted">({{ number_format($bookedLeadsCount ?? 0) }} booked)</span>
-                </div>
-                <div class="la-kpi-sub">Target: &ge; 30%</div>
+            <div class="la-metric-value-row">
+                <span class="la-metric-value">{{ number_format($totalLeads) }}</span>
             </div>
-        </div>
-        <div class="col-md-6 col-xl-3">
-            <div class="la-kpi-card">
-                <div class="la-kpi-top">
-                    <span class="la-kpi-label">Win-Back Rate (Cancel / No-Show)</span>
-                    <span class="la-kpi-icon" style="background:rgba(201,166,107,.14); color:#c9a66b;"><i class="bx bx-revision"></i></span>
-                </div>
-                <div class="la-kpi-value">{{ $winBackBooked ?? 0 }} / {{ $winBackTotal ?? 0 }} <span class="fs-6 fw-semibold text-muted">recovered ({{ number_format($winBackRate ?? 0, 1) }}%)</span></div>
-                <div class="la-kpi-sub">Cancelled &amp; No-show leads converted to Booked</div>
-            </div>
-        </div>
-        <div class="col-md-6 col-xl-3">
-            <div class="la-kpi-card">
-                <div class="la-kpi-top">
-                    <span class="la-kpi-label">Overdue Right Now</span>
-                    <span class="la-kpi-icon" style="background:rgba(168,82,74,.1); color:#a8524a;"><i class="bx bx-error-circle"></i></span>
-                </div>
-                <div class="la-kpi-value" style="color:#a8524a;">{{ number_format($followupPerformance['overdue']) }}</div>
-                <div class="la-kpi-sub">Live snapshot &middot; requires immediate action</div>
-            </div>
-        </div>
-    </div>
-
-    <!-- AI FUNNEL DIAGNOSIS CARD -->
-    <div class="la-diagnosis-card py-2.5 px-4" id="aiFunnelDiagnosisCard" style="padding: 10px 16px;" x-data="{
-        isOpen: false,
-        bottleneck: @js($aiDiagnosis['bottleneck'] ?? ''),
-        speedAlert: @js($aiDiagnosis['speed_alert'] ?? ''),
-        recoveryPlay: @js($aiDiagnosis['recovery_play'] ?? ''),
-        isLoading: false,
-        errorMsg: '',
-        refreshDiagnosis() {
-            if (this.isLoading) return;
-            this.isLoading = true;
-            this.errorMsg = '';
-            fetch('{{ route('leads.analytics.ai-diagnosis') }}', {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'Accept': 'application/json',
-                    'X-CSRF-TOKEN': '{{ csrf_token() }}'
-                },
-                body: JSON.stringify({
-                    period: @js($period ?? 'this_month'),
-                    start_date: @js($startDate ?? ''),
-                    end_date: @js($endDate ?? '')
-                })
-            })
-            .then(r => r.json())
-            .then(data => {
-                if (data && data.success) {
-                    this.bottleneck = data.bottleneck || (data.diagnosis && data.diagnosis.bottleneck) || this.bottleneck;
-                    this.speedAlert = data.speed_alert || (data.diagnosis && data.diagnosis.speed_alert) || this.speedAlert;
-                    this.recoveryPlay = data.recovery_play || (data.diagnosis && data.diagnosis.recovery_play) || this.recoveryPlay;
-                } else {
-                    this.errorMsg = 'Could not refresh diagnosis. Please try again.';
-                }
-            })
-            .catch(() => {
-                this.errorMsg = 'Network error while running AI diagnosis.';
-            })
-            .finally(() => {
-                this.isLoading = false;
-            });
-        }
-    }">
-        <div class="la-diag-header d-flex justify-content-between align-items-center flex-wrap gap-2 cursor-pointer" @click="isOpen = !isOpen">
-            <div class="d-flex align-items-center flex-wrap gap-2">
-                <i class="bx fs-5" :class="isOpen ? 'bx-chevron-down' : 'bx-chevron-right'" style="color: #f3d9a4; transition: transform 0.2s ease;"></i>
-                <h6 class="fw-bold mb-0" style="color: #f3d9a4; font-size: 14px;">
-                    🧠 AI Funnel Diagnosis &mdash; &ldquo;Why Are We Losing Leads?&rdquo;
-                </h6>
-                <div class="d-inline-flex align-items-center flex-wrap gap-2 ms-1" x-show="!isOpen">
-                    <span class="la-diag-preview-pill">
-                        ⚡ {{ $overdueCount ?? ($followupPerformance['overdue'] ?? 0) }} Overdue
-                    </span>
-                    <span class="la-diag-preview-pill">
-                        💰 ~{{ number_format($openPipelineQar ?? ($aiDiagnosis['metrics']['recoverable_qar'] ?? 0)) }} QAR Open Pipeline
-                    </span>
-                </div>
-            </div>
-            <div class="d-flex align-items-center gap-2">
-                <button type="button"
-                    class="btn btn-sm btn-primary px-3 py-1"
-                    @click.stop="isOpen = true; refreshDiagnosis()"
-                    :disabled="isLoading">
-                    <span x-show="!isLoading">✨ Refresh AI Diagnosis</span>
-                    <span x-show="isLoading" x-cloak>
-                        <span class="spinner-border spinner-border-sm me-1" role="status" aria-hidden="true"></span>
-                        Analyzing Funnel...
-                    </span>
-                </button>
-                <span class="small fw-semibold" style="color: var(--la-muted); font-size: 12px;" x-text="isOpen ? 'Hide' : 'Show'">Show / Hide</span>
-            </div>
+            <div class="la-metric-sub">Created in selected period</div>
         </div>
 
-        <div x-show="isOpen" x-transition.opacity.duration.200ms x-cloak class="mt-3 pt-2" style="border-top: 1px solid rgba(255, 255, 255, 0.08);">
-            <div x-show="errorMsg" x-cloak class="text-danger small mb-2" x-text="errorMsg"></div>
+        <div class="la-metric">
+            <div class="la-metric-head">
+                <span class="la-metric-label">Converted to booking</span>
+            </div>
+            <div class="la-metric-value-row">
+                <span class="la-metric-value">{{ number_format($bookedLeadsCount) }}</span>
+                <span class="la-metric-rate">{{ number_format($conversionRate, 1) }}%</span>
+            </div>
+            <div class="la-metric-sub">Target 30%</div>
+        </div>
 
-            <div class="row g-3">
-                <div class="col-lg-4">
-                    <div class="la-diag-item">
-                        <span class="la-diag-badge diag-bottleneck">🎯 Bottleneck Detected</span>
-                        <p id="diagBottleneckText" class="la-diag-text" x-text="bottleneck">{{ $aiDiagnosis['bottleneck'] ?? '' }}</p>
-                    </div>
-                </div>
-                <div class="col-lg-4">
-                    <div class="la-diag-item">
-                        <span class="la-diag-badge diag-speed">⚡ Agent Speed Alert</span>
-                        <p id="diagSpeedAlertText" class="la-diag-text" x-text="speedAlert">{{ $aiDiagnosis['speed_alert'] ?? '' }}</p>
-                    </div>
-                </div>
-                <div class="col-lg-4">
-                    <div class="la-diag-item">
-                        <span class="la-diag-badge diag-recovery">💰 Cash Recovery Play</span>
-                        <p id="diagRecoveryPlayText" class="la-diag-text" x-text="recoveryPlay">{{ $aiDiagnosis['recovery_play'] ?? '' }}</p>
-                    </div>
-                </div>
+        <a href="{{ route('leads.index', ['alert_filter' => 'overdue']) }}" class="la-metric la-metric-link" id="laOverdueMetricLink">
+            <div class="la-metric-head">
+                <span class="la-metric-label">Overdue</span>
+                <span class="la-metric-arrow" aria-hidden="true">&#8599;</span>
             </div>
-        </div>
-    </div>
+            <div class="la-metric-value-row">
+                <span class="la-metric-value {{ $overdueCount > 0 ? 'is-overdue' : '' }}">{{ number_format($overdueCount) }}</span>
+            </div>
+            <div class="la-metric-sub">Untouched pending leads</div>
+        </a>
+    </section>
 
-    <!-- CHARTS -->
-    <div class="row g-3 mb-3">
-        <div class="col-xl-4">
-            <div class="la-chart-card">
-                <h6>Leads by Category</h6>
-                <div class="la-chart-sub">Selected period</div>
-                <div id="laCategoryChart"></div>
+    {{-- C & D. Two-Column Split: Leads by category + By agent --}}
+    <div class="la-split">
+        <section class="la-panel" aria-labelledby="laCategoryHeading">
+            <div class="la-panel-header">
+                <h2 class="la-section-title" id="laCategoryHeading">Leads by category</h2>
+                <span class="la-section-meta la-num">{{ number_format($totalLeads) }} total</span>
             </div>
-        </div>
-        <div class="col-xl-4">
-            <div class="la-chart-card">
-                <h6>Lead Conversion Outcomes</h6>
-                <div class="la-chart-sub">Selected period</div>
-                <div id="laNeedfulChart"></div>
-            </div>
-        </div>
-        <div class="col-xl-4">
-            <div class="la-chart-card">
-                <h6>Follow-up Performance</h6>
-                <div class="la-chart-sub">Live, all-time snapshot</div>
-                <div id="laFollowupChart"></div>
-            </div>
-        </div>
-    </div>
 
-    <!-- AGENT CLOSING LEADERBOARD -->
-    <div class="la-chart-card mb-3">
-        <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
-            <div>
-                <h6 class="mb-1">Agent Closing Leaderboard</h6>
-                <div class="la-chart-sub mb-0">Conversion performance for leads created in {{ $from->format('d M Y') }} &ndash; {{ $to->format('d M Y') }}</div>
-            </div>
-        </div>
-        <div class="table-responsive text-nowrap">
-            <table class="table align-middle mb-0">
-                <thead>
-                    <tr>
-                        <th>Agent</th>
-                        <th class="text-center">Leads Assigned (Period)</th>
-                        <th class="text-center">Booked (Won)</th>
-                        <th class="text-center">Conversion Rate %</th>
-                        <th class="text-center">Current Overdue Leads</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    @forelse ($agentLeaderboard ?? [] as $row)
-                        <tr>
-                            <td class="fw-semibold">{{ $row['name'] }}</td>
-                            <td class="text-center">{{ number_format($row['assigned']) }}</td>
-                            <td class="text-center">
-                                <span class="fw-bold" style="color: #4ade80;">{{ number_format($row['booked']) }}</span>
-                            </td>
-                            <td class="text-center">
-                                <span class="la-rate-badge {{ $row['conversion_rate'] >= 30 ? 'rate-good' : 'rate-warn' }}">
-                                    {{ number_format($row['conversion_rate'], 1) }}%
-                                </span>
-                            </td>
-                            <td class="text-center">
-                                @if ($row['overdue'] > 0)
-                                    <span class="badge rounded-pill" style="background: rgba(168,82,74,.18); color: #ef4444;">
-                                        {{ number_format($row['overdue']) }} overdue
+            @php
+                $barOpacities = [1.0, 0.78, 0.60, 0.45, 0.34, 0.26];
+            @endphp
+
+            @if (!empty($categoryBreakdown))
+                <ul class="la-category-list">
+                    @foreach ($categoryBreakdown as $idx => $cat)
+                        @php
+                            $barOpacity = $barOpacities[$idx] ?? 0.24;
+                        @endphp
+                        <li class="la-category-item"
+                            title="{{ $cat['label'] }}: {{ number_format($cat['count']) }} leads ({{ number_format($cat['share'], 1) }}%), {{ number_format($cat['booked']) }} booked">
+                            <div class="la-category-top">
+                                <span class="la-category-name">{{ $cat['label'] }}</span>
+                                <span class="la-category-figures">
+                                    <span class="la-category-count">
+                                        {{ number_format($cat['count']) }} <span class="la-category-share">&middot; {{ number_format($cat['share'], 1) }}%</span>
                                     </span>
-                                @else
-                                    <span class="text-muted">0</span>
-                                @endif
-                            </td>
-                        </tr>
-                    @empty
+                                    <span class="la-category-booked">{{ number_format($cat['booked']) }} booked</span>
+                                </span>
+                            </div>
+                            <div class="la-bar-track" aria-hidden="true">
+                                <div class="la-bar-fill" style="width: {{ $cat['bar_width'] }}%; opacity: {{ $barOpacity }};"></div>
+                            </div>
+                        </li>
+                    @endforeach
+                </ul>
+            @else
+                <p class="la-empty">No leads recorded in this period.</p>
+            @endif
+        </section>
+
+        <section class="la-panel" aria-labelledby="laAgentHeading">
+            <div class="la-panel-header">
+                <h2 class="la-section-title" id="laAgentHeading">By agent</h2>
+                <span class="la-section-meta">Selected period and live overdue</span>
+            </div>
+
+            <div class="la-table-wrap">
+                <table class="la-table">
+                    <thead>
                         <tr>
-                            <td colspan="5" class="text-center text-muted py-3">No agents found</td>
+                            <th>Agent</th>
+                            <th class="la-col-num">Leads</th>
+                            <th class="la-col-num">Booked</th>
+                            <th class="la-col-num">Overdue</th>
                         </tr>
-                    @endforelse
-                </tbody>
-            </table>
-        </div>
+                    </thead>
+                    <tbody>
+                        @forelse ($agentLeaderboard ?? [] as $row)
+                            <tr>
+                                <td>{{ $row['name'] }}</td>
+                                <td class="la-col-num">{{ number_format($row['assigned']) }}</td>
+                                <td class="la-col-num">
+                                    <span class="la-booked-cell">
+                                        <span class="la-booked-count">{{ number_format($row['booked']) }}</span>
+                                        <span class="la-booked-rate">{{ number_format($row['conversion_rate'], 1) }}%</span>
+                                    </span>
+                                </td>
+                                <td class="la-col-num">
+                                    @if ($row['overdue'] > 0)
+                                        <a href="{{ route('leads.index', ['alert_filter' => 'overdue', 'agent_id' => $row['id'] ?? 'unassigned']) }}"
+                                            class="la-overdue-link"
+                                            title="View overdue pending leads for {{ $row['name'] }}">
+                                            {{ number_format($row['overdue']) }}
+                                        </a>
+                                    @else
+                                        <span class="la-zero">0</span>
+                                    @endif
+                                </td>
+                            </tr>
+                        @empty
+                            <tr>
+                                <td colspan="4" class="la-empty">No agents found.</td>
+                            </tr>
+                        @endforelse
+                    </tbody>
+                </table>
+            </div>
+        </section>
     </div>
-
-@endsection
-
-@section('scripts')
-<script>
-    // Explicit colors everywhere text can appear - ApexCharts' own light/dark
-    // heuristics can't be trusted against this theme's near-black cards, and
-    // an animated entrance risks a screenshot landing on a mid-animation,
-    // near-invisible frame. Both are switched off here.
-    const laTextColor = '#f2e6e2';
-    const laMutedColor = '#c9a39a';
-
-    const laDonutBase = {
-        chart: { type: 'donut', height: 300, fontFamily: 'inherit', foreColor: laTextColor, animations: { enabled: false } },
-        dataLabels: {
-            enabled: true,
-            formatter: (v) => v.toFixed(1) + '%',
-            style: { colors: ['#ffffff'] },
-            dropShadow: { enabled: true, top: 0, left: 0, blur: 2, opacity: 0.65 },
-        },
-        legend: { position: 'bottom', labels: { colors: laTextColor } },
-        stroke: { colors: ['#241e1c'] },
-    };
-
-    new ApexCharts(document.querySelector('#laCategoryChart'), {
-        ...laDonutBase,
-        series: @json($categorySeries),
-        labels: @json($categoryLabels),
-        colors: ['#8ea88a', '#8aa6ab', '#c9a66b', '#a8524a', '#8a7d76'],
-        plotOptions: { pie: { donut: { labels: { show: true,
-            name: { color: laTextColor },
-            value: { color: laTextColor },
-            total: { show: true, label: 'Total', color: laMutedColor, formatter: () => '{{ $totalLeads }}' },
-        } } } },
-    }).render();
-
-    new ApexCharts(document.querySelector('#laNeedfulChart'), {
-        ...laDonutBase,
-        series: [{{ $needfulCounts['booked'] ?? 0 }}, {{ $needfulCounts['yes'] ?? 0 }}, {{ $needfulCounts['no'] ?? 0 }}, {{ $needfulCounts['unset'] ?? 0 }}],
-        labels: ['Booked Appointment', 'In Progress / Contacted', 'Lost / Not Interested', 'Unworked / Pending'],
-        colors: ['#4ade80', '#eab308', '#a8524a', '#8a7d76'],
-    }).render();
-
-    new ApexCharts(document.querySelector('#laFollowupChart'), {
-        ...laDonutBase,
-        series: [{{ $followupPerformance['completed'] }}, {{ $followupPerformance['overdue'] }}, {{ $followupPerformance['upcoming'] }}, {{ $followupPerformance['no_date'] }}],
-        labels: ['Completed (Booked)', 'Overdue', 'Upcoming', 'No Date Set'],
-        colors: ['#4ade80', '#a8524a', '#c9a66b', '#8a7d76'],
-    }).render();
-</script>
+</div>
 @endsection
