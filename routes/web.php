@@ -97,6 +97,13 @@ Route::middleware('role:admin')->group(function () {
 });
 
 Route::middleware(['auth', 'active'])->group(function () {
+    // ---- Lightweight Authenticated CSRF Keep-Alive & 419 Recovery Token Endpoint ----
+    Route::get('/csrf-token', function () {
+        return response()
+            ->json(['token' => csrf_token()])
+            ->header('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
+    })->name('csrf.token');
+
     // ---- Laleen Staff Self-Service Portal (strictly scoped to auth()->user() — never accepts staff_id) ----
     Route::get('/my-profile', [StaffPortalController::class, 'index'])->name('portal.profile');
     Route::get('/my-profile/production-breakdown', [StaffPortalController::class, 'productionBreakdown'])

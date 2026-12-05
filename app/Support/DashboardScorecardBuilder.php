@@ -615,12 +615,10 @@ class DashboardScorecardBuilder
         string $name,
         string $role,
         int $periodDays,
-        Carbon $referenceDate
+        Carbon $referenceDate,
+        ?User $exactUser = null
     ): array {
-        $agentUserIds = User::query()
-            ->where('role', 'agent')
-            ->where('name', 'like', '%' . $name . '%')
-            ->pluck('id');
+        $agentUserIds = AgentBookingQuotaCalculator::resolveAgentUserIds($name, $exactUser);
 
         $dailyTarget = self::AGENT_DAILY_BOOKING_QUOTA;
         $mtdTarget = max(1, $dailyTarget * $periodDays);
@@ -698,7 +696,7 @@ class DashboardScorecardBuilder
      */
     private function buildLadenCard(int $periodDays, Carbon $referenceDate): array
     {
-        $chatAgentIds = User::where('role', 'agent')->pluck('id');
+        $chatAgentIds = AgentBookingQuotaCalculator::allChatAgentUserIds();
         $dailyTarget = self::LADEN_DAILY_BOOKING_QUOTA;
         $mtdTarget = max(1, $dailyTarget * $periodDays);
 

@@ -3,8 +3,10 @@
 namespace App\Support;
 
 use App\Models\Appointment;
+use App\Models\User;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Schema;
 
 /**
  * Single source of truth for Chat Agent booking quota calculations
@@ -78,6 +80,89 @@ class AgentBookingQuotaCalculator
     }
 
     /**
+     * Return all user IDs whose normalized role is `agent` (case- & whitespace-safe).
+     *
+     * @return Collection<int, int>
+     */
+    public static function allChatAgentUserIds(): Collection
+    {
+        if (! Schema::hasTable('users')) {
+            return collect();
+        }
+
+        return User::query()
+            ->whereRaw("LOWER(TRIM(COALESCE(role, ''))) = 'agent'")
+            ->pluck('id')
+            ->map(fn ($id) => (int) $id)
+            ->filter()
+            ->unique()
+            ->values();
+    }
+
+    /**
+     * Return all active Chat Agent users (`role = 'agent'`, active or null is_active),
+     * ordered dynamically across Zoya, Areeba, and any additional Chat Agents.
+     *
+     * @return Collection<int, User>
+     */
+    public static function activeChatAgents(): Collection
+    {
+        if (! Schema::hasTable('users')) {
+            return collect();
+        }
+
+        return User::query()
+            ->whereRaw("LOWER(TRIM(COALESCE(role, ''))) = 'agent'")
+            ->where(function ($q) {
+                $q->where('is_active', true)->orWhereNull('is_active');
+            })
+            ->orderBy('name')
+            ->orderBy('id')
+            ->get(['id', 'name', 'email', 'role', 'is_active']);
+    }
+
+    /**
+     * Resolve all Chat Agent (`role = 'agent'`) user IDs corresponding to an agent name/slug
+     * (e.g. 'Zoya', 'Areeba', or any active Chat Agent). Matches case-insensitively on
+     * user `name`, `email` local-part, and linked `staff.name`, and always includes `$exactUser->id`
+     * when provided so name-formatting/spelling variations never zero out a Chat Agent's scorecard.
+     *
+     * @return Collection<int, int>
+     */
+    public static function resolveAgentUserIds(string $owner, ?User $exactUser = null): Collection
+    {
+        $ids = collect();
+        if ($exactUser && $exactUser->exists && strtolower(trim((string) $exactUser->role)) === 'agent') {
+            $ids->push((int) $exactUser->id);
+        }
+
+        $needle = mb_strtolower(trim($owner));
+        if ($needle !== '' && Schema::hasTable('users')) {
+            $like = '%' . $needle . '%';
+            $hasStaffTable = Schema::hasTable('staff');
+
+            $matched = User::query()
+                ->whereRaw("LOWER(TRIM(COALESCE(role, ''))) = 'agent'")
+                ->where(function ($q) use ($like, $hasStaffTable) {
+                    $q->whereRaw('LOWER(COALESCE(name, \'\')) LIKE ?', [$like])
+                        ->orWhereRaw('LOWER(COALESCE(email, \'\')) LIKE ?', [$like]);
+                    if ($hasStaffTable) {
+                        $q->orWhereHas('staff', function ($sq) use ($like) {
+                            $sq->whereRaw('LOWER(COALESCE(name, \'\')) LIKE ?', [$like]);
+                        });
+                    }
+                })
+                ->pluck('id');
+
+            foreach ($matched as $id) {
+                $ids->push((int) $id);
+            }
+        }
+
+        return $ids->filter()->unique()->values();
+    }
+
+    /**
      * Query & deduplicate eligible Enhanced Calendar appointments created within
      * the exact half-open Asia/Qatar date window `[fromDate, toDate]`.
      *
@@ -103,6 +188,11 @@ class AgentBookingQuotaCalculator
                 'customer_id',
                 'phone',
                 'customer_name',
+                'branch',
+                'staff_id',
+                'service_name',
+                'combo_id',
+                'decide_in_salon',
                 'booking_date',
                 'start_time',
                 'appointment_datetime',

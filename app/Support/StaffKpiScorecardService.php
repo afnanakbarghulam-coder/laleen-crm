@@ -549,11 +549,12 @@ class StaffKpiScorecardService
                     periodEnd: $window['period_end'],
                     referenceDate: $window['reference_date'],
                     daysElapsed: $window['days_elapsed'],
-                    daysInMonth: $window['days_in_month']
+                    daysInMonth: $window['days_in_month'],
+                    exactUser: $targetUser
                 );
                 $vm = $this->presentChatAgent($key, $data, $ctx, $effectiveViewer, $displayName);
             } else {
-                $agentIds = $targetUser->exists ? collect([$targetUser->id]) : collect();
+                $agentIds = AgentBookingQuotaCalculator::resolveAgentUserIds($displayName, $targetUser);
                 $data = $this->buildChatAgentScorecardForUserIds(
                     owner: $displayName,
                     role: 'Customer Service Chat Agent',
@@ -1036,7 +1037,7 @@ class StaffKpiScorecardService
         $referenceDate = $isCurrentMonth ? now($qatarTz) : $monthEnd->copy()->timezone($qatarTz);
         $todayBounds = AgentBookingQuotaCalculator::qatarDayBounds($referenceDate);
 
-        $chatAgentIds = User::where('role', 'agent')->pluck('id');
+        $chatAgentIds = AgentBookingQuotaCalculator::allChatAgentUserIds();
         $todayBookingsCount = 0;
         $mtdBookingsCount = 0;
 
@@ -1207,12 +1208,10 @@ class StaffKpiScorecardService
         Carbon $periodEnd,
         Carbon $referenceDate,
         int $daysElapsed,
-        int $daysInMonth
+        int $daysInMonth,
+        ?User $exactUser = null
     ): array {
-        $agentUserIds = User::query()
-            ->where('role', 'agent')
-            ->where('name', 'like', '%' . $owner . '%')
-            ->pluck('id');
+        $agentUserIds = AgentBookingQuotaCalculator::resolveAgentUserIds($owner, $exactUser);
 
         return $this->buildChatAgentScorecardForUserIds(
             owner: $owner,

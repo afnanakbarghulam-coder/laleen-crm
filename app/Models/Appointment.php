@@ -126,16 +126,17 @@ class Appointment extends Model
     {
         $options = [];
 
-        $agentUsers = User::where('role', 'agent')
+        $agentUsers = User::query()
+            ->whereRaw("LOWER(TRIM(COALESCE(role, ''))) = 'agent'")
             ->where(function ($q) {
                 $q->where('is_active', true)->orWhereNull('is_active');
             })
             ->orderBy('id')
-            ->get(['id', 'name']);
+            ->get(['id', 'name', 'email']);
 
         foreach (self::ALLOWED_BOOKING_AGENT_SLUGS as $needle => $label) {
             $matched = $agentUsers->first(
-                fn (User $u) => str_contains(mb_strtolower(trim((string) $u->name)), $needle)
+                fn (User $u) => self::userMatchesAgentSlug($u, $needle)
             );
             if ($matched) {
                 $options[] = [
@@ -157,15 +158,26 @@ class Appointment extends Model
         return $options;
     }
 
+    private static function userMatchesAgentSlug(User $user, string $needle): bool
+    {
+        $normName = mb_strtolower(trim((string) $user->name));
+        if ($normName !== '' && str_contains($normName, $needle)) {
+            return true;
+        }
+
+        $emailLocal = mb_strtolower(trim((string) explode('@', (string) ($user->email ?? ''))[0]));
+
+        return $emailLocal !== '' && str_contains($emailLocal, $needle);
+    }
+
     public static function isAllowedBookingAgentUser(?User $user): bool
     {
-        if (! $user || $user->role !== 'agent') {
+        if (! $user || strtolower(trim((string) $user->role)) !== 'agent') {
             return false;
         }
 
-        $norm = mb_strtolower(trim((string) $user->name));
         foreach (array_keys(self::ALLOWED_BOOKING_AGENT_SLUGS) as $needle) {
-            if (str_contains($norm, $needle)) {
+            if (self::userMatchesAgentSlug($user, $needle)) {
                 return true;
             }
         }
@@ -195,7 +207,7 @@ class Appointment extends Model
      * Accepts:
      * - "salon_staff" or "Salon Staff" -> booking_agent_id = null, booking_agent_type = 'salon_staff'
      * - Numeric User ID for Areeba or Zoya (role = 'agent') -> booking_agent_id = user.id, booking_agent_type = 'agent'
-     * - "Areeba" or "Zoya" string name resolved to the corresponding role = 'agent' User
+     * - "Areeba" or "Zoya" string name resolved to the corresponding active role = 'agent' User
      *
      * Returns null when empty or invalid.
      *
@@ -223,9 +235,10 @@ class Appointment extends Model
         }
 
         if (ctype_digit($strVal)) {
-            $user = User::where('id', (int) $strVal)
-                ->where('role', 'agent')
-                ->first(['id', 'name', 'role']);
+            $user = User::query()
+                ->where('id', (int) $strVal)
+                ->whereRaw("LOWER(TRIM(COALESCE(role, ''))) = 'agent'")
+                ->first(['id', 'name', 'email', 'role']);
 
             if (! self::isAllowedBookingAgentUser($user)) {
                 return null;
@@ -240,9 +253,12 @@ class Appointment extends Model
 
         foreach (self::ALLOWED_BOOKING_AGENT_SLUGS as $needle => $label) {
             if ($normVal === $needle || str_contains($normVal, $needle)) {
-                $user = User::where('role', 'agent')
-                    ->get(['id', 'name', 'role'])
-                    ->first(fn (User $u) => str_contains(mb_strtolower(trim((string) $u->name)), $needle));
+                $user = User::query()
+                    ->whereRaw("LOWER(TRIM(COALESCE(role, ''))) = 'agent'")
+                    ->orderByRaw('CASE WHEN is_active = 1 OR is_active IS NULL THEN 0 ELSE 1 END asc')
+                    ->orderBy('id')
+                    ->get(['id', 'name', 'email', 'role', 'is_active'])
+                    ->first(fn (User $u) => self::userMatchesAgentSlug($u, $needle));
 
                 if ($user) {
                     return [
@@ -683,7 +699,12 @@ class Appointment extends Model
                 ? substr(trim((string) $rawStartTime), 0, 8)
                 : 'pending';
 
-            $signature = "{$agentId}|{$customerKey}|{$apptDate}|{$startTimeKey}";
+            $branchKey = strtolower(trim((string) ($appt->branch ?? '')));
+            $staffKey = ! empty($appt->staff_id) ? (string) ((int) $appt->staff_id) : 'unassigned';
+            $comboKey = ! empty($appt->combo_id) ? ('c:' . ((int) $appt->combo_id)) : '';
+            $serviceKey = mb_strtolower(trim((string) preg_replace('/\s+/', ' ', (string) ($appt->service_name ?? ''))));
+
+            $signature = "{$agentId}|{$customerKey}|{$branchKey}|{$apptDate}|{$startTimeKey}|{$staffKey}|{$comboKey}|{$serviceKey}";
             $createdTs = \App\Support\AgentBookingQuotaCalculator::createdAtQatar($appt)?->getTimestamp()
                 ?? ($appt->created_at?->getTimestamp() ?? 0);
 

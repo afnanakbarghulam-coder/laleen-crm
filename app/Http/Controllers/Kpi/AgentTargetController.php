@@ -44,7 +44,11 @@ class AgentTargetController extends Controller
                 'tab' => 'shifts',
             ]));
 
-        $agents = User::where('role', 'agent')->orderBy('name')->get();
+        $agents = User::query()
+            ->whereRaw("LOWER(TRIM(COALESCE(role, ''))) = 'agent'")
+            ->orderBy('name')
+            ->orderBy('id')
+            ->get();
         $agentScorecards = KpiAgentTargetReport::liveAgentScorecards(is_string($selectedMonth) ? $selectedMonth : null);
 
         return view('kpi.agents.index', compact(

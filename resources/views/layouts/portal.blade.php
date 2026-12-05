@@ -3,6 +3,8 @@
 <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="csrf-token" content="{{ csrf_token() }}" />
+    @include('partials.csrf-guard')
     <link rel="icon" type="image/png" href="{{ asset('images/laleen logo1.PNG') }}">
     <title>@yield('title', 'My Profile — Laleen Staff Portal')</title>
 

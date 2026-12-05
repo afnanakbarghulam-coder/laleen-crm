@@ -65,10 +65,7 @@ class KpiAgentTargetReport extends Model
         // evaluated without the second shift overwriting the first.
         $logsByAgentAndDate = $logs->groupBy(fn ($log) => $log->user_id . '|' . $log->date->format('Y-m-d'));
 
-        $agentIds = User::where('role', 'agent')
-            ->pluck('id')
-            ->unique()
-            ->values();
+        $agentIds = AgentBookingQuotaCalculator::allChatAgentUserIds();
 
         if ($agentIds->isEmpty()) {
             return ['morning' => 0, 'evening' => 0];
@@ -144,7 +141,11 @@ class KpiAgentTargetReport extends Model
         $daysInMonth = max(1, (int) $monthStart->daysInMonth);
         $dailyTarget = self::DAILY_TARGET_PER_SHIFT; // 13
 
-        $agents = User::where('role', 'agent')->orderBy('name')->get();
+        $agents = User::query()
+            ->whereRaw("LOWER(TRIM(COALESCE(role, ''))) = 'agent'")
+            ->orderBy('name')
+            ->orderBy('id')
+            ->get();
         if ($agents->isEmpty()) {
             return [];
         }

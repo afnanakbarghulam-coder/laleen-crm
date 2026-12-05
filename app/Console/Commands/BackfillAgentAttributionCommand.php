@@ -70,7 +70,7 @@ class BackfillAgentAttributionCommand extends Command
         }
 
         $activeAgents = User::query()
-            ->where('role', 'agent')
+            ->whereRaw("LOWER(TRIM(COALESCE(role, ''))) = 'agent'")
             ->where(function ($q) {
                 $q->where('is_active', true)->orWhereNull('is_active');
             })
@@ -88,16 +88,26 @@ class BackfillAgentAttributionCommand extends Command
 
         $query = Appointment::query()
             ->whereIn('created_by', $activeAgents->keys()->all())
-            ->whereNull('booking_agent_id')
-            ->orderBy('id');
+            ->where(function ($q) use ($hasTypeColumn) {
+                $q->where(function ($nullAgent) use ($hasTypeColumn) {
+                    $nullAgent->whereNull('booking_agent_id');
+                    if ($hasTypeColumn) {
+                        $nullAgent->where(function ($typeQ) {
+                            $typeQ->whereNull('booking_agent_type')
+                                ->orWhere('booking_agent_type', '')
+                                ->orWhere('booking_agent_type', Appointment::BOOKING_AGENT_SALON_STAFF);
+                        });
+                    }
+                });
 
-        if ($hasTypeColumn) {
-            $query->where(function ($q) {
-                $q->whereNull('booking_agent_type')
-                    ->orWhere('booking_agent_type', '')
-                    ->orWhere('booking_agent_type', Appointment::BOOKING_AGENT_SALON_STAFF);
-            });
-        }
+                if ($hasTypeColumn) {
+                    $q->orWhere(function ($corruptSelfType) {
+                        $corruptSelfType->whereColumn('booking_agent_id', 'created_by')
+                            ->where('booking_agent_type', Appointment::BOOKING_AGENT_SALON_STAFF);
+                    });
+                }
+            })
+            ->orderBy('id');
 
         if ($fromDbString !== null) {
             $query->where('created_at', '>=', $fromDbString);
@@ -122,12 +132,15 @@ class BackfillAgentAttributionCommand extends Command
 
         $tableRows = [];
         $auditItems = [];
+        $countsByAgent = [];
 
         foreach ($candidates as $appt) {
             $creatorId = (int) $appt->created_by;
             /** @var User|null $creator */
             $creator = $activeAgents->get($creatorId);
             $creatorLabel = $creator ? "{$creator->name} (#{$creatorId})" : "#{$creatorId}";
+            $countsByAgent[$creatorLabel] = ($countsByAgent[$creatorLabel] ?? 0) + 1;
+            $oldAgentIdLabel = $appt->booking_agent_id !== null ? (string) ((int) $appt->booking_agent_id) : 'NULL';
             $currentType = $hasTypeColumn ? ($appt->booking_agent_type ?? 'NULL') : 'N/A';
             $createdQatar = AgentBookingQuotaCalculator::createdAtQatar($appt)?->format('Y-m-d H:i:s')
                 ?? (string) $appt->getRawOriginal('created_at');
@@ -137,7 +150,7 @@ class BackfillAgentAttributionCommand extends Command
                 $createdQatar,
                 (string) ($appt->customer_name ?? '—'),
                 $creatorLabel,
-                'NULL',
+                $oldAgentIdLabel,
                 (string) $currentType,
                 (string) $creatorId,
                 Appointment::BOOKING_AGENT_TYPE_AGENT,
@@ -148,7 +161,7 @@ class BackfillAgentAttributionCommand extends Command
                 'created_at' => $createdQatar,
                 'customer_name' => (string) ($appt->customer_name ?? ''),
                 'created_by' => $creatorId,
-                'old_booking_agent_id' => null,
+                'old_booking_agent_id' => $appt->booking_agent_id !== null ? (int) $appt->booking_agent_id : null,
                 'old_booking_agent_type' => $hasTypeColumn ? $appt->booking_agent_type : null,
                 'new_booking_agent_id' => $creatorId,
                 'new_booking_agent_type' => Appointment::BOOKING_AGENT_TYPE_AGENT,
@@ -159,6 +172,7 @@ class BackfillAgentAttributionCommand extends Command
             ['ID', 'Created At (Qatar)', 'Customer', 'Created By', 'Old Agent ID', 'Old Type', 'New Agent ID', 'New Type'],
             $tableRows
         );
+        $this->line('Breakdown by Chat Agent: ' . collect($countsByAgent)->map(fn ($cnt, $lbl) => "{$lbl}: {$cnt}")->implode(', '));
 
         if (! $isApplyMode) {
             $this->warn("Dry-run complete: {$candidates->count()} candidate appointment(s) would be updated. Re-run with --apply to persist.");
@@ -170,8 +184,9 @@ class BackfillAgentAttributionCommand extends Command
 
         DB::transaction(function () use ($candidates, $hasTypeColumn, &$updatedIds): void {
             foreach ($candidates as $appt) {
+                $creatorId = (int) $appt->created_by;
                 $updatePayload = [
-                    'booking_agent_id' => (int) $appt->created_by,
+                    'booking_agent_id' => $creatorId,
                 ];
                 if ($hasTypeColumn) {
                     $updatePayload['booking_agent_type'] = Appointment::BOOKING_AGENT_TYPE_AGENT;
@@ -179,7 +194,15 @@ class BackfillAgentAttributionCommand extends Command
 
                 $affected = DB::table('appointments')
                     ->where('id', $appt->id)
-                    ->whereNull('booking_agent_id')
+                    ->where(function ($guard) use ($creatorId, $hasTypeColumn) {
+                        $guard->whereNull('booking_agent_id');
+                        if ($hasTypeColumn) {
+                            $guard->orWhere(function ($selfCorrupt) use ($creatorId) {
+                                $selfCorrupt->where('booking_agent_id', $creatorId)
+                                    ->where('booking_agent_type', Appointment::BOOKING_AGENT_SALON_STAFF);
+                            });
+                        }
+                    })
                     ->update($updatePayload);
 
                 if ($affected > 0) {

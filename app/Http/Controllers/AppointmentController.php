@@ -388,7 +388,7 @@ class AppointmentController extends Controller
         if (
             ($rawBookingAgentInput === null || $rawBookingAgentInput === '')
             && $storeActor
-            && $storeActor->role === 'agent'
+            && strtolower(trim((string) $storeActor->role)) === 'agent'
         ) {
             $rawBookingAgentInput = (string) $storeActor->id;
             $defaultedSelfAgentSelection = [
@@ -1310,10 +1310,16 @@ class AppointmentController extends Controller
                 $q->whereNotNull('freebie_package_id')->orWhere('is_freebie_redemption', true);
             })->exists();
 
+        $updateActor = $request->user();
+        $isAdminUpdater = (bool) ($updateActor && $updateActor->isAdmin());
+        $hasLockedUpdateAgent = $appointment->booking_agent_id !== null
+            || $appointment->booking_agent_type === Appointment::BOOKING_AGENT_TYPE_AGENT;
+        $preserveLockedUpdateAgent = $hasLockedUpdateAgent && ! $isAdminUpdater;
+
         $hasSubmittedBookingAgent = $request->exists('booking_agent_id')
             || $request->exists('booking_agent')
             || $request->exists('booking_agent_type');
-        $mustValidateBookingAgent = $hasSubmittedBookingAgent;
+        $mustValidateBookingAgent = $hasSubmittedBookingAgent && ! $preserveLockedUpdateAgent;
 
         if ($mustValidateBookingAgent) {
             $rawUpdateBookingAgent = $request->input('booking_agent_id');
@@ -1684,8 +1690,9 @@ class AppointmentController extends Controller
                     if ($resolvedSelection !== null) {
                         $submittedAgentId = $resolvedSelection['booking_agent_id'];
                         $submittedAgentType = $resolvedSelection['booking_agent_type'];
-                        $canAdminOrManagerEdit = $actor && ($actor->isAdmin() || $actor->role === 'manager');
-                        $canSelfAgentEdit = $actor && $actor->role === 'agent'
+                        $actorRole = strtolower(trim((string) ($actor?->role ?? '')));
+                        $canAdminOrManagerEdit = $actor && ($actor->isAdmin() || $actorRole === 'manager');
+                        $canSelfAgentEdit = $actor && $actorRole === 'agent'
                             && ($appointment->booking_agent_id === null || (int) $appointment->booking_agent_id === (int) $actor->id)
                             && ($submittedAgentId === null || $submittedAgentId === (int) $actor->id);
 

@@ -1675,7 +1675,7 @@
 
     $fbAuthUser = auth()->user();
     $fbAuthIsAdmin = (bool) ($fbAuthUser?->isAdmin());
-    $fbAuthIsChatAgent = (bool) ($fbAuthUser && $fbAuthUser->role === 'agent');
+    $fbAuthIsChatAgent = (bool) ($fbAuthUser && strtolower(trim((string) $fbAuthUser->role)) === 'agent');
     $fbAuthDefaultAgentValue = $fbAuthIsChatAgent ? (string) $fbAuthUser->id : '';
     $fbAuthDefaultAgentLabel = $fbAuthIsChatAgent
         ? (\App\Models\Appointment::canonicalAgentShortName($fbAuthUser->name) ?? $fbAuthUser->name)
@@ -2878,7 +2878,9 @@
                 method: 'PATCH',
                 headers: {
                     'Content-Type': 'application/json',
-                    'X-CSRF-TOKEN': '{{ csrf_token() }}',
+                    'X-CSRF-TOKEN': (window.LaleenCsrf && typeof window.LaleenCsrf.getToken === 'function')
+                        ? window.LaleenCsrf.getToken()
+                        : '{{ csrf_token() }}',
                     'Accept': 'application/json'
                 },
                 body: JSON.stringify({ name: trimmed })
@@ -5762,8 +5764,9 @@
             if (checkoutBtn) checkoutBtn.disabled = true;
 
             try {
-                const csrfMeta = document.querySelector('meta[name="csrf-token"]');
-                const csrfToken = csrfMeta ? csrfMeta.content : (form.querySelector('input[name="_token"]')?.value || '');
+                const csrfToken = (window.LaleenCsrf && typeof window.LaleenCsrf.getToken === 'function')
+                    ? window.LaleenCsrf.getToken()
+                    : (document.querySelector('meta[name="csrf-token"]')?.content || form.querySelector('input[name="_token"]')?.value || '');
                 const response = await fetch(form.action, {
                     method: 'POST',
                     headers: {

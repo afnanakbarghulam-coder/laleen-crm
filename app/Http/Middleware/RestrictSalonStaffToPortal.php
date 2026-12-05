@@ -38,6 +38,7 @@ class RestrictSalonStaffToPortal
             || preg_match('#^staff-documents/\d+/download$#', $path) === 1
             || preg_match('#^staff-leaves/\d+/certificate$#', $path) === 1
             || $path === 'logout'
+            || ($request->isMethod('GET') && $path === 'csrf-token')
             || $path === 'up'
         ) {
             return $next($request);
