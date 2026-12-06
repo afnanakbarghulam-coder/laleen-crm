@@ -35,8 +35,8 @@ class Lead extends Model
      */
     const CATEGORY_PRIORITY = [
         'no_show',
-        'follow_up',
         'cancel',
+        'follow_up',
         'combos_packages',
         'inquiry',
     ];
@@ -122,6 +122,16 @@ class Lead extends Model
         self::INBOUND_QUAL_DISQUALIFIED => 'Disqualified',
     ];
 
+    public const LOST_REASONS = [
+        'Too expensive',
+        'No slot available',
+        'No reply',
+        'Chose another salon',
+        'Not interested',
+        'Wrong number / Spam',
+        'Other',
+    ];
+
     public const DISQUALIFICATION_REASONS = [
         'Invalid Number',
         'Spam / Fake',
@@ -161,6 +171,7 @@ class Lead extends Model
         'source',
         'inbound_qualification_status',
         'disqualification_reason',
+        'lost_reason',
         'branch',
         'categories',
         'customer_remarks',
@@ -746,7 +757,13 @@ class Lead extends Model
         } elseif ($user && $user->isSocialMediaEditor()) {
             $query->whereRaw('1 = 0');
         } elseif (static::shouldScopeFollowUpsToAssignedAgent($user)) {
-            $query->where('assigned_agent_id', $user->id);
+            $query->where(function ($agentScope) use ($user) {
+                $agentScope->where('assigned_agent_id', $user->id)
+                    ->orWhere(function ($unassignedWinBack) {
+                        $unassignedWinBack->whereNull('assigned_agent_id')
+                            ->whereHasCategory(['cancel', 'no_show']);
+                    });
+            });
         }
 
         return $query;
@@ -1172,6 +1189,26 @@ class Lead extends Model
         }
 
         return $digits;
+    }
+
+    /**
+     * Normalize a country code + phone input into canonical E.164 storage format
+     * (+974XXXXXXXX for 8-digit Qatar mobiles, +<country_code><local> for
+     * international numbers) for unified writes on `customers.phone` and `leads.phone`.
+     */
+    public static function normalizePhoneE164(?string $countryCode, ?string $number): string
+    {
+        $cleanCode = self::sanitizeDialCode($countryCode);
+        $normalized = self::normalizePhone($countryCode, $number);
+        if ($normalized === '') {
+            return '';
+        }
+
+        if ($cleanCode !== '' && $cleanCode !== '974') {
+            return '+' . ltrim($normalized, '+');
+        }
+
+        return Customer::normalizePhoneE164($normalized) ?: $normalized;
     }
 
     /**

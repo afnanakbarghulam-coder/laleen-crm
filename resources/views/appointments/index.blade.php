@@ -977,6 +977,9 @@
                                 <small class="text-warning d-none" id="editStatusCheckoutHint">
                                     Selecting Completed on an unpaid booking will redirect you to Checkout.
                                 </small>
+                                <small class="d-none mt-1" id="editStatusRestoreHint" style="display:block; color:#6ee7b7; font-size:12px;">
+                                    Status set to Pending to restore this cancelled booking and close its win-back lead.
+                                </small>
                             </div>
                             <div class="col-md-6">
                                 <label class="form-label">Date</label>
@@ -1542,7 +1545,19 @@
             document.getElementById('editCustomerNameLabel').textContent =
                 '— ' + (appt.customer_name || 'Walk-in') + (appt.phone ? ' · ' + appt.phone : '');
             document.getElementById('editBranch').value = appt.branch;
-            document.getElementById('editStatus').value = appt.status;
+            const rawStatus = String(appt.status || '').toLowerCase();
+            const isWinBackRestore = rawStatus === 'cancelled' || rawStatus === 'no_show';
+            document.getElementById('editStatus').value = isWinBackRestore ? 'pending' : appt.status;
+            const restoreHintEl = document.getElementById('editStatusRestoreHint');
+            if (restoreHintEl) {
+                if (isWinBackRestore) {
+                    const prevLabel = rawStatus === 'no_show' ? 'No Show' : 'Cancelled';
+                    restoreHintEl.textContent = `Previously ${prevLabel} · Status defaulted to Pending to restore booking and close its win-back lead.`;
+                    restoreHintEl.classList.remove('d-none');
+                } else {
+                    restoreHintEl.classList.add('d-none');
+                }
+            }
             document.getElementById('editDate').value = appt.date;
             document.getElementById('editTime').value = appt.time;
             document.getElementById('editPriceHidden').value = appt.price || 0;

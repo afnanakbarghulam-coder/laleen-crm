@@ -260,12 +260,12 @@ class ClientsModuleWave4Test extends TestCase
         $complaint->refresh();
 
         $this->assertSame('Dana Al Kuwari', $customer->name);
-        $this->assertSame('55998877', $customer->phone);
+        $this->assertSame('+97455998877', $customer->phone);
         $this->assertSame('Dana Al Kuwari', $appointment->customer_name);
         $this->assertSame('55998877', $appointment->phone);
-        $this->assertSame('55998877', $lead->phone);
+        $this->assertSame('+97455998877', $lead->phone);
         $this->assertSame('Dana Al Kuwari', $complaint->customer_name);
-        $this->assertSame('55998877', $complaint->customer_phone);
+        $this->assertSame('+97455998877', $complaint->customer_phone);
 
         // Verify POS Sale with +974 5599 8877 matches the same customer instead of creating a duplicate
         $product = Product::create(['name' => 'Argan Oil', 'price' => 90, 'stock' => 10]);

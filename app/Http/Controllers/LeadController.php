@@ -145,8 +145,25 @@ class LeadController extends Controller
         }
 
         if ($request->filled('phone_number')) {
-            $normalizedPhone = Lead::normalizePhone($request->input('country_code'), $request->input('phone_number'));
-            $query->where('phone', 'like', '%' . $normalizedPhone . '%');
+            $rawPhoneInput = (string) $request->input('phone_number');
+            $normalizedLocal = Lead::normalizePhone($request->input('country_code'), $rawPhoneInput);
+            $normalizedE164 = Lead::normalizePhoneE164($request->input('country_code'), $rawPhoneInput);
+            $digitsOnly = preg_replace('/\D+/', '', $rawPhoneInput);
+            [, $exactVariants, $strippedDigits] = AdLeadEntry::buildPhoneLookupSets([$rawPhoneInput, $normalizedLocal, $normalizedE164]);
+            $normSql = AdLeadEntry::normalizedPhoneSqlExpression('phone');
+
+            $query->where(function ($pq) use ($exactVariants, $strippedDigits, $normalizedLocal, $digitsOnly, $normSql) {
+                if (!empty($exactVariants) || !empty($strippedDigits)) {
+                    AdLeadEntry::applyPhoneCohortClause($pq, $exactVariants, $strippedDigits, 'or', 'phone');
+                }
+                if ($normalizedLocal !== '') {
+                    $pq->orWhere('phone', 'like', '%' . $normalizedLocal . '%')
+                        ->orWhereRaw("{$normSql} LIKE ?", ['%' . $normalizedLocal . '%']);
+                }
+                if ($digitsOnly !== '' && $digitsOnly !== $normalizedLocal) {
+                    $pq->orWhereRaw("{$normSql} LIKE ?", ['%' . $digitsOnly . '%']);
+                }
+            });
         }
 
         if ($request->filled('start_date')) {
@@ -371,11 +388,20 @@ class LeadController extends Controller
             ],
             'branch' => 'nullable|string|max:60',
             'needful_done' => 'nullable|in:' . implode(',', array_keys(Lead::MANUAL_NEEDFUL_STATUSES)),
+            'lost_reason' => [
+                Rule::requiredIf(fn () => $request->input('needful_done') === 'no'),
+                'nullable',
+                'string',
+                'max:100',
+            ],
+            'lost_reason_note' => 'nullable|string|max:80',
+            'disqualification_reason' => 'nullable|string|max:180',
         ]), [
             'needful_done.in' => 'Leads can only be marked as Booked automatically by creating a Calendar appointment.',
+            'lost_reason.required' => 'Please select a reason when marking a lead as Lost.',
         ]);
 
-        $normalizedPhone = Lead::normalizePhone($request->country_code, $request->phone_number);
+        $normalizedPhone = Lead::normalizePhoneE164($request->country_code, $request->phone_number);
         $normalizedServiceInterests = Lead::normalizeServiceInterests((array) $request->service_interest);
         $customer = $this->resolveOrCreateCustomer($normalizedPhone, $request->customer_id, $request->customer_name);
 
@@ -397,6 +423,7 @@ class LeadController extends Controller
             $primaryCategory = Lead::resolvePrimaryCategory($mergedCategories);
 
             $existingUpdatePayload = [
+                'phone' => $normalizedPhone ?: $existingLead->phone,
                 'customer_id' => $existingLead->customer_id ?: $customer->id,
                 'assigned_agent_id' => $request->assigned_agent_id ?: $existingLead->assigned_agent_id,
                 'category' => $primaryCategory ?: $existingLead->category,
@@ -405,7 +432,7 @@ class LeadController extends Controller
                 'service_interest' => !empty($mergedServices) ? $mergedServices : $existingLead->service_interest,
                 'next_followup_date' => $request->next_followup_date ?: $existingLead->next_followup_date,
             ];
-            if ($sourceVal !== null && Schema::hasColumn('leads', 'source')) {
+            if ($sourceVal !== null && Schema::hasColumn('leads', 'source') && !$existingLead->isOrganicSocialLead()) {
                 $existingUpdatePayload['source'] = $sourceVal;
             }
             if ($request->filled('branch') && Schema::hasColumn('leads', 'branch')) {
@@ -436,6 +463,14 @@ class LeadController extends Controller
             'needful_done' => $initialNeedful,
             'next_followup_date' => in_array($initialNeedful, Lead::CLOSED_STATUSES, true) ? null : $request->next_followup_date,
         ];
+        if (Schema::hasColumn('leads', 'lost_reason')) {
+            $createPayload['lost_reason'] = $initialNeedful === 'no' ? $this->resolveLostReasonInput($request) : null;
+        }
+        if (Schema::hasColumn('leads', 'disqualification_reason')) {
+            $createPayload['disqualification_reason'] = $initialNeedful === 'disqualified' && $request->filled('disqualification_reason')
+                ? trim((string) $request->input('disqualification_reason'))
+                : null;
+        }
         if (Schema::hasColumn('leads', 'logged_by_user_id') && $user) {
             $createPayload['logged_by_user_id'] = $user->id;
         }
@@ -518,7 +553,7 @@ class LeadController extends Controller
             'source.in' => 'Social Leads must use Organic Instagram, Organic TikTok, or Organic Facebook.',
         ]);
 
-        $normalizedPhone = Lead::normalizePhone($request->country_code, $request->phone_number);
+        $normalizedPhone = Lead::normalizePhoneE164($request->country_code, $request->phone_number);
         $normalizedServiceInterests = Lead::normalizeServiceInterests((array) $request->service_interest);
         $customer = $this->resolveOrCreateCustomer($normalizedPhone, $request->customer_id, $request->customer_name);
 
@@ -613,19 +648,31 @@ class LeadController extends Controller
             'categories.*' => 'string|in:' . implode(',', $allowedCategories),
             'service_interest' => ($isSocialLead ? 'nullable' : 'required') . '|array' . ($isSocialLead ? '' : '|min:1'),
             'service_interest.*' => 'string|max:255',
-            'next_followup_date' => 'required|date',
+            'next_followup_date' => [
+                Rule::requiredIf(fn () => !in_array($request->has('needful_done') ? $request->input('needful_done') : $lead->needful_done, Lead::CLOSED_STATUSES, true)),
+                'nullable',
+                'date',
+            ],
             'customer_id' => 'nullable|exists:customers,id',
             'source' => 'nullable|string|max:120',
             'branch' => 'nullable|string|max:60',
             'needful_done' => ['nullable', Rule::in($allowedNeedfulStatuses)],
+            'lost_reason' => [
+                Rule::requiredIf(fn () => $request->input('needful_done') === 'no' && !filled($lead->lost_reason)),
+                'nullable',
+                'string',
+                'max:100',
+            ],
+            'lost_reason_note' => 'nullable|string|max:80',
             'disqualification_reason' => 'nullable|string|max:180',
         ]), [
             'needful_done.in' => $isSocialLead
                 ? 'Social Leads can only be set to Pending or Contacted.'
                 : 'Leads can only be marked as Booked automatically by creating a Calendar appointment.',
+            'lost_reason.required' => 'Please select a reason when marking a lead as Lost.',
         ]);
 
-        $normalizedPhone = Lead::normalizePhone($request->country_code, $request->phone_number);
+        $normalizedPhone = Lead::normalizePhoneE164($request->country_code, $request->phone_number);
         $rawServiceInterest = $request->filled('service_interest')
             ? (array) $request->service_interest
             : (is_array($lead->service_interest) && !empty($lead->service_interest) ? $lead->service_interest : [Lead::GENERAL_INQUIRY_OPTION]);
@@ -654,20 +701,36 @@ class LeadController extends Controller
             'service_interest' => $normalizedServiceInterests,
             'next_followup_date' => $request->next_followup_date,
         ];
+        $effectiveNeedful = $lead->needful_done;
         if ($request->has('needful_done') && !($lead->needful_done === 'booked' && $lead->hasVerifiedConversionActivity())) {
             $newNeedful = $request->input('needful_done') ?: null;
             $data['needful_done'] = $newNeedful;
+            $effectiveNeedful = $newNeedful;
             if (in_array($newNeedful, Lead::CLOSED_STATUSES, true)) {
                 $data['next_followup_date'] = null;
             }
         }
+        if (Schema::hasColumn('leads', 'lost_reason')) {
+            if ($effectiveNeedful === 'no') {
+                if ($request->has('lost_reason') || $request->has('lost_reason_note')) {
+                    $data['lost_reason'] = $this->resolveLostReasonInput($request, $lead->lost_reason);
+                }
+            } elseif ($request->has('needful_done')) {
+                $data['lost_reason'] = null;
+            }
+        }
         if ($request->has('disqualification_reason') && Schema::hasColumn('leads', 'disqualification_reason')) {
-            $data['disqualification_reason'] = $request->filled('disqualification_reason')
-                ? trim((string) $request->input('disqualification_reason'))
+            $data['disqualification_reason'] = $effectiveNeedful === 'disqualified'
+                ? ($request->filled('disqualification_reason') ? trim((string) $request->input('disqualification_reason')) : null)
                 : null;
+        } elseif ($request->has('needful_done') && $effectiveNeedful !== 'disqualified' && Schema::hasColumn('leads', 'disqualification_reason')) {
+            $data['disqualification_reason'] = null;
         }
         if ($request->has('source') && Schema::hasColumn('leads', 'source')) {
-            $data['source'] = $request->filled('source') ? trim((string) $request->source) : null;
+            $incomingSource = $request->filled('source') ? trim((string) $request->source) : null;
+            if (!$lead->isOrganicSocialLead() || Lead::isOrganicSource($incomingSource)) {
+                $data['source'] = $incomingSource;
+            }
         }
         if ($request->has('branch') && Schema::hasColumn('leads', 'branch')) {
             $normBranch = Customer::normalizeBranch((string) $request->branch);
@@ -691,6 +754,12 @@ class LeadController extends Controller
             $data['assigned_agent_id'] = $request->assigned_agent_id ?: $existingLead->assigned_agent_id;
             $data['categories'] = $mergedCats;
             $data['category'] = Lead::resolvePrimaryCategory($mergedCats);
+
+            if ($existingLead->isOrganicSocialLead() && Schema::hasColumn('leads', 'source')) {
+                $data['source'] = $existingLead->source;
+            } elseif ($lead->isOrganicSocialLead() && Schema::hasColumn('leads', 'source')) {
+                $data['source'] = $lead->source;
+            }
 
             if (Schema::hasColumn('leads', 'ad_lead_id') && ! $existingLead->ad_lead_id && $lead->ad_lead_id) {
                 $data['ad_lead_id'] = $lead->ad_lead_id;
@@ -770,11 +839,19 @@ class LeadController extends Controller
 
         $request->validate([
             'needful_done' => ['nullable', Rule::in($allowedStatuses)],
+            'lost_reason' => [
+                Rule::requiredIf(fn () => $request->input('needful_done') === 'no' && !filled($lead->lost_reason)),
+                'nullable',
+                'string',
+                'max:100',
+            ],
+            'lost_reason_note' => 'nullable|string|max:80',
             'disqualification_reason' => 'nullable|string|max:180',
         ], [
             'needful_done.in' => $isSocialLead
                 ? 'Social Leads can only be set to Pending or Contacted.'
                 : 'Leads can only be marked as Booked automatically by creating a Calendar appointment.',
+            'lost_reason.required' => 'Please select a reason when marking a lead as Lost.',
         ]);
 
         $wasBooked = $lead->needful_done === 'booked';
@@ -783,7 +860,12 @@ class LeadController extends Controller
         if (in_array($newStatus, Lead::CLOSED_STATUSES, true)) {
             $payload['next_followup_date'] = null;
         } elseif ($wasBooked && !$lead->next_followup_date) {
-            $payload['next_followup_date'] = now()->toDateString();
+            $payload['next_followup_date'] = Lead::salonToday()->toDateString();
+        }
+        if (Schema::hasColumn('leads', 'lost_reason')) {
+            $payload['lost_reason'] = $newStatus === 'no'
+                ? $this->resolveLostReasonInput($request, $lead->lost_reason)
+                : null;
         }
         if (Schema::hasColumn('leads', 'disqualification_reason')) {
             $payload['disqualification_reason'] = $newStatus === 'disqualified'
@@ -797,7 +879,25 @@ class LeadController extends Controller
         return response()->json([
             'success' => true,
             'inbound_qualification_status' => $lead->inbound_qualification_status,
+            'lost_reason' => $lead->lost_reason,
+            'disqualification_reason' => $lead->disqualification_reason,
         ]);
+    }
+
+    private function resolveLostReasonInput(Request $request, ?string $existingReason = null): ?string
+    {
+        $base = trim((string) $request->input('lost_reason', ''));
+        $note = trim((string) $request->input('lost_reason_note', ''));
+
+        if ($base === '') {
+            return $existingReason !== null && trim($existingReason) !== '' ? trim($existingReason) : null;
+        }
+
+        if (strcasecmp($base, 'Other') === 0 && $note !== '') {
+            return mb_substr('Other: ' . $note, 0, 100);
+        }
+
+        return mb_substr($base, 0, 100);
     }
 
     public function destroy(Request $request, Lead $lead)
@@ -1202,7 +1302,7 @@ class LeadController extends Controller
         $customersByPhone = Customer::whereNotNull('phone')
             ->where('phone', '!=', '')
             ->get(['id', 'name', 'phone'])
-            ->keyBy(fn (Customer $c) => preg_replace('/\D+/', '', (string) $c->phone));
+            ->keyBy(fn (Customer $c) => Customer::normalizePhoneE164((string) $c->phone) ?: preg_replace('/\D+/', '', (string) $c->phone));
 
         $scoredLeads = $openLeads->map(function (Lead $lead) use ($servicePriceMap, $today, $returningCustomerIds, $customersByPhone) {
             $estimatedQar = self::estimateLeadQar($lead, $servicePriceMap);
@@ -1232,8 +1332,8 @@ class LeadController extends Controller
             $rawName = trim((string) ($lead->customer?->name ?? ''));
             $isPlaceholder = ($rawName === '' || in_array(strtolower($rawName), ['guest', 'unnamed', 'unnamed client', '-', '—'], true));
             if ($isPlaceholder) {
-                $phoneDigits = preg_replace('/\D+/', '', (string) $lead->phone);
-                $matchedCustomer = $phoneDigits !== '' ? $customersByPhone->get($phoneDigits) : null;
+                $phoneKey = Customer::normalizePhoneE164((string) $lead->phone) ?: preg_replace('/\D+/', '', (string) $lead->phone);
+                $matchedCustomer = $phoneKey !== '' ? $customersByPhone->get($phoneKey) : null;
                 $matchedName = trim((string) ($matchedCustomer?->name ?? ''));
                 if ($matchedName !== '' && !in_array(strtolower($matchedName), ['guest', 'unnamed', 'unnamed client', '-', '—'], true)) {
                     $rawName = $matchedName;
@@ -1464,16 +1564,19 @@ class LeadController extends Controller
      */
     private function resolveOrCreateCustomer(string $normalizedPhone, ?int $requestedCustomerId, ?string $name): Customer
     {
-        $canonicalPhone = Customer::normalizePhone($normalizedPhone) ?: $normalizedPhone;
-        [, $exactVariants, $strippedDigits] = \App\Models\AdLeadEntry::buildPhoneLookupSets([$normalizedPhone, $canonicalPhone]);
+        $canonicalE164 = Customer::normalizePhoneE164($normalizedPhone) ?: $normalizedPhone;
+        $canonicalLocal = Customer::normalizePhone($normalizedPhone) ?: $normalizedPhone;
+        [, $exactVariants, $strippedDigits] = \App\Models\AdLeadEntry::buildPhoneLookupSets([$normalizedPhone, $canonicalE164, $canonicalLocal]);
 
         $customer = null;
         if ($requestedCustomerId) {
             $candidate = Customer::find($requestedCustomerId);
             if ($candidate) {
+                $candE164 = Customer::normalizePhoneE164((string) $candidate->phone);
                 $candNorm = Customer::normalizePhone((string) $candidate->phone);
                 $candDigits = preg_replace('/\D+/', '', (string) $candidate->phone);
-                $phoneMatches = ($candNorm !== '' && $candNorm === $canonicalPhone)
+                $phoneMatches = ($candE164 !== '' && $candE164 === $canonicalE164)
+                    || ($candNorm !== '' && $candNorm === $canonicalLocal)
                     || in_array((string) $candidate->phone, $exactVariants, true)
                     || ($candDigits !== '' && in_array($candDigits, $strippedDigits, true));
 
@@ -1488,6 +1591,8 @@ class LeadController extends Controller
                 ->where(function ($q) use ($exactVariants, $strippedDigits) {
                     \App\Models\AdLeadEntry::applyPhoneCohortClause($q, $exactVariants, $strippedDigits, 'and', 'phone');
                 })
+                ->orderByRaw('CASE WHEN phone = ? THEN 0 ELSE 1 END', [$canonicalE164])
+                ->orderBy('id')
                 ->first();
         }
 
@@ -1495,9 +1600,20 @@ class LeadController extends Controller
 
         if (!$customer) {
             return Customer::create([
-                'phone' => $canonicalPhone,
+                'phone' => $canonicalE164,
                 'name' => $trimmedName !== '' ? $trimmedName : null,
             ]);
+        }
+
+        $dirty = false;
+        if ($canonicalE164 !== '' && $customer->phone !== $canonicalE164 && !Customer::isCanonicalE164($customer->phone)) {
+            $collision = Customer::where('phone', $canonicalE164)
+                ->where('id', '!=', $customer->id)
+                ->exists();
+            if (!$collision) {
+                $customer->phone = $canonicalE164;
+                $dirty = true;
+            }
         }
 
         $existingName = trim((string) ($customer->name ?? ''));
@@ -1506,6 +1622,10 @@ class LeadController extends Controller
 
         if ($trimmedName !== '' && $isPlaceholder) {
             $customer->name = $trimmedName;
+            $dirty = true;
+        }
+
+        if ($dirty) {
             $customer->save();
         }
 

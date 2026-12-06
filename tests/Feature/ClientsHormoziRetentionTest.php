@@ -649,11 +649,11 @@ class ClientsHormoziRetentionTest extends TestCase
             ->post(route('customers.sync-retention-leads'))
             ->assertRedirect();
 
-        $this->assertEquals(1, Lead::where('phone', '55400001')->count());
-        $this->assertEquals(1, Lead::where('phone', '55400002')->count());
-        $this->assertEquals(1, Lead::where('phone', '55400003')->count());
+        $this->assertEquals(1, Lead::where('phone', '+97455400001')->count());
+        $this->assertEquals(1, Lead::where('phone', '+97455400002')->count());
+        $this->assertEquals(1, Lead::where('phone', '+97455400003')->count());
 
-        $mahaLead = Lead::where('phone', '55400001')->firstOrFail();
+        $mahaLead = Lead::where('phone', '+97455400001')->firstOrFail();
         $this->assertTrue($mahaLead->hasCategory('followup'));
         $this->assertContains('Russian Manicure', $mahaLead->service_interest);
         $this->assertTrue($mahaLead->next_followup_date->isToday());
@@ -667,7 +667,7 @@ class ClientsHormoziRetentionTest extends TestCase
         $this->assertStringContainsString('Asked about weekend slots', (string) $existingLead->customer_remarks);
         $this->assertStringContainsString('[Missing VIP] 50d away · 1200 QAR', (string) $existingLead->customer_remarks);
 
-        $danaLead = Lead::where('phone', '55400003')->firstOrFail();
+        $danaLead = Lead::where('phone', '+97455400003')->firstOrFail();
         $this->assertTrue($danaLead->hasCategory('followup'));
         $this->assertEquals('[Package Ending] 1 session left', (string) $danaLead->customer_remarks);
 

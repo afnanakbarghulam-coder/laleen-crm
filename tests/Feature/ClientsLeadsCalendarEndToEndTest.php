@@ -207,10 +207,10 @@ class ClientsLeadsCalendarEndToEndTest extends TestCase
         $oldOpenLead = new Lead([
             'customer_id' => $vipClient->id,
             'phone' => '55700003',
-            'category' => 'cancel',
-            'categories' => ['cancel'],
+            'category' => 'follow_up',
+            'categories' => ['follow_up'],
             'service_interest' => ['Haircut'],
-            'needful_done' => 'yes',
+            'needful_done' => null,
             'customer_remarks' => 'Prefers evening slots | [Refill Due] 5d overdue',
             'next_followup_date' => now()->subMonths(2)->toDateString(),
         ]);
@@ -297,7 +297,7 @@ class ClientsLeadsCalendarEndToEndTest extends TestCase
             ->post(route('customers.sync-retention-leads'))
             ->assertRedirect();
 
-        $lead = Lead::where('phone', '55800001')->firstOrFail();
+        $lead = Lead::where('phone', '+97455800001')->firstOrFail();
         $this->assertNull($lead->needful_done);
         $this->assertStringContainsString('[Refill Due]', (string) $lead->customer_remarks);
 

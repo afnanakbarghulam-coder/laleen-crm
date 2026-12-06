@@ -205,7 +205,7 @@ class CrmPhaseTwoHandshakeAndAttributionTest extends TestCase
             ->patchJson(route('appointments.updateStatus', $walkInAppt->id), ['status' => 'cancelled'])
             ->assertOk();
 
-        $walkInLead = Lead::where('phone', '66998877')->firstOrFail();
+        $walkInLead = Lead::where('phone', '+97466998877')->firstOrFail();
         $this->assertNull($walkInLead->appointment_id);
         $this->assertNull($walkInLead->needful_done);
         $this->assertSame(now()->toDateString(), $walkInLead->next_followup_date?->toDateString());

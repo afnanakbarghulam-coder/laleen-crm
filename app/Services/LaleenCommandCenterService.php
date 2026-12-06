@@ -1307,17 +1307,21 @@ class LaleenCommandCenterService
                 ? Carbon::parse($appt->appointment_datetime)
                 : ($appt->booking_date ? Carbon::parse($appt->booking_date)->startOfDay() : now()->subDays(1));
 
+            [, $exactVariants, $strippedDigits] = AdLeadEntry::buildPhoneLookupSets([$phone]);
+
             $hasRebooked = Appointment::query()
                 ->where('id', '!=', $appt->id)
                 ->whereNotIn('status', ['cancelled', 'no_show'])
-                ->where(function ($q) use ($cid, $phone) {
+                ->where(function ($q) use ($cid, $exactVariants, $strippedDigits) {
                     if ($cid) {
                         $q->where('customer_id', $cid);
-                        if ($phone !== '') {
-                            $q->orWhere('phone', $phone);
+                        if (!empty($exactVariants) || !empty($strippedDigits)) {
+                            AdLeadEntry::applyPhoneCohortClause($q, $exactVariants, $strippedDigits, 'or', 'phone');
                         }
+                    } elseif (!empty($exactVariants) || !empty($strippedDigits)) {
+                        AdLeadEntry::applyPhoneCohortClause($q, $exactVariants, $strippedDigits, 'and', 'phone');
                     } else {
-                        $q->where('phone', $phone);
+                        $q->whereRaw('1 = 0');
                     }
                 })
                 ->where(function ($q) use ($cancelledAt) {
@@ -1332,8 +1336,12 @@ class LaleenCommandCenterService
 
             $seenKeys[$dedupeKey] = true;
             $cust = $cid ? $customerMap->get($cid) : null;
-            if (!$cust && $phone !== '') {
-                $cust = Customer::where('phone', 'like', '%' . substr(preg_replace('/\D+/', '', $phone), -8) . '%')->first(['id', 'name', 'phone', 'loyalty_points']);
+            if (!$cust && (!empty($exactVariants) || !empty($strippedDigits))) {
+                $cust = Customer::query()
+                    ->where(function ($q) use ($exactVariants, $strippedDigits) {
+                        AdLeadEntry::applyPhoneCohortClause($q, $exactVariants, $strippedDigits, 'and', 'phone');
+                    })
+                    ->first(['id', 'name', 'phone', 'loyalty_points']);
             }
 
             $valQar = (float) $appt->price > 0 ? round((float) $appt->price, 2) : 250.0;
@@ -1384,20 +1392,47 @@ class LaleenCommandCenterService
         $matchedAppt = null;
 
         if (!$isGenericTopQuery) {
+            $queryDigits = preg_replace('/\D+/', '', $cleanQuery);
+            $hasPhoneQuery = strlen($queryDigits) >= 7;
+            [, $qExactVariants, $qStrippedDigits] = $hasPhoneQuery
+                ? AdLeadEntry::buildPhoneLookupSets([$cleanQuery])
+                : [null, [], []];
+
             $matchedCustomer = Customer::query()
-                ->where('name', 'like', "%{$cleanQuery}%")
-                ->orWhere('phone', 'like', "%{$cleanQuery}%")
+                ->where(function ($q) use ($cleanQuery, $hasPhoneQuery, $qExactVariants, $qStrippedDigits) {
+                    $q->where('name', 'like', "%{$cleanQuery}%")
+                        ->orWhere('phone', 'like', "%{$cleanQuery}%");
+                    if ($hasPhoneQuery && (!empty($qExactVariants) || !empty($qStrippedDigits))) {
+                        AdLeadEntry::applyPhoneCohortClause($q, $qExactVariants, $qStrippedDigits, 'or', 'phone');
+                    }
+                })
                 ->first(['id', 'name', 'phone', 'loyalty_points']);
 
             $matchedLead = Lead::with('customer:id,name,phone,loyalty_points')
-                ->where('phone', 'like', "%{$cleanQuery}%")
-                ->orWhereHas('customer', fn ($q) => $q->where('name', 'like', "%{$cleanQuery}%")->orWhere('phone', 'like', "%{$cleanQuery}%"))
+                ->where(function ($q) use ($cleanQuery, $hasPhoneQuery, $qExactVariants, $qStrippedDigits) {
+                    $q->where('phone', 'like', "%{$cleanQuery}%")
+                        ->orWhereHas('customer', function ($cq) use ($cleanQuery, $hasPhoneQuery, $qExactVariants, $qStrippedDigits) {
+                            $cq->where('name', 'like', "%{$cleanQuery}%")
+                                ->orWhere('phone', 'like', "%{$cleanQuery}%");
+                            if ($hasPhoneQuery && (!empty($qExactVariants) || !empty($qStrippedDigits))) {
+                                AdLeadEntry::applyPhoneCohortClause($cq, $qExactVariants, $qStrippedDigits, 'or', 'phone');
+                            }
+                        });
+                    if ($hasPhoneQuery && (!empty($qExactVariants) || !empty($qStrippedDigits))) {
+                        AdLeadEntry::applyPhoneCohortClause($q, $qExactVariants, $qStrippedDigits, 'or', 'phone');
+                    }
+                })
                 ->latest('id')
                 ->first();
 
             $matchedAppt = Appointment::query()
-                ->where('customer_name', 'like', "%{$cleanQuery}%")
-                ->orWhere('phone', 'like', "%{$cleanQuery}%")
+                ->where(function ($q) use ($cleanQuery, $hasPhoneQuery, $qExactVariants, $qStrippedDigits) {
+                    $q->where('customer_name', 'like', "%{$cleanQuery}%")
+                        ->orWhere('phone', 'like', "%{$cleanQuery}%");
+                    if ($hasPhoneQuery && (!empty($qExactVariants) || !empty($qStrippedDigits))) {
+                        AdLeadEntry::applyPhoneCohortClause($q, $qExactVariants, $qStrippedDigits, 'or', 'phone');
+                    }
+                })
                 ->latest('appointment_datetime')
                 ->first();
         }
@@ -1430,8 +1465,15 @@ class LaleenCommandCenterService
 
             if ($topLead) {
                 $phone = (string) ($topLead['phone'] ?? '');
-                $cust = $phone !== ''
-                    ? Customer::where('phone', 'like', '%' . substr(preg_replace('/\D+/', '', $phone), -8) . '%')->first(['id', 'name', 'loyalty_points'])
+                [, $topExactVariants, $topStrippedDigits] = $phone !== ''
+                    ? AdLeadEntry::buildPhoneLookupSets([$phone])
+                    : [null, [], []];
+                $cust = (!empty($topExactVariants) || !empty($topStrippedDigits))
+                    ? Customer::query()
+                        ->where(function ($q) use ($topExactVariants, $topStrippedDigits) {
+                            AdLeadEntry::applyPhoneCohortClause($q, $topExactVariants, $topStrippedDigits, 'and', 'phone');
+                        })
+                        ->first(['id', 'name', 'loyalty_points'])
                     : null;
                 $name = (string) ($cust?->name ?: ($topLead['name'] ?? $topLead['customer_name'] ?? $topLead['client_name'] ?? 'Salon Guest'));
                 $serviceRaw = $topLead['services'] ?? $topLead['service_interest'] ?? '';

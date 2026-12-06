@@ -117,6 +117,220 @@
         flex-shrink: 0;
     }
 
+    /* ---- Minimalist Lost / Disqualified Reason Modal ---- */
+    .lm-reason-dialog {
+        width: min(440px, calc(100vw - 24px));
+        max-width: min(440px, calc(100vw - 24px)) !important;
+        margin-left: auto;
+        margin-right: auto;
+    }
+
+    .lm-reason-dialog .modal-content {
+        background: linear-gradient(180deg, rgba(34, 22, 27, 0.98) 0%, rgba(21, 14, 18, 0.99) 100%);
+        border: 1px solid rgba(229, 184, 168, 0.16);
+        border-radius: 16px;
+        color: #f8efe6;
+        box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+    }
+
+    .lm-reason-close {
+        background: transparent;
+        border: none;
+        color: #9c857d;
+        font-size: 1.25rem;
+        line-height: 1;
+        padding: 4px 6px;
+        border-radius: 8px;
+        cursor: pointer;
+        flex-shrink: 0;
+        transition: color 160ms cubic-bezier(0.22, 1, 0.36, 1), background-color 160ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .lm-reason-close:hover {
+        color: #f8efe6;
+        background: rgba(255, 255, 255, 0.06);
+    }
+
+    .lm-reason-header {
+        padding: 20px 22px 14px;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 12px;
+    }
+
+    .lm-reason-title {
+        font-family: 'Playfair Display', Georgia, serif;
+        font-size: 1.15rem;
+        font-weight: 600;
+        color: #f8efe6;
+        margin: 0;
+        line-height: 1.25;
+    }
+
+    .lm-reason-sub {
+        font-size: 0.8125rem;
+        color: #9c857d;
+        margin: 4px 0 0;
+    }
+
+    .lm-reason-body {
+        padding: 16px 22px 18px;
+    }
+
+    .lm-reason-list {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+    }
+
+    .lm-reason-option {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        width: 100%;
+        text-align: left;
+        padding: 10px 12px;
+        border-radius: 10px;
+        border: 1px solid rgba(255, 255, 255, 0.07);
+        background: rgba(255, 255, 255, 0.02);
+        color: #eadcd5;
+        font-size: 0.84rem;
+        font-weight: 500;
+        cursor: pointer;
+        transition: border-color 160ms cubic-bezier(0.22, 1, 0.36, 1),
+                    background-color 160ms cubic-bezier(0.22, 1, 0.36, 1),
+                    color 160ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .lm-reason-option:hover {
+        border-color: rgba(229, 184, 168, 0.28);
+        background: rgba(229, 184, 168, 0.06);
+        color: #ffffff;
+    }
+
+    .lm-reason-option.is-selected {
+        border-color: rgba(221, 162, 158, 0.55);
+        background: rgba(221, 162, 158, 0.13);
+        color: #f8efe6;
+    }
+
+    .lm-reason-dot {
+        width: 15px;
+        height: 15px;
+        border-radius: 999px;
+        border: 1.5px solid rgba(229, 184, 168, 0.4);
+        flex-shrink: 0;
+        position: relative;
+        transition: border-color 160ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .lm-reason-option.is-selected .lm-reason-dot {
+        border-color: #dda29e;
+    }
+
+    .lm-reason-option.is-selected .lm-reason-dot::after {
+        content: '';
+        position: absolute;
+        inset: 3px;
+        border-radius: 999px;
+        background: #dda29e;
+    }
+
+    .lm-reason-note-wrap {
+        margin-top: 12px;
+    }
+
+    .lm-reason-note-input {
+        width: 100%;
+        padding: 9px 12px;
+        border-radius: 10px;
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        background: rgba(15, 10, 13, 0.6);
+        color: #f8efe6;
+        font-size: 0.84rem;
+    }
+
+    .lm-reason-note-input:focus {
+        outline: none;
+        border-color: rgba(221, 162, 158, 0.55);
+    }
+
+    .lm-reason-error {
+        font-size: 0.8rem;
+        color: #fda4af;
+        margin-top: 10px;
+    }
+
+    .lm-reason-footer {
+        padding: 12px 22px 18px;
+        border-top: 1px solid rgba(255, 255, 255, 0.06);
+        display: flex;
+        justify-content: flex-end;
+        align-items: center;
+        gap: 10px;
+    }
+
+    .lm-reason-cancel {
+        padding: 8px 14px;
+        border-radius: 9px;
+        border: 1px solid rgba(255, 255, 255, 0.1);
+        background: transparent;
+        color: #b8a29a;
+        font-size: 0.82rem;
+        font-weight: 500;
+        cursor: pointer;
+        transition: color 160ms cubic-bezier(0.22, 1, 0.36, 1), border-color 160ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .lm-reason-cancel:hover {
+        color: #f8efe6;
+        border-color: rgba(255, 255, 255, 0.22);
+    }
+
+    .lm-reason-submit {
+        padding: 8px 16px;
+        border-radius: 9px;
+        border: 1px solid rgba(221, 162, 158, 0.45);
+        background: rgba(221, 162, 158, 0.18);
+        color: #f8efe6;
+        font-size: 0.82rem;
+        font-weight: 600;
+        cursor: pointer;
+        transition: background-color 160ms cubic-bezier(0.22, 1, 0.36, 1), border-color 160ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .lm-reason-submit:hover:not(:disabled) {
+        background: rgba(221, 162, 158, 0.28);
+        border-color: rgba(221, 162, 158, 0.7);
+    }
+
+    .lm-reason-submit:disabled {
+        opacity: 0.45;
+        cursor: not-allowed;
+    }
+
+    .lead-reason-line {
+        font-size: 11.5px;
+        color: #cfa9a2;
+        margin-top: 3px;
+        line-height: 1.35;
+        max-width: 220px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        .lm-reason-option,
+        .lm-reason-dot,
+        .lm-reason-cancel,
+        .lm-reason-submit {
+            transition: none !important;
+        }
+    }
+
     .lm-btn-outline {
         display: inline-flex;
         align-items: center;
@@ -2027,6 +2241,17 @@
                             </td>
 
                             <!-- 4. SERVICES & NOTES -->
+                            @php
+                                $savedReasonPrefix = null;
+                                $savedReasonText = null;
+                                if ($lead->needful_done === 'no' && filled($lead->lost_reason)) {
+                                    $savedReasonPrefix = 'Lost';
+                                    $savedReasonText = trim((string) $lead->lost_reason);
+                                } elseif ($lead->needful_done === 'disqualified' && filled($lead->disqualification_reason)) {
+                                    $savedReasonPrefix = 'Disqualified';
+                                    $savedReasonText = trim((string) $lead->disqualification_reason);
+                                }
+                            @endphp
                             <td class="px-2.5 py-2.5 whitespace-nowrap">
                                 @if (!empty($visibleServices))
                                     <div class="d-flex align-items-center gap-1 flex-nowrap" title="{{ $allServicesTooltip }}">
@@ -2041,7 +2266,7 @@
                                             </span>
                                         @endif
                                     </div>
-                                @elseif (empty($lead->customer_remarks))
+                                @elseif (empty($lead->customer_remarks) && !$savedReasonText)
                                     <span class="text-muted">—</span>
                                 @endif
 
@@ -2076,6 +2301,14 @@
                                         @endif
                                     </div>
                                 @endif
+
+                                <div class="lead-reason-line {{ $savedReasonText ? '' : 'd-none' }}"
+                                    data-lead-reason-line="{{ $lead->id }}"
+                                    title="{{ $savedReasonText ? ($savedReasonPrefix . ': ' . $savedReasonText) : '' }}">
+                                    @if ($savedReasonText)
+                                        {{ $savedReasonPrefix }}: {{ $savedReasonText }}
+                                    @endif
+                                </div>
                             </td>
 
                             <!-- 5. AGENT -->
@@ -2096,9 +2329,12 @@
                                     @moduleEdit('leads')
                                         <select class="needful-done-select w-[155px] text-xs py-1 px-2 {{ $lead->needful_done ? 'needful-' . $lead->needful_done : '' }}"
                                             data-lead-id="{{ $lead->id }}"
+                                            data-lead-label="{{ trim((string) ($lead->customer->name ?? '')) ?: $lead->phone }}"
                                             data-previous="{{ $lead->needful_done }}"
+                                            data-lost-reason="{{ $lead->lost_reason }}"
+                                            data-disqualification-reason="{{ $lead->disqualification_reason }}"
                                             data-url="{{ route('leads.needful-done', $lead->id) }}"
-                                            @change="isClosed = ($event.target.value === 'no' || $event.target.value === 'disqualified'); if (isClosed) showAiPanel = false;">
+                                            @change="if ($event.target.value !== 'no' && $event.target.value !== 'disqualified') { isClosed = false; }">
                                             @if ($isOrganicLead)
                                                 <option value="" {{ !$lead->needful_done ? 'selected' : '' }}>Pending</option>
                                                 <option value="yes" {{ $lead->needful_done === 'yes' ? 'selected' : '' }}>Contacted</option>
@@ -2378,6 +2614,37 @@
             ])
             @include('kpi.ads._send-to-followups-modal')
 
+            {{-- Compact Dark-Luxury Lost / Disqualified Reason Modal --}}
+            <div class="modal fade" id="leadStatusReasonModal" tabindex="-1" aria-labelledby="leadStatusReasonTitle" aria-hidden="true">
+                <div class="modal-dialog modal-dialog-centered lm-reason-dialog">
+                    <div class="modal-content">
+                        <div class="lm-reason-header">
+                            <div>
+                                <h5 class="lm-reason-title" id="leadStatusReasonTitle">Why was this lead lost?</h5>
+                                <p class="lm-reason-sub" id="leadStatusReasonSub"></p>
+                            </div>
+                            <button type="button" class="lm-reason-close" data-bs-dismiss="modal" aria-label="Close">&times;</button>
+                        </div>
+                        <div class="lm-reason-body">
+                            <div class="lm-reason-list" id="leadStatusReasonOptions" role="radiogroup" aria-labelledby="leadStatusReasonTitle"></div>
+                            <div class="lm-reason-note-wrap d-none" id="leadStatusReasonNoteWrap">
+                                <input type="text"
+                                    id="leadStatusReasonNoteInput"
+                                    class="lm-reason-note-input"
+                                    maxlength="80"
+                                    placeholder="Short note (optional)"
+                                    autocomplete="off">
+                            </div>
+                            <div class="lm-reason-error d-none" id="leadStatusReasonError" role="alert"></div>
+                        </div>
+                        <div class="lm-reason-footer">
+                            <button type="button" class="lm-reason-cancel" data-bs-dismiss="modal">Cancel</button>
+                            <button type="button" class="lm-reason-submit" id="leadStatusReasonSaveBtn">Save</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
             {{-- Post-save confirmation toast for Ad Lead shortcut with 1-click Send to Follow-Ups --}}
             <div id="adLeadSavedToast" class="ad-lead-saved-toast d-none" role="status" aria-live="polite">
                 <div class="d-flex align-items-start justify-content-between gap-2">
@@ -2555,55 +2822,310 @@
             }
         };
 
-        // Inline "Needful Done" toggle straight from the leads table.
-        document.addEventListener('change', function(e) {
-            if (!e.target.matches('.needful-done-select')) return;
+        // Inline "Needful Done" toggle straight from the leads table,
+        // intercepting Lost ('no') and Disqualified ('disqualified') to capture structured reasons.
+        (function initNeedfulDoneInlineFlow() {
+            const LOST_REASONS = @json(\App\Models\Lead::LOST_REASONS);
+            const DISQUALIFICATION_REASONS = @json(\App\Models\Lead::DISQUALIFICATION_REASONS);
 
-            const select = e.target;
-            const previous = select.dataset.previous ?? '';
-            const nextVal = select.value;
+            const modalEl = document.getElementById('leadStatusReasonModal');
+            const titleEl = document.getElementById('leadStatusReasonTitle');
+            const subEl = document.getElementById('leadStatusReasonSub');
+            const optionsEl = document.getElementById('leadStatusReasonOptions');
+            const noteWrapEl = document.getElementById('leadStatusReasonNoteWrap');
+            const noteInputEl = document.getElementById('leadStatusReasonNoteInput');
+            const errorEl = document.getElementById('leadStatusReasonError');
+            const saveBtnEl = document.getElementById('leadStatusReasonSaveBtn');
 
-            fetch(select.dataset.url, {
-                method: 'PATCH',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'X-CSRF-TOKEN': '{{ csrf_token() }}',
-                    'Accept': 'application/json',
-                },
-                body: JSON.stringify({ needful_done: nextVal }),
-            })
-                .then(res => {
-                    if (!res.ok) throw new Error();
-                    return res.json();
+            let activePending = null;
+            let selectedReason = '';
+            let committed = false;
+
+            function syncRowClosedVisuals(select, nextVal) {
+                const tbody = select.closest('tbody');
+                if (tbody && tbody._x_dataStack && tbody._x_dataStack[0]) {
+                    const closed = (nextVal === 'no' || nextVal === 'disqualified');
+                    tbody._x_dataStack[0].isClosed = closed;
+                    if (closed) tbody._x_dataStack[0].showAiPanel = false;
+                }
+            }
+
+            function updateRowReasonLine(leadId, statusVal, lostReason, disqualificationReason) {
+                const lineEl = document.querySelector(`[data-lead-reason-line="${leadId}"]`);
+                if (!lineEl) return;
+                if (statusVal === 'no' && lostReason) {
+                    const text = `Lost: ${lostReason}`;
+                    lineEl.textContent = text;
+                    lineEl.title = text;
+                    lineEl.classList.remove('d-none');
+                } else if (statusVal === 'disqualified' && disqualificationReason) {
+                    const text = `Disqualified: ${disqualificationReason}`;
+                    lineEl.textContent = text;
+                    lineEl.title = text;
+                    lineEl.classList.remove('d-none');
+                } else {
+                    lineEl.textContent = '';
+                    lineEl.title = '';
+                    lineEl.classList.add('d-none');
+                }
+            }
+
+            function submitStatusPatch(select, previous, nextVal, extraPayload = {}) {
+                return fetch(select.dataset.url, {
+                    method: 'PATCH',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'X-CSRF-TOKEN': '{{ csrf_token() }}',
+                        'Accept': 'application/json',
+                    },
+                    body: JSON.stringify(Object.assign({ needful_done: nextVal }, extraPayload)),
                 })
-                .then(data => {
-                    select.classList.remove('needful-booked', 'needful-yes', 'needful-no', 'needful-disqualified');
-                    if (nextVal) select.classList.add('needful-' + nextVal);
-                    select.dataset.previous = nextVal;
-                    if (select.dataset.leadId && typeof window.updateQuickFilterPillCounts === 'function') {
-                        window.updateQuickFilterPillCounts(select.dataset.leadId, previous, nextVal);
-                    }
-                    if (select.dataset.leadId && data && data.inbound_qualification_status) {
-                        const kpiPill = document.querySelector(`[data-kpi-pill-lead="${select.dataset.leadId}"]`);
-                        if (kpiPill) {
-                            kpiPill.classList.remove('is-pending', 'is-qualified', 'is-disqualified');
-                            if (data.inbound_qualification_status === 'qualified') {
-                                kpiPill.classList.add('is-qualified');
-                                kpiPill.textContent = 'Qualified';
-                            } else if (data.inbound_qualification_status === 'disqualified') {
-                                kpiPill.classList.add('is-disqualified');
-                                kpiPill.textContent = 'Disqualified';
-                            } else {
-                                kpiPill.classList.add('is-pending');
-                                kpiPill.textContent = 'Pending WA';
+                    .then(async res => {
+                        const data = await res.json().catch(() => ({}));
+                        if (!res.ok) {
+                            const msg = (data && data.errors && Object.values(data.errors).flat()[0])
+                                || (data && data.message)
+                                || 'Could not update lead status. Please try again.';
+                            throw new Error(msg);
+                        }
+                        return data;
+                    })
+                    .then(data => {
+                        select.classList.remove('needful-booked', 'needful-yes', 'needful-no', 'needful-disqualified');
+                        if (nextVal) select.classList.add('needful-' + nextVal);
+                        select.dataset.previous = nextVal;
+                        select.dataset.lostReason = (data && data.lost_reason) ? data.lost_reason : '';
+                        select.dataset.disqualificationReason = (data && data.disqualification_reason) ? data.disqualification_reason : '';
+                        syncRowClosedVisuals(select, nextVal);
+
+                        if (select.dataset.leadId) {
+                            updateRowReasonLine(
+                                select.dataset.leadId,
+                                nextVal,
+                                data ? data.lost_reason : null,
+                                data ? data.disqualification_reason : null
+                            );
+                        }
+                        if (select.dataset.leadId && typeof window.updateQuickFilterPillCounts === 'function') {
+                            window.updateQuickFilterPillCounts(select.dataset.leadId, previous, nextVal);
+                        }
+                        if (select.dataset.leadId && data && data.inbound_qualification_status) {
+                            const kpiPill = document.querySelector(`[data-kpi-pill-lead="${select.dataset.leadId}"]`);
+                            if (kpiPill) {
+                                kpiPill.classList.remove('is-pending', 'is-qualified', 'is-disqualified');
+                                if (data.inbound_qualification_status === 'qualified') {
+                                    kpiPill.classList.add('is-qualified');
+                                    kpiPill.textContent = 'Qualified';
+                                } else if (data.inbound_qualification_status === 'disqualified') {
+                                    kpiPill.classList.add('is-disqualified');
+                                    kpiPill.textContent = 'Disqualified';
+                                } else {
+                                    kpiPill.classList.add('is-pending');
+                                    kpiPill.textContent = 'Pending WA';
+                                }
                             }
                         }
-                    }
-                })
-                .catch(() => {
-                    select.value = previous;
-                    alert('Could not update Needful Done. Please try again.');
+                        return data;
+                    });
+            }
+
+            function renderReasonOptions(reasons, isLostMode, preselected = '') {
+                if (!optionsEl) return;
+                optionsEl.innerHTML = '';
+                selectedReason = preselected;
+
+                reasons.forEach(reason => {
+                    const btn = document.createElement('button');
+                    btn.type = 'button';
+                    btn.className = 'lm-reason-option' + (selectedReason === reason ? ' is-selected' : '');
+                    btn.setAttribute('role', 'radio');
+                    btn.setAttribute('aria-checked', selectedReason === reason ? 'true' : 'false');
+                    btn.dataset.reasonValue = reason;
+                    btn.innerHTML = `<span class="lm-reason-dot" aria-hidden="true"></span><span></span>`;
+                    btn.querySelector('span:last-child').textContent = reason;
+
+                    btn.addEventListener('click', () => {
+                        selectedReason = reason;
+                        optionsEl.querySelectorAll('.lm-reason-option').forEach(item => {
+                            const active = item === btn;
+                            item.classList.toggle('is-selected', active);
+                            item.setAttribute('aria-checked', active ? 'true' : 'false');
+                        });
+                        if (errorEl) {
+                            errorEl.classList.add('d-none');
+                            errorEl.textContent = '';
+                        }
+                        if (noteWrapEl) {
+                            const showNote = isLostMode && reason === 'Other';
+                            noteWrapEl.classList.toggle('d-none', !showNote);
+                            if (showNote && noteInputEl) {
+                                noteInputEl.focus();
+                            }
+                        }
+                        if (saveBtnEl) {
+                            saveBtnEl.disabled = isLostMode && !selectedReason;
+                        }
+                    });
+
+                    optionsEl.appendChild(btn);
                 });
+
+                if (noteWrapEl) {
+                    noteWrapEl.classList.toggle('d-none', !(isLostMode && selectedReason === 'Other'));
+                }
+                if (saveBtnEl) {
+                    saveBtnEl.disabled = isLostMode && !selectedReason;
+                }
+            }
+
+            function openReasonModal(select, previous, nextVal) {
+                if (!modalEl || typeof bootstrap === 'undefined' || !bootstrap.Modal) {
+                    select.value = previous;
+                    return;
+                }
+
+                const isLostMode = nextVal === 'no';
+                activePending = { select, previous, nextVal, isLostMode };
+                committed = false;
+
+                if (titleEl) {
+                    titleEl.textContent = isLostMode ? 'Why was this lead lost?' : 'Disqualification reason';
+                }
+                if (subEl) {
+                    const label = select.dataset.leadLabel || 'Selected lead';
+                    subEl.textContent = isLostMode
+                        ? `${label} · Select a reason before marking as Lost.`
+                        : `${label} · Optional reason for invalid or spam leads.`;
+                }
+                if (saveBtnEl) {
+                    saveBtnEl.textContent = isLostMode ? 'Save as Lost' : 'Save as Disqualified';
+                }
+                if (noteInputEl) {
+                    noteInputEl.value = '';
+                }
+                if (errorEl) {
+                    errorEl.textContent = '';
+                    errorEl.classList.add('d-none');
+                }
+
+                let existing = isLostMode
+                    ? (select.dataset.lostReason || '')
+                    : (select.dataset.disqualificationReason || '');
+                if (isLostMode && existing.startsWith('Other: ')) {
+                    if (noteInputEl) noteInputEl.value = existing.slice(7);
+                    existing = 'Other';
+                }
+
+                renderReasonOptions(
+                    isLostMode ? LOST_REASONS : DISQUALIFICATION_REASONS,
+                    isLostMode,
+                    existing
+                );
+
+                bootstrap.Modal.getOrCreateInstance(modalEl).show();
+            }
+
+            if (modalEl) {
+                modalEl.addEventListener('hidden.bs.modal', () => {
+                    if (activePending && !committed) {
+                        activePending.select.value = activePending.previous;
+                        syncRowClosedVisuals(activePending.select, activePending.previous);
+                    }
+                    activePending = null;
+                    committed = false;
+                });
+            }
+
+            if (saveBtnEl) {
+                saveBtnEl.addEventListener('click', () => {
+                    if (!activePending) return;
+                    const { select, previous, nextVal, isLostMode } = activePending;
+
+                    if (isLostMode && !selectedReason) {
+                        if (errorEl) {
+                            errorEl.textContent = 'Please select a lost reason.';
+                            errorEl.classList.remove('d-none');
+                        }
+                        return;
+                    }
+
+                    const payload = isLostMode
+                        ? {
+                            lost_reason: selectedReason,
+                            lost_reason_note: selectedReason === 'Other' && noteInputEl ? noteInputEl.value.trim() : '',
+                        }
+                        : {
+                            disqualification_reason: selectedReason || '',
+                        };
+
+                    saveBtnEl.disabled = true;
+                    submitStatusPatch(select, previous, nextVal, payload)
+                        .then(() => {
+                            committed = true;
+                            bootstrap.Modal.getOrCreateInstance(modalEl).hide();
+                        })
+                        .catch(err => {
+                            if (errorEl) {
+                                errorEl.textContent = err.message || 'Could not save reason. Please try again.';
+                                errorEl.classList.remove('d-none');
+                            }
+                        })
+                        .finally(() => {
+                            saveBtnEl.disabled = false;
+                        });
+                });
+            }
+
+            document.addEventListener('change', function(e) {
+                if (!e.target.matches('.needful-done-select')) return;
+
+                const select = e.target;
+                const previous = select.dataset.previous ?? '';
+                const nextVal = select.value;
+
+                if (nextVal === 'no' || nextVal === 'disqualified') {
+                    openReasonModal(select, previous, nextVal);
+                    return;
+                }
+
+                submitStatusPatch(select, previous, nextVal).catch(err => {
+                    select.value = previous;
+                    syncRowClosedVisuals(select, previous);
+                    alert(err.message || 'Could not update lead status. Please try again.');
+                });
+            });
+        })();
+
+        // Sync Lost Reason / Disqualification Reason fields inside Edit Lead modals
+        document.addEventListener('change', function(e) {
+            if (e.target.matches('.js-edit-lead-status')) {
+                const form = e.target.closest('form');
+                if (!form) return;
+                const val = e.target.value;
+                const lostWrap = form.querySelector('.js-edit-lost-reason-wrap');
+                const lostSel = form.querySelector('.js-edit-lost-reason-select');
+                const lostNoteWrap = form.querySelector('.js-edit-lost-note-wrap');
+                const disqWrap = form.querySelector('.js-edit-disq-reason-wrap');
+                const followupInput = form.querySelector('.next-followup-date-input');
+
+                if (lostWrap) lostWrap.classList.toggle('d-none', val !== 'no');
+                if (lostSel) lostSel.required = (val === 'no');
+                if (followupInput) followupInput.required = (val !== 'no' && val !== 'disqualified');
+                if (lostNoteWrap) {
+                    const showOther = val === 'no' && lostSel && lostSel.value === 'Other';
+                    lostNoteWrap.classList.toggle('d-none', !showOther);
+                }
+                if (disqWrap) disqWrap.classList.toggle('d-none', val !== 'disqualified');
+            }
+
+            if (e.target.matches('.js-edit-lost-reason-select')) {
+                const form = e.target.closest('form');
+                if (!form) return;
+                const lostNoteWrap = form.querySelector('.js-edit-lost-note-wrap');
+                if (lostNoteWrap) {
+                    lostNoteWrap.classList.toggle('d-none', e.target.value !== 'Other');
+                }
+            }
         });
 
         window.openPendingFollowupLead = function(leadId) {

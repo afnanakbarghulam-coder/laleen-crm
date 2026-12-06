@@ -1094,38 +1094,33 @@ class AppointmentController extends Controller
      */
     private function calculateVerifiedLifetimeRevenue(?int $customerId, ?string $phone): float
     {
-        $rawDigits = preg_replace('/\D/', '', (string) $phone);
-        [$countryCode, $localNumber] = Lead::splitPhone($rawDigits);
-        $normalizedPhone = Lead::normalizePhone($countryCode, $localNumber);
-        $phoneCandidates = array_values(array_unique(array_merge(
-            Customer::phoneMatchVariants($phone),
-            array_filter([$normalizedPhone, $rawDigits])
-        )));
+        [, $exactVariants, $strippedDigits] = AdLeadEntry::buildPhoneLookupSets([$phone]);
 
-        if (!$customerId && empty($phoneCandidates)) {
+        if (!$customerId && empty($exactVariants) && empty($strippedDigits)) {
             return 0.0;
         }
 
         $matchedCustomerIds = collect($customerId ? [$customerId] : []);
-        if (!empty($phoneCandidates)) {
+        if (!empty($exactVariants) || !empty($strippedDigits)) {
             $matchedCustomerIds = $matchedCustomerIds->merge(
-                Customer::whereIn('phone', $phoneCandidates)->pluck('id')
+                Customer::query()
+                    ->where(function ($q) use ($exactVariants, $strippedDigits) {
+                        AdLeadEntry::applyPhoneCohortClause($q, $exactVariants, $strippedDigits, 'and', 'phone');
+                    })
+                    ->pluck('id')
             )->unique()->values();
         }
 
         $sales = Sale::query()
-            ->where(function ($q) use ($matchedCustomerIds, $phoneCandidates) {
+            ->where(function ($q) use ($matchedCustomerIds, $exactVariants, $strippedDigits) {
                 if ($matchedCustomerIds->isNotEmpty()) {
                     $q->whereIn('customer_id', $matchedCustomerIds);
                 }
-                if (!empty($phoneCandidates)) {
-                    $q->orWhereHas('appointment', function ($aq) use ($phoneCandidates) {
+                if (!empty($exactVariants) || !empty($strippedDigits)) {
+                    $q->orWhereHas('appointment', function ($aq) use ($exactVariants, $strippedDigits) {
                         $aq->whereNotIn('status', ['cancelled', 'no_show'])
-                            ->where(function ($pq) use ($phoneCandidates) {
-                                $pq->whereIn('phone', $phoneCandidates);
-                                foreach ($phoneCandidates as $cand) {
-                                    $pq->orWhereRaw("REPLACE(REPLACE(REPLACE(REPLACE(phone, '+', ''), ' ', ''), '(', ''), ')', '') = ?", [$cand]);
-                                }
+                            ->where(function ($pq) use ($exactVariants, $strippedDigits) {
+                                AdLeadEntry::applyPhoneCohortClause($pq, $exactVariants, $strippedDigits, 'and', 'phone');
                             });
                     });
                 }
@@ -1168,22 +1163,22 @@ class AppointmentController extends Controller
      */
     private function autoCloseOpenLeadsForBooking(Appointment $appointment, Customer $customer, string $phone): void
     {
-        [$countryCode, $localNumber] = Lead::splitPhone($phone);
-        $normalizedPhone = Lead::normalizePhone($countryCode, $localNumber);
-        $phoneCandidates = array_values(array_unique(array_filter([$normalizedPhone, $phone])));
+        [, $exactVariants, $strippedDigits] = AdLeadEntry::buildPhoneLookupSets([$phone, $customer->phone]);
         $resolvedCustomerId = $appointment->customer_id ?: $customer->id;
 
-        $openLeads = Lead::where(function ($q) use ($resolvedCustomerId, $phoneCandidates) {
+        if (!$resolvedCustomerId && empty($exactVariants) && empty($strippedDigits)) {
+            return;
+        }
+
+        $openLeads = Lead::where(function ($q) use ($resolvedCustomerId, $exactVariants, $strippedDigits) {
             if ($resolvedCustomerId) {
                 $q->where('customer_id', $resolvedCustomerId);
             }
-            if (!empty($phoneCandidates)) {
-                $q->orWhereIn('phone', $phoneCandidates);
+            if (!empty($exactVariants) || !empty($strippedDigits)) {
+                AdLeadEntry::applyPhoneCohortClause($q, $exactVariants, $strippedDigits, $resolvedCustomerId ? 'or' : 'and', 'phone');
             }
         })
-            ->where(function ($q) {
-                $q->whereNull('needful_done')->orWhereNotIn('needful_done', ['booked', 'no']);
-            })
+            ->open()
             ->orderByDesc('id')
             ->get();
 
@@ -1979,9 +1974,7 @@ class AppointmentController extends Controller
             $phone = $appointment->phone;
             $appointmentId = $appointment->id;
 
-            $rawPhone = preg_replace('/\D/', '', (string) $phone);
-            $normalizedPhone = Customer::normalizePhone((string) $phone);
-            $phoneCandidates = array_values(array_unique(array_filter([$normalizedPhone, $rawPhone, $phone])));
+            [, $exactVariants, $strippedDigits] = AdLeadEntry::buildPhoneLookupSets([$phone, $customer?->phone]);
             $customerId = $appointment->customer_id ?: $customer?->id;
 
             $this->reverseAppointmentSale($appointment);
@@ -1995,16 +1988,16 @@ class AppointmentController extends Controller
             )->toDateString();
 
             $otherActiveAppt = null;
-            if ($customerId || !empty($phoneCandidates)) {
+            if ($customerId || !empty($exactVariants) || !empty($strippedDigits)) {
                 $otherActiveAppt = Appointment::query()
                     ->where('id', '!=', $appointmentId)
                     ->whereNotIn('status', ['cancelled', 'no_show'])
-                    ->where(function ($q) use ($customerId, $phoneCandidates) {
+                    ->where(function ($q) use ($customerId, $exactVariants, $strippedDigits) {
                         if ($customerId) {
                             $q->orWhere('customer_id', $customerId);
                         }
-                        if (!empty($phoneCandidates)) {
-                            $q->orWhereIn('phone', $phoneCandidates);
+                        if (!empty($exactVariants) || !empty($strippedDigits)) {
+                            AdLeadEntry::applyPhoneCohortClause($q, $exactVariants, $strippedDigits, 'or', 'phone');
                         }
                     })
                     ->orderByDesc('appointment_datetime')
@@ -2030,20 +2023,18 @@ class AppointmentController extends Controller
                 $primaryLead = $linkedLeads->first();
 
                 $extraOpenLeads = collect();
-                if ($customerId || !empty($phoneCandidates)) {
+                if ($customerId || !empty($exactVariants) || !empty($strippedDigits)) {
                     $extraOpenLeads = Lead::query()
                         ->where('id', '!=', $primaryLead->id)
-                        ->where(function ($q) use ($customerId, $phoneCandidates, $appointmentId) {
+                        ->where(function ($q) use ($customerId, $exactVariants, $strippedDigits, $appointmentId) {
                             $q->where('appointment_id', $appointmentId)
-                                ->orWhere(function ($sub) use ($customerId, $phoneCandidates) {
-                                    $sub->where(function ($openQ) {
-                                        $openQ->whereNull('needful_done')->orWhereNotIn('needful_done', Lead::CLOSED_STATUSES);
-                                    })->where(function ($matchQ) use ($customerId, $phoneCandidates) {
+                                ->orWhere(function ($sub) use ($customerId, $exactVariants, $strippedDigits) {
+                                    $sub->open()->where(function ($matchQ) use ($customerId, $exactVariants, $strippedDigits) {
                                         if ($customerId) {
                                             $matchQ->orWhere('customer_id', $customerId);
                                         }
-                                        if (!empty($phoneCandidates)) {
-                                            $matchQ->orWhereIn('phone', $phoneCandidates);
+                                        if (!empty($exactVariants) || !empty($strippedDigits)) {
+                                            AdLeadEntry::applyPhoneCohortClause($matchQ, $exactVariants, $strippedDigits, 'or', 'phone');
                                         }
                                     });
                                 });
@@ -3110,20 +3101,12 @@ class AppointmentController extends Controller
             return response()->json(['message' => 'No records found for this customer'], 404);
         }
 
-        [$countryCode, $localNumber] = Lead::splitPhone($rawDigits);
-        $normalizedPhone = Lead::normalizePhone($countryCode, $localNumber);
-        $phoneCandidates = array_values(array_unique(array_merge(
-            Customer::phoneMatchVariants($phone),
-            array_filter([$normalizedPhone, $rawDigits])
-        )));
-        $phone = $normalizedPhone !== '' ? $normalizedPhone : $rawDigits;
+        [, $exactVariants, $strippedDigits] = AdLeadEntry::buildPhoneLookupSets([$phone]);
+        $phone = Customer::normalizePhoneE164($phone) ?: $rawDigits;
 
         $appointments = Appointment::with(['agent', 'clientPackages', 'appointmentServices'])
-            ->where(function ($q) use ($phoneCandidates) {
-                $q->whereIn('phone', $phoneCandidates);
-                foreach ($phoneCandidates as $cand) {
-                    $q->orWhereRaw("REPLACE(REPLACE(REPLACE(REPLACE(phone, '+', ''), ' ', ''), '(', ''), ')', '') = ?", [$cand]);
-                }
+            ->where(function ($q) use ($exactVariants, $strippedDigits) {
+                AdLeadEntry::applyPhoneCohortClause($q, $exactVariants, $strippedDigits, 'and', 'phone');
             })
             ->orderBy('appointment_datetime', 'asc')->get();
 
@@ -3563,34 +3546,33 @@ class AppointmentController extends Controller
      */
     private function markAppointmentLeadsAsBooked(Appointment $appointment): void
     {
-        $rawPhone = preg_replace('/\D/', '', (string) $appointment->phone);
-        [$countryCode, $localNumber] = Lead::splitPhone($rawPhone);
-        $normalizedPhone = Lead::normalizePhone($countryCode, $localNumber);
-        $phoneCandidates = array_values(array_unique(array_filter([$normalizedPhone, $rawPhone])));
+        $rawPhone = trim((string) $appointment->phone);
 
-        if (!$appointment->customer_id && $rawPhone !== '') {
+        if (!$appointment->customer_id && preg_replace('/\D+/', '', $rawPhone) !== '') {
             $customer = $this->findOrCreateCustomer($rawPhone, $appointment->customer_name);
             if ($customer) {
                 $appointment->update(['customer_id' => $customer->id]);
             }
         }
 
+        [, $exactVariants, $strippedDigits] = AdLeadEntry::buildPhoneLookupSets([$rawPhone, $appointment->customer?->phone]);
+
         $leads = Lead::where('appointment_id', $appointment->id)
-            ->orWhere(function ($q) use ($appointment, $phoneCandidates) {
-                $q->where(function ($sub) {
-                    $sub->whereNull('needful_done')->orWhereNotIn('needful_done', ['booked', 'no']);
-                })->where(function ($match) use ($appointment, $phoneCandidates) {
+            ->orWhere(function ($q) use ($appointment, $exactVariants, $strippedDigits) {
+                $q->open()->where(function ($match) use ($appointment, $exactVariants, $strippedDigits) {
                     if ($appointment->customer_id) {
                         $match->where('customer_id', $appointment->customer_id);
                     }
-                    if (!empty($phoneCandidates)) {
-                        $match->orWhereIn('phone', $phoneCandidates);
+                    if (!empty($exactVariants) || !empty($strippedDigits)) {
+                        AdLeadEntry::applyPhoneCohortClause($match, $exactVariants, $strippedDigits, $appointment->customer_id ? 'or' : 'and', 'phone');
+                    } elseif (!$appointment->customer_id) {
+                        $match->whereRaw('1 = 0');
                     }
                 });
             })
             ->orderByDesc('id')
             ->get()
-            ->filter(fn(Lead $l) => !($l->needful_done === 'no' && $l->appointment_id !== $appointment->id))
+            ->filter(fn(Lead $l) => !(in_array($l->needful_done, ['no', 'disqualified'], true) && $l->appointment_id !== $appointment->id))
             ->values();
 
         if ($leads->isEmpty()) {
@@ -3659,17 +3641,19 @@ class AppointmentController extends Controller
      */
     private function syncLeadCategoryFromAppointment(Appointment $appointment, string $category): void
     {
-        $rawPhone = preg_replace('/\D/', '', (string) $appointment->phone);
-        [$countryCode, $localNumber] = Lead::splitPhone($rawPhone);
-        $normalizedPhone = Lead::normalizePhone($countryCode, $localNumber);
-        $phoneCandidates = array_values(array_unique(array_filter([$normalizedPhone, $rawPhone])));
+        $rawPhone = trim((string) $appointment->phone);
+        $digitsOnly = preg_replace('/\D+/', '', $rawPhone);
 
-        if (!$appointment->customer_id && $rawPhone !== '') {
+        if (!$appointment->customer_id && $digitsOnly !== '') {
             $customer = $this->findOrCreateCustomer($rawPhone, $appointment->customer_name);
             if ($customer) {
                 $appointment->update(['customer_id' => $customer->id]);
             }
         }
+
+        $e164Phone = Customer::normalizePhoneE164($rawPhone ?: $appointment->customer?->phone);
+        [, $exactVariants, $strippedDigits] = AdLeadEntry::buildPhoneLookupSets([$rawPhone, $e164Phone, $appointment->customer?->phone]);
+        $hasPhoneCohort = !empty($exactVariants) || !empty($strippedDigits);
 
         $incomingServices = $appointment->service_name
             ? array_values(array_filter(array_map('trim', explode(',', $appointment->service_name))))
@@ -3679,18 +3663,16 @@ class AppointmentController extends Controller
         $lead = Lead::where('appointment_id', $appointment->id)->first();
 
         // 2. Otherwise find any existing open lead for this phone/customer
-        if (!$lead && ($normalizedPhone !== '' || $appointment->customer_id)) {
-            $lead = Lead::where(function ($q) use ($appointment, $phoneCandidates) {
+        if (!$lead && ($hasPhoneCohort || $appointment->customer_id)) {
+            $lead = Lead::where(function ($q) use ($appointment, $exactVariants, $strippedDigits, $hasPhoneCohort) {
                 if ($appointment->customer_id) {
                     $q->where('customer_id', $appointment->customer_id);
                 }
-                if (!empty($phoneCandidates)) {
-                    $q->orWhereIn('phone', $phoneCandidates);
+                if ($hasPhoneCohort) {
+                    AdLeadEntry::applyPhoneCohortClause($q, $exactVariants, $strippedDigits, $appointment->customer_id ? 'or' : 'and', 'phone');
                 }
             })
-                ->where(function ($q) {
-                    $q->whereNull('needful_done')->orWhereNotIn('needful_done', Lead::CLOSED_STATUSES);
-                })
+                ->open()
                 ->orderByDesc('id')
                 ->first();
         }
@@ -3703,16 +3685,16 @@ class AppointmentController extends Controller
         )->toDateString();
 
         $otherActiveAppt = null;
-        if ($appointment->customer_id || !empty($phoneCandidates)) {
+        if ($appointment->customer_id || $hasPhoneCohort) {
             $otherActiveAppt = Appointment::query()
                 ->where('id', '!=', $appointment->id)
                 ->whereNotIn('status', ['cancelled', 'no_show'])
-                ->where(function ($q) use ($appointment, $phoneCandidates) {
+                ->where(function ($q) use ($appointment, $exactVariants, $strippedDigits, $hasPhoneCohort) {
                     if ($appointment->customer_id) {
                         $q->orWhere('customer_id', $appointment->customer_id);
                     }
-                    if (!empty($phoneCandidates)) {
-                        $q->orWhereIn('phone', $phoneCandidates);
+                    if ($hasPhoneCohort) {
+                        AdLeadEntry::applyPhoneCohortClause($q, $exactVariants, $strippedDigits, 'or', 'phone');
                     }
                 })
                 ->orderByDesc('appointment_datetime')
@@ -3731,13 +3713,13 @@ class AppointmentController extends Controller
 
         // Resolve agent attribution (Bidirectional sync + inheritance from previous leads)
         $inheritedAgentId = $lead?->assigned_agent_id ?: $appointment->booking_agent_id;
-        if (!$inheritedAgentId && ($appointment->customer_id || !empty($phoneCandidates))) {
-            $inheritedAgentId = Lead::where(function ($q) use ($appointment, $phoneCandidates) {
+        if (!$inheritedAgentId && ($appointment->customer_id || $hasPhoneCohort)) {
+            $inheritedAgentId = Lead::where(function ($q) use ($appointment, $exactVariants, $strippedDigits, $hasPhoneCohort) {
                 if ($appointment->customer_id) {
                     $q->where('customer_id', $appointment->customer_id);
                 }
-                if (!empty($phoneCandidates)) {
-                    $q->orWhereIn('phone', $phoneCandidates);
+                if ($hasPhoneCohort) {
+                    AdLeadEntry::applyPhoneCohortClause($q, $exactVariants, $strippedDigits, $appointment->customer_id ? 'or' : 'and', 'phone');
                 }
             })
                 ->whereNotNull('assigned_agent_id')
@@ -3747,19 +3729,17 @@ class AppointmentController extends Controller
 
         if ($lead) {
             $extraOpenLeads = collect();
-            if ($normalizedPhone !== '' || $appointment->customer_id) {
+            if ($hasPhoneCohort || $appointment->customer_id) {
                 $extraOpenLeads = Lead::where('id', '!=', $lead->id)
-                    ->where(function ($q) use ($appointment, $phoneCandidates) {
+                    ->where(function ($q) use ($appointment, $exactVariants, $strippedDigits, $hasPhoneCohort) {
                         if ($appointment->customer_id) {
                             $q->where('customer_id', $appointment->customer_id);
                         }
-                        if (!empty($phoneCandidates)) {
-                            $q->orWhereIn('phone', $phoneCandidates);
+                        if ($hasPhoneCohort) {
+                            AdLeadEntry::applyPhoneCohortClause($q, $exactVariants, $strippedDigits, $appointment->customer_id ? 'or' : 'and', 'phone');
                         }
                     })
-                    ->where(function ($q) {
-                        $q->whereNull('needful_done')->orWhereNotIn('needful_done', Lead::CLOSED_STATUSES);
-                    })
+                    ->open()
                     ->get();
             }
 
@@ -3781,6 +3761,8 @@ class AppointmentController extends Controller
                 $remarksParts[] = $baseRemark;
             }
 
+            $preservedOrganicSource = $lead->isOrganicSocialLead() ? $lead->source : null;
+
             foreach ($extraOpenLeads as $extra) {
                 if (is_array($extra->service_interest)) {
                     $existingServices = array_merge($existingServices, $extra->service_interest);
@@ -3789,6 +3771,9 @@ class AppointmentController extends Controller
                 $extraRemark = trim((string) preg_replace('/\s*\[Auto-closed:[^\]]*\]/i', '', (string) $extra->customer_remarks));
                 if ($extraRemark !== '' && !in_array($extraRemark, $remarksParts, true)) {
                     $remarksParts[] = $extraRemark;
+                }
+                if (!$preservedOrganicSource && $extra->isOrganicSocialLead()) {
+                    $preservedOrganicSource = $extra->source;
                 }
                 if (! $lead->ad_lead_id && $extra->ad_lead_id) {
                     $lead->ad_lead_id = $extra->ad_lead_id;
@@ -3808,7 +3793,7 @@ class AppointmentController extends Controller
                     ? (str_contains($cleanedRemarks, $autoCloseNote) ? $cleanedRemarks : $cleanedRemarks . ' ' . $autoCloseNote)
                     : $autoCloseNote;
 
-                $lead->update([
+                $updatePayload = [
                     'category' => $primaryCategory,
                     'categories' => $normalizedCategories,
                     'needful_done' => 'booked',
@@ -3818,7 +3803,11 @@ class AppointmentController extends Controller
                     'customer_id' => $lead->customer_id ?: $appointment->customer_id,
                     'assigned_agent_id' => $inheritedAgentId,
                     'customer_remarks' => $newRemarks,
-                ]);
+                ];
+                if ($preservedOrganicSource && Schema::hasColumn('leads', 'source')) {
+                    $updatePayload['source'] = $preservedOrganicSource;
+                }
+                $lead->update($updatePayload);
                 $lead->touch();
 
                 return;
@@ -3830,24 +3819,28 @@ class AppointmentController extends Controller
                 ? (str_contains($cleanedRemarks, $reopenNote) ? $cleanedRemarks : $cleanedRemarks . ' ' . $reopenNote)
                 : $reopenNote;
 
-            $lead->update([
+            $reopenPayload = [
                 'category' => $primaryCategory,
                 'categories' => $normalizedCategories,
                 'needful_done' => null,
-                'next_followup_date' => now()->toDateString(),
+                'next_followup_date' => Lead::salonToday()->toDateString(),
                 'service_interest' => !empty($mergedServices) ? $mergedServices : $lead->service_interest,
                 'appointment_id' => null,
                 'customer_id' => $lead->customer_id ?: $appointment->customer_id,
                 'assigned_agent_id' => $inheritedAgentId,
                 'customer_remarks' => $newRemarks,
-            ]);
+            ];
+            if ($preservedOrganicSource && Schema::hasColumn('leads', 'source')) {
+                $reopenPayload['source'] = $preservedOrganicSource;
+            }
+            $lead->update($reopenPayload);
             $lead->touch();
 
             return;
         }
 
         // Never create a ghost lead with an empty phone number (e.g. a walk-in booking without phone)
-        $leadPhone = $normalizedPhone !== '' ? $normalizedPhone : trim((string) $appointment->phone);
+        $leadPhone = $e164Phone !== '' ? $e164Phone : $rawPhone;
         if ($leadPhone === '') {
             return;
         }
@@ -3877,7 +3870,7 @@ class AppointmentController extends Controller
             'categories' => [$category],
             'service_interest' => !empty($incomingServices) ? $incomingServices : null,
             'needful_done' => null,
-            'next_followup_date' => now()->toDateString(),
+            'next_followup_date' => Lead::salonToday()->toDateString(),
         ]);
     }
 
@@ -5075,7 +5068,9 @@ class AppointmentController extends Controller
                 return $this->conflictValidator()->toResponse($request, $singleSliceConflict, true);
             }
 
-            DB::transaction(function () use ($appointment, $targetLine, $newStart, $targetDuration, $targetStaffId, $branch, $oldStart) {
+            $wasCancelledOrNoShow = in_array(strtolower((string) ($appointment->status ?? '')), ['cancelled', 'no_show'], true);
+
+            DB::transaction(function () use ($appointment, $targetLine, $newStart, $targetDuration, $targetStaffId, $branch, $oldStart, $wasCancelledOrNoShow) {
                 $targetLine->update([
                     'start_time' => $newStart->copy(),
                     'duration' => $targetDuration,
@@ -5116,6 +5111,11 @@ class AppointmentController extends Controller
 
                 if ($appointment->branch !== $branch) {
                     $appointment->branch = $branch;
+                }
+                if ($wasCancelledOrNoShow) {
+                    $appointment->status = 'pending';
+                    $appointment->save();
+                    $this->restoreCancelledOriginatingPackages($appointment);
                 }
                 $appointment->syncFromServices();
                 $this->freebieService()->syncAnchorExpiryOnReschedule($appointment);

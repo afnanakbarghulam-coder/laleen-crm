@@ -171,21 +171,21 @@ class LeadsPendingFollowupsBellTest extends TestCase
             ->assertViewHas('pendingDueTodayCount', 2)
             ->assertViewHas('pendingOverdueCount', 2);
 
-        // C. Individual Chat Agent Zoya sees strictly her assigned leads: 2 total (1 due today, 1 overdue)
+        // C. Individual Chat Agent Zoya sees her assigned leads PLUS unassigned cancel/no_show win-back leads: 3 total (1 due today, 2 overdue)
         $zoyaRes = $this->actingAs($this->agentZoya)->get(route('leads.index'));
         $zoyaRes->assertOk()
+            ->assertViewHas('pendingFollowupsCount', 3)
+            ->assertViewHas('pendingDueTodayCount', 1)
+            ->assertViewHas('pendingOverdueCount', 2)
+            ->assertSee('1 due today &middot; 2 overdue', false);
+
+        // D. Individual Chat Agent Areeba sees her assigned lead PLUS unassigned cancel/no_show win-back lead: 2 total (1 due today, 1 overdue)
+        $areebaRes = $this->actingAs($this->agentAreeba)->get(route('leads.index'));
+        $areebaRes->assertOk()
             ->assertViewHas('pendingFollowupsCount', 2)
             ->assertViewHas('pendingDueTodayCount', 1)
             ->assertViewHas('pendingOverdueCount', 1)
             ->assertSee('1 due today &middot; 1 overdue', false);
-
-        // D. Individual Chat Agent Areeba sees strictly her assigned lead: 1 total (1 due today, 0 overdue)
-        $areebaRes = $this->actingAs($this->agentAreeba)->get(route('leads.index'));
-        $areebaRes->assertOk()
-            ->assertViewHas('pendingFollowupsCount', 1)
-            ->assertViewHas('pendingDueTodayCount', 1)
-            ->assertViewHas('pendingOverdueCount', 0)
-            ->assertSee('1 due today &middot; 0 overdue', false);
     }
 
     public function test_filtering_leads_table_to_pending_followups_returns_exact_matching_leads_per_role(): void

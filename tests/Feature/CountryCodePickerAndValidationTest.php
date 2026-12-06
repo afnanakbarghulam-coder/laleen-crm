@@ -147,10 +147,10 @@ class CountryCodePickerAndValidationTest extends TestCase
         ]);
         $storeLeadRes->assertRedirect();
 
-        $intlLead = Lead::where('phone', '962791234567')->first();
-        $this->assertNotNull($intlLead, 'Expected Jordan (+962) lead to normalize to 962791234567');
+        $intlLead = Lead::where('phone', '+962791234567')->first();
+        $this->assertNotNull($intlLead, 'Expected Jordan (+962) lead to normalize to +962791234567');
         $this->assertSame(['962', '791234567'], Lead::splitPhone($intlLead->phone));
-        $this->assertNotNull(Customer::where('phone', '962791234567')->first());
+        $this->assertNotNull(Customer::where('phone', '+962791234567')->first());
 
         // Edit modal on Leads page pre-fills +962 and 791234567 cleanly
         $this->actingAs($this->admin)->get(route('leads.index', ['tab' => 'all']))
@@ -170,10 +170,10 @@ class CountryCodePickerAndValidationTest extends TestCase
         $updateLeadRes->assertRedirect();
 
         $intlLead->refresh();
-        $this->assertSame('8801712345678', $intlLead->phone);
+        $this->assertSame('+8801712345678', $intlLead->phone);
         $this->assertSame(['880', '1712345678'], Lead::splitPhone($intlLead->phone));
 
-        // Create Qatar (+974) Lead and verify 8-digit local storage + 8-digit validation guardrail
+        // Create Qatar (+974) Lead and verify canonical E.164 storage + 8-digit validation guardrail
         $this->actingAs($this->admin)->post(route('leads.store'), [
             'country_code' => '974',
             'phone_number' => '5544 7788',
@@ -183,7 +183,7 @@ class CountryCodePickerAndValidationTest extends TestCase
             'next_followup_date' => now()->addDay()->toDateString(),
         ])->assertRedirect();
 
-        $qatarLead = Lead::where('phone', '55447788')->first();
+        $qatarLead = Lead::where('phone', '+97455447788')->first();
         $this->assertNotNull($qatarLead);
         $this->assertSame(['974', '55447788'], Lead::splitPhone($qatarLead->phone));
 

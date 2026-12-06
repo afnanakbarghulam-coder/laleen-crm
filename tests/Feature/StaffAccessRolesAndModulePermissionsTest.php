@@ -214,7 +214,7 @@ class StaffAccessRolesAndModulePermissionsTest extends TestCase
             'service_interest' => ['Hair Color & Balayage'],
             'next_followup_date' => now('Asia/Qatar')->addDay()->toDateString(),
         ])->assertRedirect()->assertSessionHasNoErrors();
-        $this->assertDatabaseHas('leads', ['phone' => Lead::normalizePhone('974', '55114477')]);
+        $this->assertDatabaseHas('leads', ['phone' => Lead::normalizePhoneE164('974', '55114477')]);
 
         $this->actingAs($specialist)->post(route('kpi.ad-leads.store'), [
             'date' => now('Asia/Qatar')->toDateString(),

@@ -541,7 +541,7 @@ class SwarmAuditCriticalFixesTest extends TestCase
         ])->assertRedirect();
 
         $lead->refresh();
-        $this->assertSame('follow_up', $lead->category);
+        $this->assertSame('cancel', $lead->category);
         $this->assertTrue($lead->hasCategory('cancel'));
         $this->assertTrue($lead->hasCategory('follow_up'));
     }
@@ -571,11 +571,11 @@ class SwarmAuditCriticalFixesTest extends TestCase
             'next_followup_date' => today()->addDay()->toDateString(),
         ])->assertRedirect();
 
-        $qatarLead = Lead::where('phone', '55881122')->firstOrFail();
+        $qatarLead = Lead::where('phone', '+97455881122')->firstOrFail();
         $this->assertNotEquals($saudiCustomer->id, $qatarLead->customer_id);
 
         $qatarCustomer = Customer::findOrFail($qatarLead->customer_id);
-        $this->assertSame('55881122', $qatarCustomer->phone);
+        $this->assertSame('+97455881122', $qatarCustomer->phone);
         $this->assertSame('Dana Al-Thani', $qatarCustomer->name);
         $this->assertSame('Hessa Al-Saud', $saudiCustomer->fresh()->name);
 

@@ -667,7 +667,7 @@ class KpiExecutiveScorecardTest extends TestCase
 
         $this->assertNull(AdLeadEntry::where('phone', '55881122')->first(), 'Creating a Lead in /leads must NEVER auto-create an AdLeadEntry');
 
-        $sharedCust = Customer::where('phone', '55881122')->firstOrFail();
+        $sharedCust = Customer::where('phone', '+97455881122')->firstOrFail();
         $autoEntry = AdLeadEntry::create([
             'date' => $now->toDateString(),
             'customer_id' => $sharedCust->id,

@@ -80,15 +80,15 @@ class LeadsModulePatchesTest extends TestCase
             ->patchJson(route('appointments.updateStatus', $appt1), ['status' => 'cancelled'])
             ->assertOk();
 
-        $this->assertEquals(1, Lead::where('phone', '77132353')->count());
+        $this->assertEquals(1, Lead::where('phone', '+97477132353')->count());
 
         $this->actingAs($user)
             ->patchJson(route('appointments.updateStatus', $appt2), ['status' => 'no_show'])
             ->assertOk();
 
         // Still 1 open lead, with merged services and cleared appointment_id once no active bookings remain
-        $this->assertEquals(1, Lead::where('phone', '77132353')->count());
-        $lead = Lead::where('phone', '77132353')->first();
+        $this->assertEquals(1, Lead::where('phone', '+97477132353')->count());
+        $lead = Lead::where('phone', '+97477132353')->first();
         $this->assertEquals('no_show', $lead->category);
         $this->assertNull($lead->appointment_id);
         $this->assertEquals(['Facial', 'Balayage'], $lead->service_interest);
@@ -581,8 +581,8 @@ class LeadsModulePatchesTest extends TestCase
             'next_followup_date' => now()->addDays(2)->format('Y-m-d'),
         ])->assertRedirect();
 
-        $this->assertEquals(1, Lead::where('phone', '77132353')->count());
-        $lead = Lead::where('phone', '77132353')->firstOrFail();
+        $this->assertEquals(1, Lead::where('phone', '+97477132353')->count());
+        $lead = Lead::where('phone', '+97477132353')->firstOrFail();
         $this->assertEquals(['Facial', 'Hair Color', 'Haircut'], $lead->service_interest);
 
         // Even if a second open lead row was inserted directly in DB (e.g. legacy row), booking 1 appointment produces strictly 1 'booked' lead
@@ -594,7 +594,7 @@ class LeadsModulePatchesTest extends TestCase
             'needful_done' => null,
             'next_followup_date' => null,
         ]);
-        $this->assertEquals(2, Lead::where('phone', '77132353')->count());
+        $this->assertEquals(2, Lead::whereIn('phone', ['77132353', '+97477132353'])->count());
 
         $service = Service::create(['name' => 'Facial', 'price' => 250, 'duration' => 60]);
         $staff = Staff::create([
@@ -617,8 +617,8 @@ class LeadsModulePatchesTest extends TestCase
             'price' => 250,
         ])->assertRedirect();
 
-        $this->assertEquals(1, Lead::where('phone', '77132353')->count());
-        $this->assertEquals(1, Lead::where('phone', '77132353')->where('needful_done', 'booked')->count());
+        $this->assertEquals(1, Lead::whereIn('phone', ['77132353', '+97477132353'])->count());
+        $this->assertEquals(1, Lead::whereIn('phone', ['77132353', '+97477132353'])->where('needful_done', 'booked')->count());
     }
 
     public function test_multi_status_category_badges_merged_on_single_row_and_counted_in_analytics(): void
@@ -650,7 +650,7 @@ class LeadsModulePatchesTest extends TestCase
         ])->assertRedirect();
 
         // Strictly 1 lead row exists, holding BOTH ['cancel', 'inquiry'] and keeping 'cancel' as primary category
-        $this->assertEquals(1, Lead::where('phone', '55592353')->count());
+        $this->assertEquals(1, Lead::where('phone', '+97455592353')->count());
         $lead->refresh();
         $this->assertEquals('cancel', $lead->category);
         $this->assertEquals(['cancel', 'inquiry'], $lead->categories);
@@ -1083,7 +1083,7 @@ class LeadsModulePatchesTest extends TestCase
 
         $storeResponse->assertRedirect(route('leads.index'));
 
-        $lead = Lead::where('phone', '55889900')->firstOrFail();
+        $lead = Lead::where('phone', '+97455889900')->firstOrFail();
         $this->assertEquals('combos_packages', $lead->category);
         $this->assertEquals(['combos_packages'], $lead->categories);
         $this->assertEquals([

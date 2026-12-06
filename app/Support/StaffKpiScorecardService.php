@@ -970,7 +970,7 @@ class StaffKpiScorecardService
         $adConversionPct = $totalAdLeadsCount > 0 ? round(($bookedAdLeadsCount / $totalAdLeadsCount) * 100, 1) : 0.0;
         $adConversionAchievementPct = round(min(100.0, ($adConversionPct / self::AYAN_AD_CONVERSION_TARGET_PCT) * 100), 1);
 
-        $monthlyAds = Schema::hasTable('kpi_monthly_ads')
+        $monthlyAds = Schema::hasTable('monthly_ads')
             ? KpiMonthlyAd::query()->where('plan_month', $selectedMonth)->get(['id', 'phase', 'total_budget', 'target_branch'])
             : collect();
 

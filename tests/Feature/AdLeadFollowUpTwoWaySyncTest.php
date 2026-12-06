@@ -118,7 +118,7 @@ class AdLeadFollowUpTwoWaySyncTest extends TestCase
         $this->assertSame($adEntry->customer_id, $lead->customer_id);
         $this->assertSame('+97455901122', $lead->customer->phone);
         $this->assertSame('Noor Al-Thani', $lead->customer->name);
-        $this->assertSame('55901122', $lead->phone);
+        $this->assertSame('+97455901122', $lead->phone);
         $this->assertSame(['Hair Treatment'], $lead->service_interest);
         $this->assertSame('Paid Ads · Hair Treatment', $lead->source);
         $this->assertSame($this->agentZoya->id, $lead->assigned_agent_id);
@@ -273,7 +273,7 @@ class AdLeadFollowUpTwoWaySyncTest extends TestCase
         $this->assertSame('contacted', $adEntry->status);
 
         $this->actingAs($this->agentAreeba)
-            ->patchJson(route('leads.needful-done', $lead), ['needful_done' => 'no'])
+            ->patchJson(route('leads.needful-done', $lead), ['needful_done' => 'no', 'lost_reason' => 'Not interested'])
             ->assertOk();
 
         $adEntry->refresh();

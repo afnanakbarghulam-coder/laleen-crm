@@ -2286,7 +2286,7 @@ class SocialMediaKpiSystemTest extends TestCase
             ])
             ->assertRedirect();
 
-        $regularWaLead = Lead::where('phone', '55500011')->where('source', 'WhatsApp')->firstOrFail();
+        $regularWaLead = Lead::where('phone', '+97455500011')->where('source', 'WhatsApp')->firstOrFail();
 
         // 0b. Social Media Editor is strictly blocked (`403`) from CRM Leads & Social Leads!
         $this->actingAs($this->specialist)->get(route('leads.index'))->assertForbidden();
@@ -2368,7 +2368,7 @@ class SocialMediaKpiSystemTest extends TestCase
             ])
             ->assertRedirect(route('leads.index', ['tab' => 'social_leads']));
 
-        $organicIgLead = Lead::where('phone', '55512345')->where('source', 'organic_instagram')->firstOrFail();
+        $organicIgLead = Lead::where('phone', '+97455512345')->where('source', 'organic_instagram')->firstOrFail();
         $this->assertSame($todayQatar, $organicIgLead->next_followup_date->toDateString());
         $this->assertNull($organicIgLead->needful_done);
         $this->assertNull($organicIgLead->category);
@@ -2490,9 +2490,9 @@ class SocialMediaKpiSystemTest extends TestCase
         $this->assertNull($organicIgLead->needful_done);
         $this->assertSame(Lead::INBOUND_QUAL_PENDING, $organicIgLead->inbound_qualification_status);
 
-        // Regular WhatsApp leads STILL allow `no` and `disqualified` transitions cleanly (zero impact!)
+        // Regular WhatsApp leads STILL allow `no` (with lost_reason) and `disqualified` transitions cleanly (zero impact!)
         $this->actingAs($chatAgent)
-            ->patchJson(route('leads.needful-done', $regularWaLead), ['needful_done' => 'no'])
+            ->patchJson(route('leads.needful-done', $regularWaLead), ['needful_done' => 'no', 'lost_reason' => 'Not interested'])
             ->assertOk();
         $this->actingAs($chatAgent)
             ->patchJson(route('leads.needful-done', $regularWaLead), ['needful_done' => 'disqualified'])
@@ -2556,7 +2556,7 @@ class SocialMediaKpiSystemTest extends TestCase
             ])
             ->assertRedirect(route('leads.index', ['tab' => 'social_leads']));
 
-        $directTikTokLead = Lead::where('phone', '55567890')->where('source', 'organic_tiktok')->firstOrFail();
+        $directTikTokLead = Lead::where('phone', '+97455567890')->where('source', 'organic_tiktok')->firstOrFail();
         $this->assertNull($directTikTokLead->category);
         $this->assertNull($directTikTokLead->branch);
         $this->assertSame(Lead::INBOUND_QUAL_PENDING, $directTikTokLead->inbound_qualification_status);
@@ -2577,7 +2577,7 @@ class SocialMediaKpiSystemTest extends TestCase
             ])
             ->assertRedirect(route('leads.index', ['tab' => 'social_leads']));
 
-        $duplicateLead = Lead::where('phone', '55512345')->where('id', '!=', $organicIgLead->id)->firstOrFail();
+        $duplicateLead = Lead::where('phone', '+97455512345')->where('id', '!=', $organicIgLead->id)->firstOrFail();
         $this->actingAs($chatAgent)
             ->patchJson(route('leads.needful-done', $duplicateLead), ['needful_done' => 'yes'])
             ->assertOk();
@@ -2593,7 +2593,7 @@ class SocialMediaKpiSystemTest extends TestCase
             ])
             ->assertRedirect(route('leads.index', ['tab' => 'social_leads']));
 
-        $pendingFbLead = Lead::where('phone', '55599999')->where('source', 'organic_facebook')->firstOrFail();
+        $pendingFbLead = Lead::where('phone', '+97455599999')->where('source', 'organic_facebook')->firstOrFail();
         $this->assertNull($pendingFbLead->needful_done);
         $this->assertSame(Lead::INBOUND_QUAL_PENDING, $pendingFbLead->inbound_qualification_status);
 

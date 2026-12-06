@@ -283,17 +283,24 @@ class StaffComplaintController extends Controller
             return $validated;
         }
 
-        $rawPhone = preg_replace('/\D+/', '', (string) $validated['customer_phone']);
-        $normalizedPhone = Customer::normalizePhone($validated['customer_phone']);
-        $phoneCandidates = Customer::phoneMatchVariants($validated['customer_phone']);
+        $rawInput = trim((string) $validated['customer_phone']);
+        $e164Phone = Customer::normalizePhoneE164($rawInput);
+        [, $exactVariants, $strippedDigits] = \App\Models\AdLeadEntry::buildPhoneLookupSets([$rawInput, $e164Phone]);
 
-        if (empty($phoneCandidates)) {
+        if (empty($exactVariants) && empty($strippedDigits)) {
             $validated['customer_id'] = null;
             return $validated;
         }
 
-        $canonicalPhone = $normalizedPhone !== '' ? $normalizedPhone : ($rawPhone !== '' ? $rawPhone : $validated['customer_phone']);
-        $customer = Customer::whereIn('phone', $phoneCandidates)->first();
+        $canonicalPhone = $e164Phone !== '' ? $e164Phone : $rawInput;
+        $customer = Customer::query()
+            ->where(function ($q) use ($exactVariants, $strippedDigits) {
+                \App\Models\AdLeadEntry::applyPhoneCohortClause($q, $exactVariants, $strippedDigits, 'and', 'phone');
+            })
+            ->orderByRaw('CASE WHEN phone = ? THEN 0 ELSE 1 END', [$canonicalPhone])
+            ->orderBy('id')
+            ->first();
+
         if (!$customer) {
             $customer = Customer::create([
                 'phone' => $canonicalPhone,

@@ -51,7 +51,7 @@ class AiScriptController extends Controller
             $request->input('customer_name')
             ?: $request->input('name')
             ?: $lead->customer?->name
-            ?: ($lead->phone ? Customer::where('phone', $lead->phone)->value('name') : null)
+            ?: ($lead->phone ? $this->findCustomerByPhone($lead->phone)?->name : null)
             ?: 'lovely'
         ));
 
@@ -140,7 +140,7 @@ class AiScriptController extends Controller
             ?: $request->input('name')
             ?: $adLead?->customer_name
             ?: $adLead?->customer?->name
-            ?: ($adLead?->phone ? Customer::where('phone', $adLead->phone)->value('name') : null)
+            ?: ($adLead?->phone ? $this->findCustomerByPhone($adLead->phone)?->name : null)
             ?: 'lovely'
         ));
         $contextModifier = $this->resolveContextModifier($request->input('lead_category') ?: $category);
@@ -302,6 +302,21 @@ class AiScriptController extends Controller
         ];
     }
 
+    private function findCustomerByPhone(?string $phone): ?Customer
+    {
+        [, $exactVariants, $strippedDigits] = AdLeadEntry::buildPhoneLookupSets([$phone]);
+        if (empty($exactVariants) && empty($strippedDigits)) {
+            return null;
+        }
+
+        return Customer::query()
+            ->where(function ($q) use ($exactVariants, $strippedDigits) {
+                AdLeadEntry::applyPhoneCohortClause($q, $exactVariants, $strippedDigits, 'and', 'phone');
+            })
+            ->orderBy('id')
+            ->first();
+    }
+
     /**
      * Query read-only Salon CRM history (Customer & completed Appointments)
      * for the given client or phone number.
@@ -309,18 +324,13 @@ class AiScriptController extends Controller
     private function resolveSalonClientHistory(?Customer $customer, ?string $phone): array
     {
         $rawPhone = trim((string) $phone);
-        [$countryCode, $localNumber] = Lead::splitPhone($rawPhone);
-        $normalizedPhone = Lead::normalizePhone($countryCode, $localNumber);
-        $phoneCandidates = array_values(array_unique(array_merge(
-            Customer::phoneMatchVariants($rawPhone),
-            array_filter([$normalizedPhone, $rawPhone])
-        )));
+        [, $exactVariants, $strippedDigits] = AdLeadEntry::buildPhoneLookupSets([$rawPhone, $customer?->phone]);
 
-        if (!$customer && !empty($phoneCandidates)) {
-            $customer = Customer::whereIn('phone', $phoneCandidates)->first();
+        if (!$customer && (!empty($exactVariants) || !empty($strippedDigits))) {
+            $customer = $this->findCustomerByPhone($rawPhone);
         }
 
-        if (!$customer && empty($phoneCandidates)) {
+        if (!$customer && empty($exactVariants) && empty($strippedDigits)) {
             return [
                 'completed_visits' => 0,
                 'last_service' => null,
@@ -333,14 +343,14 @@ class AiScriptController extends Controller
         $loyaltyPoints = (int) ($customer?->loyalty_points ?? 0);
 
         $completedQuery = Appointment::where('status', 'completed')
-            ->where(function ($q) use ($customer, $phoneCandidates) {
+            ->where(function ($q) use ($customer, $exactVariants, $strippedDigits) {
                 if ($customer) {
                     $q->where('customer_id', $customer->id);
-                    if (!empty($phoneCandidates)) {
-                        $q->orWhereIn('phone', $phoneCandidates);
+                    if (!empty($exactVariants) || !empty($strippedDigits)) {
+                        AdLeadEntry::applyPhoneCohortClause($q, $exactVariants, $strippedDigits, 'or', 'phone');
                     }
                 } else {
-                    $q->whereIn('phone', $phoneCandidates);
+                    AdLeadEntry::applyPhoneCohortClause($q, $exactVariants, $strippedDigits, 'and', 'phone');
                 }
             });
 

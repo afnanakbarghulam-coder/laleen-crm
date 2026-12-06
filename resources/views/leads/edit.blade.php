@@ -81,8 +81,9 @@
                             @include('leads._service-interest-select', ['uid' => 'edit-' . $lead->id, 'services' => $services ?? [], 'serviceCombos' => $serviceCombos ?? collect(), 'selected' => $lead->service_interest ?? []])
                         </div>
                         <div class="col-md-6">
-                            <label class="form-label">Next Follow-up Date <span class="text-danger">*</span></label>
-                            <input type="date" name="next_followup_date" class="form-control next-followup-date-input" required
+                            <label class="form-label">Next Follow-up Date @if (!in_array($lead->needful_done, \App\Models\Lead::CLOSED_STATUSES, true))<span class="text-danger">*</span>@endif</label>
+                            <input type="date" name="next_followup_date" class="form-control next-followup-date-input"
+                                {{ in_array($lead->needful_done, \App\Models\Lead::CLOSED_STATUSES, true) ? '' : 'required' }}
                                 value="{{ optional($lead->next_followup_date)->format('Y-m-d') }}">
                         </div>
 
@@ -120,6 +121,59 @@
                                         <option value="yes" {{ $lead->needful_done === 'yes' ? 'selected' : '' }}>Contacted</option>
                                     </select>
                                 @endif
+                            </div>
+                        @elseif ($lead->needful_done !== 'booked')
+                            @php
+                                $rawSavedLost = trim((string) ($lead->lost_reason ?? ''));
+                                $editLostBase = $rawSavedLost;
+                                $editLostNote = '';
+                                if (str_starts_with($rawSavedLost, 'Other: ')) {
+                                    $editLostBase = 'Other';
+                                    $editLostNote = substr($rawSavedLost, 7);
+                                }
+                            @endphp
+                            <div class="col-md-6">
+                                <label class="form-label" for="editLeadStatus-{{ $lead->id }}">Status</label>
+                                <select id="editLeadStatus-{{ $lead->id }}" name="needful_done" class="form-select js-edit-lead-status">
+                                    <option value="" {{ !$lead->needful_done ? 'selected' : '' }}>Pending</option>
+                                    @foreach (\App\Models\Lead::MANUAL_NEEDFUL_STATUSES as $stKey => $stLabel)
+                                        <option value="{{ $stKey }}" {{ $lead->needful_done === $stKey ? 'selected' : '' }}>{{ $stLabel }}</option>
+                                    @endforeach
+                                </select>
+                            </div>
+                            <div class="col-md-6 js-edit-lost-reason-wrap {{ $lead->needful_done === 'no' ? '' : 'd-none' }}">
+                                <label class="form-label" for="editLeadLostReason-{{ $lead->id }}">Lost Reason <span class="text-danger">*</span></label>
+                                <select id="editLeadLostReason-{{ $lead->id }}"
+                                    name="lost_reason"
+                                    class="form-select js-edit-lost-reason-select"
+                                    {{ $lead->needful_done === 'no' ? 'required' : '' }}>
+                                    <option value="">-- Select Lost Reason --</option>
+                                    @foreach (\App\Models\Lead::LOST_REASONS as $reasonOpt)
+                                        <option value="{{ $reasonOpt }}" {{ $editLostBase === $reasonOpt ? 'selected' : '' }}>{{ $reasonOpt }}</option>
+                                    @endforeach
+                                    @if ($editLostBase !== '' && !in_array($editLostBase, \App\Models\Lead::LOST_REASONS, true))
+                                        <option value="{{ $editLostBase }}" selected>{{ $editLostBase }}</option>
+                                    @endif
+                                </select>
+                            </div>
+                            <div class="col-md-6 js-edit-lost-note-wrap {{ ($lead->needful_done === 'no' && $editLostBase === 'Other') ? '' : 'd-none' }}">
+                                <label class="form-label" for="editLeadLostNote-{{ $lead->id }}">Short Note (Optional)</label>
+                                <input type="text"
+                                    id="editLeadLostNote-{{ $lead->id }}"
+                                    name="lost_reason_note"
+                                    class="form-control"
+                                    maxlength="80"
+                                    value="{{ $editLostNote }}"
+                                    placeholder="Optional detail">
+                            </div>
+                            <div class="col-md-6 js-edit-disq-reason-wrap {{ $lead->needful_done === 'disqualified' ? '' : 'd-none' }}">
+                                <label class="form-label" for="editLeadDisqReason-{{ $lead->id }}">Disqualification Reason</label>
+                                <select id="editLeadDisqReason-{{ $lead->id }}" name="disqualification_reason" class="form-select">
+                                    <option value="">-- Optional Reason --</option>
+                                    @foreach (\App\Models\Lead::DISQUALIFICATION_REASONS as $disqOpt)
+                                        <option value="{{ $disqOpt }}" {{ trim((string) ($lead->disqualification_reason ?? '')) === $disqOpt ? 'selected' : '' }}>{{ $disqOpt }}</option>
+                                    @endforeach
+                                </select>
                             </div>
                         @endif
 

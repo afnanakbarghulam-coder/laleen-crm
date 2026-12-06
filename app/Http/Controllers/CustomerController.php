@@ -762,6 +762,7 @@ class CustomerController extends Controller
                 if ($normalizedPhone === '') {
                     continue;
                 }
+                $canonicalE164Phone = Customer::normalizePhoneE164($customer->phone) ?: $normalizedPhone;
 
                 $overdueRows = $overdueRowsByCustomer->get($cid, collect());
                 $dueDetail = $dueDetailsMap[$cid] ?? null;
@@ -827,9 +828,21 @@ class CustomerController extends Controller
                     ?: Customer::normalizeBranch($clientCompleted->first()?->branch ?? null);
                 $leadsHasBranch = Schema::hasColumn('leads', 'branch');
 
-                $openLead = Lead::findOpenLeadByPhone($normalizedPhone, $customer->id);
+                $openLead = Lead::findOpenLeadByPhone($canonicalE164Phone, $customer->id);
 
                 if ($openLead) {
+                    $hasLinkedAdLead = !empty($openLead->ad_lead_id)
+                        || (Schema::hasTable('ad_lead_entries')
+                            && Schema::hasColumn('ad_lead_entries', 'lead_id')
+                            && AdLeadEntry::where('lead_id', $openLead->id)->exists());
+                    $isAlreadyContacted = strtolower(trim((string) ($openLead->needful_done ?? ''))) === 'yes';
+                    $isActiveWinBack = $openLead->hasCategory(['cancel', 'no_show']);
+
+                    // Never overwrite active Paid Ad, already-Contacted, or Cancel/No-Show win-back leads
+                    if ($hasLinkedAdLead || $isAlreadyContacted || $isActiveWinBack) {
+                        continue;
+                    }
+
                     $alreadyScheduledForToday = $openLead->next_followup_date && $openLead->next_followup_date->isSameDay($today);
                     $existingServices = is_array($openLead->service_interest) ? $openLead->service_interest : [];
                     $mergedServices = array_values(array_unique(array_filter(array_map('trim', array_merge($existingServices, $dueServices)))));
@@ -845,22 +858,26 @@ class CustomerController extends Controller
 
                     $leadUpdate = [
                         'customer_id' => $openLead->customer_id ?: $customer->id,
-                        'phone' => $openLead->phone ?: $normalizedPhone,
+                        'phone' => $canonicalE164Phone ?: $openLead->phone,
                         'category' => Lead::resolvePrimaryCategory($mergedCategories) ?: 'follow_up',
                         'categories' => $mergedCategories,
                         'service_interest' => !empty($mergedServices) ? $mergedServices : $dueServices,
                         'next_followup_date' => $nextFollowup,
-                        'needful_done' => null,
+                        'needful_done' => $openLead->needful_done,
                         'customer_remarks' => $newRemarks,
                     ];
                     if ($leadsHasBranch && $resolvedLeadBranch) {
                         $leadUpdate['branch'] = $openLead->branch ?: $resolvedLeadBranch;
                     }
+                    // Preserve existing organic social source on merge (never overwrite KPI 5 attribution)
+                    if ($openLead->isOrganicSocialLead()) {
+                        unset($leadUpdate['source']);
+                    }
                     $openLead->update($leadUpdate);
                     $openLead->touch();
                 } else {
                     $leadCreate = [
-                        'phone' => $normalizedPhone,
+                        'phone' => $canonicalE164Phone,
                         'customer_id' => $customer->id,
                         'category' => 'follow_up',
                         'categories' => ['follow_up'],
@@ -977,10 +994,11 @@ class CustomerController extends Controller
 
     public function store(Request $request)
     {
-        if ($request->filled('phone')) {
-            $normalizedPhone = Customer::normalizePhone($request->input('phone'));
-            if ($normalizedPhone !== '') {
-                $request->merge(['phone' => $normalizedPhone]);
+        $rawInputPhone = trim((string) $request->input('phone', ''));
+        if ($rawInputPhone !== '') {
+            $e164Phone = Customer::normalizePhoneE164($rawInputPhone);
+            if ($e164Phone !== '') {
+                $request->merge(['phone' => $e164Phone]);
             }
         }
 
@@ -997,13 +1015,34 @@ class CustomerController extends Controller
             $validated['branch'] = $submittedBranch;
         }
 
-        $phoneCandidates = Customer::phoneMatchVariants($validated['phone']);
+        $canonicalPhone = Customer::normalizePhoneE164($validated['phone']) ?: $validated['phone'];
+        $validated['phone'] = $canonicalPhone;
 
-        $customer = Customer::whereIn('phone', $phoneCandidates)->first();
+        [, $exactVariants, $strippedDigits] = AdLeadEntry::buildPhoneLookupSets([$rawInputPhone, $canonicalPhone]);
+
+        $customer = (!empty($exactVariants) || !empty($strippedDigits))
+            ? Customer::query()
+                ->where(function ($q) use ($exactVariants, $strippedDigits) {
+                    AdLeadEntry::applyPhoneCohortClause($q, $exactVariants, $strippedDigits, 'and', 'phone');
+                })
+                ->orderByRaw('CASE WHEN phone = ? THEN 0 ELSE 1 END', [$canonicalPhone])
+                ->orderBy('id')
+                ->first()
+            : null;
+
         if ($customer) {
+            $targetPhone = $customer->phone;
+            if ($canonicalPhone !== '' && $customer->phone !== $canonicalPhone) {
+                $collision = Customer::where('phone', $canonicalPhone)
+                    ->where('id', '!=', $customer->id)
+                    ->exists();
+                if (!$collision) {
+                    $targetPhone = $canonicalPhone;
+                }
+            }
             $updateAttrs = [
                 'name' => $validated['name'],
-                'phone' => $validated['phone'],
+                'phone' => $targetPhone,
                 'email' => $validated['email'] ?? $customer->email,
             ];
             if ($submittedBranch && Schema::hasColumn('customers', 'branch')) {
@@ -1024,19 +1063,42 @@ class CustomerController extends Controller
     public function update(Request $request, Customer $customer)
     {
         $previousPhone = (string) $customer->phone;
+        $rawInputPhone = trim((string) $request->input('phone', ''));
 
-        if ($request->filled('phone')) {
-            $normalizedPhone = Customer::normalizePhone($request->input('phone'));
-            if ($normalizedPhone !== '') {
-                $request->merge(['phone' => $normalizedPhone]);
+        if ($rawInputPhone !== '') {
+            $e164Phone = Customer::normalizePhoneE164($rawInputPhone);
+            if ($e164Phone !== '') {
+                $request->merge(['phone' => $e164Phone]);
             }
         }
 
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:255'],
-            'phone' => ['required', 'string', 'max:255', Rule::unique('customers', 'phone')->ignore($customer->id)],
+            'phone' => [
+                'required',
+                'string',
+                'max:255',
+                function (string $attribute, mixed $value, \Closure $fail) use ($customer, $rawInputPhone): void {
+                    $target = Customer::normalizePhoneE164((string) $value) ?: (string) $value;
+                    [, $exactVariants, $strippedDigits] = AdLeadEntry::buildPhoneLookupSets([$rawInputPhone, $target]);
+                    if (empty($exactVariants) && empty($strippedDigits)) {
+                        return;
+                    }
+                    $exists = Customer::query()
+                        ->where('id', '!=', $customer->id)
+                        ->where(function ($q) use ($exactVariants, $strippedDigits) {
+                            AdLeadEntry::applyPhoneCohortClause($q, $exactVariants, $strippedDigits, 'and', 'phone');
+                        })
+                        ->exists();
+                    if ($exists) {
+                        $fail('The phone number has already been taken by another client.');
+                    }
+                },
+            ],
             'branch' => ['nullable', 'string', 'max:60'],
         ]);
+
+        $validated['phone'] = Customer::normalizePhoneE164($validated['phone']) ?: $validated['phone'];
 
         unset($validated['branch']);
         if ($request->has('branch') && Schema::hasColumn('customers', 'branch')) {
@@ -1105,31 +1167,31 @@ class CustomerController extends Controller
      */
     private function syncCustomerProfileAcrossModules(Customer $customer, ?string $previousPhone = null): void
     {
-        $normalizedPhone = Customer::normalizePhone($customer->phone);
+        $normalizedLocalPhone = Customer::normalizePhone($customer->phone);
+        $canonicalE164Phone = Customer::normalizePhoneE164($customer->phone) ?: (string) $customer->phone;
+        $canonicalLocalPhone = $normalizedLocalPhone !== '' ? $normalizedLocalPhone : (string) $customer->phone;
 
-        $phoneCandidates = array_values(array_unique(array_merge(
-            Customer::phoneMatchVariants((string) $customer->phone),
-            $previousPhone ? Customer::phoneMatchVariants($previousPhone) : []
-        )));
-
-        $canonicalPhone = $normalizedPhone !== '' ? $normalizedPhone : (string) $customer->phone;
+        [, $exactVariants, $strippedDigits] = AdLeadEntry::buildPhoneLookupSets([
+            (string) $customer->phone,
+            $previousPhone,
+        ]);
 
         // 1. Appointments / Bookings
-        Appointment::where(function ($q) use ($customer, $phoneCandidates) {
+        Appointment::where(function ($q) use ($customer, $exactVariants, $strippedDigits) {
             $q->where('customer_id', $customer->id);
-            if (!empty($phoneCandidates)) {
-                $q->orWhereIn('phone', $phoneCandidates);
+            if (!empty($exactVariants) || !empty($strippedDigits)) {
+                AdLeadEntry::applyPhoneCohortClause($q, $exactVariants, $strippedDigits, 'or', 'phone');
             }
         })->update([
             'customer_id' => $customer->id,
             'customer_name' => $customer->name,
-            'phone' => $canonicalPhone,
+            'phone' => $canonicalLocalPhone,
         ]);
 
-        // 2. Leads (link customer_id + normalize phone + update cached name columns if present)
+        // 2. Leads (link customer_id + canonical E.164 phone + update cached name columns if present)
         $leadUpdate = [
             'customer_id' => $customer->id,
-            'phone' => $canonicalPhone,
+            'phone' => $canonicalE164Phone,
         ];
         if (Schema::hasColumn('leads', 'customer_name')) {
             $leadUpdate['customer_name'] = $customer->name;
@@ -1138,37 +1200,37 @@ class CustomerController extends Controller
             $leadUpdate['name'] = $customer->name;
         }
 
-        Lead::where(function ($q) use ($customer, $phoneCandidates) {
+        Lead::where(function ($q) use ($customer, $exactVariants, $strippedDigits) {
             $q->where('customer_id', $customer->id);
-            if (!empty($phoneCandidates)) {
-                $q->orWhereIn('phone', $phoneCandidates);
+            if (!empty($exactVariants) || !empty($strippedDigits)) {
+                AdLeadEntry::applyPhoneCohortClause($q, $exactVariants, $strippedDigits, 'or', 'phone');
             }
         })->update($leadUpdate);
 
         // 3. Paid Ad Lead Entries
         if (Schema::hasTable('ad_lead_entries')) {
-            AdLeadEntry::where(function ($q) use ($customer, $phoneCandidates) {
+            AdLeadEntry::where(function ($q) use ($customer, $exactVariants, $strippedDigits) {
                 $q->where('customer_id', $customer->id);
-                if (!empty($phoneCandidates)) {
-                    $q->orWhereIn('phone', $phoneCandidates);
+                if (!empty($exactVariants) || !empty($strippedDigits)) {
+                    AdLeadEntry::applyPhoneCohortClause($q, $exactVariants, $strippedDigits, 'or', 'phone');
                 }
             })->update([
                 'customer_id' => $customer->id,
                 'customer_name' => $customer->name,
-                'phone' => $canonicalPhone,
+                'phone' => $canonicalLocalPhone,
             ]);
         }
 
         // 4. Staff Complaints
-        StaffComplaint::where(function ($q) use ($customer, $phoneCandidates) {
+        StaffComplaint::where(function ($q) use ($customer, $exactVariants, $strippedDigits) {
             $q->where('customer_id', $customer->id);
-            if (!empty($phoneCandidates)) {
-                $q->orWhereIn('customer_phone', $phoneCandidates);
+            if (!empty($exactVariants) || !empty($strippedDigits)) {
+                AdLeadEntry::applyPhoneCohortClause($q, $exactVariants, $strippedDigits, 'or', 'customer_phone');
             }
         })->update([
             'customer_id' => $customer->id,
             'customer_name' => $customer->name,
-            'customer_phone' => $canonicalPhone,
+            'customer_phone' => $canonicalE164Phone,
         ]);
     }
 

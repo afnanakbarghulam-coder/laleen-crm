@@ -304,7 +304,7 @@ class LeadGeneralInquiryOptionTest extends TestCase
             ->assertSessionHasNoErrors()
             ->assertRedirect();
 
-        $hairLead = Lead::where('phone', '55992211')->firstOrFail();
+        $hairLead = Lead::where('phone', '+97455992211')->firstOrFail();
         $this->assertSame([Lead::GENERAL_HAIRSTYLE_OPTION], $hairLead->service_interest);
         $this->assertSame(2, Service::count(), 'Master services table must stay untouched');
         $this->assertDatabaseMissing('services', ['name' => Lead::GENERAL_HAIRSTYLE_OPTION]);

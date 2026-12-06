@@ -105,11 +105,12 @@ class AdLeadFollowUpSyncService
                     hintCustomer: $entry->customer
                 );
 
-                // Normalize phone into Lead's storage convention while keeping E.164 on Customer
+                // Normalize phone into canonical E.164 for Lead Management parity with Customer
                 [$cc, $local] = Lead::splitPhone((string) ($entry->phone ?: $canonicalCustomer?->phone));
-                $leadPhone = Lead::normalizePhone($cc, $local);
+                $leadPhone = Lead::normalizePhoneE164($cc, $local);
                 if ($leadPhone === '') {
-                    $leadPhone = Customer::normalizePhone((string) $entry->phone) ?: trim((string) $entry->phone);
+                    $leadPhone = Customer::normalizePhoneE164((string) ($entry->phone ?: $canonicalCustomer?->phone))
+                        ?: trim((string) $entry->phone);
                 }
 
                 // 2. Deduplicate: check existing FK link first, then reverse FK, then open Lead by normalized phone / customer_id
@@ -224,7 +225,7 @@ class AdLeadFollowUpSyncService
                     if (Schema::hasColumn('leads', 'ad_lead_id')) {
                         $leadUpdate['ad_lead_id'] = $entry->id;
                     }
-                    if (Schema::hasColumn('leads', 'source')) {
+                    if (Schema::hasColumn('leads', 'source') && ! $lead->isOrganicSocialLead()) {
                         $leadUpdate['source'] = $sourceLabel;
                     }
                     if (Schema::hasColumn('leads', 'branch') && ! empty($entry->branch)) {
