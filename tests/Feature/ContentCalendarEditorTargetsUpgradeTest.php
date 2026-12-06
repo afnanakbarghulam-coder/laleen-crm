@@ -549,4 +549,195 @@ class ContentCalendarEditorTargetsUpgradeTest extends TestCase
             ])
             ->assertForbidden();
     }
+
+    public function test_no_reel_stories_only_option_excludes_from_on_time_denominator_and_restores_seamlessly(): void
+    {
+        // Seed week 2026-10-05 inside full past month October 2026
+        $this->actingAs($this->editor)
+            ->get(route('kpi.content-calendar.index', ['week' => '2026-10-05']))
+            ->assertOk();
+
+        $monday = SocialContentPlan::where('week_start_date', '2026-10-05')->where('day_of_week', 'Monday')->firstOrFail();
+        $tuesday = SocialContentPlan::where('week_start_date', '2026-10-05')->where('day_of_week', 'Tuesday')->firstOrFail();
+
+        // Monday: real video posted on time
+        Carbon::setTestNow(Carbon::create(2026, 10, 5, 18, 0, 0, 'Asia/Qatar'));
+        $this->actingAs($this->editor)
+            ->patchJson(route('kpi.content-calendar.inline-update', $monday), [
+                'focus' => 'Hair Gloss Reel',
+                'format' => 'Reel / Short Video',
+                'proof_url' => 'https://instagram.com/reel/oct_mon_reel',
+                'month_key' => '2026-10',
+            ])
+            ->assertOk()
+            ->assertJsonPath('plan.status', 'posted')
+            ->assertJsonPath('plan.on_time', true);
+
+        // Tuesday: set to "No Reel (Stories Only)" — no proof URL needed, excluded from feed-post count (total_days drops 7 -> 6)
+        $resStoriesOnly = $this->actingAs($this->editor)
+            ->patchJson(route('kpi.content-calendar.inline-update', $tuesday), [
+                'format' => SocialContentPlan::FORMAT_STORIES_ONLY,
+                'month_key' => '2026-10',
+            ]);
+
+        $resStoriesOnly->assertOk()
+            ->assertJsonPath('plan.format', 'No Reel (Stories Only)')
+            ->assertJsonPath('plan.content_type', 'stories_only')
+            ->assertJsonPath('plan.is_stories_only', true)
+            ->assertJsonPath('plan.is_reel_skipped', true)
+            ->assertJsonPath('weekly_stats.total_days', 6)
+            ->assertJsonPath('weekly_stats.stories_only_count', 1)
+            ->assertJsonPath('weekly_stats.completed_count', 1);
+
+        // Attempting to toggle Posted on a Stories-Only row cleanly rejects with 422
+        $this->actingAs($this->editor)
+            ->patchJson(route('kpi.content-calendar.toggle-status', $tuesday), [
+                'field' => 'posted',
+                'proof_url' => 'https://instagram.com/reel/should_not_post',
+            ])
+            ->assertStatus(422);
+
+        // Log 4 stories on Tuesday (Stories-Only day) -> MUST still count toward 15-pt Daily Stories KPI
+        $this->actingAs($this->editor)
+            ->patchJson(route('kpi.content-calendar.daily-stories'), [
+                'date' => '2026-10-06',
+                'stories_count' => 4,
+                'month_key' => '2026-10',
+            ])
+            ->assertOk();
+
+        // Evaluate October 2026 KPI (from Nov 20, 2026):
+        // On-Time Plan Execution must be 1/1 = 100% (5.0/5 pts) because Tuesday's Stories-Only slot is excluded!
+        // Daily Stories still counts Tuesday's 4 stories out of 124 expected (31 days * 4).
+        Carbon::setTestNow(Carbon::create(2026, 11, 20, 14, 0, 0, 'Asia/Qatar'));
+        $pCal = app(SocialMediaKpiScoreService::class)
+            ->buildEditorScorecard('2026-10', $this->editor)['pillars']['calendar_execution'];
+
+        $this->assertSame(1, $pCal['planned_count']);
+        $this->assertSame(1, $pCal['posted_on_time_count']);
+        $this->assertEquals(100.0, $pCal['on_time_pct']);
+        $this->assertEquals(5.0, $pCal['on_time_points']);
+        $this->assertSame(4, $pCal['stories_capped_total']);
+        $this->assertSame(124, $pCal['stories_expected_mtd']);
+
+        // Switching Tuesday back to "Reel / Short Video" restores normal pending video slot seamlessly
+        $restoreRes = $this->actingAs($this->editor)
+            ->patchJson(route('kpi.content-calendar.inline-update', $tuesday), [
+                'format' => 'Reel / Short Video',
+                'month_key' => '2026-10',
+            ]);
+
+        $restoreRes->assertOk()
+            ->assertJsonPath('plan.is_stories_only', false)
+            ->assertJsonPath('plan.is_reel_skipped', false)
+            ->assertJsonPath('plan.content_type', 'video')
+            ->assertJsonPath('plan.status', 'pending')
+            ->assertJsonPath('weekly_stats.total_days', 7)
+            ->assertJsonPath('weekly_stats.stories_only_count', 0);
+    }
+
+    public function test_daily_stories_plan_persists_independently_of_stories_count_for_reel_and_stories_only_days(): void
+    {
+        $this->actingAs($this->editor)
+            ->get(route('kpi.content-calendar.index', ['week' => '2026-11-16']))
+            ->assertOk();
+
+        $monday = SocialContentPlan::where('week_start_date', '2026-11-16')->where('day_of_week', 'Monday')->firstOrFail();
+        $tuesday = SocialContentPlan::where('week_start_date', '2026-11-16')->where('day_of_week', 'Tuesday')->firstOrFail();
+
+        // Monday is a Reel + Stories day (with an extra 2nd post too)
+        $monday->update(['focus' => 'Monday Keratin Reel', 'format' => 'Reel / Short Video']);
+        $this->actingAs($this->editor)
+            ->postJson(route('kpi.content-calendar.add-item'), [
+                'week_start_date' => '2026-11-16',
+                'day_of_week' => 'Monday',
+            ])
+            ->assertCreated();
+
+        // Tuesday is a No Reel (Stories Only) day
+        $tuesday->update(['format' => SocialContentPlan::FORMAT_STORIES_ONLY]);
+
+        // 1. Log 3 stories on Monday first
+        $this->actingAs($this->editor)
+            ->patchJson(route('kpi.content-calendar.daily-stories'), [
+                'date' => '2026-11-16',
+                'stories_count' => 3,
+                'month_key' => '2026-11',
+            ])
+            ->assertOk()
+            ->assertJsonPath('stories_count', 3);
+
+        // 2. Save a long multi-line stories_plan (> 255 chars) WITHOUT sending stories_count -> count MUST stay 3!
+        $longPlan = "Story 1: Morning salon prep & Arabic coffee welcome at Old Airport.\n"
+            . "Story 2: Live keratin gloss application behind-the-scenes clip with stylist tip.\n"
+            . "Story 3: Poll sticker asking clients their favorite winter hair shade (Espresso vs Caramel).\n"
+            . "Story 4: Limited evening slots open today — direct WhatsApp booking sticker for both branches.";
+        $this->assertGreaterThan(255, strlen($longPlan));
+
+        $this->actingAs($this->editor)
+            ->patchJson(route('kpi.content-calendar.daily-stories'), [
+                'date' => '2026-11-16',
+                'stories_plan' => $longPlan,
+                'month_key' => '2026-11',
+            ])
+            ->assertOk()
+            ->assertJsonPath('stories_count', 3)
+            ->assertJsonPath('stories_plan', $longPlan);
+
+        // 3. Click pill 4 (sending ONLY stories_count) -> stories_plan MUST NOT be wiped!
+        $this->actingAs($this->editor)
+            ->patchJson(route('kpi.content-calendar.daily-stories'), [
+                'date' => '2026-11-16',
+                'stories_count' => 4,
+                'month_key' => '2026-11',
+            ])
+            ->assertOk()
+            ->assertJsonPath('stories_count', 4)
+            ->assertJsonPath('stories_plan', $longPlan);
+
+        // 4. Save stories_plan + count on Tuesday's No Reel (Stories Only) day
+        $tuePlan = "1. Client review repost\n2. Nail art close-up\n3. Open slots poll\n4. WhatsApp CTA";
+        $this->actingAs($this->editor)
+            ->patchJson(route('kpi.content-calendar.daily-stories'), [
+                'date' => '2026-11-17',
+                'stories_plan' => $tuePlan,
+                'stories_count' => 4,
+                'month_key' => '2026-11',
+            ])
+            ->assertOk()
+            ->assertJsonPath('stories_count', 4)
+            ->assertJsonPath('stories_plan', $tuePlan);
+
+        // 5. Reload calendar page -> both plans render cleanly, and Monday's 2nd post does NOT duplicate the story plan textarea (strictly 7 total)
+        $page = $this->actingAs($this->editor)
+            ->get(route('kpi.content-calendar.index', ['week' => '2026-11-16']))
+            ->assertOk();
+
+        $page->assertSee('Morning salon prep')
+            ->assertSee('Client review repost')
+            ->assertSee('Stories Only');
+        $this->assertSame(7, substr_count($page->getContent(), 'class="wcc-story-plan-input js-wcc-story-plan'));
+    }
+
+    public function test_calendar_html_removes_branch_and_assign_dropdowns_and_uses_day_and_stories_header(): void
+    {
+        $resp = $this->actingAs($this->editor)
+            ->get(route('kpi.content-calendar.index', ['week' => '2026-11-16']))
+            ->assertOk();
+
+        $resp->assertSee('Day &amp; Stories', false)
+            ->assertSee('No Reel (Stories Only)')
+            ->assertSee('placeholder="Stories plan..."', false)
+            ->assertDontSee('Day &amp; Assign', false)
+            ->assertDontSee('data-field="branch"', false)
+            ->assertDontSee('data-field="assigned_to"', false)
+            ->assertDontSee('<option value="">Assign</option>', false)
+            ->assertDontSee('All Branches');
+
+        // Backend silently defaults branch to 'All Branches' and auto-assigns active Editor
+        $monday = SocialContentPlan::where('week_start_date', '2026-11-16')->where('day_of_week', 'Monday')->firstOrFail();
+        $this->assertSame('All Branches', $monday->branch);
+        $this->assertSame($this->editor->id, $monday->assigned_user_id);
+        $this->assertSame($this->editor->name, $monday->assigned_to);
+    }
 }

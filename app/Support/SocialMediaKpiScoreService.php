@@ -263,7 +263,7 @@ class SocialMediaKpiScoreService
         }
 
         $calPlannedItems = $calendarPlans->filter(function (SocialContentPlan $p): bool {
-            return !$p->is_reel_skipped && $p->hasPlannedContent();
+            return !$p->is_reel_skipped && !$p->isStoriesOnly() && $p->hasPlannedContent();
         });
         $calCompletedItems = $calPlannedItems->filter(fn (SocialContentPlan $p): bool => $p->isCompleted());
         $calOnTimeItems = $calCompletedItems->filter(fn (SocialContentPlan $p): bool => ($p->on_time ?? true) === true);

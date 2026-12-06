@@ -33,6 +33,8 @@ class SocialContentPlan extends Model
         'Wakrah',
     ];
 
+    public const FORMAT_STORIES_ONLY = 'No Reel (Stories Only)';
+
     public const FORMATS = [
         'Reel / Short Video',
         'Before / After Reel',
@@ -41,6 +43,7 @@ class SocialContentPlan extends Model
         'Static Graphic / Story',
         'Story Series (3 Frames)',
         'Static Offer Post',
+        self::FORMAT_STORIES_ONLY,
     ];
 
     public const REEL_PILLARS = [
@@ -58,6 +61,7 @@ class SocialContentPlan extends Model
     public const CONTENT_TYPE_STATIC = 'static';
     public const CONTENT_TYPE_GRAPHIC = 'graphic';
     public const CONTENT_TYPE_STORY = 'story';
+    public const CONTENT_TYPE_STORIES_ONLY = 'stories_only';
 
     public const PLATFORMS = [
         'instagram' => 'IG',
@@ -176,11 +180,24 @@ class SocialContentPlan extends Model
                     : 'pending';
             }
 
-            // Auto-derive content_type from format when format changed or content_type is empty
-            if ($plan->isDirty('format') || empty($plan->content_type)) {
-                $derived = $plan->deriveContentType();
-                if ($derived !== null) {
-                    $plan->content_type = $derived;
+            // Handle "No Reel (Stories Only)" cleanly vs normal feed/video formats
+            if ($plan->isStoriesOnly()) {
+                $plan->content_type = self::CONTENT_TYPE_STORIES_ONLY;
+                $plan->is_reel_skipped = true;
+                $plan->status = 'pending';
+                $plan->posted_at = null;
+                $plan->is_reel_posted = false;
+                $plan->reel_posted_at = null;
+            } else {
+                if ($plan->isDirty('format')) {
+                    $plan->is_reel_skipped = false;
+                }
+                // Auto-derive content_type from format when format changed or content_type is empty
+                if ($plan->isDirty('format') || empty($plan->content_type)) {
+                    $derived = $plan->deriveContentType();
+                    if ($derived !== null) {
+                        $plan->content_type = $derived;
+                    }
                 }
             }
 
@@ -245,8 +262,32 @@ class SocialContentPlan extends Model
         return (string) ($this->proof_url ?? $this->reel_link ?? '');
     }
 
+    public function isStoriesOnly(?string $format = null): bool
+    {
+        $target = strtolower(trim((string) ($format ?? $this->format ?? '')));
+        if ($target !== '' && (str_contains($target, 'no reel') || str_contains($target, 'stories only'))) {
+            return true;
+        }
+
+        if ($format === null) {
+            if (strtolower(trim((string) $this->content_type)) === self::CONTENT_TYPE_STORIES_ONLY) {
+                return true;
+            }
+
+            if ((bool) $this->is_reel_skipped === true) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     public function isStoryFormat(?string $format = null): bool
     {
+        if ($this->isStoriesOnly($format)) {
+            return false;
+        }
+
         $target = trim((string) ($format ?? $this->format ?? ''));
 
         return $target !== '' && stripos($target, 'story') !== false;
@@ -254,6 +295,10 @@ class SocialContentPlan extends Model
 
     public function isReelFormat(?string $format = null): bool
     {
+        if ($this->isStoriesOnly($format)) {
+            return false;
+        }
+
         $target = trim((string) ($format ?? $this->format ?? ''));
         if ($target === '') {
             return filled($this->reel_content);
@@ -266,6 +311,10 @@ class SocialContentPlan extends Model
 
     public function deriveContentType(?string $format = null): ?string
     {
+        if ($this->isStoriesOnly($format)) {
+            return self::CONTENT_TYPE_STORIES_ONLY;
+        }
+
         $target = strtolower(trim((string) ($format ?? $this->format ?? '')));
         if ($target !== '') {
             if (str_contains($target, 'reel') || str_contains($target, 'video') || str_contains($target, 'tiktok')) {
@@ -294,7 +343,7 @@ class SocialContentPlan extends Model
 
     public function isVideo(): bool
     {
-        if ($this->is_reel_skipped) {
+        if ($this->is_reel_skipped || $this->isStoriesOnly()) {
             return false;
         }
 
@@ -311,6 +360,10 @@ class SocialContentPlan extends Model
 
     public function hasPlannedContent(): bool
     {
+        if ($this->is_reel_skipped || $this->isStoriesOnly()) {
+            return false;
+        }
+
         return filled($this->focus)
             || filled($this->format)
             || filled($this->effectiveVisualConcept())
@@ -372,6 +425,10 @@ class SocialContentPlan extends Model
 
     public function isCompleted(): bool
     {
+        if ($this->isStoriesOnly()) {
+            return false;
+        }
+
         if ($this->status === 'posted') {
             return true;
         }

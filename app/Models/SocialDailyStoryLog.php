@@ -16,6 +16,7 @@ class SocialDailyStoryLog extends Model
         'date',
         'user_id',
         'stories_count',
+        'stories_plan',
         'notes',
         'updated_by',
     ];
@@ -39,21 +40,26 @@ class SocialDailyStoryLog extends Model
     }
 
     /**
-     * Safely upsert a daily story count for `(date, user_id)`, explicitly handling nullable `user_id`
-     * so SQLite/MySQL never create duplicate `(date, NULL)` rows.
+     * Safely upsert a daily story log for `(date, user_id)`, explicitly handling nullable `user_id`
+     * and preserving `stories_count` when updating only `stories_plan` (and vice versa).
      */
     public static function upsertForDate(
         string $date,
         ?int $userId,
-        int $storiesCount,
+        ?int $storiesCount = null,
         ?int $updatedBy = null,
         ?string $notes = null,
-        bool $updateNotes = false
+        bool $updateNotes = false,
+        ?string $storiesPlan = null,
+        bool $updateStoriesPlan = false
     ): self {
         $cleanDate = substr(trim($date), 0, 10);
-        $cleanCount = max(0, min(20, $storiesCount));
+        $cleanCount = $storiesCount !== null ? max(0, min(20, $storiesCount)) : null;
+        $cleanPlan = $updateStoriesPlan
+            ? (filled($storiesPlan) ? trim((string) $storiesPlan) : null)
+            : null;
 
-        return DB::transaction(function () use ($cleanDate, $userId, $cleanCount, $updatedBy, $notes, $updateNotes): self {
+        return DB::transaction(function () use ($cleanDate, $userId, $cleanCount, $updatedBy, $notes, $updateNotes, $cleanPlan, $updateStoriesPlan): self {
             $query = self::query()->where('date', $cleanDate);
             if ($userId === null) {
                 $query->whereNull('user_id');
@@ -64,7 +70,12 @@ class SocialDailyStoryLog extends Model
             $existing = $query->orderBy('id')->first();
 
             if ($existing) {
-                $existing->stories_count = $cleanCount;
+                if ($cleanCount !== null) {
+                    $existing->stories_count = $cleanCount;
+                }
+                if ($updateStoriesPlan) {
+                    $existing->stories_plan = $cleanPlan;
+                }
                 $existing->updated_by = $updatedBy;
                 if ($updateNotes) {
                     $existing->notes = filled($notes) ? trim((string) $notes) : null;
@@ -77,7 +88,8 @@ class SocialDailyStoryLog extends Model
             return self::create([
                 'date' => $cleanDate,
                 'user_id' => $userId,
-                'stories_count' => $cleanCount,
+                'stories_count' => $cleanCount ?? 0,
+                'stories_plan' => $updateStoriesPlan ? $cleanPlan : null,
                 'notes' => filled($notes) ? trim((string) $notes) : null,
                 'updated_by' => $updatedBy,
             ]);
