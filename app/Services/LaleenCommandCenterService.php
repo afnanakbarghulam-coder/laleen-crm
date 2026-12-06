@@ -748,22 +748,7 @@ class LaleenCommandCenterService
         $allCustomers = Customer::query()->get(['id', 'name', 'phone', 'loyalty_points', 'last_retention_contacted_at']);
         $customerMap = $allCustomers->keyBy('id');
 
-        $cooldownCustomerIds = Customer::suppressedRetentionLookup();
-
-        $upcomingActiveCustomerIds = Appointment::query()
-            ->whereNotNull('customer_id')
-            ->whereIn('status', ['pending', 'confirmed', 'scheduled', 'arrived', 'in_progress'])
-            ->where(function ($q) use ($todayStart) {
-                $q->whereDate('appointment_datetime', '>=', $todayStart->toDateString())
-                    ->orWhere(function ($sub) use ($todayStart) {
-                        $sub->whereNull('appointment_datetime')
-                            ->whereDate('booking_date', '>=', $todayStart->toDateString());
-                    });
-            })
-            ->pluck('customer_id')
-            ->map(fn ($id) => (int) $id)
-            ->unique()
-            ->flip();
+        $suppressedLookup = app(OutboundSuppressionService::class)->suppressedCustomerLookup();
 
         $completedStats = Appointment::query()
             ->whereNotNull('customer_id')
@@ -785,7 +770,7 @@ class LaleenCommandCenterService
 
         foreach ($dueQueue as $row) {
             $cid = (int) $row->customer_id;
-            if ($upcomingActiveCustomerIds->has($cid) || $cooldownCustomerIds->has($cid)) {
+            if ($suppressedLookup->has($cid)) {
                 continue;
             }
 
@@ -795,12 +780,9 @@ class LaleenCommandCenterService
             $daysSinceLastVisit = $lastVisitAt
                 ? (int) floor(($todayStart->timestamp - $lastVisitAt->copy()->startOfDay()->timestamp) / 86400)
                 : (int) ($row->days_since_visit ?? 0);
-            $netLtv = $salesLtv->has($cid)
-                ? (float) $salesLtv->get($cid)
-                : ($stat ? (float) $stat->price_sum : 0.0);
 
             $hasExplicitInterval = (bool) ($row->has_explicit_interval ?? true);
-            if (!$hasExplicitInterval && ($completedCount >= 2 || $netLtv >= 500) && $daysSinceLastVisit > 45) {
+            if (!$hasExplicitInterval && $daysSinceLastVisit >= 30) {
                 continue;
             }
 
@@ -842,27 +824,30 @@ class LaleenCommandCenterService
             ->pluck('customer_id')
             ->map(fn ($id) => (int) $id)
             ->unique()
-            ->reject(fn (int $id) => $upcomingActiveCustomerIds->has($id) || $cooldownCustomerIds->has($id) || $dueLookup->has($id))
+            ->reject(fn (int $id) => $suppressedLookup->has($id) || $dueLookup->has($id))
             ->values();
         $pkgLookup = $packageRenewal->flip();
 
-        $fortyFiveDaysAgo = $todayStart->copy()->subDays(45);
+        $silentClients = collect();
         $bleedingVips = collect();
         foreach ($completedStats as $cid => $stat) {
             $cid = (int) $cid;
-            if ($upcomingActiveCustomerIds->has($cid) || $cooldownCustomerIds->has($cid)) {
-                continue;
-            }
-            if ($dueLookup->has($cid) || $pkgLookup->has($cid)) {
+            if ($suppressedLookup->has($cid) || $dueLookup->has($cid) || $pkgLookup->has($cid)) {
                 continue;
             }
 
             $visits = (int) $stat->completed_count;
             $ltvVal = (float) ($salesLtv[$cid] ?? $stat->price_sum ?? 0);
             $lastVisitDate = $stat->last_visit ? Carbon::parse($stat->last_visit) : null;
+            $daysSince = $lastVisitDate
+                ? (int) floor(($todayStart->timestamp - $lastVisitDate->copy()->startOfDay()->timestamp) / 86400)
+                : null;
 
-            if (($visits >= 2 || $ltvVal >= 500) && $lastVisitDate && $lastVisitDate->lt($fortyFiveDaysAgo)) {
-                $bleedingVips->push($cid);
+            if ($daysSince !== null && $daysSince >= 30) {
+                $silentClients->push($cid);
+                if ($visits >= 2 || $ltvVal >= 500) {
+                    $bleedingVips->push($cid);
+                }
             }
         }
 
@@ -886,10 +871,12 @@ class LaleenCommandCenterService
         return [
             'due_for_refill_count' => $dueForRefill->count(),
             'package_renewal_count' => $packageRenewal->count(),
+            'silent_clients_count' => $silentClients->count(),
             'bleeding_vips_count' => $bleedingVips->count(),
-            'total_actionable_clients' => $dueForRefill->count() + $packageRenewal->count() + $bleedingVips->count(),
+            'total_actionable_clients' => $dueForRefill->count() + $packageRenewal->count() + $silentClients->count(),
             'due_for_refill_top' => $formatTopClients($dueForRefill, 'due_for_refill'),
             'package_renewal_top' => $formatTopClients($packageRenewal, 'package_renewal'),
+            'silent_clients_top' => $formatTopClients($silentClients, 'silent_clients'),
             'bleeding_vips_top' => $formatTopClients($bleedingVips, 'bleeding_vips'),
         ];
     }

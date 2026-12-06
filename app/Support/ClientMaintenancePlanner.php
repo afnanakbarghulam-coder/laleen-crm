@@ -6,6 +6,7 @@ use App\Models\Appointment;
 use App\Models\AppointmentService;
 use App\Models\Customer;
 use App\Models\Service;
+use App\Services\OutboundSuppressionService;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 
@@ -221,7 +222,7 @@ class ClientMaintenancePlanner
         $candidateIds = $schedule->pluck('customer_id')->map(fn ($id) => (int) $id)->unique()->values()->all();
         $suppressedLookup = empty($candidateIds)
             ? collect()
-            : Customer::suppressedRetentionLookup($candidateIds);
+            : app(OutboundSuppressionService::class)->suppressedCustomerLookup($candidateIds);
 
         $schedule = $schedule->reject(fn ($row) => $suppressedLookup->has((int) $row->customer_id));
 

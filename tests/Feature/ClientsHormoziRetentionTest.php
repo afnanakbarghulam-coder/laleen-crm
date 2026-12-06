@@ -232,9 +232,10 @@ class ClientsHormoziRetentionTest extends TestCase
         $respAll->assertSeeInOrder([
             'All Clients',
             'Top LTV',
-            'Due for Refill',
-            'Packages Ending',
-            'Missing VIPs',
+            'Due Back',
+            'Silent Clients',
+            'Legacy 7k DB',
+            'Package Renewals',
         ]);
         $respAll->assertSee('Due or overdue for roots, nails, or facial maintenance.', false);
         $respAll->assertDontSee('Need 2nd Visit', false);
@@ -664,73 +665,51 @@ class ClientsHormoziRetentionTest extends TestCase
             'next_followup_date' => today(),
         ]);
 
-        // Execute sync twice to verify idempotency and zero duplicate phone rows
+        // Bulk sync endpoint is retired (410 Gone) to protect Lead conversion KPIs; explicit Client Replied -> Move to Leads promotes individual clients cleanly
         $this->actingAs($this->admin)
-            ->post(route('customers.sync-retention-leads'))
-            ->assertRedirect()
-            ->assertSessionHas('success');
+            ->postJson(route('customers.sync-retention-leads'))
+            ->assertStatus(410);
 
         $this->actingAs($this->admin)
-            ->post(route('customers.sync-retention-leads'))
-            ->assertRedirect();
+            ->postJson(route('customers.promote-to-lead', $overdueClient), [
+                'pipeline' => 'beauty_planner',
+                'notes' => 'Asked for Russian Manicure refill',
+                'service_interest' => 'Russian Manicure',
+            ])
+            ->assertCreated();
+
+        $this->actingAs($this->admin)
+            ->postJson(route('customers.promote-to-lead', $slippingVip), [
+                'pipeline' => 'silent_client',
+                'notes' => 'Wants Balayage next week',
+            ])
+            ->assertOk(); // merges cleanly into existing open lead without duplicating
+
+        $this->actingAs($this->admin)
+            ->postJson(route('customers.promote-to-lead', $pkgClient), [
+                'pipeline' => 'package_renewal',
+                'notes' => 'Booking last Hydrafacial Glow session',
+                'service_interest' => 'Hydrafacial Glow Pack',
+            ])
+            ->assertCreated();
 
         $this->assertEquals(1, Lead::where('phone', '+97455400001')->count());
-        $this->assertEquals(1, Lead::where('phone', '+97455400002')->count());
+        $this->assertEquals(1, Lead::where('phone', '55400002')->count());
         $this->assertEquals(1, Lead::where('phone', '+97455400003')->count());
 
         $mahaLead = Lead::where('phone', '+97455400001')->firstOrFail();
         $this->assertTrue($mahaLead->hasCategory('followup'));
         $this->assertContains('Russian Manicure', $mahaLead->service_interest);
-        $this->assertTrue($mahaLead->next_followup_date->isToday());
-        $this->assertEquals('[Refill Due] 9d overdue', (string) $mahaLead->customer_remarks);
+        $this->assertStringContainsString('Asked for Russian Manicure refill', (string) $mahaLead->customer_remarks);
 
         $existingLead->refresh();
-        $this->assertTrue($existingLead->hasCategory('followup'));
-        $this->assertContains('Haircut', $existingLead->service_interest);
-        $this->assertContains('Balayage Color', $existingLead->service_interest);
-        $this->assertTrue($existingLead->next_followup_date->isToday());
         $this->assertStringContainsString('Asked about weekend slots', (string) $existingLead->customer_remarks);
-        $this->assertStringContainsString('[Missing VIP] 50d away · 1200 QAR', (string) $existingLead->customer_remarks);
+        $this->assertStringContainsString('[Client Reply] Wants Balayage next week', (string) $existingLead->customer_remarks);
 
         $danaLead = Lead::where('phone', '+97455400003')->firstOrFail();
         $this->assertTrue($danaLead->hasCategory('followup'));
-        $this->assertEquals('[Package Ending] 1 session left', (string) $danaLead->customer_remarks);
 
-        $legacyLead->refresh();
-        $this->assertEquals('[Refill Due] 42d overdue', (string) $legacyLead->customer_remarks);
-
-        // Verify Leads page renders inline retention pills cleanly in SERVICES & NOTES
-        $this->actingAs($this->admin)
-            ->get(route('leads.index', ['tab' => 'all']))
-            ->assertOk()
-            ->assertSee('🔄 Refill Due', false)
-            ->assertSee('9d overdue')
-            ->assertSee('👑 Missing VIP', false)
-            ->assertSee('50d away · 1200 QAR')
-            ->assertSee('🎟️ Package Ending', false)
-            ->assertSee('1 session left');
-
-        // Verify AI Script on Leads page tailors message to [Package Ending] and weaves in loyalty points (>= 30)
-        config(['services.openai.key' => '', 'services.gemini.key' => '']);
-        $aiPkgResponse = $this->actingAs($this->admin)
-            ->postJson(route('leads.ai-script', $danaLead), ['language' => 'en'])
-            ->assertOk()
-            ->assertJson(['success' => true]);
-        $this->assertStringContainsString('1 package session left', $aiPkgResponse->json('script'));
-        $this->assertStringContainsString('45 QAR', $aiPkgResponse->json('script'));
-
-        // Verify AI Script on Leads page tailors message to [Refill Due]
-        $aiRefillResponse = $this->actingAs($this->admin)
-            ->postJson(route('leads.ai-script', $mahaLead), ['language' => 'en'])
-            ->assertOk()
-            ->assertJson(['success' => true]);
-        $this->assertStringContainsString('due for your Russian Manicure refresh', $aiRefillResponse->json('script'));
-
-        // Verify syncing to Leads stamps last_retention_contacted_at and hides clients from outreach tabs during 14-day cooldown
-        $this->assertNotNull($overdueClient->fresh()->last_retention_contacted_at);
-        $this->assertNotNull($slippingVip->fresh()->last_retention_contacted_at);
-        $this->assertNotNull($pkgClient->fresh()->last_retention_contacted_at);
-
+        // All 3 promoted clients are now shielded from outbound queues because they have active open leads
         $this->actingAs($this->admin)
             ->get(route('customers.index', ['segment' => 'due_for_refill']))
             ->assertOk()

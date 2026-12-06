@@ -218,19 +218,38 @@ class ClientsLeadsCalendarEndToEndTest extends TestCase
         $oldOpenLead->updated_at = now()->subMonths(2);
         $oldOpenLead->save(['timestamps' => false]);
 
-        // Sync retention leads
+        // Explicitly promote replying clients into Leads (retired bulk sync returns 410 Gone)
         $this->actingAs($this->admin)
-            ->post(route('customers.sync-retention-leads'))
-            ->assertRedirect();
+            ->postJson(route('customers.sync-retention-leads'))
+            ->assertStatus(410);
+
+        $this->actingAs($this->admin)
+            ->postJson(route('customers.promote-to-lead', $refillClient), [
+                'pipeline' => 'beauty_planner',
+                'notes' => 'Wants Russian Manicure refill',
+            ])
+            ->assertCreated();
+
+        $this->actingAs($this->admin)
+            ->postJson(route('customers.promote-to-lead', $pkgClient), [
+                'pipeline' => 'package_renewal',
+                'notes' => 'Redeeming last package session',
+            ])
+            ->assertCreated();
+
+        $this->actingAs($this->admin)
+            ->postJson(route('customers.promote-to-lead', $vipClient), [
+                'pipeline' => 'silent_client',
+                'notes' => 'Replied for Keratin slot',
+            ])
+            ->assertOk();
 
         $oldOpenLead->refresh();
         $this->assertNull($oldOpenLead->needful_done);
-        $this->assertTrue($oldOpenLead->next_followup_date->isToday());
         $this->assertStringContainsString('Prefers evening slots', (string) $oldOpenLead->customer_remarks);
-        $this->assertStringContainsString('[Missing VIP] 60d away · 800 QAR', (string) $oldOpenLead->customer_remarks);
-        $this->assertStringNotContainsString('[Refill Due] 5d overdue', (string) $oldOpenLead->customer_remarks);
+        $this->assertStringContainsString('[Client Reply] Replied for Keratin slot', (string) $oldOpenLead->customer_remarks);
 
-        // Verify Leads Analytics (this_month) includes all 3 leads (including the revived 2-month-old lead)
+        // Verify Leads Analytics (this_month) includes all 3 leads (2 newly promoted + 1 updated open lead)
         $analyticsResponse = $this->actingAs($this->admin)
             ->get(route('leads.analytics', ['period' => 'this_month']))
             ->assertOk();
@@ -292,14 +311,18 @@ class ClientsLeadsCalendarEndToEndTest extends TestCase
             ->assertOk()
             ->assertSee('Sara Al-Kuwari');
 
-        // 2. Sync to Leads -> creates open lead with [Refill Due]
+        // 2. Explicit Client Replied -> Move to Leads creates open lead
         $this->actingAs($this->admin)
-            ->post(route('customers.sync-retention-leads'))
-            ->assertRedirect();
+            ->postJson(route('customers.promote-to-lead', $customer), [
+                'pipeline' => 'beauty_planner',
+                'notes' => 'Ready to rebook HydraFacial Deluxe',
+                'service_interest' => 'HydraFacial Deluxe',
+            ])
+            ->assertCreated();
 
         $lead = Lead::where('phone', '+97455800001')->firstOrFail();
         $this->assertNull($lead->needful_done);
-        $this->assertStringContainsString('[Refill Due]', (string) $lead->customer_remarks);
+        $this->assertStringContainsString('Ready to rebook HydraFacial Deluxe', (string) $lead->customer_remarks);
 
         // Reset cooldown timestamp to verify that even without cooldown, an upcoming appointment removes them from retention buckets
         $customer->update(['last_retention_contacted_at' => null]);

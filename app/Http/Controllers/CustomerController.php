@@ -13,8 +13,11 @@ use App\Models\Sale;
 use App\Models\Service;
 use App\Models\ServiceCategory;
 use App\Models\StaffComplaint;
+use App\Models\User;
+use App\Services\OutboundSuppressionService;
 use App\Support\ClientMaintenancePlanner;
 use Illuminate\Http\Request;
+use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -29,140 +32,217 @@ class CustomerController extends Controller
         $activeBranch = Customer::normalizeBranchFilter($request->query('branch'));
         $globalSegments = $this->computeRetentionSegments(null);
         $segments = $activeBranch ? $this->computeRetentionSegments($activeBranch) : $globalSegments;
+
         $rawSegment = strtolower(trim((string) $request->query('segment', 'all')));
+        $requestedLegacyVipAlias = ($rawSegment === 'bleeding_vips');
         if ($rawSegment === 'second_visit_zone') {
             $rawSegment = 'due_for_refill';
+        } elseif ($requestedLegacyVipAlias) {
+            $rawSegment = 'silent_clients';
         }
-        $allowedSegments = ['all', 'ltv', 'due_for_refill', 'package_renewal', 'bleeding_vips'];
+
+        $allowedSegments = ['all', 'ltv', 'due_for_refill', 'silent_clients', 'legacy_database', 'package_renewal'];
         $activeSegment = in_array($rawSegment, $allowedSegments, true) ? $rawSegment : 'all';
 
-        // Compute branch pill counts WITHOUT filtering by $activeBranch so all branch totals
-        // remain simultaneously visible side-by-side while respecting active segment/search.
-        $baseBranchCountQuery = Customer::query();
-        if (!in_array($activeSegment, ['all', 'ltv'], true)) {
-            $baseBranchCountQuery->whereIn('customers.id', $globalSegments[$activeSegment] ?? []);
-        }
-        if ($request->filled('search')) {
-            $searchForCount = $request->search;
-            $digitsForCount = preg_replace('/\D/', '', $searchForCount);
-            $e164ForCount = Customer::normalizePhoneE164($searchForCount);
-            $baseBranchCountQuery->where(function ($q) use ($searchForCount, $digitsForCount, $e164ForCount) {
-                $q->where('customers.name', 'like', '%' . $searchForCount . '%');
-                if ($digitsForCount !== '') {
-                    $q->orWhere('customers.phone', 'like', '%' . $digitsForCount . '%');
-                }
-                if ($e164ForCount !== '' && $e164ForCount !== $digitsForCount) {
-                    $q->orWhere('customers.phone', 'like', '%' . $e164ForCount . '%');
-                }
-            });
+        // Silent Clients filters: inactivity tier, sort focus, optional VIP-only toggle
+        $rawTier = strtolower(trim((string) $request->query('tier', 'all')));
+        $activeTier = in_array($rawTier, ['all', '30_59', '60_89', '90_plus'], true) ? $rawTier : 'all';
+
+        $rawSort = strtolower(trim((string) $request->query('sort', 'vip_first')));
+        $activeSort = in_array($rawSort, ['vip_first', 'most_recent', 'longest_away'], true) ? $rawSort : 'vip_first';
+
+        $vipOnlyParam = $request->query('vip_only');
+        $activeVipOnly = $vipOnlyParam !== null
+            ? in_array(strtolower((string) $vipOnlyParam), ['1', 'true', 'yes', 'on'], true)
+            : $requestedLegacyVipAlias;
+
+        // Legacy 7k DB selectable daily batch size (30 default, or 50)
+        $requestedBatchSize = (int) $request->query('batch_size', 30);
+        $activeBatchSize = in_array($requestedBatchSize, [30, 50], true) ? $requestedBatchSize : 30;
+
+        $search = trim((string) $request->query('search', ''));
+        $isOutboundSegment = in_array($activeSegment, ['due_for_refill', 'silent_clients', 'legacy_database', 'package_renewal'], true);
+
+        // Compute Silent Clients sub-tier counts in current branch scope (respecting vip_only)
+        $silentDetailsInBranch = $segments['silent_clients_details'] ?? [];
+        $silentTierCounts = ['all' => 0, '30_59' => 0, '60_89' => 0, '90_plus' => 0];
+        foreach ($silentDetailsInBranch as $detail) {
+            if ($activeVipOnly && empty($detail['is_vip'])) {
+                continue;
+            }
+            $silentTierCounts['all']++;
+            $tierKey = $detail['tier'] ?? '30_59';
+            if (isset($silentTierCounts[$tierKey])) {
+                $silentTierCounts[$tierKey]++;
+            }
         }
 
-        $branchCounts = [
-            'all' => (clone $baseBranchCountQuery)->count(),
-            'old_airport' => (clone $baseBranchCountQuery)->forBranch(Customer::BRANCH_OLD_AIRPORT)->count(),
-            'wakrah' => (clone $baseBranchCountQuery)->forBranch(Customer::BRANCH_WAKRAH)->count(),
-            'unassigned' => (clone $baseBranchCountQuery)->unassignedBranch()->count(),
-        ];
+        // Resolve ordered global & branch-scoped eligible IDs for active outbound segment
+        $globalActiveIds = $isOutboundSegment
+            ? $this->resolveOutboundSegmentIds($globalSegments, $activeSegment, $activeTier, $activeSort, $activeVipOnly)
+            : null;
+        $branchActiveIds = $isOutboundSegment
+            ? $this->resolveOutboundSegmentIds($segments, $activeSegment, $activeTier, $activeSort, $activeVipOnly)
+            : null;
+
+        // Compute branch pill counts WITHOUT filtering by $activeBranch (SQLite-safe chunked counts for 7k+ rows)
+        $branchCounts = $this->computeBranchCounts($globalActiveIds, $search);
 
         $netSaleExpr = 'CASE WHEN (COALESCE(services_total, 0) + COALESCE(products_total, 0) + COALESCE(packages_total, 0) - COALESCE(discount_amount, 0)) > 0 THEN (COALESCE(services_total, 0) + COALESCE(products_total, 0) + COALESCE(packages_total, 0) - COALESCE(discount_amount, 0)) ELSE 0 END';
 
-        $query = Customer::query()
-            ->select('customers.*')
-            ->selectSub(
-                Sale::query()
-                    ->selectRaw("COALESCE(SUM({$netSaleExpr}), 0)")
-                    ->whereColumn('sales.customer_id', 'customers.id'),
-                'computed_net_ltv'
-            )
-            ->withCount([
-                'appointments' => fn ($q) => $q->where('status', 'completed'),
-            ]);
+        $legacyMeta = [
+            'batch_size' => $activeBatchSize,
+            'eligible_remaining' => count($segments['legacy_database'] ?? []),
+            'showing_count' => 0,
+        ];
 
-        if ($activeBranch) {
-            $query->forBranch($activeBranch);
-        }
+        if ($isOutboundSegment) {
+            $filteredOrderedIds = $this->filterOrderedIdsBySearch($branchActiveIds ?? [], $search);
+            $totalMatched = count($filteredOrderedIds);
+            $perPage = $activeSegment === 'legacy_database' ? $activeBatchSize : 20;
+            $page = max(1, (int) $request->query('page', 1));
+            $offset = ($page - 1) * $perPage;
+            $pageIds = array_slice($filteredOrderedIds, $offset, $perPage);
 
-        if (!in_array($activeSegment, ['all', 'ltv'], true)) {
-            $query->whereIn('id', $segments[$activeSegment] ?? []);
-        }
+            $hydrated = empty($pageIds)
+                ? collect()
+                : Customer::query()
+                    ->select('customers.*')
+                    ->selectSub(
+                        Sale::query()
+                            ->selectRaw("COALESCE(SUM({$netSaleExpr}), 0)")
+                            ->whereColumn('sales.customer_id', 'customers.id'),
+                        'computed_net_ltv'
+                    )
+                    ->withCount([
+                        'appointments' => fn ($q) => $q->where('status', 'completed'),
+                    ])
+                    ->whereIn('customers.id', $pageIds)
+                    ->get()
+                    ->keyBy('id');
 
-        if ($request->filled('search')) {
-            $search = $request->search;
-            $digits = preg_replace('/\D/', '', $search);
-            $e164 = Customer::normalizePhoneE164($search);
+            $orderedItems = collect($pageIds)
+                ->map(fn (int $id) => $hydrated->get($id))
+                ->filter()
+                ->values();
 
-            $query->where(function ($q) use ($search, $digits, $e164) {
-                $q->where('name', 'like', '%' . $search . '%');
-                if ($digits !== '') {
-                    $q->orWhere('phone', 'like', '%' . $digits . '%');
-                }
-                if ($e164 !== '' && $e164 !== $digits) {
-                    $q->orWhere('phone', 'like', '%' . $e164 . '%');
-                }
-            });
-        }
+            $customers = (new LengthAwarePaginator(
+                $orderedItems,
+                $totalMatched,
+                $perPage,
+                $page,
+                ['path' => $request->url(), 'query' => $request->query()]
+            ))->withQueryString();
 
-        if ($activeSegment === 'ltv') {
-            $query->orderByDesc('computed_net_ltv')
-                ->orderByDesc('appointments_count')
-                ->orderBy('name');
+            if ($activeSegment === 'legacy_database') {
+                $legacyMeta['eligible_remaining'] = $totalMatched;
+                $legacyMeta['showing_count'] = $orderedItems->count();
+            }
         } else {
-            $query->orderBy('name');
+            $query = Customer::query()
+                ->select('customers.*')
+                ->selectSub(
+                    Sale::query()
+                        ->selectRaw("COALESCE(SUM({$netSaleExpr}), 0)")
+                        ->whereColumn('sales.customer_id', 'customers.id'),
+                    'computed_net_ltv'
+                )
+                ->withCount([
+                    'appointments' => fn ($q) => $q->where('status', 'completed'),
+                ]);
+
+            if ($activeBranch) {
+                $query->forBranch($activeBranch);
+            }
+
+            if ($search !== '') {
+                $digits = preg_replace('/\D/', '', $search);
+                $e164 = Customer::normalizePhoneE164($search);
+
+                $query->where(function ($q) use ($search, $digits, $e164) {
+                    $q->where('name', 'like', '%' . $search . '%');
+                    if ($digits !== '') {
+                        $q->orWhere('phone', 'like', '%' . $digits . '%');
+                    }
+                    if ($e164 !== '' && $e164 !== $digits) {
+                        $q->orWhere('phone', 'like', '%' . $e164 . '%');
+                    }
+                });
+            }
+
+            if ($activeSegment === 'ltv') {
+                $query->orderByDesc('computed_net_ltv')
+                    ->orderByDesc('appointments_count')
+                    ->orderBy('name');
+            } else {
+                $query->orderBy('name');
+            }
+
+            $customers = $query->paginate(20)->withQueryString();
         }
 
-        $customers = $query->paginate(20)->withQueryString();
-
-        // LTV + last visit, computed in bulk to avoid N+1 per-row queries.
+        // LTV + last visit, computed in bulk ONLY for the visible page (<= 50 rows) to guarantee zero N+1.
         $customerIds = $customers->pluck('id');
 
-        $ltv = Sale::whereIn('customer_id', $customerIds)
-            ->get(['customer_id', 'services_total', 'products_total', 'packages_total', 'discount_amount'])
-            ->groupBy('customer_id')
-            ->map(fn ($sales) => round((float) $sales->sum(fn ($s) => max(0, (float) $s->services_total + (float) $s->products_total + (float) $s->packages_total - (float) $s->discount_amount)), 2));
+        $ltv = $customerIds->isEmpty()
+            ? collect()
+            : Sale::whereIn('customer_id', $customerIds)
+                ->get(['customer_id', 'services_total', 'products_total', 'packages_total', 'discount_amount'])
+                ->groupBy('customer_id')
+                ->map(fn ($sales) => round((float) $sales->sum(fn ($s) => max(0, (float) $s->services_total + (float) $s->products_total + (float) $s->packages_total - (float) $s->discount_amount)), 2));
 
-        $lastCompletedAppts = Appointment::with('staff:id,name')
-            ->whereIn('customer_id', $customerIds)
-            ->where('status', 'completed')
-            ->orderByDesc('appointment_datetime')
-            ->get(['id', 'customer_id', 'staff_id', 'branch', 'service_name', 'appointment_datetime'])
-            ->groupBy('customer_id')
-            ->map(fn ($group) => $group->first());
+        $lastCompletedAppts = $customerIds->isEmpty()
+            ? collect()
+            : Appointment::with('staff:id,name')
+                ->whereIn('customer_id', $customerIds)
+                ->where('status', 'completed')
+                ->orderByDesc('appointment_datetime')
+                ->get(['id', 'customer_id', 'staff_id', 'branch', 'service_name', 'appointment_datetime'])
+                ->groupBy('customer_id')
+                ->map(fn ($group) => $group->first());
 
-        $visitedBranchesByCustomer = Appointment::query()
-            ->whereIn('customer_id', $customerIds)
-            ->whereNotNull('branch')
-            ->where('branch', '!=', '')
-            ->where(function ($sq) {
-                $sq->whereNull('status')->orWhere('status', '!=', 'cancelled');
-            })
-            ->orderByDesc('appointment_datetime')
-            ->orderByDesc('id')
-            ->get(['customer_id', 'branch'])
-            ->groupBy('customer_id')
-            ->map(function ($group) {
-                return $group->map(fn ($a) => Customer::normalizeBranch($a->branch))
-                    ->filter()
-                    ->unique()
-                    ->values()
-                    ->all();
-            });
+        $visitedBranchesByCustomer = $customerIds->isEmpty()
+            ? collect()
+            : Appointment::query()
+                ->whereIn('customer_id', $customerIds)
+                ->whereNotNull('branch')
+                ->where('branch', '!=', '')
+                ->where(function ($sq) {
+                    $sq->whereNull('status')->orWhere('status', '!=', 'cancelled');
+                })
+                ->orderByDesc('appointment_datetime')
+                ->orderByDesc('id')
+                ->get(['customer_id', 'branch'])
+                ->groupBy('customer_id')
+                ->map(function ($group) {
+                    return $group->map(fn ($a) => Customer::normalizeBranch($a->branch))
+                        ->filter()
+                        ->unique()
+                        ->values()
+                        ->all();
+                });
 
         $lastVisit = $lastCompletedAppts->map(fn ($appt) => $appt?->appointment_datetime);
 
         $dueCustomerIds = collect($segments['due_for_refill'] ?? []);
         $dueDetailsMap = $segments['due_for_refill_details'] ?? [];
+        $silentDetailsMap = $segments['silent_clients_details'] ?? [];
+        $packageDetailsMap = $segments['package_renewal_details'] ?? [];
 
         $segmentCounts = [
             'all' => $segments['all_count'],
             'ltv' => $segments['all_count'],
             'due_for_refill' => count($segments['due_for_refill']),
+            'silent_clients' => count($segments['silent_clients']),
+            'legacy_database' => count($segments['legacy_database']),
             'package_renewal' => count($segments['package_renewal']),
             'bleeding_vips' => count($segments['bleeding_vips']),
         ];
 
         $dueForRefillLookup = array_flip($segments['due_for_refill']);
         $packageRenewalLookup = array_flip($segments['package_renewal']);
-        $bleedingVipsLookup = array_flip($segments['bleeding_vips']);
+        $silentClientsLookup = array_flip($segments['silent_clients']);
+        $legacyDatabaseLookup = array_flip($segments['legacy_database']);
 
         $customerTiers = [];
         foreach ($customers as $c) {
@@ -171,6 +251,8 @@ class CustomerController extends Controller
             $isVip = ((int) $c->appointments_count >= 2) || ($cLtv >= 500);
             $badges = [];
             $dueDetail = $dueDetailsMap[$cid] ?? null;
+            $silentDetail = $silentDetailsMap[$cid] ?? null;
+            $pkgDetail = $packageDetailsMap[$cid] ?? null;
 
             if (isset($dueForRefillLookup[$cid]) && $dueDetail) {
                 $isOverdue = ($dueDetail['urgency'] ?? '') === 'overdue';
@@ -190,7 +272,7 @@ class CustomerController extends Controller
                     $badges[] = [
                         'label' => '🔥 1st Visit',
                         'class' => 'status-pill-second',
-                        'tooltip' => 'Completed 1st visit — lock in their 2nd visit now.',
+                        'tooltip' => 'Completed 1st visit. Lock in their 2nd visit now.',
                     ];
                 }
             }
@@ -204,37 +286,41 @@ class CustomerController extends Controller
             }
 
             if (isset($packageRenewalLookup[$cid])) {
+                $remLabel = isset($pkgDetail['remaining']) ? ((int) $pkgDetail['remaining'] . ' left') : 'Expiring soon';
                 $badges[] = [
                     'label' => '🎟️ Package Low',
                     'class' => 'status-pill-package',
-                    'tooltip' => '1 session left or package expires within 3 weeks.',
+                    'tooltip' => "Package renewal ({$remLabel}).",
                 ];
-            } elseif (isset($bleedingVipsLookup[$cid])) {
+            } elseif (isset($silentClientsLookup[$cid]) && $silentDetail) {
+                $daysAway = (int) ($silentDetail['days_since'] ?? 30);
                 $badges[] = [
-                    'label' => '⚠️ 45d+ Away',
-                    'class' => 'status-pill-slipping',
-                    'tooltip' => 'No visit in over 45 days and no upcoming booking.',
+                    'label' => $daysAway . 'd silent',
+                    'class' => $daysAway >= 90 ? 'status-pill-slipping' : 'status-pill-second',
+                    'tooltip' => "Last completed visit {$daysAway} days ago with no upcoming booking.",
+                ];
+            } elseif (isset($legacyDatabaseLookup[$cid])) {
+                $badges[] = [
+                    'label' => 'Legacy contact',
+                    'class' => 'status-pill-package',
+                    'tooltip' => 'No salon appointments recorded yet.',
                 ];
             }
 
-            // Cap at max 2 compact badges so the status cell never wraps or stacks
             $badges = array_slice($badges, 0, 2);
 
-            $rawDigits = preg_replace('/\D+/', '', (string) $c->phone);
-            if ($rawDigits !== '' && strlen($rawDigits) <= 8) {
-                $rawDigits = '974' . $rawDigits;
-            }
-
+            $rawDigits = Customer::whatsappDigits($c->phone);
             $lastAppt = $lastCompletedAppts->get($cid);
             $primaryService = $dueDetail['service_name']
                 ?? ($lastAppt && $lastAppt->service_name
                     ? trim(explode(',', (string) $lastAppt->service_name)[0])
-                    : 'Signature Salon Service');
+                    : ($activeSegment === 'legacy_database' ? 'Salon Introduction' : 'Signature Salon Service'));
             $daysSince = isset($dueDetail['days_overdue']) && $dueDetail['days_overdue'] > 0
                 ? (int) $dueDetail['days_overdue']
-                : (($lastAppt && $lastAppt->appointment_datetime)
-                    ? max(0, (int) floor((now()->startOfDay()->timestamp - Carbon::parse($lastAppt->appointment_datetime)->startOfDay()->timestamp) / 86400))
-                    : 0);
+                : ($silentDetail['days_since']
+                    ?? (($lastAppt && $lastAppt->appointment_datetime)
+                        ? max(0, (int) floor((Lead::salonToday()->timestamp - Carbon::parse($lastAppt->appointment_datetime)->startOfDay()->timestamp) / 86400))
+                        : 0));
 
             $visitedBranches = $visitedBranchesByCustomer->get($cid, []);
             $primaryBranch = Customer::normalizeBranch($c->branch ?? null)
@@ -260,8 +346,23 @@ class CustomerController extends Controller
                 'branch_badge' => $branchBadgeText !== '' ? $branchBadgeText : null,
                 'days_since' => $daysSince,
                 'due_detail' => $dueDetail,
+                'silent_detail' => $silentDetail,
             ];
         }
+
+        // Daily Outreach Progress (Asia/Qatar today, branch-scoped + optional agent filter for Admin / Ops Lead)
+        $viewer = $request->user();
+        $canFilterOutreachAgent = $viewer && ($viewer->isAdmin() || !Lead::shouldScopeFollowUpsToAssignedAgent($viewer));
+        $activeOutreachAgentId = ($canFilterOutreachAgent && $request->filled('outreach_agent_id'))
+            ? (int) $request->query('outreach_agent_id')
+            : null;
+        $dailyOutreachStats = $this->computeDailyOutreachStats($activeBranch, $activeOutreachAgentId);
+        $outreachAgents = $canFilterOutreachAgent
+            ? User::query()
+                ->where('is_active', true)
+                ->orderBy('name')
+                ->get(['id', 'name'])
+            : collect();
 
         return view('customers.index', compact(
             'customers',
@@ -270,6 +371,16 @@ class CustomerController extends Controller
             'dueCustomerIds',
             'activeSegment',
             'activeBranch',
+            'activeTier',
+            'activeSort',
+            'activeVipOnly',
+            'activeBatchSize',
+            'silentTierCounts',
+            'legacyMeta',
+            'dailyOutreachStats',
+            'canFilterOutreachAgent',
+            'activeOutreachAgentId',
+            'outreachAgents',
             'branchCounts',
             'segmentCounts',
             'customerTiers',
@@ -278,21 +389,21 @@ class CustomerController extends Controller
     }
 
     /**
-     * Compute the 3 Zero-Overlap Outreach Tabs across salon clients (optionally scoped to a branch):
-     * 1. due_for_refill (highest priority — includes explicit service intervals + 28-day fallback for 1st-visit retention)
-     * 2. package_renewal (excluding due_for_refill)
-     * 3. bleeding_vips (excluding due_for_refill & package_renewal)
+     * Compute the 4 Zero-Overlap Outbound Reactivation Queues (optionally scoped to a branch),
+     * universally shielded by OutboundSuppressionService:
+     * 1. due_for_refill   — Due Back (Beauty Planner)
+     * 2. package_renewal  — Package Renewals (excluding due_for_refill)
+     * 3. silent_clients   — Silent Clients (>= 1 completed visit, >= 30d away, excluding #1 & #2)
+     * 4. legacy_database  — Legacy 7k DB (0 appointments of any status, passing shield)
      *
-     * Excludes clients who have an upcoming active appointment on or after today
-     * OR who were contacted within the last 14 days (last_retention_contacted_at).
+     * Also returns `bleeding_vips` (VIP subset of `silent_clients`) for backward compatibility.
      */
     public function computeRetentionSegments(?string $branch = null): array
     {
         ClientPackage::expireDue();
 
         $normalizedBranch = Customer::normalizeBranchFilter($branch);
-        $todayStart = now()->startOfDay();
-        $cooldownCutoff = now()->subDays(Customer::RETENTION_COOLDOWN_DAYS);
+        $todayStart = Lead::salonToday();
 
         $customerBaseQuery = Customer::query()
             ->when($normalizedBranch, fn ($q) => $q->forBranch($normalizedBranch));
@@ -303,25 +414,11 @@ class CustomerController extends Controller
             ? (clone $customerBaseQuery)->pluck('id')->map(fn ($id) => (int) $id)->flip()
             : null;
 
-        $cooldownCustomerIds = Customer::suppressedRetentionLookup(
+        $suppressionService = app(OutboundSuppressionService::class);
+        $suppressedLookup = $suppressionService->suppressedCustomerLookup(
             $branchCustomerLookup ? $branchCustomerLookup->keys()->all() : null,
             Customer::RETENTION_COOLDOWN_DAYS
         );
-
-        $upcomingActiveCustomerIds = Appointment::query()
-            ->whereNotNull('customer_id')
-            ->whereIn('status', ['pending', 'confirmed', 'scheduled', 'arrived', 'in_progress'])
-            ->where(function ($q) use ($todayStart) {
-                $q->whereDate('appointment_datetime', '>=', $todayStart->toDateString())
-                    ->orWhere(function ($sub) use ($todayStart) {
-                        $sub->whereNull('appointment_datetime')
-                            ->whereDate('booking_date', '>=', $todayStart->toDateString());
-                    });
-            })
-            ->pluck('customer_id')
-            ->map(fn ($id) => (int) $id)
-            ->unique()
-            ->flip();
 
         $completedStats = Appointment::query()
             ->whereNotNull('customer_id')
@@ -337,7 +434,7 @@ class CustomerController extends Controller
             ->groupBy('customer_id')
             ->map(fn ($sales) => round((float) $sales->sum(fn ($s) => max(0, (float) $s->services_total + (float) $s->products_total + (float) $s->packages_total - (float) $s->discount_amount)), 2));
 
-        // Priority 1: due_for_refill (Clients flagged as overdue or due_soon by ClientMaintenancePlanner)
+        // Priority 1: due_for_refill (Beauty Planner overdue/due_soon, shielded by OutboundSuppressionService)
         $dueQueue = (new ClientMaintenancePlanner())->dueQueue();
         $dueForRefillMap = [];
         $dueForRefillDetails = [];
@@ -347,7 +444,7 @@ class CustomerController extends Controller
             if ($branchCustomerLookup !== null && !$branchCustomerLookup->has($cid)) {
                 continue;
             }
-            if ($upcomingActiveCustomerIds->has($cid) || $cooldownCustomerIds->has($cid)) {
+            if ($suppressedLookup->has($cid)) {
                 continue;
             }
 
@@ -357,14 +454,11 @@ class CustomerController extends Controller
             $daysSinceLastVisit = $lastVisitAt
                 ? (int) floor(($todayStart->timestamp - $lastVisitAt->copy()->startOfDay()->timestamp) / 86400)
                 : (int) ($row->days_since_visit ?? 0);
-            $netLtv = $salesLtv->has($cid)
-                ? (float) $salesLtv->get($cid)
-                : ($stat ? (float) $stat->price_sum : 0.0);
 
-            // If this is a 2+ visit VIP who is > 45 days away AND the service only used the generic 28d fallback
-            // (no explicit rebooking_interval_days configured), let them route to Missing VIPs (bleeding_vips).
+            // If service used the generic 28d fallback (no explicit rebooking_interval_days configured)
+            // and the client is already 30+ days away, route them to Silent Clients instead.
             $hasExplicitInterval = (bool) ($row->has_explicit_interval ?? true);
-            if (!$hasExplicitInterval && ($completedCount >= 2 || $netLtv >= 500) && $daysSinceLastVisit > 45) {
+            if (!$hasExplicitInterval && $daysSinceLastVisit >= 30) {
                 continue;
             }
 
@@ -383,7 +477,7 @@ class CustomerController extends Controller
             }
         }
 
-        // Priority 2: package_renewal (excluding due_for_refill)
+        // Priority 2: package_renewal (excluding due_for_refill, shielded)
         $activePackages = ClientPackage::query()
             ->withCount(['services as redeemed_services_count' => fn ($q) => $q->where('status', 'redeemed')])
             ->where('status', 'active')
@@ -402,7 +496,7 @@ class CustomerController extends Controller
             if ($branchCustomerLookup !== null && !$branchCustomerLookup->has($cid)) {
                 continue;
             }
-            if ($upcomingActiveCustomerIds->has($cid) || $cooldownCustomerIds->has($cid) || isset($dueForRefillMap[$cid])) {
+            if ($suppressedLookup->has($cid) || isset($dueForRefillMap[$cid])) {
                 continue;
             }
             $remaining = max(0, (int) $pkg->quantity_included - (int) $pkg->redeemed_services_count);
@@ -417,6 +511,9 @@ class CustomerController extends Controller
             }
         }
 
+        // Priority 3: silent_clients (ALL past clients with >= 1 completed visit, >= 30d away, excluding #1 & #2)
+        $silentClients = [];
+        $silentClientsDetails = [];
         $bleedingVips = [];
 
         foreach ($completedStats as $rawCid => $stat) {
@@ -424,10 +521,9 @@ class CustomerController extends Controller
             if ($branchCustomerLookup !== null && !$branchCustomerLookup->has($cid)) {
                 continue;
             }
-            if ($upcomingActiveCustomerIds->has($cid) || $cooldownCustomerIds->has($cid)) {
+            if ($suppressedLookup->has($cid)) {
                 continue;
             }
-            // Strict priority de-duplication: skip if already in due_for_refill or package_renewal
             if (isset($dueForRefillMap[$cid]) || isset($packageRenewalMap[$cid])) {
                 continue;
             }
@@ -438,14 +534,57 @@ class CustomerController extends Controller
                 ? (int) floor(($todayStart->timestamp - $lastVisitAt->copy()->startOfDay()->timestamp) / 86400)
                 : null;
 
+            if ($completedCount < 1 || $daysSinceLastVisit === null || $daysSinceLastVisit < 30) {
+                continue;
+            }
+
             $netLtv = $salesLtv->has($cid)
                 ? (float) $salesLtv->get($cid)
                 : (float) $stat->price_sum;
+            $isVip = ($completedCount >= 2) || ($netLtv >= 500);
+            $tier = match (true) {
+                $daysSinceLastVisit >= 90 => '90_plus',
+                $daysSinceLastVisit >= 60 => '60_89',
+                default => '30_59',
+            };
 
-            // Priority 3: bleeding_vips (2+ completed visits or Net LTV >= 500 QAR, > 45 days ago)
-            if (($completedCount >= 2 || $netLtv >= 500) && $daysSinceLastVisit !== null && $daysSinceLastVisit > 45) {
+            $silentClients[] = $cid;
+            $silentClientsDetails[$cid] = [
+                'days_since' => $daysSinceLastVisit,
+                'tier' => $tier,
+                'is_vip' => $isVip,
+                'completed_count' => $completedCount,
+                'net_ltv' => round($netLtv, 2),
+                'last_visit' => $lastVisitAt?->toDateString(),
+            ];
+
+            if ($isVip) {
                 $bleedingVips[] = $cid;
             }
+        }
+
+        // Priority 4: legacy_database (0 appointments of any status, passing universal suppression shield)
+        $customersWithAnyAppt = DB::table('appointments')
+            ->whereNotNull('customer_id')
+            ->distinct()
+            ->pluck('customer_id')
+            ->map(fn ($id) => (int) $id)
+            ->flip();
+
+        $allScopedIds = (clone $customerBaseQuery)
+            ->orderBy('customers.id')
+            ->pluck('customers.id');
+
+        $legacyDatabase = [];
+        foreach ($allScopedIds as $rawCid) {
+            $cid = (int) $rawCid;
+            if ($customersWithAnyAppt->has($cid) || $suppressedLookup->has($cid)) {
+                continue;
+            }
+            if (isset($dueForRefillMap[$cid]) || isset($packageRenewalMap[$cid])) {
+                continue;
+            }
+            $legacyDatabase[] = $cid;
         }
 
         return [
@@ -454,10 +593,389 @@ class CustomerController extends Controller
             'due_for_refill_details' => $dueForRefillDetails,
             'package_renewal' => array_keys($packageRenewalMap),
             'package_renewal_details' => $packageRenewalDetails,
+            'silent_clients' => $silentClients,
+            'silent_clients_details' => $silentClientsDetails,
             'bleeding_vips' => array_values(array_unique($bleedingVips)),
-            'upcoming_active_ids' => $upcomingActiveCustomerIds->keys()->all(),
-            'cooldown_ids' => $cooldownCustomerIds->keys()->all(),
+            'legacy_database' => $legacyDatabase,
+            'suppressed_ids' => $suppressedLookup->keys()->all(),
+            'cooldown_ids' => $suppressedLookup->keys()->all(),
         ];
+    }
+
+    /**
+     * Resolve deterministically ordered customer IDs for one of the 4 outbound tabs.
+     *
+     * @return list<int>
+     */
+    private function resolveOutboundSegmentIds(
+        array $segments,
+        string $segment,
+        string $tier = 'all',
+        string $sort = 'vip_first',
+        bool $vipOnly = false
+    ): array {
+        if ($segment === 'silent_clients') {
+            $details = $segments['silent_clients_details'] ?? [];
+            $rows = [];
+            foreach ($segments['silent_clients'] ?? [] as $cid) {
+                $cid = (int) $cid;
+                $info = $details[$cid] ?? null;
+                if (!$info) {
+                    continue;
+                }
+                if ($vipOnly && empty($info['is_vip'])) {
+                    continue;
+                }
+                if ($tier !== 'all' && ($info['tier'] ?? '') !== $tier) {
+                    continue;
+                }
+                $rows[] = [
+                    'id' => $cid,
+                    'is_vip' => !empty($info['is_vip']) ? 1 : 0,
+                    'net_ltv' => (float) ($info['net_ltv'] ?? 0),
+                    'completed_count' => (int) ($info['completed_count'] ?? 0),
+                    'days_since' => (int) ($info['days_since'] ?? 0),
+                ];
+            }
+
+            usort($rows, function (array $a, array $b) use ($sort): int {
+                if ($sort === 'most_recent') {
+                    return ($a['days_since'] <=> $b['days_since'])
+                        ?: ($b['net_ltv'] <=> $a['net_ltv'])
+                        ?: ($a['id'] <=> $b['id']);
+                }
+                if ($sort === 'longest_away') {
+                    return ($b['days_since'] <=> $a['days_since'])
+                        ?: ($b['net_ltv'] <=> $a['net_ltv'])
+                        ?: ($a['id'] <=> $b['id']);
+                }
+
+                // Default: vip_first
+                return ($b['is_vip'] <=> $a['is_vip'])
+                    ?: ($b['net_ltv'] <=> $a['net_ltv'])
+                    ?: ($b['completed_count'] <=> $a['completed_count'])
+                    ?: ($b['days_since'] <=> $a['days_since'])
+                    ?: ($a['id'] <=> $b['id']);
+            });
+
+            return array_column($rows, 'id');
+        }
+
+        if ($segment === 'due_for_refill') {
+            $details = $segments['due_for_refill_details'] ?? [];
+            $ids = array_map('intval', $segments['due_for_refill'] ?? []);
+            usort($ids, function (int $a, int $b) use ($details): int {
+                $da = (int) ($details[$a]['days_until'] ?? 0);
+                $db = (int) ($details[$b]['days_until'] ?? 0);
+
+                return ($da <=> $db) ?: ($a <=> $b);
+            });
+
+            return $ids;
+        }
+
+        if ($segment === 'package_renewal') {
+            return array_values(array_map('intval', $segments['package_renewal'] ?? []));
+        }
+
+        if ($segment === 'legacy_database') {
+            $ids = array_values(array_map('intval', $segments['legacy_database'] ?? []));
+            sort($ids, SORT_NUMERIC);
+
+            return $ids;
+        }
+
+        return [];
+    }
+
+    /**
+     * Filter an ordered list of customer IDs by name/phone search without exceeding SQLite bind limits.
+     *
+     * @param  list<int>  $orderedIds
+     * @return list<int>
+     */
+    private function filterOrderedIdsBySearch(array $orderedIds, string $search): array
+    {
+        if ($search === '' || empty($orderedIds)) {
+            return $orderedIds;
+        }
+
+        $digits = preg_replace('/\D/', '', $search);
+        $e164 = Customer::normalizePhoneE164($search);
+        $matchedLookup = [];
+
+        foreach (array_chunk($orderedIds, 400) as $chunk) {
+            $chunkMatches = Customer::query()
+                ->whereIn('customers.id', $chunk)
+                ->where(function ($q) use ($search, $digits, $e164) {
+                    $q->where('customers.name', 'like', '%' . $search . '%');
+                    if ($digits !== '') {
+                        $q->orWhere('customers.phone', 'like', '%' . $digits . '%');
+                    }
+                    if ($e164 !== '' && $e164 !== $digits) {
+                        $q->orWhere('customers.phone', 'like', '%' . $e164 . '%');
+                    }
+                })
+                ->pluck('customers.id');
+
+            foreach ($chunkMatches as $id) {
+                $matchedLookup[(int) $id] = true;
+            }
+        }
+
+        return array_values(array_filter($orderedIds, fn (int $id) => isset($matchedLookup[$id])));
+    }
+
+    /**
+     * Compute side-by-side branch counts safely across 7,000+ rows without SQLite parameter overflow.
+     *
+     * @param  list<int>|null  $scopedGlobalIds
+     */
+    private function computeBranchCounts(?array $scopedGlobalIds, string $search): array
+    {
+        $applySearch = static function ($query) use ($search): void {
+            if ($search === '') {
+                return;
+            }
+            $digits = preg_replace('/\D/', '', $search);
+            $e164 = Customer::normalizePhoneE164($search);
+            $query->where(function ($q) use ($search, $digits, $e164) {
+                $q->where('customers.name', 'like', '%' . $search . '%');
+                if ($digits !== '') {
+                    $q->orWhere('customers.phone', 'like', '%' . $digits . '%');
+                }
+                if ($e164 !== '' && $e164 !== $digits) {
+                    $q->orWhere('customers.phone', 'like', '%' . $e164 . '%');
+                }
+            });
+        };
+
+        if ($scopedGlobalIds === null) {
+            $base = Customer::query();
+            $applySearch($base);
+
+            return [
+                'all' => (clone $base)->count(),
+                'old_airport' => (clone $base)->forBranch(Customer::BRANCH_OLD_AIRPORT)->count(),
+                'wakrah' => (clone $base)->forBranch(Customer::BRANCH_WAKRAH)->count(),
+                'unassigned' => (clone $base)->unassignedBranch()->count(),
+            ];
+        }
+
+        if (empty($scopedGlobalIds)) {
+            return ['all' => 0, 'old_airport' => 0, 'wakrah' => 0, 'unassigned' => 0];
+        }
+
+        $counts = ['all' => 0, 'old_airport' => 0, 'wakrah' => 0, 'unassigned' => 0];
+        foreach (array_chunk($scopedGlobalIds, 400) as $chunk) {
+            $base = Customer::query()->whereIn('customers.id', $chunk);
+            $applySearch($base);
+
+            $counts['all'] += (clone $base)->count();
+            $counts['old_airport'] += (clone $base)->forBranch(Customer::BRANCH_OLD_AIRPORT)->count();
+            $counts['wakrah'] += (clone $base)->forBranch(Customer::BRANCH_WAKRAH)->count();
+            $counts['unassigned'] += (clone $base)->unassignedBranch()->count();
+        }
+
+        return $counts;
+    }
+
+    /**
+     * Compute Today's Outreach Progress (Asia/Qatar) respecting active branch & optional agent filter:
+     * - sent:    outreach logs created today with outcome = 'sent'
+     * - replied: outreach logs created today with outcome = 'replied'
+     * - booked:  distinct customers with an outreach log outcome = 'booked' today
+     *            OR a sent/replied log in the last 7 days who booked a new non-cancelled appointment created today
+     */
+    public function computeDailyOutreachStats(?string $branch = null, ?int $agentId = null): array
+    {
+        if (!Schema::hasTable('customer_outreach_logs')) {
+            return ['sent' => 0, 'replied' => 0, 'booked' => 0];
+        }
+
+        $appTz = config('app.timezone', 'Asia/Qatar');
+        $qatarTodayStart = Lead::salonToday();
+        $qatarTodayEnd = $qatarTodayStart->copy()->endOfDay();
+        $startApp = $qatarTodayStart->copy()->timezone($appTz);
+        $endApp = $qatarTodayEnd->copy()->timezone($appTz);
+        $sevenDaysAgoApp = $qatarTodayStart->copy()->subDays(7)->timezone($appTz);
+
+        $normalizedBranch = Customer::normalizeBranchFilter($branch);
+        $baseLogs = CustomerOutreachLog::query()
+            ->when($agentId, fn ($q) => $q->where('agent_id', $agentId))
+            ->when($normalizedBranch, fn ($q) => $q->whereHas('customer', fn ($cq) => $cq->forBranch($normalizedBranch)));
+
+        $todayLogs = (clone $baseLogs)
+            ->whereBetween('created_at', [$startApp, $endApp]);
+
+        $sentCount = (clone $todayLogs)->where('outcome', 'sent')->count();
+        $repliedCount = (clone $todayLogs)->where('outcome', 'replied')->count();
+
+        $explicitBookedCustomerIds = (clone $todayLogs)
+            ->where('outcome', 'booked')
+            ->distinct()
+            ->pluck('customer_id')
+            ->map(fn ($id) => (int) $id)
+            ->all();
+
+        $recentContactedCustomerIds = (clone $baseLogs)
+            ->whereIn('outcome', ['sent', 'replied'])
+            ->whereBetween('created_at', [$sevenDaysAgoApp, $endApp])
+            ->distinct()
+            ->pluck('customer_id')
+            ->map(fn ($id) => (int) $id)
+            ->all();
+
+        $attributedBookedCustomerIds = [];
+        if (!empty($recentContactedCustomerIds) && Schema::hasTable('appointments')) {
+            foreach (array_chunk($recentContactedCustomerIds, 400) as $chunk) {
+                $matched = Appointment::query()
+                    ->whereIn('customer_id', $chunk)
+                    ->whereNotIn('status', ['cancelled', 'no_show'])
+                    ->whereBetween('created_at', [$startApp, $endApp])
+                    ->distinct()
+                    ->pluck('customer_id')
+                    ->map(fn ($id) => (int) $id)
+                    ->all();
+                $attributedBookedCustomerIds = array_merge($attributedBookedCustomerIds, $matched);
+            }
+        }
+
+        $distinctBookedIds = array_values(array_unique(array_merge(
+            $explicitBookedCustomerIds,
+            $attributedBookedCustomerIds
+        )));
+
+        return [
+            'sent' => (int) $sentCount,
+            'replied' => (int) $repliedCount,
+            'booked' => count($distinctBookedIds),
+        ];
+    }
+
+    /**
+     * GET /customers/export-outreach-csv
+     * Admin-only safe CSV export of post-suppression eligible contacts for any of the 4 outbound tabs.
+     */
+    public function exportOutreachCsv(Request $request)
+    {
+        if (!$request->user()?->isAdmin()) {
+            abort(403, 'Only administrators can export outreach CSV lists.');
+        }
+
+        $activeBranch = Customer::normalizeBranchFilter($request->query('branch'));
+        $rawSegment = strtolower(trim((string) $request->query('segment', 'legacy_database')));
+        $requestedLegacyVipAlias = ($rawSegment === 'bleeding_vips');
+        if ($requestedLegacyVipAlias) {
+            $rawSegment = 'silent_clients';
+        }
+        $allowedOutbound = ['due_for_refill', 'silent_clients', 'legacy_database', 'package_renewal'];
+        $segment = in_array($rawSegment, $allowedOutbound, true) ? $rawSegment : 'legacy_database';
+
+        $rawTier = strtolower(trim((string) $request->query('tier', 'all')));
+        $tier = in_array($rawTier, ['all', '30_59', '60_89', '90_plus'], true) ? $rawTier : 'all';
+
+        $rawSort = strtolower(trim((string) $request->query('sort', 'vip_first')));
+        $sort = in_array($rawSort, ['vip_first', 'most_recent', 'longest_away'], true) ? $rawSort : 'vip_first';
+
+        $vipOnlyParam = $request->query('vip_only');
+        $vipOnly = $vipOnlyParam !== null
+            ? in_array(strtolower((string) $vipOnlyParam), ['1', 'true', 'yes', 'on'], true)
+            : $requestedLegacyVipAlias;
+
+        $search = trim((string) $request->query('search', ''));
+        $limit = $request->filled('limit') ? max(1, (int) $request->query('limit')) : null;
+
+        $segmentsData = $this->computeRetentionSegments($activeBranch);
+        $orderedIds = $this->resolveOutboundSegmentIds($segmentsData, $segment, $tier, $sort, $vipOnly);
+        $orderedIds = $this->filterOrderedIdsBySearch($orderedIds, $search);
+        if ($limit !== null) {
+            $orderedIds = array_slice($orderedIds, 0, $limit);
+        }
+
+        $segmentLabels = [
+            'due_for_refill' => 'Due Back',
+            'silent_clients' => 'Silent Clients',
+            'legacy_database' => 'Legacy 7k DB',
+            'package_renewal' => 'Package Renewals',
+        ];
+        $segmentLabel = $segmentLabels[$segment] ?? $segment;
+        $filename = sprintf(
+            'laleen-outreach-%s%s-%s.csv',
+            $segment,
+            $activeBranch ? ('-' . $activeBranch) : '',
+            Lead::salonToday()->format('Y-m-d')
+        );
+
+        return response()->streamDownload(function () use ($orderedIds, $segmentLabel) {
+            $handle = fopen('php://output', 'w');
+            fputcsv($handle, [
+                'Customer ID',
+                'Name',
+                'Phone (E.164)',
+                'Branch',
+                'Segment',
+                'Last Visit',
+                'LTV (QAR)',
+                'Notes',
+            ]);
+
+            foreach (array_chunk($orderedIds, 400) as $chunk) {
+                $customersById = Customer::whereIn('id', $chunk)->get()->keyBy('id');
+
+                $salesLtv = Sale::whereIn('customer_id', $chunk)
+                    ->get(['customer_id', 'services_total', 'products_total', 'packages_total', 'discount_amount'])
+                    ->groupBy('customer_id')
+                    ->map(fn ($sales) => round((float) $sales->sum(fn ($s) => max(0, (float) $s->services_total + (float) $s->products_total + (float) $s->packages_total - (float) $s->discount_amount)), 2));
+
+                $lastVisits = Appointment::whereIn('customer_id', $chunk)
+                    ->where('status', 'completed')
+                    ->selectRaw('customer_id, MAX(appointment_datetime) as last_visit')
+                    ->groupBy('customer_id')
+                    ->pluck('last_visit', 'customer_id');
+
+                foreach ($chunk as $cid) {
+                    $c = $customersById->get($cid);
+                    if (!$c) {
+                        continue;
+                    }
+                    $e164Phone = Customer::normalizePhoneE164($c->phone) ?: (string) $c->phone;
+                    $branchLabel = $c->branch_label ?? '';
+                    $lastVisitStr = !empty($lastVisits[$cid])
+                        ? Carbon::parse($lastVisits[$cid])->format('Y-m-d')
+                        : '';
+                    $ltvVal = number_format((float) ($salesLtv[$cid] ?? 0), 2, '.', '');
+
+                    fputcsv($handle, [
+                        $c->id,
+                        $this->escapeCsvCell($c->name ?? ''),
+                        $this->escapeCsvCell($e164Phone),
+                        $this->escapeCsvCell($branchLabel),
+                        $this->escapeCsvCell($segmentLabel),
+                        $lastVisitStr,
+                        $ltvVal,
+                        $this->escapeCsvCell($c->notes ?? ''),
+                    ]);
+                }
+            }
+
+            fclose($handle);
+        }, $filename, [
+            'Content-Type' => 'text/csv; charset=UTF-8',
+        ]);
+    }
+
+    /**
+     * Neutralize spreadsheet CSV formula injection (=, +, -, @, tab, CR) uniformly.
+     */
+    private function escapeCsvCell(?string $value): string
+    {
+        $str = str_replace(["\r\n", "\r", "\n"], ' ', (string) $value);
+        if ($str !== '' && preg_match('/^[\t ]*[=+\-@]/', $str)) {
+            return "'" . $str;
+        }
+
+        return $str;
     }
 
     /**
@@ -689,12 +1207,10 @@ class CustomerController extends Controller
     }
 
     /**
-     * POST /customers/sync-retention-leads
-     * Syncs all 3 retention tabs (Due for Refill, Packages Ending, Missing VIPs)
-     * into the Daily Action Queue with short, front-loaded tags in customer_remarks:
-     * - [Refill Due] {days}d overdue
-     * - [Package Ending] {remaining} left
-     * - [Missing VIP] {days}d away · {ltv} QAR
+     * POST /customers/sync-retention-leads (Deprecated — 410 Gone)
+     * Bulk-dumping cold/retention contacts into `leads` is disabled to protect
+     * Lead conversion KPIs and agent overdue SLAs. Use explicit
+     * POST /customers/{customer}/promote-to-lead when a client replies.
      */
     public function syncRetentionToLeads(Request $request)
     {
@@ -703,220 +1219,154 @@ class CustomerController extends Controller
             abort(403, 'You do not have permission to sync retention leads.');
         }
 
-        $this->normalizeLegacyRetentionRemarks();
+        $message = 'Bulk syncing retention clients to Leads has been retired. Use "Client Replied -> Move to Leads" on individual outbound contacts.';
 
-        $activeBranchFilter = Customer::normalizeBranchFilter($request->input('branch'));
-        $activeBranch = Customer::normalizeBranch($request->input('branch'));
-        $branchEligibleLookup = $activeBranchFilter
-            ? Customer::query()->forBranch($activeBranchFilter)->pluck('id')->map(fn ($id) => (int) $id)->flip()
-            : null;
-
-        $plannerQueue = (new ClientMaintenancePlanner())->dueQueue();
-        $overdueRowsByCustomer = $plannerQueue
-            ->where('urgency', 'overdue')
-            ->when($branchEligibleLookup !== null, fn ($col) => $col->filter(fn ($row) => $branchEligibleLookup->has((int) $row->customer_id)))
-            ->groupBy('customer_id');
-
-        $segments = $this->computeRetentionSegments($activeBranchFilter);
-        $dueForRefillIds = array_map('intval', $segments['due_for_refill'] ?? []);
-        $packageRenewalIds = array_map('intval', $segments['package_renewal'] ?? []);
-        $bleedingVipIds = array_map('intval', $segments['bleeding_vips'] ?? []);
-        $dueDetailsMap = $segments['due_for_refill_details'] ?? [];
-        $packageDetailsMap = $segments['package_renewal_details'] ?? [];
-        $upcomingActiveLookup = array_flip($segments['upcoming_active_ids'] ?? []);
-        $cooldownLookup = array_flip($segments['cooldown_ids'] ?? []);
-
-        $targetCustomerIds = array_values(array_unique(array_merge(
-            $overdueRowsByCustomer->keys()->map(fn ($id) => (int) $id)->all(),
-            $dueForRefillIds,
-            $packageRenewalIds,
-            $bleedingVipIds
-        )));
-
-        $targetCustomerIds = array_values(array_filter(
-            $targetCustomerIds,
-            fn (int $cid) => !isset($upcomingActiveLookup[$cid])
-                && !isset($cooldownLookup[$cid])
-                && ($branchEligibleLookup === null || $branchEligibleLookup->has($cid))
-        ));
-
-        $customers = Customer::whereIn('id', $targetCustomerIds)->get()->keyBy('id');
-        $lastCompletedByCustomer = Appointment::whereIn('customer_id', $targetCustomerIds)
-            ->where('status', 'completed')
-            ->orderByDesc('appointment_datetime')
-            ->get(['customer_id', 'branch', 'service_name', 'appointment_datetime', 'price'])
-            ->groupBy('customer_id');
-
-        $salesLtv = Sale::whereIn('customer_id', $targetCustomerIds)
-            ->get(['customer_id', 'services_total', 'products_total', 'packages_total', 'discount_amount'])
-            ->groupBy('customer_id')
-            ->map(fn ($sales) => round((float) $sales->sum(fn ($s) => max(0, (float) $s->services_total + (float) $s->products_total + (float) $s->packages_total - (float) $s->discount_amount)), 2));
-
-        $dueForRefillLookup = array_flip($dueForRefillIds);
-        $packageRenewalLookup = array_flip($packageRenewalIds);
-        $bleedingLookup = array_flip($bleedingVipIds);
-        $pushedCount = 0;
-        $today = today();
-        $todayStart = now()->startOfDay();
-
-        foreach ($targetCustomerIds as $cid) {
-            try {
-                $customer = $customers->get($cid);
-                if (!$customer) {
-                    continue;
-                }
-
-                $normalizedPhone = Customer::normalizePhone($customer->phone);
-                if ($normalizedPhone === '') {
-                    continue;
-                }
-                $canonicalE164Phone = Customer::normalizePhoneE164($customer->phone) ?: $normalizedPhone;
-
-                $overdueRows = $overdueRowsByCustomer->get($cid, collect());
-                $dueDetail = $dueDetailsMap[$cid] ?? null;
-                $pkgDetail = $packageDetailsMap[$cid] ?? null;
-
-                $dueServices = $overdueRows->pluck('service_name')
-                    ->map(fn ($s) => trim((string) $s))
-                    ->filter()
-                    ->unique()
-                    ->values()
-                    ->all();
-
-                if (empty($dueServices) && !empty($dueDetail['service_name'])) {
-                    $dueServices = [trim((string) $dueDetail['service_name'])];
-                }
-
-                if (empty($dueServices) && !empty($pkgDetail['combo_name'])) {
-                    $dueServices = [trim((string) $pkgDetail['combo_name'])];
-                }
-
-                $clientCompleted = $lastCompletedByCustomer->get($cid, collect());
-                if (empty($dueServices)) {
-                    $favServices = $clientCompleted
-                        ->flatMap(fn ($a) => array_map('trim', explode(',', (string) $a->service_name)))
-                        ->filter(fn ($n) => $n !== '' && strcasecmp($n, 'Decide in Salon') !== 0)
-                        ->countBy()
-                        ->sortDesc();
-
-                    $dueServices = $favServices->isNotEmpty()
-                        ? [$favServices->keys()->first()]
-                        : ['Signature Salon Service'];
-                }
-
-                if (isset($dueForRefillLookup[$cid]) || ($overdueRows->isNotEmpty() && !isset($bleedingLookup[$cid]) && !isset($packageRenewalLookup[$cid]))) {
-                    $daysOverdue = (int) ($dueDetail['days_overdue'] ?? ($overdueRows->isNotEmpty() ? abs((int) $overdueRows->min('days_until')) : 0));
-                    if ($daysOverdue > 0) {
-                        $radarNote = "[Refill Due] {$daysOverdue}d overdue";
-                    } else {
-                        $daysUntil = max(0, (int) ($dueDetail['days_until'] ?? 0));
-                        $radarNote = $daysUntil === 0 ? '[Refill Due] due today' : "[Refill Due] due in {$daysUntil}d";
-                    }
-                } elseif (isset($packageRenewalLookup[$cid])) {
-                    $rem = (int) ($pkgDetail['remaining'] ?? 1);
-                    $sessionText = $rem === 1 ? '1 session left' : "{$rem} left";
-                    $radarNote = "[Package Ending] {$sessionText}";
-                } else {
-                    $lastVisitAt = $clientCompleted->first()?->appointment_datetime
-                        ? Carbon::parse($clientCompleted->first()->appointment_datetime)
-                        : null;
-                    $daysAway = $lastVisitAt
-                        ? max(46, (int) floor(($todayStart->timestamp - $lastVisitAt->copy()->startOfDay()->timestamp) / 86400))
-                        : 46;
-                    $netLtv = $salesLtv->has($cid)
-                        ? (float) $salesLtv->get($cid)
-                        : (float) $clientCompleted->sum(fn ($a) => (float) ($a->price ?? 0));
-                    $ltvFormatted = number_format($netLtv, 0, '.', '');
-                    $radarNote = "[Missing VIP] {$daysAway}d away · {$ltvFormatted} QAR";
-                }
-
-                $resolvedLeadBranch = $activeBranch
-                    ?: Customer::normalizeBranch($customer->branch ?? null)
-                    ?: Customer::normalizeBranch($dueDetail['branch'] ?? null)
-                    ?: Customer::normalizeBranch($clientCompleted->first()?->branch ?? null);
-                $leadsHasBranch = Schema::hasColumn('leads', 'branch');
-
-                $openLead = Lead::findOpenLeadByPhone($canonicalE164Phone, $customer->id);
-
-                if ($openLead) {
-                    $hasLinkedAdLead = !empty($openLead->ad_lead_id)
-                        || (Schema::hasTable('ad_lead_entries')
-                            && Schema::hasColumn('ad_lead_entries', 'lead_id')
-                            && AdLeadEntry::where('lead_id', $openLead->id)->exists());
-                    $isAlreadyContacted = strtolower(trim((string) ($openLead->needful_done ?? ''))) === 'yes';
-                    $isActiveWinBack = $openLead->hasCategory(['cancel', 'no_show']);
-
-                    // Never overwrite active Paid Ad, already-Contacted, or Cancel/No-Show win-back leads
-                    if ($hasLinkedAdLead || $isAlreadyContacted || $isActiveWinBack) {
-                        continue;
-                    }
-
-                    $alreadyScheduledForToday = $openLead->next_followup_date && $openLead->next_followup_date->isSameDay($today);
-                    $existingServices = is_array($openLead->service_interest) ? $openLead->service_interest : [];
-                    $mergedServices = array_values(array_unique(array_filter(array_map('trim', array_merge($existingServices, $dueServices)))));
-                    $mergedCategories = $openLead->mergeCategories('followup');
-
-                    $existingRemarks = $this->convertLegacyRemarkString(trim((string) $openLead->customer_remarks), $customer->id);
-                    $newRemarks = $this->upsertRetentionTagInRemarks($existingRemarks, $radarNote);
-
-                    // Do not overwrite an existing open lead that already has a follow-up scheduled for today
-                    $nextFollowup = $alreadyScheduledForToday
-                        ? $openLead->next_followup_date
-                        : $today;
-
-                    $leadUpdate = [
-                        'customer_id' => $openLead->customer_id ?: $customer->id,
-                        'phone' => $canonicalE164Phone ?: $openLead->phone,
-                        'category' => Lead::resolvePrimaryCategory($mergedCategories) ?: 'follow_up',
-                        'categories' => $mergedCategories,
-                        'service_interest' => !empty($mergedServices) ? $mergedServices : $dueServices,
-                        'next_followup_date' => $nextFollowup,
-                        'needful_done' => $openLead->needful_done,
-                        'customer_remarks' => $newRemarks,
-                    ];
-                    if ($leadsHasBranch && $resolvedLeadBranch) {
-                        $leadUpdate['branch'] = $openLead->branch ?: $resolvedLeadBranch;
-                    }
-                    // Preserve existing organic social source on merge (never overwrite KPI 5 attribution)
-                    if ($openLead->isOrganicSocialLead()) {
-                        unset($leadUpdate['source']);
-                    }
-                    $openLead->update($leadUpdate);
-                    $openLead->touch();
-                } else {
-                    $leadCreate = [
-                        'phone' => $canonicalE164Phone,
-                        'customer_id' => $customer->id,
-                        'category' => 'follow_up',
-                        'categories' => ['follow_up'],
-                        'service_interest' => $dueServices,
-                        'next_followup_date' => $today,
-                        'customer_remarks' => $radarNote,
-                    ];
-                    if ($leadsHasBranch && $resolvedLeadBranch) {
-                        $leadCreate['branch'] = $resolvedLeadBranch;
-                    }
-                    Lead::create($leadCreate);
-                }
-
-                $customer->update(['last_retention_contacted_at' => now()]);
-                $pushedCount++;
-            } catch (\Throwable $e) {
-                Log::warning('CustomerController::syncRetentionToLeads row error for customer #' . $cid . ': ' . $e->getMessage());
-            }
+        if ($request->expectsJson() || $request->ajax()) {
+            return response()->json([
+                'success' => false,
+                'deprecated' => true,
+                'message' => $message,
+            ], 410);
         }
 
-        $message = "Pushed {$pushedCount} high-value retention lead" . ($pushedCount === 1 ? '' : 's') . " into the Daily Action Queue.";
+        return response($message, 410);
+    }
 
-        if ($request->wantsJson()) {
+    /**
+     * POST /customers/{customer}/promote-to-lead
+     * Explicitly promotes an outbound client who replied into `/leads` as a warm
+     * follow-up lead while logging `replied` in `customer_outreach_logs` and strictly
+     * preserving any existing `organic_*` source or `ad_lead_id` link.
+     */
+    public function promoteToLead(Request $request, Customer $customer)
+    {
+        $validated = $request->validate([
+            'pipeline' => ['nullable', 'string', Rule::in(array_keys(CustomerOutreachLog::PIPELINES))],
+            'notes' => ['nullable', 'string', 'max:500'],
+            'branch' => ['nullable', 'string', 'max:40'],
+            'service_interest' => ['nullable', 'string', 'max:160'],
+        ]);
+
+        $pipeline = $validated['pipeline'] ?? 'manual_360';
+        $notes = isset($validated['notes']) ? trim((string) $validated['notes']) : null;
+        if ($notes === '') {
+            $notes = null;
+        }
+        $serviceInterest = isset($validated['service_interest']) ? trim((string) $validated['service_interest']) : null;
+        if ($serviceInterest === '') {
+            $serviceInterest = null;
+        }
+
+        $canonicalPhone = Customer::normalizePhoneE164($customer->phone) ?: trim((string) $customer->phone);
+        if (!OutboundSuppressionService::hasValidPhone($canonicalPhone)) {
+            $message = 'Client does not have a valid phone number to move to Leads.';
+            if ($request->expectsJson() || $request->ajax()) {
+                return response()->json(['success' => false, 'message' => $message], 422);
+            }
+
+            return back()->with('error', $message);
+        }
+
+        $requestedBranch = isset($validated['branch']) ? Customer::normalizeBranch($validated['branch']) : null;
+        $lastBranch = Appointment::where('customer_id', $customer->id)
+            ->whereNotNull('branch')
+            ->where('branch', '!=', '')
+            ->where(function ($q) {
+                $q->whereNull('status')->orWhere('status', '!=', 'cancelled');
+            })
+            ->orderByDesc('appointment_datetime')
+            ->value('branch');
+        $resolvedBranch = $requestedBranch
+            ?: Customer::normalizeBranch($customer->branch ?? null)
+            ?: Customer::normalizeBranch($lastBranch);
+
+        $userId = $request->user()?->id;
+        $pipelineLabel = CustomerOutreachLog::PIPELINES[$pipeline] ?? 'Outreach';
+
+        [$log, $lead, $existed] = DB::transaction(function () use (
+            $customer,
+            $userId,
+            $pipeline,
+            $pipelineLabel,
+            $notes,
+            $serviceInterest,
+            $canonicalPhone,
+            $resolvedBranch
+        ) {
+            $outreachLog = CustomerOutreachLog::create([
+                'customer_id' => $customer->id,
+                'agent_id' => $userId,
+                'pipeline' => $pipeline,
+                'channel' => 'whatsapp',
+                'outcome' => 'replied',
+                'notes' => $notes !== null ? $notes : 'Client replied, moved to Leads',
+            ]);
+
+            $leadsHasBranch = Schema::hasColumn('leads', 'branch');
+            $openLead = Lead::findOpenLeadByPhone($canonicalPhone, $customer->id);
+
+            if ($openLead) {
+                $existingRemarks = trim((string) ($openLead->customer_remarks ?? ''));
+                $replyLine = $notes !== null ? "[Client Reply] {$notes}" : null;
+                $updatedRemarks = $existingRemarks;
+                if ($replyLine !== null && !str_contains($existingRemarks, $replyLine)) {
+                    $updatedRemarks = $existingRemarks !== '' ? ($existingRemarks . ' | ' . $replyLine) : $replyLine;
+                }
+
+                // Strictly preserve existing source (including organic_*), ad_lead_id, category, and status
+                $updates = [
+                    'customer_id' => $openLead->customer_id ?: $customer->id,
+                    'customer_remarks' => $updatedRemarks !== '' ? $updatedRemarks : $openLead->customer_remarks,
+                ];
+                if ($leadsHasBranch && !$openLead->branch && $resolvedBranch) {
+                    $updates['branch'] = $resolvedBranch;
+                }
+                $openLead->fill($updates)->save();
+
+                return [$outreachLog, $openLead, true];
+            }
+
+            $remarksText = $notes !== null
+                ? "[{$pipelineLabel} Reply] {$notes}"
+                : "[{$pipelineLabel} Reply] Client replied to outreach";
+
+            $leadData = [
+                'customer_id' => $customer->id,
+                'phone' => $canonicalPhone,
+                'category' => 'follow_up',
+                'categories' => ['follow_up'],
+                'source' => 'WhatsApp',
+                'next_followup_date' => Lead::salonToday()->toDateString(),
+                'assigned_agent_id' => $userId,
+                'logged_by_user_id' => $userId,
+                'service_interest' => $serviceInterest ? [$serviceInterest] : [Lead::GENERAL_INQUIRY_OPTION],
+                'customer_remarks' => $remarksText,
+            ];
+            if ($leadsHasBranch && $resolvedBranch) {
+                $leadData['branch'] = $resolvedBranch;
+            }
+
+            $createdLead = Lead::create($leadData);
+
+            return [$outreachLog, $createdLead, false];
+        });
+
+        $log->load('agent:id,name');
+
+        if ($request->expectsJson() || $request->ajax()) {
             return response()->json([
                 'success' => true,
-                'pushed_count' => $pushedCount,
-                'message' => $message,
-            ]);
+                'existed' => $existed,
+                'lead_id' => $lead->id,
+                'leads_url' => route('leads.index', ['tab' => 'all']),
+                'log' => $this->serializeOutreachLog($log),
+                'message' => $existed
+                    ? 'Reply logged and added to existing open lead.'
+                    : 'Client moved to Leads for follow-up.',
+            ], $existed ? 200 : 201);
         }
 
-        return back()->with('success', $message);
+        return back()->with('success', $existed ? 'Reply logged on existing open lead.' : 'Client moved to Leads.');
     }
 
     /**

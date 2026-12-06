@@ -1020,7 +1020,7 @@ PROMPT;
      */
     public function generateForMaintenance(Request $request, Customer $customer)
     {
-        $allowedModes = ['maintenance', 'package_expiry', 'vip_winback', 'second_visit', 'idle_points'];
+        $allowedModes = ['maintenance', 'package_expiry', 'vip_winback', 'silent_winback', 'legacy_reintro', 'second_visit', 'idle_points'];
         $requestedMode = strtolower(trim((string) $request->input('mode', 'maintenance')));
         $mode = in_array($requestedMode, $allowedModes, true) ? $requestedMode : 'maintenance';
         $language = $this->resolveLanguage($request->input('language'), null);
@@ -1069,6 +1069,14 @@ PROMPT;
             ? "FIRST-VISIT RETENTION HOOK: This client has completed only 1 visit so far! Blend the {$serviceName} maintenance refill hook with a warm 'we loved hosting your first visit and would love to welcome you back for your maintenance refresh' angle."
             : '';
 
+        $modePromptRule = match ($mode) {
+            'silent_winback' => $isFirstVisitClient
+                ? "SILENT CLIENT WIN-BACK (1 PAST VISIT): Do NOT call her a long-time VIP. Warmly check in after her previous {$serviceName} visit ({$daysOverdue} days ago) and ask if morning or afternoon works this week."
+                : "SILENT CLIENT WIN-BACK: Warmly check in after {$daysOverdue} days away since her {$serviceName} visit, mention any loyalty points if >= 30, and offer morning or afternoon slots this week.",
+            'legacy_reintro' => "LEGACY CONTACT RE-INTRODUCTION (0 CRM BOOKINGS): NEVER pretend she had a recent stylist or overdue service. Warmly say hello from Laleen Beauty Salon, invite her to enjoy fresh hair, nails, or facial slots this week, and end with a light morning or afternoon question.",
+            default => '',
+        };
+
         $languageDirective = $language === 'ar'
             ? "Write the ENTIRE 1-to-2 sentence WhatsApp message (max 28 words) in warm Qatari / Gulf White Arabic (لهجة خليجية قطرية بيضاء راقية ولطيفة — using 'يا هلا حبيبتي')."
             : "Write the ENTIRE 1-to-2 sentence WhatsApp message (max 28 words) in warm, natural English.";
@@ -1079,8 +1087,9 @@ Strictly 1 to 2 sentences (MAX 28 words total). Zero brochure fluff.
 {$languageDirective}
 Client: {$customerName}. Mode: {$mode}. Completed Visits: {$completedVisitsCount}. Service: {$serviceName}. Days Overdue: {$daysOverdue}. Last Stylist: {$lastStaffName}. Branch: {$branchLabel}. Loyalty Points: {$loyaltyPoints} (1 pt = 1 QAR discount). Remaining Package Sessions: {$pendingPackageSessions}.
 {$firstVisitPromptRule}
+{$modePromptRule}
 {$pointsPromptRule}
-Reference their last visit/stylist, loyalty points, or remaining package sessions, and end with a low-friction A/B morning or afternoon booking question.
+End with a low-friction A/B morning or afternoon booking question.
 PROMPT;
 
         $openAiKey = config('services.openai.key');
@@ -1172,6 +1181,10 @@ PROMPT;
                 'idle_points' => "يا هلا حبيبتي {$nameAr}، عندك {$pointsVal} نقطة ولاء ({$pointsVal} ريال خصم) جاهزة في حسابك لجلستك {$serviceName}{$staffAr}. يناسبك موعد الصباح أو المساء هالأسبوع؟",
                 'package_expiry' => "يا هلا حبيبتي {$nameAr}، باقي لك جلسات في باقة {$serviceName}{$staffAr} قبل انتهاء صلاحيتها{$pointsBonusAr}. يناسبك نحجز لك موعد الصباح أو المساء هالأسبوع؟",
                 'vip_winback' => "يا هلا حبيبتي {$nameAr}، اشتقنا لك في الصالون لجلستك {$serviceName}{$staffAr}{$perkAr}. يناسبك موعد الصباح أو المساء هالأسبوع؟",
+                'silent_winback' => $isFirstVisitClient
+                    ? "يا هلا حبيبتي {$nameAr}، نورتينا في زيارتك السابقة لخدمة {$serviceName}{$perkAr}. تحبين نرتب لك جلسة جديدة الصباح أو المساء هالأسبوع؟"
+                    : "يا هلا حبيبتي {$nameAr}، اشتقنا لك في لالين من آخر زيارة لخدمة {$serviceName}{$staffAr}{$perkAr}. يناسبك موعد الصباح أو المساء هالأسبوع؟",
+                'legacy_reintro' => "يا هلا حبيبتي {$nameAr}، حابين نرحب فيك من جديد في صالون لالين للتجميل مع مواعيد متوفرة للشعر والأظافر والعناية هالأسبوع. يناسبك الصباح أو المساء؟",
                 'second_visit' => "يا هلا حبيبتي {$nameAr}، نورتينا بزيارتك الأولى لخدمة {$serviceName}{$staffAr}{$perkAr}. تحبين نرتب جلستك الثانية الصباح أو المساء هالأسبوع؟",
                 default => "يا هلا حبيبتي {$nameAr}، حان موعد تجديد جلسة {$serviceName}{$staffAr}{$perkAr}. يناسبك نحجز لك موعد الصباح أو المساء هالأسبوع؟",
             };
@@ -1193,6 +1206,10 @@ PROMPT;
             'idle_points' => "Hi {$nameEn}! You have {$pointsVal} loyalty points ({$pointsVal} QAR credit) ready to use toward your {$serviceName}{$staffEn}. Does morning or afternoon work this week?",
             'package_expiry' => "Hi {$nameEn}! You still have package sessions left for {$serviceName}{$staffEn} before they expire{$pointsBonusEn}. Does morning or afternoon work this week?",
             'vip_winback' => "Hi {$nameEn}! We've missed seeing you for your {$serviceName}{$staffEn}{$perkEn}. Does morning or afternoon work better this week?",
+            'silent_winback' => $isFirstVisitClient
+                ? "Hi {$nameEn}! It's been a little while since your {$serviceName} visit with us{$perkEn}. Would a morning or afternoon slot work nicely this week?"
+                : "Hi {$nameEn}! We've missed seeing you at Laleen since your {$serviceName}{$staffEn}{$perkEn}. Does morning or afternoon work better this week?",
+            'legacy_reintro' => "Hi {$nameEn}! Warm hello from Laleen Beauty Salon. We'd love to welcome you in for hair, nails, or spa care this week. Does morning or afternoon suit you?",
             'second_visit' => "Hi {$nameEn}! Loved having you for your first {$serviceName}{$staffEn}{$perkEn}. Does morning or afternoon work for your next visit this week?",
             default => "Hi {$nameEn}! You're due for your {$serviceName} refresh{$staffEn}{$perkEn}. Does morning or afternoon work better this week?",
         };

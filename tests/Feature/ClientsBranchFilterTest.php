@@ -327,10 +327,17 @@ class ClientsBranchFilterTest extends TestCase
             ->assertDontSee($oaPkgClient->name)
             ->assertSee('No clients found');
 
-        // Send Overdue to Leads scoped to Old Airport ONLY
-        $syncRes = $this->actingAs($this->admin)
-            ->postJson('/customers/sync-retention-leads', ['branch' => 'old_airport']);
-        $syncRes->assertOk()->assertJsonPath('pushed_count', 2);
+        // Bulk sync-retention-leads is retired (410 Gone); explicit Client Replied -> Move to Leads promotes only targeted branch client
+        $this->actingAs($this->admin)
+            ->postJson('/customers/sync-retention-leads', ['branch' => 'old_airport'])
+            ->assertStatus(410);
+
+        $this->actingAs($this->admin)
+            ->postJson(route('customers.promote-to-lead', $oaRefill), ['pipeline' => 'beauty_planner', 'branch' => 'old_airport'])
+            ->assertCreated();
+        $this->actingAs($this->admin)
+            ->postJson(route('customers.promote-to-lead', $oaPkgClient), ['pipeline' => 'package_renewal', 'branch' => 'old_airport'])
+            ->assertCreated();
 
         $this->assertDatabaseHas('leads', [
             'customer_id' => $oaRefill->id,

@@ -644,6 +644,213 @@
         border-color: rgba(231, 154, 145, 0.45);
         color: #fff;
     }
+
+    /* Phase 3: Outbound Reactivation Toolbar Strip & Row Actions */
+    .clients-tabs-divider {
+        width: 1px;
+        height: 20px;
+        background: rgba(229, 184, 168, 0.18);
+        margin: 0 4px;
+        flex-shrink: 0;
+    }
+
+    .clients-outbound-strip {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        flex-wrap: wrap;
+        margin-top: 8px;
+        padding-top: 10px;
+        border-top: 1px solid rgba(255, 255, 255, 0.06);
+        font-size: 13px;
+    }
+
+    .outreach-progress-line {
+        display: inline-flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 8px;
+        color: #b8a29a;
+        font-variant-numeric: tabular-nums;
+    }
+
+    .outreach-progress-line strong {
+        color: #f8efe6;
+        font-weight: 600;
+    }
+
+    .outreach-progress-metric {
+        color: #e5b8a8;
+        font-weight: 600;
+    }
+
+    .outreach-progress-metric.is-replied {
+        color: #d4a373;
+    }
+
+    .outreach-progress-metric.is-booked {
+        color: #6ee7b7;
+    }
+
+    .outreach-inline-controls {
+        display: inline-flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 8px;
+    }
+
+    .outreach-inline-group {
+        display: inline-flex;
+        align-items: center;
+        gap: 2px;
+        padding: 2px;
+        border-radius: 8px;
+        border: 1px solid rgba(229, 184, 168, 0.16);
+        background: rgba(14, 11, 10, 0.42);
+    }
+
+    .outreach-chip-link {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        padding: 4px 9px;
+        border-radius: 6px;
+        font-size: 12.5px;
+        font-weight: 500;
+        color: #b8a29a;
+        text-decoration: none;
+        white-space: nowrap;
+        font-variant-numeric: tabular-nums;
+        transition: color 160ms cubic-bezier(0.22, 1, 0.36, 1), background-color 160ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .outreach-chip-link:hover {
+        color: #f8efe6;
+        background: rgba(255, 255, 255, 0.05);
+    }
+
+    .outreach-chip-link.active {
+        background: rgba(217, 143, 131, 0.22);
+        color: #f8efe6;
+        font-weight: 600;
+    }
+
+    .outreach-inline-select {
+        background: rgba(14, 11, 10, 0.55);
+        border: 1px solid rgba(229, 184, 168, 0.2);
+        border-radius: 8px;
+        color: #f8efe6;
+        font-size: 12.5px;
+        padding: 4px 10px;
+        cursor: pointer;
+    }
+
+    .outreach-inline-select:focus {
+        border-color: rgba(229, 184, 168, 0.5);
+        outline: none;
+    }
+
+    .outreach-export-link {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        padding: 4px 10px;
+        border-radius: 8px;
+        border: 1px solid rgba(229, 184, 168, 0.24);
+        background: transparent;
+        color: #e5b8a8;
+        font-size: 12.5px;
+        font-weight: 500;
+        text-decoration: none;
+        white-space: nowrap;
+        transition: border-color 160ms cubic-bezier(0.22, 1, 0.36, 1), background-color 160ms cubic-bezier(0.22, 1, 0.36, 1), color 160ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .outreach-export-link:hover {
+        border-color: rgba(229, 184, 168, 0.52);
+        background: rgba(229, 184, 168, 0.1);
+        color: #f8efe6;
+    }
+
+    .btn-row-book {
+        background: rgba(110, 231, 183, 0.08);
+        border: 1px solid rgba(110, 231, 183, 0.28);
+        color: #a7f3d0;
+    }
+
+    .btn-row-book:hover {
+        background: rgba(110, 231, 183, 0.18);
+        border-color: rgba(110, 231, 183, 0.52);
+        color: #f8efe6;
+    }
+
+    .btn-row-promote {
+        background: rgba(212, 163, 115, 0.1);
+        border: 1px solid rgba(212, 163, 115, 0.32);
+        color: #ecd1a8;
+        cursor: pointer;
+    }
+
+    .btn-row-promote:hover {
+        background: rgba(212, 163, 115, 0.22);
+        border-color: rgba(212, 163, 115, 0.56);
+        color: #f8efe6;
+    }
+
+    .outbound-toast-bar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        flex-wrap: wrap;
+        padding: 10px 14px;
+        margin-bottom: 14px;
+        border-radius: 10px;
+        border: 1px solid rgba(110, 231, 183, 0.3);
+        background: rgba(110, 231, 183, 0.08);
+        color: #f8efe6;
+        font-size: 13.5px;
+    }
+
+    .outbound-toast-link {
+        color: #6ee7b7;
+        font-weight: 600;
+        text-decoration: none;
+        white-space: nowrap;
+    }
+
+    .outbound-toast-link:hover {
+        color: #f8efe6;
+        text-decoration: underline;
+    }
+
+    #promoteToLeadModal .modal-dialog {
+        max-width: min(460px, calc(100vw - 24px));
+        margin: 12px auto;
+    }
+
+    .clients-table-card .table-responsive {
+        overflow: visible;
+    }
+
+    @media (max-width: 991.98px) {
+        .clients-table-card .table-responsive {
+            overflow-x: auto;
+            -webkit-overflow-scrolling: touch;
+        }
+        .clients-tabs-divider {
+            display: none;
+        }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        .outreach-chip-link,
+        .outreach-export-link,
+        .btn-row-action {
+            transition: none !important;
+        }
+    }
 </style>
 
 @section('content')
@@ -657,10 +864,16 @@
     @php
         $currentSegment = $activeSegment ?? request('segment', 'all');
         $currentBranch = $activeBranch ?? \App\Models\Customer::normalizeBranchFilter(request('branch'));
+        $currentTier = $activeTier ?? 'all';
+        $currentSort = $activeSort ?? 'vip_first';
+        $currentVipOnly = !empty($activeVipOnly);
+        $currentBatchSize = $activeBatchSize ?? 30;
         $counts = $segmentCounts ?? [
             'all' => $customers->total(),
             'ltv' => $customers->total(),
             'due_for_refill' => 0,
+            'silent_clients' => 0,
+            'legacy_database' => 0,
             'package_renewal' => 0,
             'bleeding_vips' => 0,
         ];
@@ -670,87 +883,100 @@
             'wakrah' => 0,
             'unassigned' => 0,
         ];
-        $retentionSegments = ['due_for_refill', 'package_renewal', 'bleeding_vips'];
+        $tierCounts = $silentTierCounts ?? ['all' => 0, '30_59' => 0, '60_89' => 0, '90_plus' => 0];
+        $legacyInfo = $legacyMeta ?? ['batch_size' => 30, 'eligible_remaining' => 0, 'showing_count' => 0];
+        $progressStats = $dailyOutreachStats ?? ['sent' => 0, 'replied' => 0, 'booked' => 0];
+
+        $retentionSegments = ['due_for_refill', 'silent_clients', 'legacy_database', 'package_renewal'];
         $isRetentionSegment = in_array($currentSegment, $retentionSegments, true);
         $segmentToAiMode = [
             'due_for_refill' => 'maintenance',
+            'silent_clients' => 'silent_winback',
+            'legacy_database' => 'legacy_reintro',
             'package_renewal' => 'package_expiry',
-            'bleeding_vips' => 'vip_winback',
         ];
         $segmentLabels = [
-            'due_for_refill' => 'Due for Refill',
-            'package_renewal' => 'Package Ending',
-            'bleeding_vips' => 'Missing VIP',
+            'due_for_refill' => 'Due Back',
+            'silent_clients' => 'Silent Clients',
+            'legacy_database' => 'Legacy 7k DB',
+            'package_renewal' => 'Package Renewals',
         ];
         $segmentToPipeline = [
             'due_for_refill' => 'beauty_planner',
+            'silent_clients' => 'silent_client',
+            'legacy_database' => 'legacy_7k',
             'package_renewal' => 'package_renewal',
-            'bleeding_vips' => 'silent_client',
         ];
         $activeAiMode = $segmentToAiMode[$currentSegment] ?? 'maintenance';
-        $activeBucketLabel = $segmentLabels[$currentSegment] ?? 'Client Retention';
+        $activeBucketLabel = $segmentLabels[$currentSegment] ?? 'Outbound Queue';
         $activeOutreachPipeline = $segmentToPipeline[$currentSegment] ?? 'legacy_7k';
         $canEditClients = auth()->user()?->canEdit('clients') ?? false;
+        $isAdminUser = auth()->user()?->isAdmin() ?? false;
+
+        $baseQueryParams = array_filter([
+            'branch' => $currentBranch,
+            'search' => request('search'),
+            'outreach_agent_id' => $activeOutreachAgentId ?? null,
+        ], fn ($v) => $v !== null && $v !== '');
+
+        $activeFilterParams = array_filter([
+            'segment' => $currentSegment !== 'all' ? $currentSegment : null,
+            'search' => request('search'),
+            'tier' => ($currentSegment === 'silent_clients' && $currentTier !== 'all') ? $currentTier : null,
+            'sort' => ($currentSegment === 'silent_clients' && $currentSort !== 'vip_first') ? $currentSort : null,
+            'vip_only' => ($currentSegment === 'silent_clients' && $currentVipOnly) ? 1 : null,
+            'batch_size' => ($currentSegment === 'legacy_database' && $currentBatchSize !== 30) ? $currentBatchSize : null,
+            'outreach_agent_id' => $activeOutreachAgentId ?? null,
+        ], fn ($v) => $v !== null && $v !== '');
     @endphp
 
     <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-3">
         <div>
             <h4 class="fw-bold mb-1">Clients</h4>
-            <div class="text-muted small">Manage client profiles, loyalty points, and repeat bookings</div>
+            <div class="text-muted small">Client directory and outbound reactivation queue</div>
         </div>
         <div class="d-flex align-items-center flex-wrap gap-2">
-            @if (auth()->user()?->isAdmin())
+            @if ($isAdminUser)
                 <a href="{{ route('customers.import.index') }}" class="btn-header-subtle" id="clientsImportCsvBtn">
                     <i class="bx bx-upload"></i>
                     <span>Import CSV</span>
                 </a>
             @endif
-            <form action="{{ route('customers.sync-retention-leads') }}" method="POST" class="m-0">
-                @csrf
-                @if ($currentBranch)
-                    <input type="hidden" name="branch" value="{{ $currentBranch }}">
-                @endif
-                <button type="submit" class="btn-header-subtle tooltip-bottom"
-                    data-tooltip="Sends overdue clients to the Leads page for follow-up">
-                    <i class="bx bx-Revision"></i>
-                    <span>Send Overdue to Leads</span>
-                </button>
-            </form>
             <a href="{{ route('appointments.calendar') }}" class="btn btn-primary">
                 <i class="bx bx-plus me-1"></i> Book Appointment
             </a>
         </div>
     </div>
 
-    <!-- Unified Toolbar: Branch Scope + Search (Top) / Segment Tabs (Bottom) -->
+    <!-- Unified Toolbar: Branch Scope + Search (Top) / Directory & Outbound Tabs (Bottom) / Contextual Outbound Bar -->
     <div class="clients-toolbar" role="navigation" aria-label="Client Filters">
         <div class="clients-toolbar-top">
             <div class="clients-branch-switcher" role="group" aria-label="Branch Filter">
-                <a href="{{ route('customers.index', array_filter(['segment' => $currentSegment !== 'all' ? $currentSegment : null, 'search' => request('search')])) }}"
+                <a href="{{ route('customers.index', $activeFilterParams) }}"
                     class="clients-branch-pill {{ $currentBranch === null ? 'active' : '' }}"
                     data-branch-pill="all">
                     <span>All Branches</span>
-                    <span class="clients-tab-count" data-branch-count="all">{{ $bCounts['all'] }}</span>
+                    <span class="clients-tab-count" data-branch-count="all">{{ number_format($bCounts['all']) }}</span>
                 </a>
-                <a href="{{ route('customers.index', array_filter(['branch' => 'old_airport', 'segment' => $currentSegment !== 'all' ? $currentSegment : null, 'search' => request('search')])) }}"
+                <a href="{{ route('customers.index', array_merge(['branch' => 'old_airport'], $activeFilterParams)) }}"
                     class="clients-branch-pill {{ $currentBranch === 'old_airport' ? 'active' : '' }}"
                     data-branch-pill="old_airport">
                     <span>Old Airport</span>
-                    <span class="clients-tab-count" data-branch-count="old_airport">{{ $bCounts['old_airport'] }}</span>
+                    <span class="clients-tab-count" data-branch-count="old_airport">{{ number_format($bCounts['old_airport']) }}</span>
                 </a>
-                <a href="{{ route('customers.index', array_filter(['branch' => 'wakrah', 'segment' => $currentSegment !== 'all' ? $currentSegment : null, 'search' => request('search')])) }}"
+                <a href="{{ route('customers.index', array_merge(['branch' => 'wakrah'], $activeFilterParams)) }}"
                     class="clients-branch-pill {{ $currentBranch === 'wakrah' ? 'active' : '' }}"
                     data-branch-pill="wakrah">
                     <span>Al Wakrah</span>
-                    <span class="clients-tab-count" data-branch-count="wakrah">{{ $bCounts['wakrah'] }}</span>
+                    <span class="clients-tab-count" data-branch-count="wakrah">{{ number_format($bCounts['wakrah']) }}</span>
                 </a>
                 @if (($bCounts['unassigned'] ?? 0) > 0 || $currentBranch === 'unassigned')
-                    <a href="{{ route('customers.index', array_filter(['branch' => 'unassigned', 'segment' => $currentSegment !== 'all' ? $currentSegment : null, 'search' => request('search')])) }}"
+                    <a href="{{ route('customers.index', array_merge(['branch' => 'unassigned'], $activeFilterParams)) }}"
                         class="clients-branch-pill clients-branch-pill-unassigned {{ $currentBranch === 'unassigned' ? 'active' : '' }} tooltip-bottom"
                         data-branch-pill="unassigned"
                         data-tooltip="Clients with no branch set on their profile or bookings yet.">
                         <span>Unassigned</span>
-                        <span class="clients-tab-count" data-branch-count="unassigned">{{ $bCounts['unassigned'] }}</span>
+                        <span class="clients-tab-count" data-branch-count="unassigned">{{ number_format($bCounts['unassigned']) }}</span>
                     </a>
                 @endif
             </div>
@@ -761,6 +987,23 @@
                 @endif
                 @if ($currentSegment !== 'all')
                     <input type="hidden" name="segment" value="{{ $currentSegment }}">
+                @endif
+                @if ($currentSegment === 'silent_clients')
+                    @if ($currentTier !== 'all')
+                        <input type="hidden" name="tier" value="{{ $currentTier }}">
+                    @endif
+                    @if ($currentSort !== 'vip_first')
+                        <input type="hidden" name="sort" value="{{ $currentSort }}">
+                    @endif
+                    @if ($currentVipOnly)
+                        <input type="hidden" name="vip_only" value="1">
+                    @endif
+                @endif
+                @if ($currentSegment === 'legacy_database' && $currentBatchSize !== 30)
+                    <input type="hidden" name="batch_size" value="{{ $currentBatchSize }}">
+                @endif
+                @if (!empty($activeOutreachAgentId))
+                    <input type="hidden" name="outreach_agent_id" value="{{ $activeOutreachAgentId }}">
                 @endif
                 <div class="clients-search-wrap">
                     <i class="bx bx-search"></i>
@@ -775,42 +1018,156 @@
 
         <div class="clients-toolbar-bottom">
             <div class="clients-tabs">
-                <a href="{{ route('customers.index', array_filter(['branch' => $currentBranch, 'search' => request('search'), 'segment' => 'all'])) }}"
+                <a href="{{ route('customers.index', array_merge($baseQueryParams, ['segment' => 'all'])) }}"
                     class="clients-tab {{ $currentSegment === 'all' ? 'active' : '' }} tooltip-bottom tooltip-align-left"
                     data-tooltip="Every client in your database.">
                     <span>All Clients</span>
-                    <span class="clients-tab-count">{{ $counts['all'] }}</span>
+                    <span class="clients-tab-count">{{ number_format($counts['all']) }}</span>
                 </a>
-                <a href="{{ route('customers.index', array_filter(['branch' => $currentBranch, 'search' => request('search'), 'segment' => 'ltv'])) }}"
+                <a href="{{ route('customers.index', array_merge($baseQueryParams, ['segment' => 'ltv'])) }}"
                     class="clients-tab {{ $currentSegment === 'ltv' ? 'active' : '' }} tooltip-bottom"
                     data-tooltip="Clients ranked from highest total spend to lowest.">
                     <span>Top LTV</span>
-                    <span class="clients-tab-count">{{ $counts['all'] }}</span>
+                    <span class="clients-tab-count">{{ number_format($counts['all']) }}</span>
                 </a>
-                <a href="{{ route('customers.index', array_filter(['branch' => $currentBranch, 'search' => request('search'), 'segment' => 'due_for_refill'])) }}"
+                <span class="clients-tabs-divider" aria-hidden="true"></span>
+                <a href="{{ route('customers.index', array_merge($baseQueryParams, ['segment' => 'due_for_refill'])) }}"
                     class="clients-tab {{ $currentSegment === 'due_for_refill' ? 'active' : '' }} tooltip-bottom"
                     data-tooltip="Due or overdue for roots, nails, or facial maintenance.">
-                    <span>Due for Refill</span>
-                    <span class="clients-tab-count">{{ $counts['due_for_refill'] }}</span>
+                    <span>Due Back</span>
+                    <span class="clients-tab-count">{{ number_format($counts['due_for_refill']) }}</span>
                 </a>
-                <a href="{{ route('customers.index', array_filter(['branch' => $currentBranch, 'search' => request('search'), 'segment' => 'package_renewal'])) }}"
+                <a href="{{ route('customers.index', array_merge($baseQueryParams, ['segment' => 'silent_clients'])) }}"
+                    class="clients-tab {{ $currentSegment === 'silent_clients' ? 'active' : '' }} tooltip-bottom"
+                    data-tooltip="Past clients with no visit in 30+ days and no upcoming booking.">
+                    <span>Silent Clients</span>
+                    <span class="clients-tab-count">{{ number_format($counts['silent_clients']) }}</span>
+                </a>
+                <a href="{{ route('customers.index', array_merge($baseQueryParams, ['segment' => 'legacy_database'])) }}"
+                    class="clients-tab {{ $currentSegment === 'legacy_database' ? 'active' : '' }} tooltip-bottom"
+                    data-tooltip="Imported legacy contacts with no appointments yet, served in daily batches.">
+                    <span>Legacy 7k DB</span>
+                    <span class="clients-tab-count">{{ number_format($counts['legacy_database']) }}</span>
+                </a>
+                <a href="{{ route('customers.index', array_merge($baseQueryParams, ['segment' => 'package_renewal'])) }}"
                     class="clients-tab {{ $currentSegment === 'package_renewal' ? 'active' : '' }} tooltip-bottom"
                     data-tooltip="Has 1 package session left or expires within 3 weeks.">
-                    <span>Packages Ending</span>
-                    <span class="clients-tab-count">{{ $counts['package_renewal'] }}</span>
-                </a>
-                <a href="{{ route('customers.index', array_filter(['branch' => $currentBranch, 'search' => request('search'), 'segment' => 'bleeding_vips'])) }}"
-                    class="clients-tab {{ $currentSegment === 'bleeding_vips' ? 'active' : '' }} tooltip-bottom"
-                    data-tooltip="Regular clients who haven't visited in over 45 days.">
-                    <span>Missing VIPs</span>
-                    <span class="clients-tab-count">{{ $counts['bleeding_vips'] }}</span>
+                    <span>Package Renewals</span>
+                    <span class="clients-tab-count">{{ number_format($counts['package_renewal']) }}</span>
                 </a>
             </div>
         </div>
+
+        @if ($isRetentionSegment)
+            <div class="clients-outbound-strip" id="outboundContextBar">
+                <div class="outreach-progress-line" id="dailyOutreachBar">
+                    <span>Today's outreach:</span>
+                    <span>
+                        <span class="outreach-progress-metric" id="dailyOutreachSent">{{ number_format($progressStats['sent']) }}</span> sent
+                        · <span class="outreach-progress-metric is-replied" id="dailyOutreachReplied">{{ number_format($progressStats['replied']) }}</span> replied
+                        · <span class="outreach-progress-metric is-booked" id="dailyOutreachBooked">{{ number_format($progressStats['booked']) }}</span> booked
+                    </span>
+                    @if (!empty($canFilterOutreachAgent) && isset($outreachAgents) && $outreachAgents->isNotEmpty())
+                        <select class="outreach-inline-select" id="outreachAgentFilter" aria-label="Filter daily outreach by agent">
+                            <option value="">All agents</option>
+                            @foreach ($outreachAgents as $ag)
+                                <option value="{{ $ag->id }}" {{ (int) ($activeOutreachAgentId ?? 0) === (int) $ag->id ? 'selected' : '' }}>
+                                    {{ $ag->name }}
+                                </option>
+                            @endforeach
+                        </select>
+                    @endif
+                </div>
+
+                <div class="outreach-inline-controls">
+                    @if ($currentSegment === 'silent_clients')
+                        @php
+                            $silentBaseParams = array_filter([
+                                'segment' => 'silent_clients',
+                                'branch' => $currentBranch,
+                                'search' => request('search'),
+                                'sort' => $currentSort !== 'vip_first' ? $currentSort : null,
+                                'vip_only' => $currentVipOnly ? 1 : null,
+                                'outreach_agent_id' => $activeOutreachAgentId ?? null,
+                            ], fn ($v) => $v !== null && $v !== '');
+                        @endphp
+                        <div class="outreach-inline-group" role="group" aria-label="Inactivity tier">
+                            @foreach (['all' => 'All (30d+)', '30_59' => '30–59d', '60_89' => '60–89d', '90_plus' => '90d+'] as $tierKey => $tierLabel)
+                                <a href="{{ route('customers.index', array_merge($silentBaseParams, $tierKey !== 'all' ? ['tier' => $tierKey] : [])) }}"
+                                    class="outreach-chip-link {{ $currentTier === $tierKey ? 'active' : '' }}">
+                                    <span>{{ $tierLabel }}</span>
+                                    <span style="opacity: 0.72;">{{ number_format($tierCounts[$tierKey] ?? 0) }}</span>
+                                </a>
+                            @endforeach
+                        </div>
+
+                        <select class="outreach-inline-select" id="silentSortSelect" aria-label="Sort silent clients">
+                            <option value="vip_first" {{ $currentSort === 'vip_first' ? 'selected' : '' }}>VIP First</option>
+                            <option value="most_recent" {{ $currentSort === 'most_recent' ? 'selected' : '' }}>Most Recent</option>
+                            <option value="longest_away" {{ $currentSort === 'longest_away' ? 'selected' : '' }}>Longest Away</option>
+                        </select>
+
+                        <a href="{{ route('customers.index', array_filter([
+                                'segment' => 'silent_clients',
+                                'branch' => $currentBranch,
+                                'search' => request('search'),
+                                'tier' => $currentTier !== 'all' ? $currentTier : null,
+                                'sort' => $currentSort !== 'vip_first' ? $currentSort : null,
+                                'vip_only' => $currentVipOnly ? 0 : 1,
+                                'outreach_agent_id' => $activeOutreachAgentId ?? null,
+                            ], fn ($v) => $v !== null && $v !== '')) }}"
+                            class="outreach-chip-link {{ $currentVipOnly ? 'active' : '' }}"
+                            style="border: 1px solid rgba(229, 184, 168, 0.22);">
+                            VIP only
+                        </a>
+                    @elseif ($currentSegment === 'legacy_database')
+                        <span style="color: #b8a29a; font-variant-numeric: tabular-nums;" id="legacyBatchSummary">
+                            Showing batch of {{ number_format($legacyInfo['showing_count']) }} · {{ number_format($legacyInfo['eligible_remaining']) }} eligible remaining
+                        </span>
+                        <div class="outreach-inline-group" role="group" aria-label="Daily batch size">
+                            @foreach ([30, 50] as $bSize)
+                                <a href="{{ route('customers.index', array_filter([
+                                        'segment' => 'legacy_database',
+                                        'branch' => $currentBranch,
+                                        'search' => request('search'),
+                                        'batch_size' => $bSize,
+                                        'outreach_agent_id' => $activeOutreachAgentId ?? null,
+                                    ], fn ($v) => $v !== null && $v !== '')) }}"
+                                    class="outreach-chip-link {{ (int) $currentBatchSize === $bSize ? 'active' : '' }}">
+                                    {{ $bSize }} / batch
+                                </a>
+                            @endforeach
+                        </div>
+                    @endif
+
+                    @if ($isAdminUser)
+                        @php
+                            $exportParams = array_filter([
+                                'segment' => $currentSegment,
+                                'branch' => $currentBranch,
+                                'tier' => ($currentSegment === 'silent_clients' && $currentTier !== 'all') ? $currentTier : null,
+                                'sort' => ($currentSegment === 'silent_clients' && $currentSort !== 'vip_first') ? $currentSort : null,
+                                'vip_only' => ($currentSegment === 'silent_clients' && $currentVipOnly) ? 1 : null,
+                                'search' => request('search'),
+                            ], fn ($v) => $v !== null && $v !== '');
+                        @endphp
+                        <a href="{{ route('customers.export-outreach-csv', $exportParams) }}"
+                            class="outreach-export-link" id="exportOutreachCsvBtn">
+                            Export CSV
+                        </a>
+                    @endif
+                </div>
+            </div>
+        @endif
+    </div>
+
+    <div class="outbound-toast-bar d-none" id="outboundActionToast" role="status" aria-live="polite">
+        <span id="outboundActionToastMsg"></span>
+        <a href="{{ route('leads.index', ['tab' => 'all']) }}" class="outbound-toast-link" id="outboundActionToastLink">Open Leads &rarr;</a>
     </div>
 
     <div class="clients-table-card mb-3">
-        <div class="table-responsive" style="overflow: visible;">
+        <div class="table-responsive">
             <table class="clients-clean-table">
                 <thead>
                     <tr>
@@ -893,6 +1250,17 @@
                             <td class="text-end text-nowrap">
                                 <div class="row-actions-group">
                                     @if ($isRetentionSegment)
+                                        @php
+                                            $rowE164Phone = \App\Models\Customer::normalizePhoneE164($customer->phone) ?: $customer->phone;
+                                            $rowBranchCode = $tierInfo['primary_branch'] ?? \App\Models\Customer::normalizeBranch($tierInfo['last_branch'] ?? null) ?? ($currentBranch !== 'unassigned' ? $currentBranch : null);
+                                            $bookNowParams = array_filter([
+                                                'open_booking' => 1,
+                                                'customer_id' => $customer->id,
+                                                'name' => $customer->name,
+                                                'phone' => $rowE164Phone,
+                                                'branch' => $rowBranchCode,
+                                            ], fn ($v) => $v !== null && $v !== '');
+                                        @endphp
                                         <button type="button"
                                             class="btn-row-action btn-row-ai js-open-client-ai-script"
                                             data-customer-id="{{ $customer->id }}"
@@ -910,11 +1278,31 @@
                                             data-points="{{ $points }}"
                                             data-service="{{ $tierInfo['last_service'] ?? 'Signature Salon Ritual' }}"
                                             data-staff="{{ $tierInfo['last_staff'] ?? 'your stylist' }}"
-                                            data-branch="{{ $tierInfo['last_branch'] ?? 'old_airport' }}"
+                                            data-branch="{{ $rowBranchCode ?? 'old_airport' }}"
                                             data-days-overdue="{{ $tierInfo['days_since'] ?? 30 }}"
                                             data-tooltip="Preview personalized WhatsApp script">
                                             ✨ AI Script
                                         </button>
+                                        <a href="{{ route('appointments.calendar', $bookNowParams) }}"
+                                            class="btn-row-action btn-row-book"
+                                            data-tooltip="Book appointment with client details prefilled">
+                                            Book Now
+                                        </a>
+                                        @if ($canEditClients)
+                                            <button type="button"
+                                                class="btn-row-action btn-row-promote js-open-promote-lead"
+                                                data-customer-id="{{ $customer->id }}"
+                                                data-promote-url="{{ route('customers.promote-to-lead', $customer->id) }}"
+                                                data-pipeline="{{ $activeOutreachPipeline }}"
+                                                data-bucket-label="{{ $activeBucketLabel }}"
+                                                data-client-name="{{ $customer->name ?? 'Valued Client' }}"
+                                                data-client-phone="{{ $rowE164Phone }}"
+                                                data-branch="{{ $rowBranchCode ?? '' }}"
+                                                data-service="{{ $tierInfo['last_service'] ?? '' }}"
+                                                data-tooltip="Client replied, move into active Leads follow-up">
+                                                Client Replied
+                                            </button>
+                                        @endif
                                     @endif
                                     <a href="{{ route('customers.show', $customer->id) }}"
                                         class="btn-row-action btn-row-profile tooltip-align-right"
@@ -1014,6 +1402,50 @@
                 </div>
             </div>
         </div>
+
+        @if ($canEditClients)
+            <!-- Compact Client Replied -> Move to Leads Modal -->
+            <div class="modal fade" id="promoteToLeadModal" tabindex="-1" aria-labelledby="promoteToLeadModalLabel" aria-hidden="true">
+                <div class="modal-dialog modal-dialog-centered">
+                    <div class="modal-content ai-modal-card">
+                        <div class="modal-header border-0 pb-2 d-flex justify-content-between align-items-start gap-2">
+                            <div class="min-w-0">
+                                <h6 class="modal-title fw-semibold mb-1" id="promoteToLeadModalLabel" style="font-size: 16px; color: #f8efe6;">
+                                    Move to Leads · <span id="promoteClientName">Client</span>
+                                </h6>
+                                <div class="ai-context-line" id="promoteClientMeta"></div>
+                            </div>
+                            <button type="button" class="ai-modal-close" data-bs-dismiss="modal" aria-label="Close">&times;</button>
+                        </div>
+                        <div class="modal-body pt-2 pb-3">
+                            <div class="mb-3">
+                                <label class="form-label small" for="promoteNoteInput" style="color: #b8a29a;">
+                                    Reply note (optional)
+                                </label>
+                                <textarea id="promoteNoteInput" class="ai-script-box" rows="3" maxlength="500"
+                                    placeholder="What did the client ask about? (e.g. asked for Balayage slots Thursday evening)"></textarea>
+                            </div>
+                            <div class="mb-3">
+                                <label class="form-label small" for="promoteBranchSelect" style="color: #b8a29a;">
+                                    Branch
+                                </label>
+                                <select id="promoteBranchSelect" class="form-select form-select-sm"
+                                    style="background: rgba(14, 11, 10, 0.65); border-color: rgba(229, 184, 168, 0.22); color: #f8efe6;">
+                                    <option value="">Unspecified / Auto</option>
+                                    <option value="old_airport">Old Airport</option>
+                                    <option value="wakrah">Al Wakrah</option>
+                                </select>
+                            </div>
+                            <div class="ai-modal-feedback d-none mb-2" id="promoteFeedback" role="status" aria-live="polite"></div>
+                            <div class="d-flex align-items-center justify-content-end gap-2">
+                                <button type="button" class="ai-btn-ghost" data-bs-dismiss="modal">Cancel</button>
+                                <button type="button" class="ai-btn-primary" id="promoteSubmitBtn">Move to Leads</button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        @endif
 
         <script>
             document.addEventListener('DOMContentLoaded', function () {
@@ -1282,6 +1714,7 @@
                         });
                         if (res) {
                             showFeedback('WhatsApp opened & outreach logged.');
+                            bumpDailyMetric('dailyOutreachSent');
                             removeSuppressedRow(activeState.customerId);
                             setTimeout(() => bootstrap.Modal.getOrCreateInstance(modalEl).hide(), 750);
                         }
@@ -1302,6 +1735,7 @@
                         });
                         if (res) {
                             showFeedback('Copied & logged as sent.');
+                            bumpDailyMetric('dailyOutreachSent');
                             removeSuppressedRow(activeState.customerId);
                             setTimeout(() => bootstrap.Modal.getOrCreateInstance(modalEl).hide(), 750);
                         }
@@ -1355,6 +1789,138 @@
                                 showFeedback('Marked Do Not Disturb.');
                                 removeSuppressedRow(activeState.customerId);
                                 setTimeout(() => bootstrap.Modal.getOrCreateInstance(modalEl).hide(), 800);
+                            }
+                        });
+                    }
+                }
+                function bumpDailyMetric(elementId) {
+                    const el = document.getElementById(elementId);
+                    if (!el) return;
+                    const n = parseInt((el.textContent || '').replace(/\D/g, ''), 10);
+                    if (!Number.isNaN(n)) {
+                        el.textContent = (n + 1).toLocaleString();
+                    }
+                }
+
+                // Inline Silent Clients sort + Daily Outreach agent filter redirects
+                const silentSortSelect = document.getElementById('silentSortSelect');
+                if (silentSortSelect) {
+                    silentSortSelect.addEventListener('change', function () {
+                        const url = new URL(window.location.href);
+                        url.searchParams.set('segment', 'silent_clients');
+                        url.searchParams.set('sort', this.value);
+                        url.searchParams.delete('page');
+                        window.location.href = url.toString();
+                    });
+                }
+
+                const outreachAgentFilter = document.getElementById('outreachAgentFilter');
+                if (outreachAgentFilter) {
+                    outreachAgentFilter.addEventListener('change', function () {
+                        const url = new URL(window.location.href);
+                        if (this.value) {
+                            url.searchParams.set('outreach_agent_id', this.value);
+                        } else {
+                            url.searchParams.delete('outreach_agent_id');
+                        }
+                        window.location.href = url.toString();
+                    });
+                }
+
+                // Client Replied -> Move to Leads modal handler
+                const promoteModalEl = document.getElementById('promoteToLeadModal');
+                if (canEdit && promoteModalEl) {
+                    const pNameEl = document.getElementById('promoteClientName');
+                    const pMetaEl = document.getElementById('promoteClientMeta');
+                    const pNoteInput = document.getElementById('promoteNoteInput');
+                    const pBranchSelect = document.getElementById('promoteBranchSelect');
+                    const pFeedbackEl = document.getElementById('promoteFeedback');
+                    const pSubmitBtn = document.getElementById('promoteSubmitBtn');
+                    const toastBar = document.getElementById('outboundActionToast');
+                    const toastMsg = document.getElementById('outboundActionToastMsg');
+                    const toastLink = document.getElementById('outboundActionToastLink');
+
+                    let promoteState = {
+                        customerId: null,
+                        url: '',
+                        pipeline: 'manual_360',
+                        service: '',
+                        name: ''
+                    };
+
+                    document.querySelectorAll('.js-open-promote-lead').forEach(btn => {
+                        btn.addEventListener('click', function () {
+                            promoteState = {
+                                customerId: this.dataset.customerId || null,
+                                url: this.dataset.promoteUrl || '',
+                                pipeline: this.dataset.pipeline || 'manual_360',
+                                service: this.dataset.service || '',
+                                name: this.dataset.clientName || 'Client'
+                            };
+                            pNameEl.textContent = promoteState.name;
+                            const metaParts = [this.dataset.bucketLabel || 'Outbound Queue'];
+                            if (this.dataset.clientPhone) metaParts.push(this.dataset.clientPhone);
+                            pMetaEl.textContent = metaParts.join(' · ');
+                            pNoteInput.value = '';
+                            pBranchSelect.value = this.dataset.branch || '';
+                            if (pFeedbackEl) {
+                                pFeedbackEl.textContent = '';
+                                pFeedbackEl.classList.add('d-none');
+                                pFeedbackEl.classList.remove('is-error');
+                            }
+                            bootstrap.Modal.getOrCreateInstance(promoteModalEl).show();
+                            setTimeout(() => pNoteInput?.focus(), 180);
+                        });
+                    });
+
+                    if (pSubmitBtn) {
+                        pSubmitBtn.addEventListener('click', async function () {
+                            if (!promoteState.url) return;
+                            pSubmitBtn.disabled = true;
+                            try {
+                                const resp = await fetch(promoteState.url, {
+                                    method: 'POST',
+                                    headers: {
+                                        'Content-Type': 'application/json',
+                                        'Accept': 'application/json',
+                                        'X-CSRF-TOKEN': getCsrfToken()
+                                    },
+                                    body: JSON.stringify({
+                                        pipeline: promoteState.pipeline,
+                                        notes: (pNoteInput.value || '').trim() || null,
+                                        branch: pBranchSelect.value || null,
+                                        service_interest: promoteState.service || null
+                                    })
+                                });
+                                const data = await resp.json().catch(() => ({}));
+                                if (!resp.ok || !data.success) {
+                                    if (pFeedbackEl) {
+                                        pFeedbackEl.textContent = data.message || 'Could not move client to Leads.';
+                                        pFeedbackEl.classList.add('is-error');
+                                        pFeedbackEl.classList.remove('d-none');
+                                    }
+                                    return;
+                                }
+
+                                bumpDailyMetric('dailyOutreachReplied');
+                                removeSuppressedRow(promoteState.customerId);
+                                bootstrap.Modal.getOrCreateInstance(promoteModalEl).hide();
+
+                                if (toastBar && toastMsg) {
+                                    toastMsg.textContent = promoteState.name + ': ' + (data.message || 'Moved to Leads.');
+                                    if (toastLink && data.leads_url) {
+                                        toastLink.href = data.leads_url;
+                                    }
+                                    toastBar.classList.remove('d-none');
+                                }
+                            } catch (err) {
+                                if (pFeedbackEl) {
+                                    pFeedbackEl.textContent = 'Network error while moving client to Leads.';
+                                    pFeedbackEl.classList.add('is-error');
+                                    pFeedbackEl.classList.remove('d-none');
+                                }
+                            } finally {
+                                pSubmitBtn.disabled = false;
                             }
                         });
                     }

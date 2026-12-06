@@ -502,10 +502,30 @@ class Phase1PipelineLeaksAndGuardrailsTest extends TestCase
 
         $cleanCust = $makeOverdueClient('Clean Retention Client', '+97455330044');
 
+        // Bulk sync-retention-leads is retired (410 Gone); explicit promote-to-lead protects existing contacted, Paid Ad, and Cancel leads
         $this->actingAs($this->admin)
             ->postJson(route('customers.sync-retention-leads'))
+            ->assertStatus(410);
+
+        $this->actingAs($this->admin)
+            ->postJson(route('customers.promote-to-lead', $contactedCust), ['pipeline' => 'beauty_planner'])
             ->assertOk()
-            ->assertJsonPath('pushed_count', 1);
+            ->assertJsonPath('existed', true);
+        $this->actingAs($this->admin)
+            ->postJson(route('customers.promote-to-lead', $adCust), ['pipeline' => 'beauty_planner'])
+            ->assertOk()
+            ->assertJsonPath('existed', true);
+        $this->actingAs($this->admin)
+            ->postJson(route('customers.promote-to-lead', $cancelCust), ['pipeline' => 'beauty_planner'])
+            ->assertOk()
+            ->assertJsonPath('existed', true);
+        $this->actingAs($this->admin)
+            ->postJson(route('customers.promote-to-lead', $cleanCust), [
+                'pipeline' => 'beauty_planner',
+                'notes' => 'Client replied for Keratin refresh',
+            ])
+            ->assertCreated()
+            ->assertJsonPath('existed', false);
 
         // Contacted lead untouched
         $contactedLead->refresh();
@@ -516,6 +536,7 @@ class Phase1PipelineLeaksAndGuardrailsTest extends TestCase
         // Paid Ad lead untouched & no reverse sync overwrite on ad_lead_entries
         $adLinkedLead->refresh();
         $linkedAd->refresh();
+        $this->assertSame($linkedAd->id, $adLinkedLead->ad_lead_id);
         $this->assertSame('2026-11-25', $adLinkedLead->next_followup_date->toDateString());
         $this->assertSame('Asking husband tonight', $adLinkedLead->customer_remarks);
         $this->assertSame('Asking husband tonight', $linkedAd->remarks);
@@ -530,7 +551,7 @@ class Phase1PipelineLeaksAndGuardrailsTest extends TestCase
         $newRetentionLead = Lead::where('customer_id', $cleanCust->id)->first();
         $this->assertNotNull($newRetentionLead);
         $this->assertSame('+97455330044', $newRetentionLead->phone);
-        $this->assertStringContainsString('[Refill Due]', (string) $newRetentionLead->customer_remarks);
+        $this->assertStringContainsString('Client replied for Keratin refresh', (string) $newRetentionLead->customer_remarks);
     }
 
     public function test_staff_kpi_scorecard_service_reads_monthly_ads_table_accurately_for_ayan(): void
