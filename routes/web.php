@@ -513,6 +513,8 @@ Route::middleware(['auth', 'active', 'portal-isolated'])->group(function () {
         Route::patch('/customers/{customer}/notes', [CustomerController::class, 'updateNotes'])->name('customers.notes.update');
         Route::patch('/customers/{customer}/allergies', [CustomerController::class, 'updateAllergies'])->name('customers.allergies.update');
         Route::post('/customers/{customer}/redeem', [CustomerController::class, 'redeemPoints'])->name('customers.loyalty.redeem');
+        Route::post('/customers/{customer}/outreach-logs', [CustomerController::class, 'storeOutreachLog'])->name('customers.outreach-logs.store');
+        Route::patch('/customers/{customer}/dnd', [CustomerController::class, 'toggleDnd'])->name('customers.dnd.toggle');
     });
     Route::middleware(['role:admin,owner,super_admin'])
         ->patch('/customers/{customer}/packages/{clientPackage}', [CustomerController::class, 'updateClientPackage'])

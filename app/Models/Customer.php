@@ -37,10 +37,14 @@ class Customer extends Model
         'allergies',
         'loyalty_points',
         'last_retention_contacted_at',
+        'dnd_at',
+        'dnd_reason',
+        'dnd_by_user_id',
     ];
 
     protected $casts = [
         'last_retention_contacted_at' => 'datetime',
+        'dnd_at' => 'datetime',
     ];
 
     public function setBranchAttribute($value): void
@@ -387,23 +391,162 @@ class Customer extends Model
     }
 
     /**
-     * Scope to clients who have NOT been contacted for retention within the last $days days.
+     * Scope to clients who are eligible for outbound retention outreach:
+     * not DND, no active snooze, no sent/no_answer outreach log within $days,
+     * and legacy last_retention_contacted_at older than $days.
      */
     public function scopeNotRecentlyContacted($query, int $days = self::RETENTION_COOLDOWN_DAYS)
     {
-        return $query->where(function ($q) use ($days) {
+        $cutoff = now()->subDays($days);
+
+        if (\Illuminate\Support\Facades\Schema::hasColumn('customers', 'dnd_at')) {
+            $query->whereNull('dnd_at');
+        }
+
+        $query->where(function ($q) use ($cutoff) {
             $q->whereNull('last_retention_contacted_at')
-                ->orWhere('last_retention_contacted_at', '<', now()->subDays($days));
+                ->orWhere('last_retention_contacted_at', '<', $cutoff);
         });
+
+        if (\Illuminate\Support\Facades\Schema::hasTable('customer_outreach_logs')) {
+            $query->whereDoesntHave('outreachLogs', function ($lq) use ($cutoff) {
+                $lq->where(function ($sub) use ($cutoff) {
+                    $sub->where(function ($snoozeQ) {
+                        $snoozeQ->whereNotNull('snooze_until')
+                            ->where('snooze_until', '>', now());
+                    })->orWhere(function ($coolQ) use ($cutoff) {
+                        $coolQ->whereIn('outcome', CustomerOutreachLog::COOLDOWN_OUTCOMES)
+                            ->where('created_at', '>=', $cutoff);
+                    });
+                });
+            });
+        }
+
+        return $query;
     }
 
     /**
-     * Check whether this client is currently within the 14-day outreach cooldown window.
+     * Whether this client has permanently opted out of promotional/retention outreach.
+     */
+    public function isDnd(): bool
+    {
+        return $this->dnd_at !== null;
+    }
+
+    /**
+     * Return the active future snooze timestamp for this client, if any.
+     */
+    public function activeSnoozeUntil(): ?\Illuminate\Support\Carbon
+    {
+        if (!\Illuminate\Support\Facades\Schema::hasTable('customer_outreach_logs')) {
+            return null;
+        }
+
+        $until = $this->outreachLogs()
+            ->whereNotNull('snooze_until')
+            ->where('snooze_until', '>', now())
+            ->orderByDesc('snooze_until')
+            ->value('snooze_until');
+
+        return $until ? \Illuminate\Support\Carbon::parse($until) : null;
+    }
+
+    /**
+     * Check whether this client is currently suppressed from outbound retention queues
+     * (permanent DND, active snooze, sent/no_answer outreach within cooldown, or legacy cooldown timestamp).
      */
     public function isOnRetentionCooldown(int $days = self::RETENTION_COOLDOWN_DAYS): bool
     {
-        return $this->last_retention_contacted_at !== null
-            && $this->last_retention_contacted_at->gte(now()->subDays($days));
+        if ($this->isDnd()) {
+            return true;
+        }
+
+        $cutoff = now()->subDays($days);
+
+        if ($this->last_retention_contacted_at !== null && $this->last_retention_contacted_at->gte($cutoff)) {
+            return true;
+        }
+
+        if (!\Illuminate\Support\Facades\Schema::hasTable('customer_outreach_logs')) {
+            return false;
+        }
+
+        return $this->outreachLogs()
+            ->where(function ($q) use ($cutoff) {
+                $q->where(function ($snoozeQ) {
+                    $snoozeQ->whereNotNull('snooze_until')
+                        ->where('snooze_until', '>', now());
+                })->orWhere(function ($coolQ) use ($cutoff) {
+                    $coolQ->whereIn('outcome', CustomerOutreachLog::COOLDOWN_OUTCOMES)
+                        ->where('created_at', '>=', $cutoff);
+                });
+            })
+            ->exists();
+    }
+
+    /**
+     * Batch zero-N+1 lookup of all customer IDs currently suppressed from outbound retention queues:
+     * 1. Permanent DND (`customers.dnd_at IS NOT NULL`)
+     * 2. Active snooze (`customer_outreach_logs.snooze_until > now()`)
+     * 3. Recent `sent` or `no_answer` outreach within `$days`, OR legacy `last_retention_contacted_at >= now()->subDays($days)`.
+     *
+     * @param  list<int>|null  $scopedCustomerIds  Optional subset of customer IDs to filter
+     * @return \Illuminate\Support\Collection<int, int>  Flipped lookup collection (customer_id => index)
+     */
+    public static function suppressedRetentionLookup(?array $scopedCustomerIds = null, int $days = self::RETENTION_COOLDOWN_DAYS): \Illuminate\Support\Collection
+    {
+        $cutoff = now()->subDays($days);
+        $hasDndCol = \Illuminate\Support\Facades\Schema::hasColumn('customers', 'dnd_at');
+
+        $customerSuppressed = static::query()
+            ->when($scopedCustomerIds !== null, fn ($q) => $q->whereIn('id', $scopedCustomerIds))
+            ->where(function ($q) use ($cutoff, $hasDndCol) {
+                $q->where(function ($legacy) use ($cutoff) {
+                    $legacy->whereNotNull('last_retention_contacted_at')
+                        ->where('last_retention_contacted_at', '>=', $cutoff);
+                });
+                if ($hasDndCol) {
+                    $q->orWhereNotNull('dnd_at');
+                }
+            })
+            ->pluck('id')
+            ->map(fn ($id) => (int) $id);
+
+        $logSuppressed = collect();
+        if (\Illuminate\Support\Facades\Schema::hasTable('customer_outreach_logs')) {
+            $logSuppressed = CustomerOutreachLog::query()
+                ->when($scopedCustomerIds !== null, fn ($q) => $q->whereIn('customer_id', $scopedCustomerIds))
+                ->where(function ($q) use ($cutoff) {
+                    $q->where(function ($snoozeQ) {
+                        $snoozeQ->whereNotNull('snooze_until')
+                            ->where('snooze_until', '>', now());
+                    })->orWhere(function ($coolQ) use ($cutoff) {
+                        $coolQ->whereIn('outcome', CustomerOutreachLog::COOLDOWN_OUTCOMES)
+                            ->where('created_at', '>=', $cutoff);
+                    });
+                })
+                ->distinct()
+                ->pluck('customer_id')
+                ->map(fn ($id) => (int) $id);
+        }
+
+        return $customerSuppressed
+            ->merge($logSuppressed)
+            ->unique()
+            ->values()
+            ->flip();
+    }
+
+    public function outreachLogs()
+    {
+        return $this->hasMany(CustomerOutreachLog::class, 'customer_id')
+            ->orderByDesc('created_at')
+            ->orderByDesc('id');
+    }
+
+    public function dndByUser()
+    {
+        return $this->belongsTo(User::class, 'dnd_by_user_id');
     }
 
     public function appointments()

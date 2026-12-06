@@ -192,22 +192,203 @@
         color: #f8efe6;
     }
 
+    /* Minimalist DND & Outreach History */
+    .dnd-header-indicator {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 2px 9px;
+        border-radius: 6px;
+        font-size: 12.5px;
+        font-weight: 500;
+        color: #fda4af;
+        background: rgba(253, 164, 175, 0.08);
+        border: 1px solid rgba(253, 164, 175, 0.3);
+    }
+
+    .snooze-header-indicator {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        padding: 2px 9px;
+        border-radius: 6px;
+        font-size: 12.5px;
+        font-weight: 500;
+        color: #d4a373;
+        background: rgba(212, 163, 115, 0.08);
+        border: 1px solid rgba(212, 163, 115, 0.28);
+        font-variant-numeric: tabular-nums;
+    }
+
+    .dnd-toggle-btn {
+        border: 1px solid rgba(253, 164, 175, 0.28);
+        background: transparent;
+        color: #fda4af;
+        font-size: 13px;
+        font-weight: 500;
+        padding: 4px 10px;
+        border-radius: 7px;
+        cursor: pointer;
+        transition: background-color 160ms cubic-bezier(0.22, 1, 0.36, 1), border-color 160ms cubic-bezier(0.22, 1, 0.36, 1), color 160ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .dnd-toggle-btn:hover {
+        background: rgba(253, 164, 175, 0.12);
+        border-color: rgba(253, 164, 175, 0.5);
+    }
+
+    .dnd-toggle-btn.is-active {
+        border-color: rgba(229, 184, 168, 0.32);
+        color: #e5b8a8;
+    }
+
+    .dnd-toggle-btn.is-active:hover {
+        background: rgba(229, 184, 168, 0.1);
+        border-color: rgba(229, 184, 168, 0.52);
+    }
+
+    .dnd-confirm-bar {
+        margin-top: -10px;
+        margin-bottom: 18px;
+        padding: 12px 16px;
+        border-radius: 10px;
+        border: 1px solid rgba(253, 164, 175, 0.28);
+        background: rgba(253, 164, 175, 0.06);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        flex-wrap: wrap;
+    }
+
+    .outreach-history-section {
+        border: 1px solid rgba(229, 184, 168, 0.16);
+        border-radius: 12px;
+        padding: 16px 18px;
+        margin-bottom: 24px;
+        background: rgba(28, 23, 22, 0.65);
+    }
+
+    .outreach-history-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        flex-wrap: wrap;
+        padding-bottom: 10px;
+        border-bottom: 1px solid rgba(229, 184, 168, 0.12);
+    }
+
+    .outreach-history-title {
+        font-size: 15px;
+        font-weight: 600;
+        color: #f8efe6;
+        letter-spacing: -0.01em;
+    }
+
+    .outreach-history-row {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 14px;
+        flex-wrap: wrap;
+        padding: 10px 0;
+        border-bottom: 1px solid rgba(229, 184, 168, 0.08);
+        font-size: 13.5px;
+    }
+
+    .outreach-history-row:last-child {
+        border-bottom: none;
+        padding-bottom: 0;
+    }
+
+    .outreach-history-meta {
+        color: #b8a29a;
+        font-size: 13px;
+        font-variant-numeric: tabular-nums;
+    }
+
+    .outreach-outcome {
+        font-weight: 600;
+        font-size: 13px;
+    }
+
+    .outreach-outcome-sent,
+    .outreach-outcome-booked,
+    .outreach-outcome-replied {
+        color: #6ee7b7;
+    }
+
+    .outreach-outcome-snoozed,
+    .outreach-outcome-no_answer {
+        color: #d4a373;
+    }
+
+    .outreach-outcome-dnd {
+        color: #fda4af;
+    }
+
+    .outreach-quick-btn {
+        border: 1px solid rgba(229, 184, 168, 0.28);
+        background: rgba(217, 143, 131, 0.12);
+        color: #f8efe6;
+        font-size: 13px;
+        font-weight: 500;
+        padding: 5px 12px;
+        border-radius: 8px;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        cursor: pointer;
+        transition: background-color 160ms cubic-bezier(0.22, 1, 0.36, 1), border-color 160ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .outreach-quick-btn:hover {
+        background: rgba(217, 143, 131, 0.24);
+        border-color: rgba(229, 184, 168, 0.5);
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        .dnd-toggle-btn,
+        .outreach-quick-btn {
+            transition: none !important;
+        }
+    }
+
     @media print {
-        .freebie-flat-section, .card, .profile-stat, .appt-row, .planner-row, .package-item {
+        .freebie-flat-section, .outreach-history-section, .card, .profile-stat, .appt-row, .planner-row, .package-item {
             background: #ffffff !important;
             color: #111111 !important;
             border-color: #dddddd !important;
         }
-        .freebie-redeem-link, .btn, .wa-trigger {
+        .freebie-redeem-link, .btn, .wa-trigger, .dnd-toggle-btn, .dnd-confirm-bar, .outreach-quick-btn {
             display: none !important;
         }
     }
 </style>
 
 @section('content')
+    @php
+        $customerIsDnd = $customer->isDnd();
+        $customerWhatsappDigits = \App\Models\Customer::whatsappDigits($customer->phone);
+        $outreachStoreUrl = route('customers.outreach-logs.store', $customer->id);
+        $dndToggleUrl = route('customers.dnd.toggle', $customer->id);
+    @endphp
     <div class="d-flex justify-content-between align-items-start mb-4 flex-wrap gap-2">
         <div>
-            <h4 class="fw-bold mb-1">{{ $customer->name ?? 'Unnamed Client' }}</h4>
+            <div class="d-flex align-items-center flex-wrap gap-2 mb-1">
+                <h4 class="fw-bold mb-0">{{ $customer->name ?? 'Unnamed Client' }}</h4>
+                <span class="dnd-header-indicator {{ $customerIsDnd ? '' : 'd-none' }}" id="clientDndHeaderBadge">
+                    Do Not Disturb active<span id="clientDndHeaderReason">{{ $customer->dnd_reason ? ' · ' . $customer->dnd_reason : '' }}</span>
+                </span>
+                @if (!empty($activeSnoozeUntil))
+                    <span class="snooze-header-indicator" id="clientSnoozeHeaderBadge">
+                        Snoozed until {{ $activeSnoozeUntil->format('d M Y') }}
+                    </span>
+                @else
+                    <span class="snooze-header-indicator d-none" id="clientSnoozeHeaderBadge"></span>
+                @endif
+            </div>
             <div class="text-muted d-flex align-items-center flex-wrap gap-2">
                 <span><i class="bx bx-phone"></i> {{ $customer->phone }}</span>
                 @if ($customer->email)
@@ -224,11 +405,17 @@
                 <span>· Client since {{ $customer->created_at->format('M Y') }}</span>
             </div>
         </div>
-        <div class="d-flex gap-2">
+        <div class="d-flex align-items-center flex-wrap gap-2">
             <a href="{{ route('customers.index') }}" class="btn btn-outline-secondary btn-sm">
                 <i class="bx bx-arrow-back"></i> Back to Clients
             </a>
             @moduleEdit('clients')
+                <button type="button"
+                    class="dnd-toggle-btn {{ $customerIsDnd ? 'is-active' : '' }}"
+                    id="clientDndToggleBtn"
+                    data-is-dnd="{{ $customerIsDnd ? '1' : '0' }}">
+                    {{ $customerIsDnd ? 'Clear DND' : 'Mark DND' }}
+                </button>
                 <button type="button" class="btn btn-outline-primary btn-sm" data-bs-toggle="modal" data-bs-target="#editClientModal">
                     <i class="bx bx-edit"></i> Edit Profile
                 </button>
@@ -238,6 +425,26 @@
             </a>
         </div>
     </div>
+
+    @moduleEdit('clients')
+        <div class="dnd-confirm-bar d-none" id="clientDndConfirmBar" role="region" aria-label="Confirm Do Not Disturb change">
+            <div class="d-flex align-items-center flex-wrap gap-2 flex-grow-1">
+                <span id="clientDndConfirmText" style="font-size: 13.5px; color: #f8efe6; font-weight: 500;">
+                    {{ $customerIsDnd ? 'Clear Do Not Disturb and restore promotional outreach eligibility?' : 'Mark client Do Not Disturb? Permanently excludes them from promotional outreach.' }}
+                </span>
+                <input type="text" id="clientDndConfirmReason" class="form-control form-control-sm {{ $customerIsDnd ? 'd-none' : '' }}"
+                    maxlength="180" placeholder="Optional reason"
+                    style="max-width: 260px; background: rgba(14, 11, 10, 0.7); border-color: rgba(253, 164, 175, 0.3); color: #f8efe6;">
+            </div>
+            <div class="d-flex align-items-center gap-2">
+                <button type="button" class="btn btn-sm btn-outline-secondary" id="clientDndConfirmCancel">Cancel</button>
+                <button type="button" class="dnd-toggle-btn" id="clientDndConfirmSubmit"
+                    style="background: rgba(253, 164, 175, 0.16); font-weight: 600;">
+                    {{ $customerIsDnd ? 'Confirm Clear DND' : 'Confirm Mark DND' }}
+                </button>
+            </div>
+        </div>
+    @endmoduleEdit
 
     <div class="row g-3 mb-4">
         <div class="col-6 col-md-3">
@@ -398,6 +605,12 @@
                         <button type="button" class="btn btn-sm btn-outline-success wa-trigger"
                             data-name="{{ $customer->name ?? 'there' }}"
                             data-phone="{{ $customer->phone }}"
+                            data-whatsapp-digits="{{ $customerWhatsappDigits }}"
+                            data-outreach-url="{{ $outreachStoreUrl }}"
+                            data-pipeline="beauty_planner"
+                            data-is-dnd="{{ $customerIsDnd ? '1' : '0' }}"
+                            data-dnd-reason="{{ $customer->dnd_reason ?? '' }}"
+                            data-branch="{{ $profileBranchLabel ?? '' }}"
                             data-service="{{ $row->service_name }}"
                             data-last-visit="{{ $row->last_visit->format('d M Y') }}"
                             data-days-since="{{ $row->days_since_visit }}"
@@ -409,6 +622,62 @@
                 </div>
             @empty
                 <p class="text-muted mb-0">No recurring treatments tracked yet. Set a re-booking interval on a service to start tracking it here.</p>
+            @endforelse
+        </div>
+    </div>
+
+    <!-- Minimalist Outreach History Section -->
+    <div class="outreach-history-section" id="outreachHistorySection">
+        <div class="outreach-history-head">
+            <div class="d-flex align-items-center flex-wrap gap-2">
+                <span class="outreach-history-title">Outreach history</span>
+                <span class="outreach-history-meta" id="outreachHistoryCount">
+                    {{ isset($outreachLogs) ? $outreachLogs->count() : 0 }} logged
+                </span>
+            </div>
+            <button type="button" class="outreach-quick-btn wa-trigger"
+                data-name="{{ $customer->name ?? 'there' }}"
+                data-phone="{{ $customer->phone }}"
+                data-whatsapp-digits="{{ $customerWhatsappDigits }}"
+                data-outreach-url="{{ $outreachStoreUrl }}"
+                data-pipeline="manual_360"
+                data-is-dnd="{{ $customerIsDnd ? '1' : '0' }}"
+                data-dnd-reason="{{ $customer->dnd_reason ?? '' }}"
+                data-branch="{{ $profileBranchLabel ?? '' }}"
+                data-service="{{ $lastCompletedVisit?->service_name ?: 'your next visit' }}"
+                data-last-visit="{{ $lastCompletedVisit ? $lastCompletedVisit->appointment_datetime->format('d M Y') : '' }}"
+                data-days-since="{{ $lastCompletedVisit ? max(0, (int) $lastCompletedVisit->appointment_datetime->diffInDays(now())) : 0 }}"
+                data-loyalty="{{ $customer->loyalty_points }}"
+                data-interval="30">
+                <i class="bx bxl-whatsapp"></i>
+                <span>Follow-up script</span>
+            </button>
+        </div>
+
+        <div id="outreachHistoryList" class="mt-2">
+            @forelse ($outreachLogs ?? [] as $log)
+                <div class="outreach-history-row">
+                    <div class="d-flex align-items-baseline flex-wrap gap-2 min-w-0">
+                        <span class="outreach-outcome outreach-outcome-{{ $log->outcome }}">
+                            {{ $log->outcomeLabel() }}
+                        </span>
+                        <span style="color: #f8efe6;">{{ $log->pipelineLabel() }}</span>
+                        <span class="outreach-history-meta">· {{ $log->channelLabel() }}</span>
+                        @if ($log->snooze_until)
+                            <span class="outreach-history-meta">· until {{ $log->snooze_until->format('d M Y') }}</span>
+                        @endif
+                        @if ($log->notes)
+                            <span class="outreach-history-meta">· {{ $log->notes }}</span>
+                        @endif
+                    </div>
+                    <div class="outreach-history-meta text-nowrap">
+                        {{ $log->agent?->name ?? 'System' }} · {{ $log->created_at?->timezone('Asia/Qatar')->format('d M Y, H:i') }}
+                    </div>
+                </div>
+            @empty
+                <div class="outreach-history-meta py-2" id="outreachHistoryEmpty">
+                    No outreach touches logged yet.
+                </div>
             @endforelse
         </div>
     </div>
@@ -926,4 +1195,173 @@
     @endif
 
     @include('customers._whatsapp_drawer')
+
+    <script>
+        (function () {
+            const dndToggleUrl = @json($dndToggleUrl);
+            const state = {
+                isDnd: @json($customerIsDnd),
+                reason: @json($customer->dnd_reason ?? ''),
+            };
+
+            const headerBadge = document.getElementById('clientDndHeaderBadge');
+            const headerReason = document.getElementById('clientDndHeaderReason');
+            const snoozeBadge = document.getElementById('clientSnoozeHeaderBadge');
+            const toggleBtn = document.getElementById('clientDndToggleBtn');
+            const confirmBar = document.getElementById('clientDndConfirmBar');
+            const confirmText = document.getElementById('clientDndConfirmText');
+            const confirmReason = document.getElementById('clientDndConfirmReason');
+            const confirmCancel = document.getElementById('clientDndConfirmCancel');
+            const confirmSubmit = document.getElementById('clientDndConfirmSubmit');
+            const historyList = document.getElementById('outreachHistoryList');
+            const historyCount = document.getElementById('outreachHistoryCount');
+
+            function getCsrfToken() {
+                if (window.LaleenCsrf && typeof window.LaleenCsrf.getToken === 'function') {
+                    return window.LaleenCsrf.getToken();
+                }
+                return document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '{{ csrf_token() }}';
+            }
+
+            function escapeHtml(value) {
+                return String(value ?? '')
+                    .replace(/&/g, '&amp;')
+                    .replace(/</g, '&lt;')
+                    .replace(/>/g, '&gt;')
+                    .replace(/"/g, '&quot;')
+                    .replace(/'/g, '&#39;');
+            }
+
+            function syncDndState(customerState) {
+                if (!customerState) return;
+                if (typeof customerState.is_dnd === 'boolean') {
+                    state.isDnd = customerState.is_dnd;
+                    state.reason = customerState.dnd_reason || '';
+
+                    if (headerBadge) headerBadge.classList.toggle('d-none', !state.isDnd);
+                    if (headerReason) headerReason.textContent = state.reason ? ' · ' + state.reason : '';
+
+                    if (toggleBtn) {
+                        toggleBtn.dataset.isDnd = state.isDnd ? '1' : '0';
+                        toggleBtn.textContent = state.isDnd ? 'Clear DND' : 'Mark DND';
+                        toggleBtn.classList.toggle('is-active', state.isDnd);
+                    }
+                    if (confirmText) {
+                        confirmText.textContent = state.isDnd
+                            ? 'Clear Do Not Disturb and restore promotional outreach eligibility?'
+                            : 'Mark client Do Not Disturb? Permanently excludes them from promotional outreach.';
+                    }
+                    if (confirmReason) {
+                        confirmReason.classList.toggle('d-none', state.isDnd);
+                        confirmReason.value = '';
+                    }
+                    if (confirmSubmit) {
+                        confirmSubmit.textContent = state.isDnd ? 'Confirm Clear DND' : 'Confirm Mark DND';
+                    }
+                    if (confirmBar) {
+                        confirmBar.classList.add('d-none');
+                    }
+
+                    document.querySelectorAll('.wa-trigger').forEach((btn) => {
+                        btn.dataset.isDnd = state.isDnd ? '1' : '0';
+                        btn.dataset.dndReason = state.reason;
+                    });
+
+                    window.dispatchEvent(new CustomEvent('laleen:customer-dnd-changed', {
+                        detail: { isDnd: state.isDnd, reason: state.reason }
+                    }));
+                }
+
+                if (snoozeBadge && customerState.active_snooze_label) {
+                    snoozeBadge.textContent = 'Snoozed until ' + customerState.active_snooze_label;
+                    snoozeBadge.classList.remove('d-none');
+                }
+            }
+
+            function prependLog(log) {
+                if (!log || !historyList) return;
+                const emptyEl = document.getElementById('outreachHistoryEmpty');
+                if (emptyEl) emptyEl.remove();
+
+                const row = document.createElement('div');
+                row.className = 'outreach-history-row';
+                const snoozePart = log.snooze_until_label
+                    ? `<span class="outreach-history-meta">· until ${escapeHtml(log.snooze_until_label)}</span>`
+                    : '';
+                const notesPart = log.notes
+                    ? `<span class="outreach-history-meta">· ${escapeHtml(log.notes)}</span>`
+                    : '';
+
+                row.innerHTML = `
+                    <div class="d-flex align-items-baseline flex-wrap gap-2 min-w-0">
+                        <span class="outreach-outcome outreach-outcome-${escapeHtml(log.outcome)}">${escapeHtml(log.outcome_label)}</span>
+                        <span style="color: #f8efe6;">${escapeHtml(log.pipeline_label)}</span>
+                        <span class="outreach-history-meta">· ${escapeHtml(log.channel_label)}</span>
+                        ${snoozePart}
+                        ${notesPart}
+                    </div>
+                    <div class="outreach-history-meta text-nowrap">
+                        ${escapeHtml(log.agent_name || 'System')} · ${escapeHtml(log.created_at_label || '')}
+                    </div>
+                `;
+                historyList.prepend(row);
+
+                if (historyCount) {
+                    const rows = historyList.querySelectorAll('.outreach-history-row').length;
+                    historyCount.textContent = rows + ' logged';
+                }
+            }
+
+            window.LaleenOutreachUi = {
+                getDndState: () => ({ ...state }),
+                syncDndState,
+                prependLog,
+            };
+
+            if (toggleBtn && confirmBar) {
+                toggleBtn.addEventListener('click', function () {
+                    confirmBar.classList.toggle('d-none');
+                    if (!confirmBar.classList.contains('d-none') && !state.isDnd && confirmReason) {
+                        confirmReason.focus();
+                    }
+                });
+            }
+
+            if (confirmCancel && confirmBar) {
+                confirmCancel.addEventListener('click', function () {
+                    confirmBar.classList.add('d-none');
+                });
+            }
+
+            if (confirmSubmit) {
+                confirmSubmit.addEventListener('click', async function () {
+                    const targetDnd = !state.isDnd;
+                    const reason = targetDnd && confirmReason ? confirmReason.value.trim() : '';
+                    confirmSubmit.disabled = true;
+                    try {
+                        const resp = await fetch(dndToggleUrl, {
+                            method: 'PATCH',
+                            headers: {
+                                'Content-Type': 'application/json',
+                                'Accept': 'application/json',
+                                'X-CSRF-TOKEN': getCsrfToken(),
+                            },
+                            body: JSON.stringify({
+                                dnd: targetDnd,
+                                reason: reason || null,
+                                pipeline: 'manual_360',
+                            }),
+                        });
+                        const data = await resp.json().catch(() => ({}));
+                        if (resp.ok && data.success) {
+                            if (data.log) prependLog(data.log);
+                            if (data.customer_state) syncDndState(data.customer_state);
+                        }
+                    } finally {
+                        confirmSubmit.disabled = false;
+                    }
+                });
+            }
+        })();
+    </script>
 @endsection

@@ -748,11 +748,7 @@ class LaleenCommandCenterService
         $allCustomers = Customer::query()->get(['id', 'name', 'phone', 'loyalty_points', 'last_retention_contacted_at']);
         $customerMap = $allCustomers->keyBy('id');
 
-        $cooldownCustomerIds = $allCustomers
-            ->filter(fn (Customer $c) => $c->last_retention_contacted_at !== null && $c->last_retention_contacted_at->gte($cooldownCutoff))
-            ->pluck('id')
-            ->map(fn ($id) => (int) $id)
-            ->flip();
+        $cooldownCustomerIds = Customer::suppressedRetentionLookup();
 
         $upcomingActiveCustomerIds = Appointment::query()
             ->whereNotNull('customer_id')

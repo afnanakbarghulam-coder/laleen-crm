@@ -1047,9 +1047,6 @@ PROMPT;
         $pendingPackageSessions = (int) $customer->pending_package_service_count;
         $customerName = trim((string) ($customer->name ?: 'lovely'));
 
-        // Auto-stamp the 14-day outreach cooldown so two agents never message the same client twice
-        $customer->update(['last_retention_contacted_at' => now()]);
-
         $script = $this->fallbackMaintenanceScript(
             customerName: $customerName,
             serviceName: $serviceName,
@@ -1131,6 +1128,11 @@ PROMPT;
             'pending_package_sessions' => $pendingPackageSessions,
             'completed_visits_count' => $completedVisitsCount,
             'is_first_visit_client' => $isFirstVisitClient,
+            'is_dnd' => $customer->isDnd(),
+            'dnd_reason' => $customer->dnd_reason,
+            'dnd_at' => $customer->dnd_at?->toIso8601String(),
+            'active_snooze_until' => $customer->activeSnoozeUntil()?->toDateString(),
+            'whatsapp_digits' => Customer::whatsappDigits($customer->phone),
         ]);
     }
 

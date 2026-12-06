@@ -468,10 +468,10 @@
 
                             <hr>
                             <h6 class="fw-bold mb-1">Beauty Planning interval</h6>
-                            <p class="text-muted small mb-3">How often clients should return for this treatment. Powers the Clients module's Beauty Planning re-booking reminders — leave blank if this service isn't recurring.</p>
-                            <div class="row g-3">
+                            <p class="text-muted small mb-3">How often clients should return for this treatment. Powers the Clients module's Beauty Planning re-booking reminders — leave blank for default recurring fallback, or mark excluded for one-off services.</p>
+                            <div class="row g-3 align-items-end">
                                 <div class="col-md-6">
-                                    <label class="form-label">Recommended re-booking interval (days)</label>
+                                    <label class="form-label" for="serviceRebookingInterval">Recommended re-booking interval (days)</label>
                                     <input type="number" name="rebooking_interval_days" id="serviceRebookingInterval"
                                         class="form-control js-svc-full-field" step="1" min="1" max="730" placeholder="e.g. 30"
                                         list="rebookingIntervalSuggestions">
@@ -483,6 +483,16 @@
                                         <option value="60">
                                         <option value="90">
                                     </datalist>
+                                </div>
+                                <div class="col-md-6">
+                                    <div class="form-check mb-2">
+                                        <input type="hidden" name="exclude_from_beauty_planner" value="0">
+                                        <input type="checkbox" name="exclude_from_beauty_planner" id="serviceExcludeBeautyPlanner"
+                                            value="1" class="form-check-input js-svc-full-field">
+                                        <label class="form-check-label small" for="serviceExcludeBeautyPlanner">
+                                            Exclude from Beauty Planner (one-off / non-recurring)
+                                        </label>
+                                    </div>
                                 </div>
                             </div>
                         </div>
@@ -976,6 +986,26 @@
             }
         });
 
+        const intervalInput = document.getElementById('serviceRebookingInterval');
+        const excludePlannerCheckbox = document.getElementById('serviceExcludeBeautyPlanner');
+
+        function syncExcludeBeautyPlannerState() {
+            if (!intervalInput || !excludePlannerCheckbox) return;
+            const excluded = excludePlannerCheckbox.checked;
+            if (excluded) {
+                intervalInput.value = '';
+                intervalInput.disabled = true;
+                intervalInput.placeholder = 'Excluded (one-off)';
+            } else {
+                intervalInput.disabled = !CAN_FULL_EDIT;
+                intervalInput.placeholder = 'e.g. 30';
+            }
+        }
+
+        if (excludePlannerCheckbox) {
+            excludePlannerCheckbox.addEventListener('change', syncExcludeBeautyPlannerState);
+        }
+
         window.resetServiceForm = function() {
             currentServiceId = null;
             currentServiceName = '';
@@ -986,10 +1016,12 @@
             formEl.action = '{{ route('services.store') }}';
             document.getElementById('formMethod').value = '';
             formEl.reset();
-            document.getElementById('serviceRebookingInterval').value = '';
+            if (intervalInput) intervalInput.value = '';
+            if (excludePlannerCheckbox) excludePlannerCheckbox.checked = false;
             document.getElementById('photoPreview').classList.add('d-none');
 
             applyModalMode(CAN_FULL_EDIT ? 'full' : (CAN_EDIT_STEPS ? 'steps_only' : 'readonly'));
+            syncExcludeBeautyPlannerState();
             renderSteps([]);
             setActivePane('basic');
             updateTeamCount();
@@ -1027,7 +1059,9 @@
             document.getElementById('serviceDescription').value = service.description || '';
             document.getElementById('servicePrice').value = service.price ?? '';
             document.getElementById('serviceDuration').value = service.duration ?? '';
-            document.getElementById('serviceRebookingInterval').value = service.rebooking_interval_days || '';
+            if (intervalInput) intervalInput.value = service.rebooking_interval_days || '';
+            if (excludePlannerCheckbox) excludePlannerCheckbox.checked = Boolean(service.exclude_from_beauty_planner);
+            syncExcludeBeautyPlannerState();
 
             const preview = document.getElementById('photoPreview');
             if (service.photo) {

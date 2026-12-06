@@ -7,6 +7,7 @@ use App\Models\Appointment;
 use App\Models\ClientPackage;
 use App\Models\Combo;
 use App\Models\Customer;
+use App\Models\CustomerOutreachLog;
 use App\Models\Lead;
 use App\Models\Sale;
 use App\Models\Service;
@@ -18,6 +19,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 
 class CustomerController extends Controller
@@ -301,12 +303,10 @@ class CustomerController extends Controller
             ? (clone $customerBaseQuery)->pluck('id')->map(fn ($id) => (int) $id)->flip()
             : null;
 
-        $cooldownCustomerIds = (clone $customerBaseQuery)
-            ->whereNotNull('last_retention_contacted_at')
-            ->where('last_retention_contacted_at', '>=', $cooldownCutoff)
-            ->pluck('id')
-            ->map(fn ($id) => (int) $id)
-            ->flip();
+        $cooldownCustomerIds = Customer::suppressedRetentionLookup(
+            $branchCustomerLookup ? $branchCustomerLookup->keys()->all() : null,
+            Customer::RETENTION_COOLDOWN_DAYS
+        );
 
         $upcomingActiveCustomerIds = Appointment::query()
             ->whereNotNull('customer_id')
@@ -497,6 +497,12 @@ class CustomerController extends Controller
 
         $loyaltyHistory = $customer->loyaltyTransactions()->take(10)->get();
 
+        $customer->loadMissing('dndByUser:id,name');
+        $outreachLogs = Schema::hasTable('customer_outreach_logs')
+            ? $customer->outreachLogs()->with('agent:id,name')->take(25)->get()
+            : collect();
+        $activeSnoozeUntil = $customer->activeSnoozeUntil();
+
         $maintenanceSchedule = (new ClientMaintenancePlanner())->scheduleForCustomer($customer);
 
         // Reconcile against real time before displaying, so an expired
@@ -668,6 +674,8 @@ class CustomerController extends Controller
             'lifetimeValue',
             'favoriteServices',
             'loyaltyHistory',
+            'outreachLogs',
+            'activeSnoozeUntil',
             'maintenanceSchedule',
             'clientPackages',
             'freebieCredits',
@@ -1437,5 +1445,187 @@ class CustomerController extends Controller
             'profile_url' => route('customers.show', $customer->id),
             'available_freebie_credits' => $customer->redeemableFreebieCreditsPayload(),
         ]);
+    }
+
+    /**
+     * POST /customers/{customer}/outreach-logs
+     * Explicitly logs an outbound retention/follow-up touch without ever creating or
+     * mutating rows in `leads` or `ad_lead_entries`.
+     */
+    public function storeOutreachLog(Request $request, Customer $customer)
+    {
+        $validated = $request->validate([
+            'pipeline' => ['required', 'string', Rule::in(array_keys(CustomerOutreachLog::PIPELINES))],
+            'channel' => ['nullable', 'string', Rule::in(array_keys(CustomerOutreachLog::CHANNELS))],
+            'outcome' => ['required', 'string', Rule::in(array_keys(CustomerOutreachLog::OUTCOMES))],
+            'snooze_days' => ['nullable', 'integer', 'min:1', 'max:365'],
+            'snooze_until' => ['nullable', 'date', 'after:now'],
+            'notes' => ['nullable', 'string', 'max:500'],
+        ]);
+
+        $outcome = $validated['outcome'];
+        $channel = $validated['channel'] ?? 'whatsapp';
+        $notes = isset($validated['notes']) ? trim((string) $validated['notes']) : null;
+        if ($notes === '') {
+            $notes = null;
+        }
+
+        if ($outcome === 'sent' && $customer->isDnd()) {
+            $message = 'Do Not Disturb active — opted out of promotional outreach.';
+            if ($request->expectsJson() || $request->ajax()) {
+                return response()->json(['success' => false, 'message' => $message], 422);
+            }
+
+            return back()->with('error', $message);
+        }
+
+        $snoozeUntil = null;
+        if ($outcome === 'snoozed') {
+            if (!empty($validated['snooze_days'])) {
+                $snoozeUntil = now()->addDays((int) $validated['snooze_days']);
+            } elseif (!empty($validated['snooze_until'])) {
+                $snoozeUntil = Carbon::parse($validated['snooze_until']);
+            } else {
+                $message = 'Select a snooze duration (7, 14, or 30 days).';
+                if ($request->expectsJson() || $request->ajax()) {
+                    return response()->json(['success' => false, 'message' => $message, 'errors' => ['snooze_days' => [$message]]], 422);
+                }
+
+                return back()->withErrors(['snooze_days' => $message]);
+            }
+        }
+
+        $log = CustomerOutreachLog::create([
+            'customer_id' => $customer->id,
+            'agent_id' => $request->user()?->id,
+            'pipeline' => $validated['pipeline'],
+            'channel' => $channel,
+            'outcome' => $outcome,
+            'snooze_until' => $snoozeUntil,
+            'notes' => $notes,
+        ]);
+
+        if (in_array($outcome, CustomerOutreachLog::COOLDOWN_OUTCOMES, true)) {
+            $customer->forceFill(['last_retention_contacted_at' => now()])->save();
+        } elseif ($outcome === 'dnd') {
+            $customer->forceFill([
+                'dnd_at' => now(),
+                'dnd_by_user_id' => $request->user()?->id,
+                'dnd_reason' => $notes !== null ? Str::limit($notes, 180, '') : null,
+            ])->save();
+        }
+
+        $log->load('agent:id,name');
+        $customer->refresh();
+        $activeSnoozeUntil = $customer->activeSnoozeUntil();
+
+        if ($request->expectsJson() || $request->ajax()) {
+            return response()->json([
+                'success' => true,
+                'log' => $this->serializeOutreachLog($log),
+                'customer_state' => [
+                    'is_dnd' => $customer->isDnd(),
+                    'dnd_at' => $customer->dnd_at?->toIso8601String(),
+                    'dnd_reason' => $customer->dnd_reason,
+                    'active_snooze_until' => $activeSnoozeUntil?->toIso8601String(),
+                    'active_snooze_label' => $activeSnoozeUntil?->format('d M Y'),
+                    'last_retention_contacted_at' => $customer->last_retention_contacted_at?->toIso8601String(),
+                ],
+            ], 201);
+        }
+
+        return back()->with('success', 'Outreach logged.');
+    }
+
+    /**
+     * PATCH /customers/{customer}/dnd
+     * Toggle permanent Do Not Disturb opt-out status for promotional outreach.
+     */
+    public function toggleDnd(Request $request, Customer $customer)
+    {
+        $validated = $request->validate([
+            'dnd' => ['required', 'boolean'],
+            'reason' => ['nullable', 'string', 'max:180'],
+            'pipeline' => ['nullable', 'string', Rule::in(array_keys(CustomerOutreachLog::PIPELINES))],
+        ]);
+
+        $enableDnd = (bool) $validated['dnd'];
+        $reason = isset($validated['reason']) ? trim((string) $validated['reason']) : null;
+        if ($reason === '') {
+            $reason = null;
+        }
+        $pipeline = $validated['pipeline'] ?? 'manual_360';
+
+        if ($enableDnd) {
+            $customer->forceFill([
+                'dnd_at' => now(),
+                'dnd_by_user_id' => $request->user()?->id,
+                'dnd_reason' => $reason !== null ? Str::limit($reason, 180, '') : null,
+            ])->save();
+
+            $log = CustomerOutreachLog::create([
+                'customer_id' => $customer->id,
+                'agent_id' => $request->user()?->id,
+                'pipeline' => $pipeline,
+                'channel' => 'whatsapp',
+                'outcome' => 'dnd',
+                'notes' => $reason ?? 'Marked Do Not Disturb',
+            ]);
+        } else {
+            $customer->forceFill([
+                'dnd_at' => null,
+                'dnd_by_user_id' => null,
+                'dnd_reason' => null,
+            ])->save();
+
+            $log = CustomerOutreachLog::create([
+                'customer_id' => $customer->id,
+                'agent_id' => $request->user()?->id,
+                'pipeline' => $pipeline,
+                'channel' => 'whatsapp',
+                'outcome' => 'replied',
+                'notes' => $reason ? ('DND cleared: ' . $reason) : 'DND cleared, opted back in',
+            ]);
+        }
+
+        $log->load('agent:id,name');
+        $customer->refresh()->loadMissing('dndByUser:id,name');
+
+        if ($request->expectsJson() || $request->ajax()) {
+            return response()->json([
+                'success' => true,
+                'log' => $this->serializeOutreachLog($log),
+                'customer_state' => [
+                    'is_dnd' => $customer->isDnd(),
+                    'dnd_at' => $customer->dnd_at?->toIso8601String(),
+                    'dnd_date_label' => $customer->dnd_at?->format('d M Y'),
+                    'dnd_reason' => $customer->dnd_reason,
+                    'dnd_by_name' => $customer->dndByUser?->name,
+                ],
+            ]);
+        }
+
+        return back()->with('success', $enableDnd ? 'Client marked Do Not Disturb.' : 'Do Not Disturb cleared.');
+    }
+
+    private function serializeOutreachLog(CustomerOutreachLog $log): array
+    {
+        return [
+            'id' => $log->id,
+            'customer_id' => $log->customer_id,
+            'agent_id' => $log->agent_id,
+            'agent_name' => $log->agent?->name ?? 'System',
+            'pipeline' => $log->pipeline,
+            'pipeline_label' => $log->pipelineLabel(),
+            'channel' => $log->channel,
+            'channel_label' => $log->channelLabel(),
+            'outcome' => $log->outcome,
+            'outcome_label' => $log->outcomeLabel(),
+            'snooze_until' => $log->snooze_until?->toIso8601String(),
+            'snooze_until_label' => $log->snooze_until?->format('d M Y'),
+            'notes' => $log->notes,
+            'created_at' => $log->created_at?->toIso8601String(),
+            'created_at_label' => $log->created_at?->timezone('Asia/Qatar')->format('d M Y, H:i'),
+        ];
     }
 }

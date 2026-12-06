@@ -762,7 +762,9 @@
                                 @if ($service->treatment_type)
                                     <span class="treatment-badge">{{ $service->treatment_type }}</span>
                                 @endif
-                                @if ($service->rebooking_interval_days)
+                                @if ($service->exclude_from_beauty_planner)
+                                    <span class="treatment-badge" style="opacity: 0.78;">One-off · Planner excluded</span>
+                                @elseif ($service->rebooking_interval_days)
                                     <span class="treatment-badge"><i class="bx bx-refresh"></i> Re-book every {{ $service->rebooking_interval_days }}d</span>
                                 @endif
                             </div>

@@ -257,7 +257,7 @@ class ClientsHormoziRetentionTest extends TestCase
             $retentionResp->assertDontSee('bx-calendar-plus', false);
         }
 
-        // Verify 14-day outreach cooldown: generating an AI script stamps last_retention_contacted_at and hides the client from outreach tabs
+        // Verify AI script preview is strictly read-only (never stamps cooldown before agent sends)
         $this->actingAs($this->admin)
             ->postJson(route('customers.ai-retention-script', $dueRefillClient), [
                 'service_name' => 'Root Touch-Up Color',
@@ -267,6 +267,27 @@ class ClientsHormoziRetentionTest extends TestCase
             ])
             ->assertOk();
 
+        $dueRefillClient->refresh();
+        $this->assertNull($dueRefillClient->last_retention_contacted_at);
+        $this->assertFalse($dueRefillClient->isOnRetentionCooldown());
+
+        $this->actingAs($this->admin)
+            ->get(route('customers.index', ['segment' => 'due_for_refill']))
+            ->assertOk()
+            ->assertSee('Latifa DueRefill');
+
+        // Explicitly logging sent outreach triggers the 14-day cooldown and hides the client from outreach tabs
+        $outreachResp = $this->actingAs($this->admin)
+            ->postJson(route('customers.outreach-logs.store', $dueRefillClient), [
+                'pipeline' => 'beauty_planner',
+                'channel' => 'whatsapp',
+                'outcome' => 'sent',
+                'notes' => 'Sent Root Touch-Up refill reminder',
+            ])
+            ->assertCreated()
+            ->assertJson(['success' => true]);
+
+        $outreachLogId = $outreachResp->json('log.id');
         $dueRefillClient->refresh();
         $this->assertNotNull($dueRefillClient->last_retention_contacted_at);
         $this->assertTrue($dueRefillClient->isOnRetentionCooldown());
@@ -278,6 +299,10 @@ class ClientsHormoziRetentionTest extends TestCase
 
         // Once 15 days have passed (> 14-day cooldown), the client re-enters the outreach tab if still unbooked
         $dueRefillClient->update(['last_retention_contacted_at' => now()->subDays(15)]);
+        \App\Models\CustomerOutreachLog::whereKey($outreachLogId)->update([
+            'created_at' => now()->subDays(15),
+            'updated_at' => now()->subDays(15),
+        ]);
         $this->actingAs($this->admin)
             ->get(route('customers.index', ['segment' => 'due_for_refill']))
             ->assertOk()

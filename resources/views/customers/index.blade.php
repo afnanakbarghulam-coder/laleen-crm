@@ -384,62 +384,244 @@
     }
 
     /* Leads-style AI Script Modal */
-    .ai-modal-card {
-        background: #1c1615;
-        border: 1px solid rgba(217, 143, 131, 0.28);
-        border-radius: 16px;
-        color: #f4eae6;
-        box-shadow: 0 20px 50px rgba(0, 0, 0, 0.65);
+    #clientAiScriptModal .modal-dialog {
+        max-width: min(500px, calc(100vw - 24px));
+        margin: 12px auto;
     }
 
-    .ai-context-pill {
+    .ai-modal-card {
+        background: #1c1615;
+        border: 1px solid rgba(229, 184, 168, 0.24);
+        border-radius: 16px;
+        color: #f8efe6;
+        box-shadow: 0 24px 60px rgba(0, 0, 0, 0.72);
+    }
+
+    .ai-modal-close {
+        background: transparent;
+        border: 1px solid rgba(229, 184, 168, 0.2);
+        color: #b8a29a;
+        width: 30px;
+        height: 30px;
+        border-radius: 8px;
         display: inline-flex;
         align-items: center;
-        gap: 6px;
-        padding: 4px 10px;
-        border-radius: 999px;
-        font-size: 12px;
-        font-weight: 500;
-        background: rgba(217, 143, 131, 0.12);
-        border: 1px solid rgba(217, 143, 131, 0.25);
-        color: #e9c2bb;
+        justify-content: center;
+        font-size: 18px;
+        line-height: 1;
+        cursor: pointer;
+        transition: color 160ms cubic-bezier(0.22, 1, 0.36, 1), border-color 160ms cubic-bezier(0.22, 1, 0.36, 1), background-color 160ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .ai-modal-close:hover {
+        color: #f8efe6;
+        border-color: rgba(229, 184, 168, 0.48);
+        background: rgba(229, 184, 168, 0.08);
+    }
+
+    .ai-context-line {
+        font-size: 13px;
+        color: #b8a29a;
+        font-variant-numeric: tabular-nums;
+    }
+
+    .ai-dnd-notice {
+        padding: 10px 12px;
+        border-radius: 10px;
+        border: 1px solid rgba(253, 164, 175, 0.32);
+        background: rgba(253, 164, 175, 0.08);
+        color: #fda4af;
+        font-size: 13px;
+        line-height: 1.45;
     }
 
     .ai-lang-toggle {
         display: inline-flex;
         border-radius: 9px;
         padding: 2px;
-        background: rgba(255, 255, 255, 0.05);
-        border: 1px solid rgba(217, 143, 131, 0.22);
+        background: rgba(255, 255, 255, 0.04);
+        border: 1px solid rgba(229, 184, 168, 0.2);
     }
 
     .ai-lang-btn {
         border: none;
         background: transparent;
-        color: #b8a39d;
-        font-size: 12px;
+        color: #b8a29a;
+        font-size: 12.5px;
         font-weight: 600;
-        padding: 4px 12px;
+        padding: 4px 11px;
         border-radius: 7px;
         cursor: pointer;
-        transition: all 0.14s ease;
+        transition: color 160ms cubic-bezier(0.22, 1, 0.36, 1), background-color 160ms cubic-bezier(0.22, 1, 0.36, 1);
     }
 
     .ai-lang-btn.active {
         background: rgba(217, 143, 131, 0.24);
-        color: #fff;
+        color: #f8efe6;
     }
 
     .ai-script-box {
         background: rgba(14, 11, 10, 0.65);
-        border: 1px solid rgba(217, 143, 131, 0.2);
+        border: 1px solid rgba(229, 184, 168, 0.2);
         border-radius: 12px;
-        padding: 14px 16px;
-        min-height: 84px;
+        padding: 13px 15px;
+        min-height: 100px;
         font-size: 14px;
         line-height: 1.55;
-        color: #f6ece8;
-        white-space: pre-wrap;
+        color: #f8efe6;
+        resize: vertical;
+        width: 100%;
+    }
+
+    .ai-script-box:focus {
+        border-color: rgba(229, 184, 168, 0.5);
+        outline: none;
+    }
+
+    .ai-btn-primary {
+        padding: 9px 14px;
+        border-radius: 10px;
+        border: 1px solid rgba(229, 184, 168, 0.55);
+        background: #d98f83;
+        color: #181211;
+        font-size: 13.5px;
+        font-weight: 600;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 7px;
+        cursor: pointer;
+        transition: background-color 160ms cubic-bezier(0.22, 1, 0.36, 1), opacity 160ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .ai-btn-primary:hover:not(:disabled) {
+        background: #e5b8a8;
+    }
+
+    .ai-btn-primary:disabled {
+        opacity: 0.42;
+        cursor: not-allowed;
+    }
+
+    .ai-btn-secondary {
+        padding: 8px 12px;
+        border-radius: 9px;
+        border: 1px solid rgba(229, 184, 168, 0.26);
+        background: rgba(255, 255, 255, 0.03);
+        color: #f8efe6;
+        font-size: 13px;
+        font-weight: 500;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        cursor: pointer;
+        transition: border-color 160ms cubic-bezier(0.22, 1, 0.36, 1), background-color 160ms cubic-bezier(0.22, 1, 0.36, 1), opacity 160ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .ai-btn-secondary:hover:not(:disabled) {
+        border-color: rgba(229, 184, 168, 0.5);
+        background: rgba(229, 184, 168, 0.09);
+    }
+
+    .ai-btn-secondary:disabled {
+        opacity: 0.42;
+        cursor: not-allowed;
+    }
+
+    .ai-btn-ghost {
+        border: none;
+        background: transparent;
+        color: #b8a29a;
+        font-size: 13px;
+        font-weight: 500;
+        padding: 6px 8px;
+        cursor: pointer;
+        transition: color 160ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .ai-btn-ghost:hover:not(:disabled) {
+        color: #f8efe6;
+    }
+
+    .ai-footer-bar {
+        border-top: 1px solid rgba(229, 184, 168, 0.14);
+        padding-top: 12px;
+        margin-top: 14px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        flex-wrap: wrap;
+    }
+
+    .ai-chip-btn {
+        border: 1px solid rgba(229, 184, 168, 0.22);
+        background: transparent;
+        color: #e5d6cf;
+        font-size: 13px;
+        font-variant-numeric: tabular-nums;
+        padding: 4px 10px;
+        border-radius: 7px;
+        cursor: pointer;
+        transition: border-color 160ms cubic-bezier(0.22, 1, 0.36, 1), background-color 160ms cubic-bezier(0.22, 1, 0.36, 1), color 160ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .ai-chip-btn:hover:not(:disabled) {
+        border-color: rgba(212, 163, 115, 0.55);
+        background: rgba(212, 163, 115, 0.12);
+        color: #f8efe6;
+    }
+
+    .ai-dnd-trigger {
+        border: 1px solid rgba(253, 164, 175, 0.28);
+        background: transparent;
+        color: #fda4af;
+        font-size: 13px;
+        font-weight: 500;
+        padding: 4px 10px;
+        border-radius: 7px;
+        cursor: pointer;
+        transition: background-color 160ms cubic-bezier(0.22, 1, 0.36, 1), border-color 160ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .ai-dnd-trigger:hover:not(:disabled) {
+        background: rgba(253, 164, 175, 0.12);
+        border-color: rgba(253, 164, 175, 0.52);
+    }
+
+    .ai-dnd-confirm {
+        margin-top: 12px;
+        border: 1px solid rgba(253, 164, 175, 0.3);
+        background: rgba(253, 164, 175, 0.06);
+        border-radius: 10px;
+        padding: 12px;
+    }
+
+    .ai-modal-feedback {
+        font-size: 13px;
+        color: #6ee7b7;
+        margin-top: 8px;
+    }
+
+    .ai-modal-feedback.is-error {
+        color: #fda4af;
+    }
+
+    .client-dnd-tag {
+        font-size: 11.5px;
+        font-weight: 600;
+        color: #fda4af;
+        border: 1px solid rgba(253, 164, 175, 0.3);
+        background: rgba(253, 164, 175, 0.08);
+        padding: 1px 7px;
+        border-radius: 6px;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        #clientAiScriptModal * {
+            transition: none !important;
+        }
     }
 
     .btn-header-subtle {
@@ -500,8 +682,15 @@
             'package_renewal' => 'Package Ending',
             'bleeding_vips' => 'Missing VIP',
         ];
+        $segmentToPipeline = [
+            'due_for_refill' => 'beauty_planner',
+            'package_renewal' => 'package_renewal',
+            'bleeding_vips' => 'silent_client',
+        ];
         $activeAiMode = $segmentToAiMode[$currentSegment] ?? 'maintenance';
         $activeBucketLabel = $segmentLabels[$currentSegment] ?? 'Client Retention';
+        $activeOutreachPipeline = $segmentToPipeline[$currentSegment] ?? 'legacy_7k';
+        $canEditClients = auth()->user()?->canEdit('clients') ?? false;
     @endphp
 
     <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-3">
@@ -643,7 +832,7 @@
                                 ? \Illuminate\Support\Carbon::parse($lastVisit[$customer->id])->format('d M Y')
                                 : 'No past visit';
                         @endphp
-                        <tr>
+                        <tr data-customer-row="{{ $customer->id }}">
                             <td>
                                 <div class="d-flex align-items-center gap-2">
                                     <div>
@@ -661,6 +850,9 @@
                                             @endphp
                                             @if ($rowBranchBadge)
                                                 <span class="client-branch-badge">{{ $rowBranchBadge }}</span>
+                                            @endif
+                                            @if ($customer->isDnd())
+                                                <span class="client-dnd-tag">DND</span>
                                             @endif
                                         </div>
                                     </div>
@@ -703,9 +895,15 @@
                                     @if ($isRetentionSegment)
                                         <button type="button"
                                             class="btn-row-action btn-row-ai js-open-client-ai-script"
+                                            data-customer-id="{{ $customer->id }}"
                                             data-endpoint="{{ route('customers.ai-retention-script', $customer->id) }}"
+                                            data-outreach-url="{{ route('customers.outreach-logs.store', $customer->id) }}"
+                                            data-pipeline="{{ $activeOutreachPipeline }}"
                                             data-client-name="{{ $customer->name ?? 'Valued Client' }}"
                                             data-client-phone="{{ $customer->phone }}"
+                                            data-whatsapp-digits="{{ \App\Models\Customer::whatsappDigits($customer->phone) }}"
+                                            data-is-dnd="{{ $customer->isDnd() ? '1' : '0' }}"
+                                            data-dnd-reason="{{ $customer->dnd_reason ?? '' }}"
                                             data-bucket-label="{{ $activeBucketLabel }}"
                                             data-mode="{{ $activeAiMode }}"
                                             data-last-visit="{{ $lastVisitFormatted }}"
@@ -714,7 +912,7 @@
                                             data-staff="{{ $tierInfo['last_staff'] ?? 'your stylist' }}"
                                             data-branch="{{ $tierInfo['last_branch'] ?? 'old_airport' }}"
                                             data-days-overdue="{{ $tierInfo['days_since'] ?? 30 }}"
-                                            data-tooltip="Generate personalized WhatsApp script">
+                                            data-tooltip="Preview personalized WhatsApp script">
                                             ✨ AI Script
                                         </button>
                                     @endif
@@ -739,38 +937,79 @@
     {{ $customers->links() }}
 
     @if ($isRetentionSegment)
-        <!-- Leads-Style AI Warm Outreach Script Modal -->
+        <!-- Minimalist AI Warm Outreach Script Modal -->
         <div class="modal fade" id="clientAiScriptModal" tabindex="-1" aria-labelledby="clientAiScriptModalLabel" aria-hidden="true">
             <div class="modal-dialog modal-dialog-centered">
                 <div class="modal-content ai-modal-card">
-                    <div class="modal-header border-0 pb-2 d-flex justify-content-between align-items-start">
-                        <div>
-                            <h6 class="modal-title fw-bold mb-1" id="clientAiScriptModalLabel">
-                                ✨ AI Outreach Script — <span id="aiModalClientName">Client</span>
+                    <div class="modal-header border-0 pb-2 d-flex justify-content-between align-items-start gap-2">
+                        <div class="min-w-0">
+                            <h6 class="modal-title fw-semibold mb-1" id="clientAiScriptModalLabel" style="font-size: 16px; color: #f8efe6;">
+                                Outreach script · <span id="aiModalClientName">Client</span>
                             </h6>
-                            <div class="text-muted small" id="aiModalClientPhone"></div>
+                            <div class="ai-context-line" id="aiModalClientPhone"></div>
                         </div>
-                        <div class="d-flex align-items-center gap-2">
-                            <div class="ai-lang-toggle" role="group" aria-label="Script Language">
+                        <div class="d-flex align-items-center gap-2 flex-shrink-0">
+                            <div class="ai-lang-toggle" role="group" aria-label="Script language">
                                 <button type="button" class="ai-lang-btn active" data-lang="en">EN</button>
                                 <button type="button" class="ai-lang-btn" data-lang="ar">عربي</button>
                             </div>
-                            <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+                            <button type="button" class="ai-modal-close" data-bs-dismiss="modal" aria-label="Close">&times;</button>
                         </div>
                     </div>
-                    <div class="modal-body pt-2">
-                        <div class="mb-3">
-                            <span class="ai-context-pill" id="aiModalBucketContext"></span>
+                    <div class="modal-body pt-2 pb-3">
+                        <div class="ai-dnd-notice d-none mb-3" id="aiModalDndNotice" role="alert">
+                            Do Not Disturb active — opted out of promotional outreach<span id="aiModalDndReasonSuffix"></span>
                         </div>
-                        <div class="ai-script-box" id="aiModalScriptOutput">Generating personalized script...</div>
-                    </div>
-                    <div class="modal-footer border-0 pt-0 d-flex justify-content-between">
-                        <button type="button" class="btn btn-sm btn-outline-secondary" id="aiModalRegenerateBtn">
-                            🔄 Regenerate
-                        </button>
-                        <button type="button" class="btn btn-sm btn-primary" id="aiModalCopyBtn">
-                            📋 Copy to WhatsApp
-                        </button>
+
+                        <div class="ai-context-line mb-2" id="aiModalBucketContext"></div>
+
+                        <textarea class="ai-script-box" id="aiModalScriptOutput" rows="4" aria-label="Outreach script">Generating personalized script...</textarea>
+
+                        <div class="ai-modal-feedback d-none" id="aiModalFeedback" role="status" aria-live="polite"></div>
+
+                        <div class="d-flex flex-column gap-2 mt-3">
+                            @if ($canEditClients)
+                                <button type="button" class="ai-btn-primary w-100" id="aiModalOpenLogBtn">
+                                    <span>Open WhatsApp &amp; Log Sent</span>
+                                </button>
+                            @endif
+                            <div class="d-flex align-items-center justify-content-between gap-2 flex-wrap">
+                                @if ($canEditClients)
+                                    <button type="button" class="ai-btn-secondary flex-grow-1" id="aiModalCopyLogBtn">
+                                        <i class="bx bx-check"></i>
+                                        <span>Copy &amp; Log Sent</span>
+                                    </button>
+                                @endif
+                                <button type="button" class="ai-btn-ghost" id="aiModalCopyOnlyBtn">Copy Only</button>
+                                <button type="button" class="ai-btn-ghost" id="aiModalRegenerateBtn">Regenerate</button>
+                            </div>
+                        </div>
+
+                        @if ($canEditClients)
+                            <div class="ai-footer-bar">
+                                <div class="d-inline-flex align-items-center gap-2" role="group" aria-label="Snooze client">
+                                    <span style="font-size: 13px; color: #b8a29a;">Snooze</span>
+                                    <button type="button" class="ai-chip-btn js-ai-snooze" data-snooze-days="7">7d</button>
+                                    <button type="button" class="ai-chip-btn js-ai-snooze" data-snooze-days="14">14d</button>
+                                    <button type="button" class="ai-chip-btn js-ai-snooze" data-snooze-days="30">30d</button>
+                                </div>
+                                <button type="button" class="ai-dnd-trigger" id="aiModalMarkDndBtn">Mark DND</button>
+                            </div>
+
+                            <div class="ai-dnd-confirm d-none" id="aiModalDndConfirm">
+                                <div style="font-size: 13px; color: #f8efe6; font-weight: 500;" class="mb-2">
+                                    Confirm Do Not Disturb? This permanently excludes the client from promotional outreach.
+                                </div>
+                                <input type="text" id="aiModalDndReasonInput" class="form-control form-control-sm mb-2"
+                                    maxlength="180" placeholder="Optional reason (e.g. asked not to be contacted)"
+                                    style="background: rgba(14, 11, 10, 0.7); border-color: rgba(253, 164, 175, 0.3); color: #f8efe6;">
+                                <div class="d-flex align-items-center justify-content-end gap-2">
+                                    <button type="button" class="ai-btn-ghost" id="aiModalDndCancelBtn">Cancel</button>
+                                    <button type="button" class="ai-dnd-trigger" id="aiModalDndConfirmBtn"
+                                        style="background: rgba(253, 164, 175, 0.16); font-weight: 600;">Confirm DND</button>
+                                </div>
+                            </div>
+                        @endif
                     </div>
                 </div>
             </div>
@@ -781,28 +1020,154 @@
                 const modalEl = document.getElementById('clientAiScriptModal');
                 if (!modalEl) return;
 
+                const canEdit = @json($canEditClients);
                 const nameEl = document.getElementById('aiModalClientName');
                 const phoneEl = document.getElementById('aiModalClientPhone');
                 const contextEl = document.getElementById('aiModalBucketContext');
                 const outputEl = document.getElementById('aiModalScriptOutput');
-                const copyBtn = document.getElementById('aiModalCopyBtn');
+                const feedbackEl = document.getElementById('aiModalFeedback');
+                const dndNoticeEl = document.getElementById('aiModalDndNotice');
+                const dndReasonSuffixEl = document.getElementById('aiModalDndReasonSuffix');
+                const openLogBtn = document.getElementById('aiModalOpenLogBtn');
+                const copyLogBtn = document.getElementById('aiModalCopyLogBtn');
+                const copyOnlyBtn = document.getElementById('aiModalCopyOnlyBtn');
                 const regenBtn = document.getElementById('aiModalRegenerateBtn');
+                const markDndBtn = document.getElementById('aiModalMarkDndBtn');
+                const dndConfirmEl = document.getElementById('aiModalDndConfirm');
+                const dndReasonInput = document.getElementById('aiModalDndReasonInput');
+                const dndCancelBtn = document.getElementById('aiModalDndCancelBtn');
+                const dndConfirmBtn = document.getElementById('aiModalDndConfirmBtn');
+                const snoozeBtns = modalEl.querySelectorAll('.js-ai-snooze');
                 const langBtns = modalEl.querySelectorAll('.ai-lang-btn');
-                const csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '{{ csrf_token() }}';
 
                 let activeState = {
+                    customerId: null,
                     endpoint: '',
+                    outreachUrl: '',
+                    pipeline: 'beauty_planner',
+                    whatsappDigits: '',
+                    phone: '',
                     mode: 'maintenance',
                     service: 'Signature Salon Ritual',
                     staff: 'your stylist',
                     branch: 'old_airport',
                     daysOverdue: 30,
-                    language: 'en'
+                    language: 'en',
+                    isDnd: false,
+                    dndReason: ''
                 };
+
+                function getCsrfToken() {
+                    if (window.LaleenCsrf && typeof window.LaleenCsrf.getToken === 'function') {
+                        return window.LaleenCsrf.getToken();
+                    }
+                    return document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '{{ csrf_token() }}';
+                }
+
+                function showFeedback(message, isError = false) {
+                    if (!feedbackEl) return;
+                    feedbackEl.textContent = message;
+                    feedbackEl.classList.toggle('is-error', isError);
+                    feedbackEl.classList.remove('d-none');
+                }
+
+                function clearFeedback() {
+                    if (!feedbackEl) return;
+                    feedbackEl.textContent = '';
+                    feedbackEl.classList.add('d-none');
+                    feedbackEl.classList.remove('is-error');
+                }
+
+                function copyText(text) {
+                    if (navigator.clipboard && navigator.clipboard.writeText) {
+                        return navigator.clipboard.writeText(text).catch(() => fallbackCopy(text));
+                    }
+                    return Promise.resolve(fallbackCopy(text));
+                }
+
+                function fallbackCopy(text) {
+                    const ta = document.createElement('textarea');
+                    ta.value = text;
+                    ta.style.position = 'fixed';
+                    ta.style.opacity = '0';
+                    document.body.appendChild(ta);
+                    ta.select();
+                    try { document.execCommand('copy'); } catch (e) {}
+                    document.body.removeChild(ta);
+                }
+
+                function applyDndState(isDnd, reason) {
+                    activeState.isDnd = Boolean(isDnd);
+                    activeState.dndReason = reason || '';
+                    if (dndNoticeEl) dndNoticeEl.classList.toggle('d-none', !activeState.isDnd);
+                    if (dndReasonSuffixEl) dndReasonSuffixEl.textContent = activeState.dndReason ? ' · ' + activeState.dndReason : '';
+                    if (openLogBtn) {
+                        openLogBtn.disabled = activeState.isDnd;
+                        openLogBtn.title = activeState.isDnd ? 'Disabled — Do Not Disturb active' : '';
+                    }
+                    if (copyLogBtn) {
+                        copyLogBtn.disabled = activeState.isDnd;
+                        copyLogBtn.title = activeState.isDnd ? 'Disabled — Do Not Disturb active' : '';
+                    }
+                    if (markDndBtn) markDndBtn.classList.toggle('d-none', activeState.isDnd);
+                    if (dndConfirmEl) dndConfirmEl.classList.add('d-none');
+                }
+
+                function setBusy(busy) {
+                    if (openLogBtn) openLogBtn.disabled = busy || activeState.isDnd;
+                    if (copyLogBtn) copyLogBtn.disabled = busy || activeState.isDnd;
+                    if (markDndBtn) markDndBtn.disabled = busy;
+                    if (dndConfirmBtn) dndConfirmBtn.disabled = busy;
+                    snoozeBtns.forEach(b => { b.disabled = busy; });
+                }
+
+                function removeSuppressedRow(customerId) {
+                    if (!customerId) return;
+                    const row = document.querySelector('tr[data-customer-row="' + customerId + '"]');
+                    if (row) {
+                        row.style.transition = 'opacity 160ms cubic-bezier(0.22, 1, 0.36, 1)';
+                        row.style.opacity = '0';
+                        setTimeout(() => row.remove(), 180);
+                    }
+                    const activeTabCount = document.querySelector('.clients-tab.active .clients-tab-count');
+                    if (activeTabCount) {
+                        const n = parseInt(activeTabCount.textContent.replace(/\D/g, ''), 10);
+                        if (!Number.isNaN(n) && n > 0) {
+                            activeTabCount.textContent = String(n - 1);
+                        }
+                    }
+                }
+
+                async function logOutreach(payload) {
+                    if (!activeState.outreachUrl) return null;
+                    setBusy(true);
+                    try {
+                        const resp = await fetch(activeState.outreachUrl, {
+                            method: 'POST',
+                            headers: {
+                                'Content-Type': 'application/json',
+                                'Accept': 'application/json',
+                                'X-CSRF-TOKEN': getCsrfToken()
+                            },
+                            body: JSON.stringify(payload)
+                        });
+                        const data = await resp.json().catch(() => ({}));
+                        if (!resp.ok || !data.success) {
+                            showFeedback(data.message || 'Could not save outreach log.', true);
+                            return null;
+                        }
+                        return data;
+                    } catch (err) {
+                        showFeedback('Network error while logging outreach.', true);
+                        return null;
+                    } finally {
+                        setBusy(false);
+                    }
+                }
 
                 function fetchAiScript() {
                     if (!activeState.endpoint) return;
-                    outputEl.textContent = activeState.language === 'ar'
+                    outputEl.value = activeState.language === 'ar'
                         ? 'جاري كتابة رسالة مخصصة...'
                         : 'Generating personalized script...';
                     outputEl.setAttribute('dir', activeState.language === 'ar' ? 'rtl' : 'ltr');
@@ -813,7 +1178,7 @@
                         headers: {
                             'Content-Type': 'application/json',
                             'Accept': 'application/json',
-                            'X-CSRF-TOKEN': csrfToken
+                            'X-CSRF-TOKEN': getCsrfToken()
                         },
                         body: JSON.stringify({
                             mode: activeState.mode,
@@ -826,10 +1191,16 @@
                     })
                     .then(r => r.json())
                     .then(data => {
-                        outputEl.textContent = data.script || 'Could not generate script. Please try again.';
+                        outputEl.value = data.script || 'Could not generate script. Please try again.';
+                        if (typeof data.is_dnd === 'boolean') {
+                            applyDndState(data.is_dnd, data.dnd_reason || '');
+                        }
+                        if (data.whatsapp_digits) {
+                            activeState.whatsappDigits = data.whatsapp_digits;
+                        }
                     })
                     .catch(() => {
-                        outputEl.textContent = 'Could not generate script right now. Please try again.';
+                        outputEl.value = 'Could not generate script right now. Please try again.';
                     })
                     .finally(() => {
                         regenBtn.disabled = false;
@@ -838,7 +1209,12 @@
 
                 document.querySelectorAll('.js-open-client-ai-script').forEach(btn => {
                     btn.addEventListener('click', function () {
-                        activeState.endpoint = this.dataset.endpoint;
+                        activeState.customerId = this.dataset.customerId || null;
+                        activeState.endpoint = this.dataset.endpoint || '';
+                        activeState.outreachUrl = this.dataset.outreachUrl || '';
+                        activeState.pipeline = this.dataset.pipeline || 'beauty_planner';
+                        activeState.whatsappDigits = this.dataset.whatsappDigits || '';
+                        activeState.phone = this.dataset.clientPhone || '';
                         activeState.mode = this.dataset.mode || 'maintenance';
                         activeState.service = this.dataset.service || 'Signature Salon Ritual';
                         activeState.staff = this.dataset.staff || 'your stylist';
@@ -856,6 +1232,10 @@
                             parts.push(this.dataset.points + ' pts');
                         }
                         contextEl.textContent = parts.join(' · ');
+
+                        clearFeedback();
+                        if (dndReasonInput) dndReasonInput.value = '';
+                        applyDndState(this.dataset.isDnd === '1', this.dataset.dndReason || '');
 
                         const bsModal = bootstrap.Modal.getOrCreateInstance(modalEl);
                         bsModal.show();
@@ -876,17 +1256,109 @@
                     fetchAiScript();
                 });
 
-                copyBtn.addEventListener('click', function () {
-                    const text = (outputEl.textContent || '').trim();
+                copyOnlyBtn.addEventListener('click', function () {
+                    const text = (outputEl.value || '').trim();
                     if (!text) return;
-                    navigator.clipboard.writeText(text).then(() => {
-                        const orig = copyBtn.innerHTML;
-                        copyBtn.innerHTML = '✅ Copied!';
-                        setTimeout(() => {
-                            copyBtn.innerHTML = orig;
-                        }, 1600);
+                    copyText(text).then(() => {
+                        showFeedback('Copied without logging.');
                     });
                 });
+
+                if (canEdit && openLogBtn) {
+                    openLogBtn.addEventListener('click', async function () {
+                        if (activeState.isDnd) return;
+                        const text = (outputEl.value || '').trim();
+                        if (!text) return;
+                        let digits = (activeState.whatsappDigits || activeState.phone || '').replace(/\D/g, '');
+                        if (digits.length > 0 && digits.length <= 8) digits = '974' + digits;
+                        if (digits) {
+                            window.open('https://wa.me/' + digits + '?text=' + encodeURIComponent(text), '_blank', 'noopener');
+                        }
+                        const res = await logOutreach({
+                            pipeline: activeState.pipeline,
+                            channel: 'whatsapp',
+                            outcome: 'sent',
+                            notes: 'WhatsApp script sent (' + activeState.service + ')'
+                        });
+                        if (res) {
+                            showFeedback('WhatsApp opened & outreach logged.');
+                            removeSuppressedRow(activeState.customerId);
+                            setTimeout(() => bootstrap.Modal.getOrCreateInstance(modalEl).hide(), 750);
+                        }
+                    });
+                }
+
+                if (canEdit && copyLogBtn) {
+                    copyLogBtn.addEventListener('click', async function () {
+                        if (activeState.isDnd) return;
+                        const text = (outputEl.value || '').trim();
+                        if (!text) return;
+                        await copyText(text);
+                        const res = await logOutreach({
+                            pipeline: activeState.pipeline,
+                            channel: 'whatsapp',
+                            outcome: 'sent',
+                            notes: 'Copied & logged (' + activeState.service + ')'
+                        });
+                        if (res) {
+                            showFeedback('Copied & logged as sent.');
+                            removeSuppressedRow(activeState.customerId);
+                            setTimeout(() => bootstrap.Modal.getOrCreateInstance(modalEl).hide(), 750);
+                        }
+                    });
+                }
+
+                if (canEdit) {
+                    snoozeBtns.forEach(btn => {
+                        btn.addEventListener('click', async function () {
+                            const days = parseInt(this.dataset.snoozeDays || '7', 10);
+                            const res = await logOutreach({
+                                pipeline: activeState.pipeline,
+                                channel: 'whatsapp',
+                                outcome: 'snoozed',
+                                snooze_days: days,
+                                notes: 'Snoozed for ' + days + ' days'
+                            });
+                            if (res) {
+                                const untilLabel = res.log?.snooze_until_label || (days + ' days');
+                                showFeedback('Snoozed until ' + untilLabel + '.');
+                                removeSuppressedRow(activeState.customerId);
+                                setTimeout(() => bootstrap.Modal.getOrCreateInstance(modalEl).hide(), 750);
+                            }
+                        });
+                    });
+
+                    if (markDndBtn && dndConfirmEl) {
+                        markDndBtn.addEventListener('click', function () {
+                            dndConfirmEl.classList.remove('d-none');
+                            dndReasonInput?.focus();
+                        });
+                    }
+
+                    if (dndCancelBtn && dndConfirmEl) {
+                        dndCancelBtn.addEventListener('click', function () {
+                            dndConfirmEl.classList.add('d-none');
+                        });
+                    }
+
+                    if (dndConfirmBtn) {
+                        dndConfirmBtn.addEventListener('click', async function () {
+                            const reason = (dndReasonInput?.value || '').trim();
+                            const res = await logOutreach({
+                                pipeline: activeState.pipeline,
+                                channel: 'whatsapp',
+                                outcome: 'dnd',
+                                notes: reason || 'Marked Do Not Disturb'
+                            });
+                            if (res) {
+                                applyDndState(true, res.customer_state?.dnd_reason || reason);
+                                showFeedback('Marked Do Not Disturb.');
+                                removeSuppressedRow(activeState.customerId);
+                                setTimeout(() => bootstrap.Modal.getOrCreateInstance(modalEl).hide(), 800);
+                            }
+                        });
+                    }
+                }
             });
         </script>
     @endif

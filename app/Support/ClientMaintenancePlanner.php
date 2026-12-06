@@ -99,6 +99,11 @@ class ClientMaintenancePlanner
                 $serviceName = $item['service_name'];
                 $visitTime = $item['visit_time'];
 
+                // Explicitly exclude one-off / event / removal services from Beauty Planner
+                if ($svc && (bool) $svc->exclude_from_beauty_planner) {
+                    continue;
+                }
+
                 $explicitInterval = ($svc && $svc->rebooking_interval_days !== null && (int) $svc->rebooking_interval_days > 0)
                     ? (int) $svc->rebooking_interval_days
                     : null;
@@ -213,12 +218,21 @@ class ClientMaintenancePlanner
         $schedule = $this->buildSchedule()
             ->filter(fn ($row) => $row->urgency !== 'scheduled' && $row->days_until <= $lookaheadDays);
 
-        $customers = Customer::whereIn('id', $schedule->pluck('customer_id')->unique())
+        $candidateIds = $schedule->pluck('customer_id')->map(fn ($id) => (int) $id)->unique()->values()->all();
+        $suppressedLookup = empty($candidateIds)
+            ? collect()
+            : Customer::suppressedRetentionLookup($candidateIds);
+
+        $schedule = $schedule->reject(fn ($row) => $suppressedLookup->has((int) $row->customer_id));
+
+        $eligibleIds = $schedule->pluck('customer_id')->unique()->values();
+
+        $customers = Customer::whereIn('id', $eligibleIds)
             ->get()
             ->keyBy('id');
 
         $lastCompletedByCustomer = Appointment::with('staff:id,name')
-            ->whereIn('customer_id', $schedule->pluck('customer_id')->unique())
+            ->whereIn('customer_id', $eligibleIds)
             ->where('status', 'completed')
             ->orderByDesc('appointment_datetime')
             ->get(['id', 'customer_id', 'staff_id', 'branch', 'service_name', 'appointment_datetime'])

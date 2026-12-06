@@ -17,10 +17,12 @@ class Service extends Model
         'price_type',
         'duration',
         'rebooking_interval_days',
+        'exclude_from_beauty_planner',
     ];
 
     protected $casts = [
         'steps' => 'array',
+        'exclude_from_beauty_planner' => 'boolean',
     ];
 
     /**

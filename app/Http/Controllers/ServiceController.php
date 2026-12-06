@@ -334,9 +334,16 @@ class ServiceController extends Controller
             'price' => 'required|numeric|min:0',
             'duration' => 'required|integer|min:1',
             'rebooking_interval_days' => 'nullable|integer|min:1|max:730',
+            'exclude_from_beauty_planner' => 'nullable|boolean',
             'steps' => ['nullable', 'array', 'max:50'],
             'steps.*' => ['nullable', 'string', 'max:255'],
         ]);
+
+        $excludeFromPlanner = $request->boolean('exclude_from_beauty_planner');
+        $data['exclude_from_beauty_planner'] = $excludeFromPlanner;
+        if ($excludeFromPlanner) {
+            $data['rebooking_interval_days'] = null;
+        }
 
         if ($isCreate || $request->has('steps') || $request->boolean('steps_submitted')) {
             $cleanSteps = Service::normalizeSteps($data['steps'] ?? []);
