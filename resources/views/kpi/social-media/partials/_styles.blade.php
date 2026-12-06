@@ -716,7 +716,7 @@
         border: 1px solid rgba(212, 163, 115, 0.2);
     }
 
-    /* ---- Graphic Posts Workflow Helpers (laleen-minimal-ui) ---- */
+    /* ---- Graphics Workflow Helpers (laleen-minimal-ui) ---- */
     .gp-preset-grid {
         display: grid;
         grid-template-columns: repeat(4, minmax(0, 1fr));

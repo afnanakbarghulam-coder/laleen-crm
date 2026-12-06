@@ -476,16 +476,18 @@ class SocialMediaKpiSystemTest extends TestCase
         }
         $this->seedQualifiedOrganicLeads($month, 80, 0, 0, 50400001);
 
-        // 1. Marketing hub links cleanly to Content & Ads for Admin
+        // 1. Marketing hub links cleanly to Content, Social Media Management & Ads for Admin
         $this->actingAs($this->admin)
             ->get(route('kpi.marketing.index'))
             ->assertOk()
             ->assertSee('Content')
+            ->assertSee('Social Media Management')
             ->assertSee('Ads')
             ->assertSee(route('kpi.social-media.index'), false)
+            ->assertSee(route('marketing.social-media-management.index'), false)
             ->assertSee(route('marketing.ads.index'), false);
 
-        // 2. Marketing -> Content Workspace Hub renders all 6 clean operational cards for Admin, Editor, and Agent
+        // 2. Marketing -> Content Hub renders 3 content-production cards; Social Media Management Hub renders 3 SMM cards
         foreach ([$this->admin, $this->specialist, $this->socialAgent] as $viewer) {
             $hubPageResp = $this->actingAs($viewer)
                 ->get(route('kpi.social-media.index', ['month' => $month]))
@@ -494,9 +496,9 @@ class SocialMediaKpiSystemTest extends TestCase
                 ->assertSee('Weekly Content Calendar')
                 ->assertSee('Graphic Posts')
                 ->assertSee('Asset Management')
-                ->assertSee('Influencer Collaborations')
-                ->assertSee('DM &amp; Comment Management', false)
-                ->assertSee('Qualified Inbound Queries')
+                ->assertDontSee('Influencer Collaborations')
+                ->assertDontSee('DM &amp; Comment Management', false)
+                ->assertDontSee('Qualified Inbound Queries')
                 ->assertSee('View KPIs')
                 ->assertDontSee('Underperforming')
                 ->assertDontSee('Target Met')
@@ -505,7 +507,21 @@ class SocialMediaKpiSystemTest extends TestCase
                 ->assertDontSee('<table', false)
                 ->assertDontSee('sm-subtabs', false);
 
-            $this->assertSame(6, substr_count($hubPageResp->getContent(), 'sm-ws-card"'));
+            $this->assertSame(3, substr_count($hubPageResp->getContent(), 'sm-ws-card"'));
+
+            $smmHubResp = $this->actingAs($viewer)
+                ->get(route('marketing.social-media-management.index', ['month' => $month]))
+                ->assertOk()
+                ->assertSee('<h1 class="sm-display-title">Social Media Management</h1>', false)
+                ->assertSee('Influencer Collaborations')
+                ->assertSee('DM &amp; Comment Management', false)
+                ->assertSee('Qualified Inbound Queries')
+                ->assertDontSee('Weekly Content Calendar')
+                ->assertDontSee('Graphic Posts')
+                ->assertDontSee('Asset Management')
+                ->assertSee('View KPIs');
+
+            $this->assertSame(3, substr_count($smmHubResp->getContent(), 'sm-ws-card"'));
         }
 
         // 3. Executive KPI Dashboard (/kpis) renders BOTH distinct 100-point role scorecards: Social Media Editor + Social Media Agent
@@ -815,12 +831,12 @@ class SocialMediaKpiSystemTest extends TestCase
             '/marketing/social-media-kpis/inbound-queries',
         ];
 
-        // 1. Minimalist Level 1 Content Workspace Hub renders all 6 clean operational cards
+        // 1. Minimalist Level 1 Content Hub renders its 3 content-production cards & SMM Hub renders its 3 moved cards
         $hub = $this->actingAs($this->admin)
             ->get(route('kpi.social-media.index', ['month' => $month]))
             ->assertOk()
             ->assertSee('<h1 class="sm-display-title">Content</h1>', false)
-            ->assertSee('Manage weekly schedules, graphic posts, Drive assets, influencers, DMs, and organic inquiries.')
+            ->assertSee('Manage weekly schedules, graphic posts, and Drive assets.')
             ->assertSee('View KPIs')
             ->assertSee('id="socialMediaKpiSettingsModal"', false)
             ->assertSee('name="influencers_per_branch_target"', false)
@@ -836,8 +852,18 @@ class SocialMediaKpiSystemTest extends TestCase
             ->assertDontSee('sm-inline-form', false)
             ->assertDontSee('sm-subtabs', false);
 
-        foreach ($moduleRoutes as $routeName) {
+        foreach (['drive' => 'kpi.social-media.asset-management', 'content' => 'kpi.social-media.content-execution'] as $routeName) {
             $hub->assertSee(route($routeName, ['month' => $month, 'specialist' => $this->specialist->id]));
+        }
+
+        $smmHub = $this->actingAs($this->admin)
+            ->get(route('marketing.social-media-management.index', ['month' => $month]))
+            ->assertOk()
+            ->assertSee('<h1 class="sm-display-title">Social Media Management</h1>', false)
+            ->assertSee('Manage influencer collaborations, DM &amp; comment checks, and qualified inbound queries.', false);
+
+        foreach (['dm' => 'kpi.social-media.dm-management', 'influencers' => 'kpi.social-media.influencers', 'inbound' => 'kpi.social-media.inbound-queries'] as $routeName) {
+            $smmHub->assertSee(route($routeName, ['month' => $month, 'specialist' => $this->socialAgent->id]));
         }
 
         // 2. All /marketing/content & /marketing/social-media-kpis* aliases return 200 OK for Admin, Editor, and Agent
@@ -849,24 +875,29 @@ class SocialMediaKpiSystemTest extends TestCase
             }
         }
 
-        // 3. All 5 dedicated Level 2 module pages return 200 OK for Admin, Editor, and Agent, enforcing split UI guardrails
+        // 3. All 5 dedicated Level 2 module pages return 200 OK for Admin, Editor, and Agent, with exact folder back-links
+        $smmModuleKeys = ['dm', 'influencers', 'inbound'];
         foreach ($moduleRoutes as $key => $routeName) {
+            $expectedBackLabel = in_array($key, $smmModuleKeys, true)
+                ? '<i class="bx bx-left-arrow-alt"></i> Social Media Management'
+                : '<i class="bx bx-left-arrow-alt"></i> Content';
+
             $adminPage = $this->actingAs($this->admin)
                 ->get(route($routeName, ['month' => $month]))
                 ->assertOk()
-                ->assertSee('<i class="bx bx-left-arrow-alt"></i> Content', false)
+                ->assertSee($expectedBackLabel, false)
                 ->assertSee('month=' . $month, false);
 
             $editorPage = $this->actingAs($this->specialist)
                 ->get(route($routeName, ['month' => $month]))
                 ->assertOk()
-                ->assertSee('<i class="bx bx-left-arrow-alt"></i> Content', false)
+                ->assertSee($expectedBackLabel, false)
                 ->assertSee('month=' . $month, false);
 
             $agentPage = $this->actingAs($this->socialAgent)
                 ->get(route($routeName, ['month' => $month]))
                 ->assertOk()
-                ->assertSee('<i class="bx bx-left-arrow-alt"></i> Content', false)
+                ->assertSee($expectedBackLabel, false)
                 ->assertSee('month=' . $month, false);
 
             if ($key === 'drive') {
@@ -1018,33 +1049,43 @@ class SocialMediaKpiSystemTest extends TestCase
             'posted_at' => now('Asia/Qatar'),
         ]);
 
-        // 1. Both `/marketing` and `/kpis/marketing` render EXACTLY 2 top-level pillar cards for Admin;
-        //    Social Media Editor & Social Media Agent see ONLY `Content` (NO `Ads` pillar!)
+        // 1. Both `/marketing` and `/kpis/marketing` render EXACTLY 3 top-level folder cards for Admin;
+        //    Social Media Editor sees `Content`, Social Media Agent sees `Social Media Management` (neither sees `Ads`!)
         foreach (['/marketing', route('kpi.marketing.index')] as $marketingUrl) {
             $mktResp = $this->actingAs($this->admin)
                 ->get($marketingUrl)
                 ->assertOk()
-                ->assertSee('Manage organic content performance and paid advertising campaigns.')
+                ->assertSee('Manage content production, social media management, and paid advertising campaigns.')
                 ->assertSee('Content')
+                ->assertSee('Social Media Management')
                 ->assertSee('Ads')
                 ->assertSee(route('kpi.social-media.index'), false)
+                ->assertSee(route('marketing.social-media-management.index'), false)
                 ->assertSee(route('marketing.ads.index'), false)
                 ->assertDontSee('Ads Conversion Report')
                 ->assertDontSee('Monthly Ads Plan')
                 ->assertDontSee('Weekly Content Calendar')
                 ->assertDontSee(route('kpi.content-calendar.index'), false);
 
-            $this->assertSame(2, substr_count($mktResp->getContent(), 'mkt-pillar-card"'));
+            $this->assertSame(3, substr_count($mktResp->getContent(), 'mkt-pillar-card"'));
         }
 
-        foreach ([$this->specialist, $this->socialAgent] as $smUser) {
-            $smMkt = $this->actingAs($smUser)
-                ->get('/marketing')
-                ->assertOk()
-                ->assertSee('Content')
-                ->assertDontSee(route('marketing.ads.index'), false);
-            $this->assertSame(1, substr_count($smMkt->getContent(), 'mkt-pillar-card"'));
-        }
+        $editorMkt = $this->actingAs($this->specialist)
+            ->get('/marketing')
+            ->assertOk()
+            ->assertSee('Content')
+            ->assertDontSee(route('marketing.social-media-management.index'), false)
+            ->assertDontSee(route('marketing.ads.index'), false);
+        $this->assertSame(1, substr_count($editorMkt->getContent(), 'mkt-pillar-card"'));
+
+        $agentMkt = $this->actingAs($this->socialAgent)
+            ->get('/marketing')
+            ->assertOk()
+            ->assertSee('Social Media Management')
+            ->assertSee(route('marketing.social-media-management.index'), false)
+            ->assertDontSee(route('kpi.social-media.index'), false)
+            ->assertDontSee(route('marketing.ads.index'), false);
+        $this->assertSame(1, substr_count($agentMkt->getContent(), 'mkt-pillar-card"'));
 
         // 2. `/marketing/ads` hub loads (`200 OK`) for Admin & Ops Manager, and blocks Editor, Agent, and unauthorized roles (`403`)
         foreach ([$this->admin, $this->opsManager] as $allowedAdsUser) {
@@ -1097,8 +1138,8 @@ class SocialMediaKpiSystemTest extends TestCase
                 ->assertDontSee('&larr; Back to Marketing', false);
         }
 
-        // 4. Content Hub (`/marketing/content`, `/marketing/social-media-kpis`, `/kpis/social-media-kpis`) renders all 6 clean workspace cards
-        //    while underlying Editor (45+35+20=100) and Agent (45+30+25=100) scorecards each total 100%
+        // 4. Content Hub renders ONLY its 3 content-production cards, and Social Media Management Hub renders its 3 moved cards;
+        //    underlying Editor (45+35+20=100) and Agent (45+30+25=100) scorecards each total 100%
         foreach ([
             '/marketing/content?month=' . $month,
             '/marketing/social-media-kpis?month=' . $month,
@@ -1108,16 +1149,16 @@ class SocialMediaKpiSystemTest extends TestCase
                 ->get($hubUrl)
                 ->assertOk()
                 ->assertSee('<h1 class="sm-display-title">Content</h1>', false)
-                ->assertSee('Manage weekly schedules, graphic posts, Drive assets, influencers, DMs, and organic inquiries.')
+                ->assertSee('Manage weekly schedules, graphic posts, and Drive assets.')
                 ->assertSee('Weekly Content Calendar')
                 ->assertSee('Graphic Posts')
                 ->assertSee('Asset Management')
-                ->assertSee('Influencer Collaborations')
-                ->assertSee('DM &amp; Comment Management', false)
-                ->assertSee('Qualified Inbound Queries')
+                ->assertDontSee('Influencer Collaborations')
+                ->assertDontSee('DM &amp; Comment Management', false)
+                ->assertDontSee('Qualified Inbound Queries')
                 ->assertSee('2 / 7 posted this week')
                 ->assertSee('View KPIs')
-                ->assertSee(route('kpi.content-calendar.index', ['month' => $month]))
+                ->assertSee(route('kpi.content-calendar.index', ['month' => $month, 'specialist' => $this->specialist->id]))
                 ->assertDontSee('Underperforming')
                 ->assertDontSee('/ 100')
                 ->assertDontSee('KPI 1')
@@ -1125,7 +1166,7 @@ class SocialMediaKpiSystemTest extends TestCase
                 ->assertDontSee('Planner &middot; Feeds KPI 2', false)
                 ->assertDontSee('Content Plan &amp; Offer Graphics', false);
 
-            $this->assertSame(6, substr_count($hubResp->getContent(), 'sm-ws-card"'));
+            $this->assertSame(3, substr_count($hubResp->getContent(), 'sm-ws-card"'));
 
             $scorecard = $hubResp->viewData('scorecard');
             $this->assertCount(3, $scorecard['editor_scorecard']['pillars']);
@@ -1133,6 +1174,26 @@ class SocialMediaKpiSystemTest extends TestCase
             $this->assertCount(3, $scorecard['agent_scorecard']['pillars']);
             $this->assertSame(100, array_sum(array_column($scorecard['agent_scorecard']['pillars'], 'weight')));
             $this->assertSame(100, $scorecard['total_weight']);
+        }
+
+        foreach ([
+            '/marketing/social-media-management?month=' . $month,
+            '/kpis/social-media-management?month=' . $month,
+        ] as $smmUrl) {
+            $smmResp = $this->actingAs($this->admin)
+                ->get($smmUrl)
+                ->assertOk()
+                ->assertSee('<h1 class="sm-display-title">Social Media Management</h1>', false)
+                ->assertSee('Manage influencer collaborations, DM &amp; comment checks, and qualified inbound queries.', false)
+                ->assertSee('Influencer Collaborations')
+                ->assertSee('DM &amp; Comment Management', false)
+                ->assertSee('Qualified Inbound Queries')
+                ->assertDontSee('Weekly Content Calendar')
+                ->assertDontSee('Graphic Posts')
+                ->assertDontSee('Asset Management')
+                ->assertSee('View KPIs');
+
+            $this->assertSame(3, substr_count($smmResp->getContent(), 'sm-ws-card"'));
         }
 
         // 5. Graphic Posts module page renders calm workspace header + Weekly Content Calendar shortcut

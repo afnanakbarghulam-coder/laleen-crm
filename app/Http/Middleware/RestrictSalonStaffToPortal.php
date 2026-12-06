@@ -38,8 +38,12 @@ class RestrictSalonStaffToPortal
             || ($request->isMethod('GET') && (
                 $path === 'kpis/social-media-kpis'
                 || str_starts_with($path, 'kpis/social-media-kpis/')
+                || $path === 'kpis/social-media-management'
+                || str_starts_with($path, 'kpis/social-media-management/')
                 || $path === 'marketing/content'
                 || str_starts_with($path, 'marketing/content/')
+                || $path === 'marketing/social-media-management'
+                || str_starts_with($path, 'marketing/social-media-management/')
                 || $path === 'marketing/social-media-kpis'
                 || str_starts_with($path, 'marketing/social-media-kpis/')
                 || $path === 'kpis/content-calendar'

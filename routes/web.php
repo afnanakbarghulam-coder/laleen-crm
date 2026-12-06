@@ -561,6 +561,15 @@ Route::middleware(['auth', 'active', 'portal-isolated'])->group(function () {
         Route::get('/inbound-queries', [SocialMediaKpiController::class, 'inboundQueries']);
         Route::get('/content-calendar', [ContentCalendarController::class, 'index']);
     });
+    Route::prefix('marketing/social-media-management')->group(function () {
+        Route::get('/', [SocialMediaKpiController::class, 'socialMediaManagement'])->name('marketing.social-media-management.index');
+        Route::get('/influencers', [SocialMediaKpiController::class, 'influencers']);
+        Route::get('/influencers/create', [SocialMediaKpiController::class, 'createInfluencer']);
+        Route::get('/influencers/{collab}', [SocialMediaKpiController::class, 'showInfluencer'])->whereNumber('collab');
+        Route::get('/influencers/{collab}/edit', [SocialMediaKpiController::class, 'editInfluencer'])->whereNumber('collab');
+        Route::get('/dm-management', [SocialMediaKpiController::class, 'dmManagement']);
+        Route::get('/inbound-queries', [SocialMediaKpiController::class, 'inboundQueries']);
+    });
     Route::prefix('marketing/social-media-kpis')->group(function () {
         Route::get('/', [SocialMediaKpiController::class, 'index']);
         Route::get('/asset-management', [SocialMediaKpiController::class, 'assetManagement']);
@@ -582,6 +591,7 @@ Route::middleware(['auth', 'active', 'portal-isolated'])->group(function () {
         Route::middleware(['module:kpis,edit', 'role:admin,owner,super_admin'])->delete('/late-replies/{lateReplyLog}', [KpiHubController::class, 'destroyLateReply'])->name('late-replies.destroy');
         Route::middleware('module:kpis')->get('/late-replies/{lateReplyLog}/screenshot', [KpiHubController::class, 'lateReplyScreenshot'])->name('late-replies.screenshot');
         Route::middleware('module:operations|kpis')->get('/marketing', [KpiHubController::class, 'marketing'])->name('marketing.index');
+        Route::get('/social-media-management', [SocialMediaKpiController::class, 'socialMediaManagement'])->name('social-media-management.index');
 
         Route::prefix('social-media-kpis')->name('social-media.')->group(function () {
             Route::get('/', [SocialMediaKpiController::class, 'index'])->name('index');

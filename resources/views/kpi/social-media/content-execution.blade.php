@@ -72,7 +72,7 @@
     {{-- Calm Workspace Header --}}
     <header class="sm-header">
         <div>
-            <a href="{{ route('kpi.social-media.index', $baseQuery) }}" class="sm-back-link">
+            <a href="{{ route('kpi.social-media.index', $contentBaseQuery ?? $baseQuery) }}" class="sm-back-link">
                 <i class="bx bx-left-arrow-alt"></i> Content
             </a>
             <h1 class="sm-display-title">Graphic Posts</h1>

@@ -1,5 +1,5 @@
 @extends('layouts.app')
-@section('title', 'DM & Comment Management — Content')
+@section('title', 'DM & Comment Management · Social Media Management')
 
 @section('content')
 @php
@@ -13,8 +13,8 @@
     {{-- Top Header --}}
     <header class="sm-header">
         <div>
-            <a href="{{ route('kpi.social-media.index', $baseQuery) }}" class="sm-back-link">
-                <i class="bx bx-left-arrow-alt"></i> Content
+            <a href="{{ route('marketing.social-media-management.index', $smmBaseQuery ?? $baseQuery) }}" class="sm-back-link">
+                <i class="bx bx-left-arrow-alt"></i> Social Media Management
             </a>
             <h1 class="sm-display-title">DM &amp; Comment Management</h1>
             <p class="sm-subtitle">

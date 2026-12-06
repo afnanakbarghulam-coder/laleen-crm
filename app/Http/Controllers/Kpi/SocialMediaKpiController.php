@@ -53,7 +53,7 @@ class SocialMediaKpiController extends Controller
         if ($legacySection !== '' && isset(self::SECTION_ROUTE_MAP[$legacySection])) {
             $params = array_filter([
                 'month' => $request->query('month'),
-                'specialist' => $this->isManager($user) ? $request->query('specialist') : null,
+                'specialist' => $this->isManager($user) ? ($request->query('specialist') ?: $request->query('staff_id')) : null,
                 'branch' => $request->query('branch'),
                 'platform' => $request->query('platform'),
             ], fn ($v) => $v !== null && $v !== '');
@@ -62,6 +62,18 @@ class SocialMediaKpiController extends Controller
         }
 
         return view('kpi.social-media.index', $this->buildSharedContext($request));
+    }
+
+    /**
+     * Level 1: Minimalist Social Media Management Hub
+     * (Influencer Collaborations, DM & Comment Management, Qualified Inbound Queries).
+     */
+    public function socialMediaManagement(Request $request)
+    {
+        $user = $request->user();
+        $this->requireWorkspaceAccess($user);
+
+        return view('kpi.social-media.social-media-management', $this->buildSharedContext($request));
     }
 
     /**
@@ -333,7 +345,15 @@ class SocialMediaKpiController extends Controller
             $payload
         );
 
-        return $this->redirectToModule($request, 'kpi.social-media.index', $validated['month_key'], $targetUserId)
+        $returnTo = strtolower(trim((string) $request->input('return_to', 'content')));
+        $targetRoute = $returnTo === 'social_media_management'
+            ? 'marketing.social-media-management.index'
+            : 'kpi.social-media.index';
+        $returnSpecialist = $request->filled('return_specialist')
+            ? (int) $request->input('return_specialist')
+            : $targetUserId;
+
+        return $this->redirectToModule($request, $targetRoute, $validated['month_key'], $returnSpecialist)
             ->with('success', 'Monthly Social Media KPI targets & settings saved.');
     }
 
@@ -1466,7 +1486,7 @@ class SocialMediaKpiController extends Controller
         $specialists = $this->scoreService->activeSpecialists();
 
         $canManage = $this->isManager($user);
-        $requestedId = (int) $request->query('specialist', 0);
+        $requestedId = (int) ($request->query('specialist') ?: $request->query('staff_id') ?: 0);
 
         $selectedEditor = null;
         if ($user && $user->isSocialMediaEditor()) {
@@ -1507,6 +1527,18 @@ class SocialMediaKpiController extends Controller
             'specialist' => ($canManage && $selectedSpecialist) ? $selectedSpecialist->id : null,
         ], fn ($v) => $v !== null && $v !== '');
 
+        $contentStaffId = $selectedEditor?->id ?? $selectedSpecialist?->id;
+        $contentBaseQuery = array_filter([
+            'month' => $selectedMonth,
+            'specialist' => ($canManage && $contentStaffId) ? $contentStaffId : null,
+        ], fn ($v) => $v !== null && $v !== '');
+
+        $smmStaffId = $selectedAgent?->id ?? $selectedSpecialist?->id;
+        $smmBaseQuery = array_filter([
+            'month' => $selectedMonth,
+            'specialist' => ($canManage && $smmStaffId) ? $smmStaffId : null,
+        ], fn ($v) => $v !== null && $v !== '');
+
         return [
             'selectedMonth' => $selectedMonth,
             'editors' => $editors,
@@ -1523,6 +1555,8 @@ class SocialMediaKpiController extends Controller
             'canMutateInfluencers' => $this->canExecuteAgentWork($user),
             'canLogSpecialistWork' => $this->canExecuteEditorWork($user) || $this->canExecuteAgentWork($user),
             'baseQuery' => $baseQuery,
+            'contentBaseQuery' => $contentBaseQuery,
+            'smmBaseQuery' => $smmBaseQuery,
             'defaultFriday' => $defaultFriday,
             'defaultWeekStart' => $nowQatar->copy()->startOfWeek(Carbon::MONDAY)->toDateString(),
             'todayQatar' => $nowQatar->toDateString(),

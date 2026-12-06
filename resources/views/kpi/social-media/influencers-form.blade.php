@@ -1,5 +1,5 @@
 @extends('layouts.app')
-@section('title', ($isEdit ? 'Edit Collaboration Brief' : 'New Influencer Collaboration') . ' — Content')
+@section('title', ($isEdit ? 'Edit Collaboration Brief' : 'New Influencer Collaboration') . ' · Social Media Management')
 
 @section('content')
 @php

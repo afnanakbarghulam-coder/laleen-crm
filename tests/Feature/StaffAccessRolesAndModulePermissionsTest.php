@@ -403,7 +403,7 @@ class StaffAccessRolesAndModulePermissionsTest extends TestCase
         $this->actingAs($agent)->get(route('kpi.ads.index'))->assertForbidden();
         $this->actingAs($agent)->get(route('kpi.ads-plan.index'))->assertForbidden();
 
-        // 2. Scoped Social Leads access (`200 OK`) & Full 6-card Content Hub access (`200 OK`)
+        // 2. Scoped Social Leads access (`200 OK`) & Split 3-card Content + 3-card Social Media Management Hub access (`200 OK`)
         $this->actingAs($agent)
             ->get(route('leads.index'))
             ->assertOk()
@@ -416,10 +416,21 @@ class StaffAccessRolesAndModulePermissionsTest extends TestCase
             ->assertSee('Weekly Content Calendar')
             ->assertSee('Graphic Posts')
             ->assertSee('Asset Management')
+            ->assertDontSee('Influencer Collaborations')
+            ->assertDontSee('DM &amp; Comment Management', false)
+            ->assertDontSee('Qualified Inbound Queries');
+        $this->assertSame(3, substr_count($contentHub->getContent(), 'sm-ws-card"'));
+
+        $smmHub = $this->actingAs($agent)
+            ->get(route('marketing.social-media-management.index'))
+            ->assertOk()
             ->assertSee('Influencer Collaborations')
             ->assertSee('DM &amp; Comment Management', false)
-            ->assertSee('Qualified Inbound Queries');
-        $this->assertSame(6, substr_count($contentHub->getContent(), 'sm-ws-card"'));
+            ->assertSee('Qualified Inbound Queries')
+            ->assertDontSee('Weekly Content Calendar')
+            ->assertDontSee('Graphic Posts')
+            ->assertDontSee('Asset Management');
+        $this->assertSame(3, substr_count($smmHub->getContent(), 'sm-ws-card"'));
 
         // 3. Weekly Content Calendar is readable (`200 OK`) but read-only (`403` on mutations)
         $weekStart = now('Asia/Qatar')->startOfWeek(Carbon::MONDAY)->toDateString();

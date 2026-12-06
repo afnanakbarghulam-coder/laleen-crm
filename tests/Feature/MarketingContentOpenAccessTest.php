@@ -42,6 +42,8 @@ class MarketingContentOpenAccessTest extends TestCase
             '/marketing/content',
             '/marketing/content/graphic-posts',
             '/marketing/content/content-calendar',
+            '/marketing/social-media-management',
+            '/kpis/social-media-management',
             '/marketing/social-media-kpis',
             '/marketing/social-media-kpis/content-calendar',
         ];
@@ -107,6 +109,8 @@ class MarketingContentOpenAccessTest extends TestCase
             '/marketing/content',
             '/marketing/content/graphic-posts',
             '/marketing/content/content-calendar',
+            '/marketing/social-media-management',
+            '/kpis/social-media-management',
             '/marketing/social-media-kpis',
             '/marketing/social-media-kpis/content-calendar',
         ];

@@ -20,14 +20,25 @@
             $seg = explode('.', $routeName)[1] ?? 'hub';
             if ($seg === 'content-calendar') {
                 $backTarget = route('kpi.social-media.index');
-            } elseif ($seg === 'social-media' && $routeName === 'kpi.social-media.index') {
-                $backTarget = auth()->user()?->canView('operations') ? route('kpi.operations') : null;
+            } elseif ($seg === 'social-media-management') {
+                $backTarget = (auth()->user()?->canView('operations') || auth()->user()?->canView('kpis')) ? route('kpi.marketing.index') : null;
+            } elseif ($seg === 'social-media') {
+                $smBackParams = array_filter(request()->only(['month', 'specialist']), fn ($v) => $v !== null && $v !== '');
+                if ($routeName === 'kpi.social-media.index') {
+                    $backTarget = (auth()->user()?->canView('operations') || auth()->user()?->canView('kpis')) ? route('kpi.marketing.index') : null;
+                } elseif (str_starts_with($routeName, 'kpi.social-media.influencers') || in_array($routeName, ['kpi.social-media.dm-management', 'kpi.social-media.inbound-queries'], true)) {
+                    $backTarget = route('marketing.social-media-management.index', $smBackParams);
+                } else {
+                    $backTarget = route('kpi.social-media.index', $smBackParams);
+                }
             } elseif ($seg !== 'hub' && $seg !== 'operations') {
                 $rootUrl = \Illuminate\Support\Facades\Route::has("kpi.$seg.index")
                     ? route("kpi.$seg.index")
                     : route('kpi.operations');
                 $backTarget = $routeName === "kpi.$seg.index" ? route('kpi.operations') : $rootUrl;
             }
+        } elseif ($routeName === 'marketing.social-media-management.index' || $routeName === 'marketing.content.index' || $routeName === 'marketing.ads.index') {
+            $backTarget = (auth()->user()?->canView('operations') || auth()->user()?->canView('kpis')) ? route('kpi.marketing.index') : null;
         } elseif (str_starts_with($routeName, 'appointments.revenue')) {
             $backTarget = $routeName === 'appointments.revenue.index' ? null : route('appointments.revenue.index');
         } elseif ($routeName === 'appointments.calendar') {

@@ -385,7 +385,7 @@
 
          <!-- 12. Operations (or direct Marketing Content workspace for authenticated roles without Operations access) -->
          @moduleView('operations')
-             <li class="menu-item {{ request()->routeIs('operations.*') || request()->routeIs('kpi.operations') || request()->routeIs('kpis.operations') || request()->routeIs('kpi.marketing.*') || request()->routeIs('marketing.*') || request()->routeIs('kpi.social-media.*') || request()->routeIs('kpi.customer-service.*') || request()->routeIs('kpi.salon-staff.*') || request()->routeIs('kpi.ads.*') || request()->routeIs('kpi.ads-plan.*') || request()->routeIs('kpi.agents.*') || request()->routeIs('kpi.chat-eval.*') || request()->routeIs('kpi.content.*') || request()->routeIs('kpi.content-calendar.*') || request()->routeIs('kpi.evaluations.*') || request()->routeIs('kpi.branch-evaluation.*') ? 'active' : '' }}">
+             <li class="menu-item {{ request()->routeIs('operations.*') || request()->routeIs('kpi.operations') || request()->routeIs('kpis.operations') || request()->routeIs('kpi.marketing.*') || request()->routeIs('marketing.*') || request()->routeIs('kpi.social-media.*') || request()->routeIs('kpi.social-media-management.*') || request()->routeIs('kpi.customer-service.*') || request()->routeIs('kpi.salon-staff.*') || request()->routeIs('kpi.ads.*') || request()->routeIs('kpi.ads-plan.*') || request()->routeIs('kpi.agents.*') || request()->routeIs('kpi.chat-eval.*') || request()->routeIs('kpi.content.*') || request()->routeIs('kpi.content-calendar.*') || request()->routeIs('kpi.evaluations.*') || request()->routeIs('kpi.branch-evaluation.*') ? 'active' : '' }}">
                  <a href="{{ route('operations.index') }}" class="menu-link">
                      <i class="bx bx-cog me-2"></i>
                      <div>Operations</div>
@@ -393,7 +393,7 @@
              </li>
          @else
              @auth
-                 <li class="menu-item {{ request()->routeIs('kpi.social-media.*') || request()->routeIs('marketing.content.*') || request()->routeIs('kpi.content-calendar.*') || request()->routeIs('kpi.content.*') ? 'active' : '' }}">
+                 <li class="menu-item {{ request()->routeIs('kpi.social-media.*') || request()->routeIs('kpi.social-media-management.*') || request()->routeIs('marketing.content.*') || request()->routeIs('marketing.social-media-management.*') || request()->routeIs('kpi.content-calendar.*') || request()->routeIs('kpi.content.*') ? 'active' : '' }}">
                      <a href="{{ route('marketing.content.index') }}" class="menu-link">
                          <i class="bx bx-palette me-2"></i>
                          <div>Marketing Content</div>
