@@ -4,6 +4,7 @@ namespace App\Support;
 
 use App\Models\Lead;
 use App\Models\SocialContentPlan;
+use App\Models\SocialDailyStoryLog;
 use App\Models\SocialMediaContentLog;
 use App\Models\SocialMediaDmSpotCheck;
 use App\Models\SocialMediaDriveAudit;
@@ -38,6 +39,9 @@ class SocialMediaKpiScoreService
 {
     // Social Media Editor 100-Point Weights (45 + 35 + 20 = 100)
     public const EDITOR_WEIGHT_CALENDAR = 45;
+    public const EDITOR_CALENDAR_WEIGHT_VIDEOS = 25;
+    public const EDITOR_CALENDAR_WEIGHT_STORIES = 15;
+    public const EDITOR_CALENDAR_WEIGHT_ON_TIME = 5;
     public const EDITOR_WEIGHT_GRAPHICS = 35;
     public const EDITOR_WEIGHT_ASSETS = 20;
 
@@ -179,10 +183,17 @@ class SocialMediaKpiScoreService
         $monthEnd = $monthStart->copy()->endOfMonth()->endOfDay();
         $nowQatar = now('Asia/Qatar');
         $isCurrentMonth = $cleanMonth === $nowQatar->format('Y-m');
+        $isFutureMonth = $monthStart->gt($nowQatar->copy()->endOfDay());
         $effectiveEnd = $isCurrentMonth ? $nowQatar->copy()->endOfDay() : $monthEnd->copy();
+        $daysInMonth = max(1, (int) $monthStart->daysInMonth);
+        $elapsedDays = $isFutureMonth
+            ? 0
+            : ($isCurrentMonth ? max(1, (int) $nowQatar->day) : $daysInMonth);
 
         $editorId = $editor?->id;
         $setting = SocialMediaKpiSetting::resolveEffective($cleanMonth, $editorId);
+        $monthlyVideosTarget = $setting->monthlyVideosTarget();
+        $dailyStoriesTarget = $setting->dailyStoriesTarget();
 
         $scopeEditor = static function ($query) use ($editorId) {
             if ($editorId !== null) {
@@ -196,7 +207,10 @@ class SocialMediaKpiScoreService
         };
 
         // ---------------------------------------------------------------------
-        // Editor Pillar 1 — Weekly Content Calendar Execution (45% Weight)
+        // Editor Pillar 1 — Content Plan & Execution (45% Weight)
+        //   - Edited Videos Delivered:   25 pts (pro-rated MTD vs monthly target, default 25)
+        //   - Daily Stories (7 days/wk): 15 pts (capped at daily target/day, default 4/day)
+        //   - On-Time Plan Execution:     5 pts (on-time posted / planned calendar items)
         // ---------------------------------------------------------------------
         $contentLogs = Schema::hasTable('social_media_content_logs')
             ? $scopeEditor(
@@ -208,7 +222,24 @@ class SocialMediaKpiScoreService
                 ->get()
             : collect();
 
-        $calendarPlans = $this->inMonthCalendarPlans($monthStart, $effectiveEnd);
+        $calendarPlans = $isFutureMonth
+            ? collect()
+            : $this->inMonthCalendarPlans($monthStart, $effectiveEnd, $editorId);
+
+        $storyLogs = (!$isFutureMonth && Schema::hasTable('social_daily_story_logs'))
+            ? SocialDailyStoryLog::query()
+                ->where('date', '>=', $monthStart->toDateString())
+                ->where('date', '<=', $effectiveEnd->toDateString())
+                ->when($editorId !== null, function ($q) use ($editorId) {
+                    $q->where(function ($sq) use ($editorId) {
+                        $sq->where('user_id', $editorId)
+                            ->orWhereNull('user_id');
+                    });
+                })
+                ->orderBy('date')
+                ->orderBy('id')
+                ->get()
+            : collect();
 
         $platformContentBreakdown = [
             'instagram' => ['planned' => 0, 'posted_on_time' => 0],
@@ -216,31 +247,12 @@ class SocialMediaKpiScoreService
             'facebook' => ['planned' => 0, 'posted_on_time' => 0],
         ];
 
-        $logPlannedTotal = 0;
-        $logPostedCredited = 0;
-        $logPostedRaw = 0;
         $offerStoriesCompliantDays = 0;
         $logGraphicsRequested = 0;
         $logGraphicsOnTimeCredited = 0;
         $logGraphicsOnTimeRaw = 0;
 
         foreach ($contentLogs as $log) {
-            $plat = strtolower((string) ($log->platform ?: 'instagram'));
-            if (!isset($platformContentBreakdown[$plat])) {
-                $platformContentBreakdown[$plat] = ['planned' => 0, 'posted_on_time' => 0];
-            }
-
-            $planned = max(0, (int) $log->planned_count);
-            $posted = max(0, (int) $log->posted_on_time_count);
-            $creditedPosted = $planned > 0 ? min($posted, $planned) : $posted;
-
-            $logPlannedTotal += $planned;
-            $logPostedRaw += $posted;
-            $logPostedCredited += $creditedPosted;
-
-            $platformContentBreakdown[$plat]['planned'] += $planned;
-            $platformContentBreakdown[$plat]['posted_on_time'] += $posted;
-
             $offerStoriesCompliantDays += max(0, (int) $log->offer_stories_compliant_days);
 
             $reqG = max(0, (int) $log->offer_graphics_requested);
@@ -250,46 +262,94 @@ class SocialMediaKpiScoreService
             $logGraphicsOnTimeCredited += $reqG > 0 ? min($okG, $reqG) : $okG;
         }
 
-        $calScheduledDays = $calendarPlans->filter(function (SocialContentPlan $p): bool {
-            return !$p->is_reel_skipped && (
-                filled($p->focus)
-                || filled($p->format)
-                || filled($p->effectiveVisualConcept())
-                || filled($p->caption_cta)
-                || $p->isCompleted()
-            );
+        $calPlannedItems = $calendarPlans->filter(function (SocialContentPlan $p): bool {
+            return !$p->is_reel_skipped && $p->hasPlannedContent();
         });
-        $calCompletedDays = $calScheduledDays->filter(fn (SocialContentPlan $p): bool => $p->isCompleted());
+        $calCompletedItems = $calPlannedItems->filter(fn (SocialContentPlan $p): bool => $p->isCompleted());
+        $calOnTimeItems = $calCompletedItems->filter(fn (SocialContentPlan $p): bool => ($p->on_time ?? true) === true);
 
-        $calReelsPublished = $calendarPlans->filter(fn (SocialContentPlan $p) => ($p->is_reel_posted && !$p->is_reel_skipped) || ($p->isCompleted() && $p->isReelFormat()))->count();
-        $calStoriesPublished = $calendarPlans->filter(fn (SocialContentPlan $p) => $p->are_stories_posted || ($p->isCompleted() && $p->isStoryFormat()))->count();
-        $calPlannedTotal = $calScheduledDays->count();
-        $calCompletedTotal = $calCompletedDays->count();
-
-        if ($calPlannedTotal > 0) {
-            $calendarTotalPlanned = $calPlannedTotal;
-            $calendarPosted = min($calCompletedTotal, $calPlannedTotal);
-            $calendarPostedRaw = $calCompletedTotal;
-            $calendarSource = 'content_calendar';
-            $platformContentBreakdown['instagram']['planned'] += $calPlannedTotal;
-            $platformContentBreakdown['instagram']['posted_on_time'] += $calCompletedTotal;
-        } elseif ($logPlannedTotal > 0) {
-            $calendarTotalPlanned = $logPlannedTotal;
-            $calendarPosted = min($logPostedCredited, $logPlannedTotal);
-            $calendarPostedRaw = $logPostedRaw;
-            $calendarSource = 'content_logs';
-        } else {
-            $calendarTotalPlanned = 0;
-            $calendarPosted = 0;
-            $calendarPostedRaw = 0;
-            $calendarSource = 'none';
+        foreach ($calPlannedItems as $plan) {
+            $isOnTimeDone = $plan->isCompleted() && (($plan->on_time ?? true) === true);
+            foreach ($plan->effectivePlatforms() as $platKey) {
+                if (!isset($platformContentBreakdown[$platKey])) {
+                    $platformContentBreakdown[$platKey] = ['planned' => 0, 'posted_on_time' => 0];
+                }
+                $platformContentBreakdown[$platKey]['planned']++;
+                if ($isOnTimeDone) {
+                    $platformContentBreakdown[$platKey]['posted_on_time']++;
+                }
+            }
         }
 
-        $calendarScored = $calendarTotalPlanned > 0;
-        $calendarRatio = $calendarScored ? min(1.0, $calendarPosted / $calendarTotalPlanned) : null;
-        $calendarPct = $calendarRatio !== null ? round($calendarRatio * 100.0, 1) : null;
-        $calendarPoints = $calendarRatio !== null ? round($calendarRatio * self::EDITOR_WEIGHT_CALENDAR, 2) : null;
+        // Sub-metric 1: Edited Videos Delivered (25 pts)
+        $postedVideosCount = $calendarPlans
+            ->filter(fn (SocialContentPlan $p): bool => $p->isVideo() && $p->isCompleted())
+            ->count();
+        $plannedVideosCount = $calPlannedItems
+            ->filter(fn (SocialContentPlan $p): bool => $p->isVideo())
+            ->count();
+        $expectedVideos = $isCurrentMonth
+            ? max(1.0, $monthlyVideosTarget * ($elapsedDays / $daysInMonth))
+            : (float) $monthlyVideosTarget;
+        $videoRatio = ($elapsedDays > 0 && $expectedVideos > 0)
+            ? min(1.0, $postedVideosCount / $expectedVideos)
+            : 0.0;
+        $videoPoints = round($videoRatio * self::EDITOR_CALENDAR_WEIGHT_VIDEOS, 2);
+        $videoPct = round($videoRatio * 100.0, 1);
+
+        // Sub-metric 2: Daily Stories — 7 Days/Week, Capped at Daily Target/Day (15 pts)
+        $storiesByDate = [];
+        foreach ($storyLogs->groupBy(fn (SocialDailyStoryLog $l) => substr((string) $l->date, 0, 10)) as $dateKey => $dayGroup) {
+            $chosen = null;
+            if ($editorId !== null) {
+                $chosen = $dayGroup->firstWhere('user_id', $editorId);
+            }
+            $chosen = $chosen ?? $dayGroup->sortByDesc('stories_count')->first();
+            $storiesByDate[$dateKey] = max(0, (int) ($chosen?->stories_count ?? 0));
+        }
+
+        $rawStoriesTotal = 0;
+        $cappedStoriesTotal = 0;
+        $storyCompliantDays = 0;
+        foreach ($storiesByDate as $dayStories) {
+            $rawStoriesTotal += $dayStories;
+            $cappedStoriesTotal += min($dailyStoriesTarget, $dayStories);
+            if ($dayStories >= $dailyStoriesTarget) {
+                $storyCompliantDays++;
+            }
+        }
+
+        $expectedStories = $elapsedDays * $dailyStoriesTarget;
+        $storiesRatio = $expectedStories > 0
+            ? min(1.0, $cappedStoriesTotal / $expectedStories)
+            : 0.0;
+        $storiesPoints = round($storiesRatio * self::EDITOR_CALENDAR_WEIGHT_STORIES, 2);
+        $storiesPct = round($storiesRatio * 100.0, 1);
+        $todayStoriesCount = $isCurrentMonth
+            ? (int) ($storiesByDate[$nowQatar->toDateString()] ?? 0)
+            : 0;
+
+        // Sub-metric 3: On-Time Plan Execution (5 pts)
+        $calPlannedTotal = $calPlannedItems->count();
+        $calCompletedTotal = $calCompletedItems->count();
+        $calOnTimePostedTotal = $calOnTimeItems->count();
+        $calLatePostedTotal = max(0, $calCompletedTotal - $calOnTimePostedTotal);
+        $onTimeRatio = $calPlannedTotal > 0
+            ? min(1.0, $calOnTimePostedTotal / $calPlannedTotal)
+            : 0.0;
+        $onTimePoints = round($onTimeRatio * self::EDITOR_CALENDAR_WEIGHT_ON_TIME, 2);
+        $onTimePct = $calPlannedTotal > 0 ? round($onTimeRatio * 100.0, 1) : 0.0;
+
+        // Combined 45-Point Content Plan & Execution Pillar (always scored once month starts)
+        $calendarScored = !$isFutureMonth && $elapsedDays > 0;
+        $calendarPoints = $calendarScored
+            ? round(min((float) self::EDITOR_WEIGHT_CALENDAR, $videoPoints + $storiesPoints + $onTimePoints), 2)
+            : null;
+        $calendarPct = $calendarPoints !== null
+            ? round(($calendarPoints / self::EDITOR_WEIGHT_CALENDAR) * 100.0, 1)
+            : null;
         $calendarPassing = $calendarScored && $calendarPct >= self::PASSING_THRESHOLD_PCT;
+        $calendarSource = 'content_calendar';
 
         // ---------------------------------------------------------------------
         // Editor Pillar 2 — Graphic Posts On-Time & Zero-Error (35% Weight)
@@ -354,7 +414,7 @@ class SocialMediaKpiScoreService
             'calendar_execution' => [
                 'key' => 'calendar_execution',
                 'number' => 1,
-                'title' => 'Weekly Content Calendar',
+                'title' => 'Content Plan & Execution',
                 'short_title' => 'Calendar',
                 'weight' => self::EDITOR_WEIGHT_CALENDAR,
                 'scored' => $calendarScored,
@@ -362,11 +422,33 @@ class SocialMediaKpiScoreService
                 'points' => $calendarPoints,
                 'passing' => $calendarPassing,
                 'source' => $calendarSource,
-                'planned_count' => $calendarTotalPlanned,
-                'posted_count' => $calendarPostedRaw,
-                'posted_on_time_count' => $calendarPostedRaw,
-                'calendar_reels' => $calReelsPublished,
-                'calendar_stories' => $calStoriesPublished,
+                'elapsed_days' => $elapsedDays,
+                'days_in_month' => $daysInMonth,
+                'planned_count' => $calPlannedTotal,
+                'posted_count' => $calCompletedTotal,
+                'posted_on_time_count' => $calOnTimePostedTotal,
+                'late_count' => $calLatePostedTotal,
+                'on_time_pct' => $onTimePct,
+                'on_time_points' => $onTimePoints,
+                'on_time_weight' => self::EDITOR_CALENDAR_WEIGHT_ON_TIME,
+                'videos_posted' => $postedVideosCount,
+                'videos_planned' => $plannedVideosCount,
+                'videos_target' => $monthlyVideosTarget,
+                'videos_expected_mtd' => round($expectedVideos, 2),
+                'videos_pct' => $videoPct,
+                'videos_points' => $videoPoints,
+                'videos_weight' => self::EDITOR_CALENDAR_WEIGHT_VIDEOS,
+                'daily_stories_target' => $dailyStoriesTarget,
+                'stories_raw_total' => $rawStoriesTotal,
+                'stories_capped_total' => $cappedStoriesTotal,
+                'stories_expected_mtd' => $expectedStories,
+                'stories_compliant_days' => $storyCompliantDays,
+                'today_stories_count' => $todayStoriesCount,
+                'stories_pct' => $storiesPct,
+                'stories_points' => $storiesPoints,
+                'stories_weight' => self::EDITOR_CALENDAR_WEIGHT_STORIES,
+                'calendar_reels' => $postedVideosCount,
+                'calendar_stories' => $cappedStoriesTotal,
                 'offer_stories_compliant_days' => $offerStoriesCompliantDays,
                 'platforms' => $platformContentBreakdown,
             ],
@@ -413,7 +495,12 @@ class SocialMediaKpiScoreService
         ];
 
         $summary = $this->aggregateWeightedPillars($pillars);
-        $hasAnyActivity = $calendarScored || $graphicsScored || $driveScored || $reqTotal > 0;
+        $hasAnyActivity = $calPlannedTotal > 0
+            || $postedVideosCount > 0
+            || $rawStoriesTotal > 0
+            || $graphicsScored
+            || $driveScored
+            || $reqTotal > 0;
 
         return array_merge($summary, [
             'role_key' => 'social_media_editor',
@@ -871,11 +958,12 @@ class SocialMediaKpiScoreService
     }
 
     /**
-     * Load in-month `SocialContentPlan` rows cleanly across SQLite & MySQL.
+     * Load in-month `SocialContentPlan` rows cleanly across SQLite & MySQL,
+     * optionally scoped to a specific editor (`assigned_user_id = $editorId OR assigned_user_id IS NULL`).
      *
      * @return Collection<int, SocialContentPlan>
      */
-    private function inMonthCalendarPlans(Carbon $rangeStart, Carbon $rangeEnd): Collection
+    private function inMonthCalendarPlans(Carbon $rangeStart, Carbon $rangeEnd, ?int $editorId = null): Collection
     {
         if (!Schema::hasTable('social_content_plans')) {
             return collect();
@@ -889,6 +977,15 @@ class SocialMediaKpiScoreService
         return SocialContentPlan::query()
             ->whereDate('week_start_date', '>=', $firstMondayStr)
             ->whereDate('week_start_date', '<=', $lastMondayStr)
+            ->when($editorId !== null, function ($q) use ($editorId) {
+                $q->where(function ($sq) use ($editorId) {
+                    $sq->where('assigned_user_id', $editorId)
+                        ->orWhereNull('assigned_user_id');
+                });
+            })
+            ->orderBy('week_start_date')
+            ->orderBy('sort_order')
+            ->orderBy('id')
             ->get()
             ->filter(function (SocialContentPlan $plan) use ($minDateStr, $maxDateStr): bool {
                 $exact = $plan->exactDate()->toDateString();

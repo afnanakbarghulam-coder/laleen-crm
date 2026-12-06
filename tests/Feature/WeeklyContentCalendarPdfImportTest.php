@@ -63,7 +63,7 @@ class WeeklyContentCalendarPdfImportTest extends TestCase
             ->assertDontSee('id="wccCopyHashtagsBtn"', false)
             ->assertDontSee('id="wccToggleStrategyBtn"', false)
             ->assertDontSee('8:00 PM Reel')
-            ->assertDontSee('Daily Stories')
+            ->assertSee('Daily Stories')
             ->assertDontSee('wcc-status-pill')
             ->assertDontSee('wcc-format-select');
 

@@ -698,8 +698,11 @@ Route::middleware(['auth', 'active', 'portal-isolated'])->group(function () {
         Route::middleware('module:operations|kpis,edit')->delete('/content-calendar', [ContentCalendarController::class, 'destroyWeek'])->name('content-calendar.destroy-week');
         Route::middleware('module:operations|kpis,edit')->post('/content-calendar/import-pdf', [ContentCalendarController::class, 'importPdf'])->name('content-calendar.import-pdf');
         Route::middleware('module:operations|kpis,edit')->patch('/content-calendar/week-meta', [ContentCalendarController::class, 'updateWeekMeta'])->name('content-calendar.update-meta');
-        Route::middleware('module:operations|kpis,edit')->patch('/content-calendar/{plan}/inline', [ContentCalendarController::class, 'updateDayInline'])->name('content-calendar.inline-update');
-        Route::middleware('module:operations|kpis,edit')->patch('/content-calendar/{plan}/toggle-status', [ContentCalendarController::class, 'toggleStatus'])->name('content-calendar.toggle-status');
+        Route::middleware('module:operations|kpis,edit')->patch('/content-calendar/daily-stories', [ContentCalendarController::class, 'updateDailyStories'])->name('content-calendar.daily-stories');
+        Route::middleware('module:operations|kpis,edit')->post('/content-calendar/add-item', [ContentCalendarController::class, 'addDayItem'])->name('content-calendar.add-item');
+        Route::middleware('module:operations|kpis,edit')->patch('/content-calendar/{plan}/inline', [ContentCalendarController::class, 'updateDayInline'])->whereNumber('plan')->name('content-calendar.inline-update');
+        Route::middleware('module:operations|kpis,edit')->patch('/content-calendar/{plan}/toggle-status', [ContentCalendarController::class, 'toggleStatus'])->whereNumber('plan')->name('content-calendar.toggle-status');
+        Route::middleware('module:operations|kpis,edit')->delete('/content-calendar/{plan}', [ContentCalendarController::class, 'destroyItem'])->whereNumber('plan')->name('content-calendar.destroy-item');
 
         Route::middleware('module:operations|kpis')->get('/evaluations', [StaffEvaluationController::class, 'index'])->name('evaluations.index');
         Route::middleware('module:operations|kpis,edit')->post('/evaluations', [StaffEvaluationController::class, 'store'])->name('evaluations.store');

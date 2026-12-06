@@ -2,9 +2,12 @@
 @section('title', 'Weekly Content Calendar')
 
 @php
-    $canEdit = auth()->check() && auth()->user()->canEdit('kpis') && !auth()->user()->isSocialMediaAgent();
+    $canEdit = auth()->check()
+        && (auth()->user()->canEdit('operations') || auth()->user()->canEdit('kpis'))
+        && !auth()->user()->isSocialMediaAgent();
     $canDeletePlan = auth()->check() && auth()->user()->isAdmin();
-    $isCurrentWeek = $weekStart->toDateString() === now()->startOfWeek(\Carbon\Carbon::MONDAY)->toDateString();
+    $todayQatarStr = $todayQatarStr ?? now('Asia/Qatar')->toDateString();
+    $isCurrentWeek = $weekStart->toDateString() === now('Asia/Qatar')->startOfWeek(\Carbon\Carbon::MONDAY)->toDateString();
     $rangeDisplay = $weekStart->format('j M') . ' – ' . $weekEnd->format('j M, Y');
 
     $proTipsList = $weekMeta ? $weekMeta->normalizedProTips() : [];
@@ -30,6 +33,45 @@
 
     $presetFormats = \App\Models\SocialContentPlan::FORMATS;
     $branchOptions = \App\Models\SocialContentPlan::BRANCH_OPTIONS;
+    $platformMap = \App\Models\SocialContentPlan::PLATFORMS;
+
+    $dailyStoryLogs = $dailyStoryLogs ?? [];
+    $selectedEditor = $selectedEditor ?? null;
+    $requestedSpecialistParam = $requestedSpecialistParam ?? null;
+    $activeEditorId = $selectedEditor?->id;
+
+    $monthlySummary = $monthlySummary ?? [
+        'month_key' => $weekStart->format('Y-m'),
+        'month_label' => $weekStart->format('F Y'),
+        'is_current_month' => true,
+        'elapsed_days' => 1,
+        'days_in_month' => $weekStart->daysInMonth,
+        'videos_posted' => 0,
+        'videos_target' => 25,
+        'videos_pct' => 0,
+        'stories_capped_total' => 0,
+        'stories_expected_mtd' => 4,
+        'daily_stories_target' => 4,
+        'stories_pct' => 0,
+        'on_time_posted' => 0,
+        'planned_count' => 0,
+        'late_count' => 0,
+        'on_time_pct' => 0,
+    ];
+    $dailyStoriesTarget = max(1, (int) ($monthlySummary['daily_stories_target'] ?? 4));
+    $storyPillNumbers = range(1, min(10, max(4, $dailyStoriesTarget)));
+
+    $daysGrouped = $daysGrouped ?? collect(\App\Models\SocialContentPlan::DAYS_OF_WEEK)->mapWithKeys(function ($dayName) use ($days) {
+        return [$dayName => $days->filter(fn ($p) => $p && \App\Models\SocialContentPlan::normalizeDayName($p->day_of_week) === $dayName)->values()];
+    });
+
+    $rawBackMonth = trim((string) request()->query('month', ''));
+    $backMonthParam = preg_match('/^\d{4}-\d{2}$/', $rawBackMonth) ? $rawBackMonth : null;
+    $sharedNavQuery = array_filter([
+        'month' => $backMonthParam,
+        'specialist' => $requestedSpecialistParam,
+    ], fn ($v) => $v !== null && $v !== '');
+    $socialMediaHubBackUrl = route('kpi.social-media.index', $sharedNavQuery);
 @endphp
 
 @section('content')
@@ -75,14 +117,61 @@
                 <span class="wcc-sep">&middot;</span>
             @endif
 
-            @php
-                $rawBackMonth = trim((string) request()->query('month', ''));
-                $backMonthParam = preg_match('/^\d{4}-\d{2}$/', $rawBackMonth) ? $rawBackMonth : null;
-                $socialMediaHubBackUrl = route('kpi.social-media.index', array_filter(['month' => $backMonthParam]));
-            @endphp
             <a href="{{ $socialMediaHubBackUrl }}" class="wcc-text-action">
                 &larr; Content
             </a>
+        </div>
+    </div>
+
+    {{-- MONTHLY TARGET PROGRESS BAR (Minimalist 3-Column Strip) --}}
+    <div class="wcc-monthly-strip" id="wccMonthlySummaryStrip" aria-label="Monthly Editor Targets">
+        <div class="wcc-monthly-col">
+            <div class="wcc-monthly-head">
+                <span class="wcc-monthly-label">Videos</span>
+                <span class="wcc-monthly-value">
+                    <strong id="wccMonthlyVideosPosted">{{ $monthlySummary['videos_posted'] }}</strong> / <span id="wccMonthlyVideosTarget">{{ $monthlySummary['videos_target'] }}</span> this month
+                </span>
+            </div>
+            <div class="wcc-mini-track">
+                <div
+                    id="wccMonthlyVideosBar"
+                    class="wcc-mini-fill {{ $monthlySummary['videos_pct'] >= 100 ? 'is-complete' : ($monthlySummary['videos_pct'] > 0 ? 'is-in-progress' : 'is-empty') }}"
+                    style="width: {{ $monthlySummary['videos_pct'] }}%;"
+                ></div>
+            </div>
+        </div>
+
+        <div class="wcc-monthly-col">
+            <div class="wcc-monthly-head">
+                <span class="wcc-monthly-label">Daily Stories</span>
+                <span class="wcc-monthly-value">
+                    <strong id="wccMonthlyStoriesTotal">{{ $monthlySummary['stories_capped_total'] }}</strong> / <span id="wccMonthlyStoriesExpected">{{ $monthlySummary['stories_expected_mtd'] }}</span> to date
+                </span>
+            </div>
+            <div class="wcc-mini-track">
+                <div
+                    id="wccMonthlyStoriesBar"
+                    class="wcc-mini-fill {{ $monthlySummary['stories_pct'] >= 100 ? 'is-complete' : ($monthlySummary['stories_pct'] > 0 ? 'is-in-progress' : 'is-empty') }}"
+                    style="width: {{ $monthlySummary['stories_pct'] }}%;"
+                ></div>
+            </div>
+        </div>
+
+        <div class="wcc-monthly-col">
+            <div class="wcc-monthly-head">
+                <span class="wcc-monthly-label">On-Time Plan Execution</span>
+                <span class="wcc-monthly-value">
+                    <strong id="wccMonthlyOnTimePct">{{ $monthlySummary['on_time_pct'] }}%</strong>
+                    <span class="wcc-monthly-sub">(<span id="wccMonthlyOnTimeCount">{{ $monthlySummary['on_time_posted'] }}</span>/<span id="wccMonthlyPlannedCount">{{ $monthlySummary['planned_count'] }}</span>)</span>
+                </span>
+            </div>
+            <div class="wcc-mini-track">
+                <div
+                    id="wccMonthlyOnTimeBar"
+                    class="wcc-mini-fill {{ $monthlySummary['on_time_pct'] >= 100 ? 'is-complete' : ($monthlySummary['on_time_pct'] > 0 ? 'is-in-progress' : 'is-empty') }}"
+                    style="width: {{ $monthlySummary['on_time_pct'] }}%;"
+                ></div>
+            </div>
         </div>
     </div>
 
@@ -99,19 +188,19 @@
     @endphp
     <div class="wcc-week-strip">
         <div class="wcc-week-left">
-            <a href="{{ route('kpi.content-calendar.index', array_filter(['week' => $previousWeek, 'month' => $backMonthParam])) }}" class="wcc-week-nav-link no-print">&lt; Previous</a>
+            <a href="{{ route('kpi.content-calendar.index', array_merge($sharedNavQuery, ['week' => $previousWeek])) }}" class="wcc-week-nav-link no-print">&lt; Previous</a>
             <span class="wcc-sep no-print">&middot;</span>
             <strong class="wcc-week-label">{{ $rangeDisplay }}</strong>
             <span class="wcc-sep no-print">&middot;</span>
-            <a href="{{ route('kpi.content-calendar.index', array_filter(['week' => $nextWeek, 'month' => $backMonthParam])) }}" class="wcc-week-nav-link no-print">Next &gt;</a>
+            <a href="{{ route('kpi.content-calendar.index', array_merge($sharedNavQuery, ['week' => $nextWeek])) }}" class="wcc-week-nav-link no-print">Next &gt;</a>
             @unless ($isCurrentWeek)
                 <span class="wcc-sep no-print">&middot;</span>
-                <a href="{{ route('kpi.content-calendar.index', array_filter(['month' => $backMonthParam])) }}" class="wcc-week-today-link no-print">Current Week</a>
+                <a href="{{ route('kpi.content-calendar.index', $sharedNavQuery) }}" class="wcc-week-today-link no-print">Current Week</a>
             @endunless
         </div>
 
         <div class="wcc-week-right">
-            <span><strong id="wccCompletedCount">{{ $wccCompletedDays }}</strong>/{{ $wccTotalDays }} Posted (<span id="wccExecutionPct">{{ $wccProgressPct }}%</span>)</span>
+            <span id="wccWeekPostedSummary"><strong id="wccCompletedCount">{{ $wccCompletedDays }}</strong>/{{ $wccTotalDays }} Posted (<span id="wccExecutionPct">{{ $wccProgressPct }}%</span>)</span>
             <span class="wcc-sep">&middot;</span>
             <span class="wcc-breakdown-text">
                 <span id="wccReelsCount">{{ $weeklyStats['reels_count'] }}</span> Reels
@@ -262,170 +351,257 @@
                     <th class="wcc-th-proof">Proof &amp; Status</th>
                 </tr>
             </thead>
-            <tbody>
-                @foreach ($days as $plan)
+            <tbody id="wccTableBody">
+                @foreach (\App\Models\SocialContentPlan::DAYS_OF_WEEK as $dayIndex => $dayName)
                     @php
-                        $rowDate = \Carbon\Carbon::parse($plan->week_start_date)->addDays($loop->index);
-                        $isToday = $rowDate->isToday();
-                        $effectiveBranch = $plan->effectiveBranch();
-                        $currentFormat = trim((string) ($plan->format ?? ''));
-                        $isStoryRow = $plan->isStoryFormat($currentFormat);
-                        $isPostedRow = $plan->isCompleted();
-                        $visualValue = $plan->effectiveVisualConcept();
-                        $proofValue = $plan->effectiveProofUrl();
+                        $dayPlans = collect($daysGrouped->get($dayName) ?? []);
+                        $rowDate = \Carbon\Carbon::parse($currentWeek, 'Asia/Qatar')->addDays($dayIndex);
+                        $rowDateStr = $rowDate->toDateString();
+                        $isToday = $rowDateStr === $todayQatarStr;
+                        $storiesCountForDay = (int) ($dailyStoryLogs[$rowDateStr] ?? 0);
+                        $isStoryComplete = $storiesCountForDay >= $dailyStoriesTarget;
                     @endphp
-                    <tr
-                        class="wcc-day-row border-b border-white/10 {{ $isToday ? 'is-today' : '' }}"
-                        data-plan-id="{{ $plan->id }}"
-                        data-inline-url="{{ route('kpi.content-calendar.inline-update', $plan) }}"
-                        data-toggle-url="{{ route('kpi.content-calendar.toggle-status', $plan) }}"
-                        data-day-name="{{ $plan->day_of_week }}"
-                    >
-                        {{-- COL 1: DAY & ASSIGN --}}
-                        <td class="py-5 align-top wcc-td-day">
-                            <div class="wcc-day-name">{{ strtoupper($plan->day_of_week) }}</div>
-                            <div class="wcc-day-sub">
-                                {{ $rowDate->format('d M') }}
-                                @if ($isToday)
-                                    <span class="wcc-today-dot">&middot; Today</span>
-                                @endif
-                            </div>
+                    @foreach ($dayPlans as $slotIndex => $plan)
+                        @php
+                            $isPrimarySlot = $slotIndex === 0;
+                            $isLastInDay = $slotIndex === ($dayPlans->count() - 1);
+                            $effectiveBranch = $plan->effectiveBranch();
+                            $currentFormat = trim((string) ($plan->format ?? ''));
+                            $isStoryRow = $plan->isStoryFormat($currentFormat);
+                            $isPostedRow = $plan->isCompleted();
+                            $isOnTimeRow = $isPostedRow ? (bool) ($plan->on_time ?? true) : true;
+                            $postedAtLabel = $plan->posted_at
+                                ? $plan->posted_at->copy()->timezone('Asia/Qatar')->format('j M, g:i A')
+                                : null;
+                            $statusTooltip = $isPostedRow
+                                ? ($isOnTimeRow
+                                    ? ('Posted on ' . ($postedAtLabel ?: $rowDate->format('j M')) . ' (On Time)')
+                                    : ('Posted late on ' . ($postedAtLabel ?: 'after due date') . ' (Scheduled ' . $rowDate->format('j M') . ')'))
+                                : 'Click after pasting live URL to mark Posted';
+                            $visualValue = $plan->effectiveVisualConcept();
+                            $proofValue = $plan->effectiveProofUrl();
+                            $activePlatforms = $plan->effectivePlatforms();
+                        @endphp
+                        <tr
+                            class="wcc-day-row {{ $isLastInDay ? 'wcc-day-group-end' : 'wcc-day-slot-mid' }} {{ $isToday ? 'is-today' : '' }} {{ $isPrimarySlot ? 'is-primary-slot' : 'is-extra-slot' }}"
+                            data-plan-id="{{ $plan->id }}"
+                            data-inline-url="{{ route('kpi.content-calendar.inline-update', $plan) }}"
+                            data-toggle-url="{{ route('kpi.content-calendar.toggle-status', $plan) }}"
+                            data-destroy-url="{{ route('kpi.content-calendar.destroy-item', $plan) }}"
+                            data-day-name="{{ $dayName }}"
+                            data-row-date="{{ $rowDateStr }}"
+                            data-slot-index="{{ $slotIndex }}"
+                        >
+                            {{-- COL 1: DAY, 4-STORY TRACKER & ASSIGN --}}
+                            <td class="py-5 align-top wcc-td-day">
+                                @if ($isPrimarySlot)
+                                    <div class="wcc-day-head">
+                                        <div>
+                                            <div class="wcc-day-name">{{ strtoupper($dayName) }}</div>
+                                            <div class="wcc-day-sub">
+                                                {{ $rowDate->format('d M') }}
+                                                @if ($isToday)
+                                                    <span class="wcc-today-dot">&middot; Today</span>
+                                                @endif
+                                            </div>
+                                        </div>
+                                    </div>
 
-                            <div class="wcc-select-stack">
-                                @if ($canEdit)
-                                    <select
-                                        class="wcc-flat-select js-wcc-field bg-transparent border-0 p-0 pr-4 text-xs opacity-75 hover:opacity-100 focus:ring-0 cursor-pointer"
-                                        data-field="branch"
-                                        aria-label="{{ $plan->day_of_week }} Branch"
+                                    {{-- DECOUPLED 4-STORY DAILY TRACKER (7 DAYS/WEEK) --}}
+                                    <div
+                                        class="wcc-story-tracker {{ $isStoryComplete ? 'is-complete' : '' }}"
+                                        data-story-date="{{ $rowDateStr }}"
+                                        data-story-count="{{ $storiesCountForDay }}"
+                                        data-story-target="{{ $dailyStoriesTarget }}"
                                     >
-                                        @foreach ($branchOptions as $branchOpt)
-                                            <option value="{{ $branchOpt }}" @selected($effectiveBranch === $branchOpt)>{{ $branchOpt }}</option>
-                                        @endforeach
-                                    </select>
-
-                                    <select
-                                        class="wcc-flat-select js-wcc-field bg-transparent border-0 p-0 pr-4 text-xs opacity-75 hover:opacity-100 focus:ring-0 cursor-pointer"
-                                        data-field="assigned_to"
-                                        aria-label="{{ $plan->day_of_week }} Assignee"
-                                    >
-                                        <option value="">Assign</option>
-                                        @foreach ($staff as $member)
-                                            <option value="{{ $member->name }}" @selected($plan->assigned_to === $member->name)>{{ $member->name }}</option>
-                                        @endforeach
-                                        @if (filled($plan->assigned_to) && !$staff->contains('name', $plan->assigned_to))
-                                            <option value="{{ $plan->assigned_to }}" selected>{{ $plan->assigned_to }}</option>
-                                        @endif
-                                    </select>
+                                        <div class="wcc-story-pills" role="group" aria-label="{{ $dayName }} Stories">
+                                            @foreach ($storyPillNumbers as $pillNum)
+                                                <button
+                                                    type="button"
+                                                    class="wcc-story-pill js-wcc-story-pill {{ $storiesCountForDay >= $pillNum ? 'is-filled' : '' }} {{ $isStoryComplete ? 'is-complete' : '' }}"
+                                                    data-story-value="{{ $pillNum }}"
+                                                    title="Log {{ $pillNum }}/{{ $dailyStoriesTarget }} stories for {{ $rowDate->format('d M') }}"
+                                                    {{ $canEdit ? '' : 'disabled' }}
+                                                >{{ $pillNum }}</button>
+                                            @endforeach
+                                        </div>
+                                        <span class="wcc-story-count js-wcc-story-count">{{ $storiesCountForDay }}/{{ $dailyStoriesTarget }}</span>
+                                    </div>
                                 @else
-                                    <div class="text-xs opacity-75">{{ $effectiveBranch }}</div>
-                                    <div class="text-xs opacity-60">{{ $plan->assigned_to ?: 'Unassigned' }}</div>
-                                @endif
-                            </div>
-                        </td>
-
-                        {{-- COL 2: FOCUS & FORMAT --}}
-                        <td class="py-5 align-top wcc-td-focus">
-                            <input
-                                type="text"
-                                class="wcc-flat-focus js-wcc-text-field text-sm font-medium bg-transparent border-0 p-0 focus:ring-0 focus:outline-none w-full"
-                                data-field="focus"
-                                value="{{ $plan->focus }}"
-                                placeholder="Topic or offer..."
-                                aria-label="{{ $plan->day_of_week }} Focus"
-                                {{ $canEdit ? '' : 'readonly' }}
-                            >
-
-                            <div class="mt-1.5">
-                                @if ($canEdit)
-                                    <select
-                                        class="wcc-flat-select js-wcc-format bg-transparent border-0 p-0 pr-4 text-xs opacity-75 hover:opacity-100 focus:ring-0 cursor-pointer"
-                                        data-field="format"
-                                        aria-label="{{ $plan->day_of_week }} Format"
-                                    >
-                                        <option value="">Format</option>
-                                        @foreach ($presetFormats as $fmtOption)
-                                            <option value="{{ $fmtOption }}" @selected($currentFormat === $fmtOption)>{{ $fmtOption }}</option>
-                                        @endforeach
-                                        @if ($currentFormat !== '' && !in_array($currentFormat, $presetFormats, true))
-                                            <option value="{{ $currentFormat }}" selected>{{ $currentFormat }}</option>
+                                    <div class="wcc-extra-slot-head">
+                                        <span class="wcc-extra-slot-badge">Post #{{ $slotIndex + 1 }}</span>
+                                        @if ($canEdit)
+                                            <button
+                                                type="button"
+                                                class="wcc-remove-slot-btn js-wcc-remove-slot no-print"
+                                                title="Remove extra post slot"
+                                                aria-label="Remove {{ $dayName }} post #{{ $slotIndex + 1 }}"
+                                            >&times; Remove</button>
                                         @endif
-                                    </select>
-                                @else
-                                    <span class="text-xs opacity-75">{{ $currentFormat ?: '—' }}</span>
+                                    </div>
                                 @endif
-                            </div>
-                        </td>
 
-                        {{-- COL 3: VISUAL / VIDEO CONCEPT --}}
-                        <td class="py-5 align-top wcc-td-visual">
-                            <textarea
-                                class="wcc-flat-textarea js-wcc-text-field js-wcc-autosize bg-transparent border-0 ring-0 focus:ring-0 focus:outline-none p-0 resize-none overflow-hidden w-full text-sm leading-relaxed"
-                                data-field="visual_concept"
-                                rows="1"
-                                placeholder="Visual or video concept..."
-                                aria-label="{{ $plan->day_of_week }} Visual Concept"
-                                {{ $canEdit ? '' : 'readonly' }}
-                            >{{ $visualValue }}</textarea>
-                        </td>
+                                <div class="wcc-select-stack">
+                                    @if ($canEdit)
+                                        <select
+                                            class="wcc-flat-select js-wcc-field bg-transparent border-0 p-0 pr-4 text-xs opacity-75 hover:opacity-100 focus:ring-0 cursor-pointer"
+                                            data-field="branch"
+                                            aria-label="{{ $dayName }} Branch"
+                                        >
+                                            @foreach ($branchOptions as $branchOpt)
+                                                <option value="{{ $branchOpt }}" @selected($effectiveBranch === $branchOpt)>{{ $branchOpt }}</option>
+                                            @endforeach
+                                        </select>
 
-                        {{-- COL 4: CAPTION HOOK & CTA --}}
-                        <td class="py-5 align-top wcc-td-caption">
-                            <textarea
-                                class="wcc-flat-textarea js-wcc-text-field js-wcc-autosize js-wcc-caption-input bg-transparent border-0 ring-0 focus:ring-0 focus:outline-none p-0 resize-none overflow-hidden w-full text-sm leading-relaxed"
-                                data-field="caption_cta"
-                                rows="1"
-                                placeholder="Caption hook & CTA..."
-                                aria-label="{{ $plan->day_of_week }} Caption Hook & CTA"
-                                {{ $canEdit ? '' : 'readonly' }}
-                            >{{ $plan->caption_cta }}</textarea>
+                                        <select
+                                            class="wcc-flat-select js-wcc-field bg-transparent border-0 p-0 pr-4 text-xs opacity-75 hover:opacity-100 focus:ring-0 cursor-pointer"
+                                            data-field="assigned_to"
+                                            aria-label="{{ $dayName }} Assignee"
+                                        >
+                                            <option value="">Assign</option>
+                                            @foreach ($staff as $member)
+                                                <option value="{{ $member->name }}" @selected($plan->assigned_to === $member->name)>{{ $member->name }}</option>
+                                            @endforeach
+                                            @if (filled($plan->assigned_to) && !$staff->contains('name', $plan->assigned_to))
+                                                <option value="{{ $plan->assigned_to }}" selected>{{ $plan->assigned_to }}</option>
+                                            @endif
+                                        </select>
+                                    @else
+                                        <div class="text-xs opacity-75">{{ $effectiveBranch }}</div>
+                                        <div class="text-xs opacity-60">{{ $plan->assigned_to ?: 'Unassigned' }}</div>
+                                    @endif
+                                </div>
 
-                            <button
-                                type="button"
-                                class="wcc-copy-caption js-wcc-copy-caption text-xs opacity-45 hover:opacity-100 mt-1.5 inline-block no-print"
-                                aria-label="Copy {{ $plan->day_of_week }} caption"
-                            >Copy caption</button>
-                        </td>
-
-                        {{-- COL 5: PROOF & STATUS --}}
-                        <td class="py-5 align-top wcc-td-proof">
-                            <div class="wcc-status-line">
-                                <button
-                                    type="button"
-                                    class="wcc-plain-status js-wcc-status-btn {{ $isPostedRow ? 'is-posted' : '' }}"
-                                    data-status="{{ $isPostedRow ? 'posted' : 'pending' }}"
-                                    {{ $canEdit ? '' : 'disabled' }}
-                                >{!! $isPostedRow ? '&#10003; Posted' : 'Pending' !!}</button>
-
-                                @if ($canEdit)
+                                @if ($isPrimarySlot && $canEdit)
                                     <button
                                         type="button"
-                                        class="wcc-story-inline js-wcc-story-btn {{ ($isStoryRow && !$isPostedRow) ? '' : 'd-none' }}"
-                                        data-verified="{{ $plan->is_story_verified ? '1' : '0' }}"
-                                        title="Mark 24h Story as Posted"
-                                    >&middot; Mark Posted</button>
+                                        class="wcc-add-slot-btn js-wcc-add-slot no-print"
+                                        data-day-name="{{ $dayName }}"
+                                        title="Add another video or post on {{ $dayName }}"
+                                    >+ Add Post</button>
                                 @endif
-                            </div>
+                            </td>
 
-                            <div class="wcc-url-line mt-2">
+                            {{-- COL 2: FOCUS, FORMAT & PLATFORMS --}}
+                            <td class="py-5 align-top wcc-td-focus">
                                 <input
-                                    type="url"
-                                    class="wcc-url-line-input js-wcc-proof-input bg-transparent border-0 border-b border-white/10 focus:border-white/30 p-0 pb-1 text-xs w-full"
-                                    data-field="proof_url"
-                                    value="{{ $proofValue }}"
-                                    placeholder="Paste live URL..."
-                                    aria-label="{{ $plan->day_of_week }} Live URL"
+                                    type="text"
+                                    class="wcc-flat-focus js-wcc-text-field text-sm font-medium bg-transparent border-0 p-0 focus:ring-0 focus:outline-none w-full"
+                                    data-field="focus"
+                                    value="{{ $plan->focus }}"
+                                    placeholder="Topic or offer..."
+                                    aria-label="{{ $dayName }} Focus"
                                     {{ $canEdit ? '' : 'readonly' }}
                                 >
-                                <a
-                                    href="{{ $proofValue ?: '#' }}"
-                                    target="_blank"
-                                    rel="noopener"
-                                    class="wcc-open-url js-wcc-open-proof {{ filled($proofValue) ? '' : 'd-none' }} no-print"
-                                    title="Open live post"
-                                >&nearr;</a>
-                            </div>
-                        </td>
-                    </tr>
+
+                                <div class="mt-1.5">
+                                    @if ($canEdit)
+                                        <select
+                                            class="wcc-flat-select js-wcc-format bg-transparent border-0 p-0 pr-4 text-xs opacity-75 hover:opacity-100 focus:ring-0 cursor-pointer"
+                                            data-field="format"
+                                            aria-label="{{ $dayName }} Format"
+                                        >
+                                            <option value="">Format</option>
+                                            @foreach ($presetFormats as $fmtOption)
+                                                <option value="{{ $fmtOption }}" @selected($currentFormat === $fmtOption)>{{ $fmtOption }}</option>
+                                            @endforeach
+                                            @if ($currentFormat !== '' && !in_array($currentFormat, $presetFormats, true))
+                                                <option value="{{ $currentFormat }}" selected>{{ $currentFormat }}</option>
+                                            @endif
+                                        </select>
+                                    @else
+                                        <span class="text-xs opacity-75">{{ $currentFormat ?: '—' }}</span>
+                                    @endif
+                                </div>
+
+                                {{-- COMPACT PLATFORM TOGGLES (IG · TT · FB) --}}
+                                <div class="wcc-platform-row" role="group" aria-label="{{ $dayName }} Platforms">
+                                    @foreach ($platformMap as $platKey => $platShort)
+                                        @php $isPlatOn = in_array($platKey, $activePlatforms, true); @endphp
+                                        <button
+                                            type="button"
+                                            class="wcc-plat-pill js-wcc-platform-pill {{ $isPlatOn ? 'is-active' : '' }}"
+                                            data-platform="{{ $platKey }}"
+                                            aria-pressed="{{ $isPlatOn ? 'true' : 'false' }}"
+                                            {{ $canEdit ? '' : 'disabled' }}
+                                        >{{ $platShort }}</button>
+                                    @endforeach
+                                </div>
+                            </td>
+
+                            {{-- COL 3: VISUAL / VIDEO CONCEPT --}}
+                            <td class="py-5 align-top wcc-td-visual">
+                                <textarea
+                                    class="wcc-flat-textarea js-wcc-text-field js-wcc-autosize bg-transparent border-0 ring-0 focus:ring-0 focus:outline-none p-0 resize-none overflow-hidden w-full text-sm leading-relaxed"
+                                    data-field="visual_concept"
+                                    rows="1"
+                                    placeholder="Visual or video concept..."
+                                    aria-label="{{ $dayName }} Visual Concept"
+                                    {{ $canEdit ? '' : 'readonly' }}
+                                >{{ $visualValue }}</textarea>
+                            </td>
+
+                            {{-- COL 4: CAPTION HOOK & CTA --}}
+                            <td class="py-5 align-top wcc-td-caption">
+                                <textarea
+                                    class="wcc-flat-textarea js-wcc-text-field js-wcc-autosize js-wcc-caption-input bg-transparent border-0 ring-0 focus:ring-0 focus:outline-none p-0 resize-none overflow-hidden w-full text-sm leading-relaxed"
+                                    data-field="caption_cta"
+                                    rows="1"
+                                    placeholder="Caption hook & CTA..."
+                                    aria-label="{{ $dayName }} Caption Hook & CTA"
+                                    {{ $canEdit ? '' : 'readonly' }}
+                                >{{ $plan->caption_cta }}</textarea>
+
+                                <button
+                                    type="button"
+                                    class="wcc-copy-caption js-wcc-copy-caption text-xs opacity-45 hover:opacity-100 mt-1.5 inline-block no-print"
+                                    aria-label="Copy {{ $dayName }} caption"
+                                >Copy caption</button>
+                            </td>
+
+                            {{-- COL 5: PROOF & ON-TIME STATUS --}}
+                            <td class="py-5 align-top wcc-td-proof">
+                                <div class="wcc-status-line">
+                                    <button
+                                        type="button"
+                                        class="wcc-plain-status js-wcc-status-btn {{ $isPostedRow ? ($isOnTimeRow ? 'is-posted is-on-time' : 'is-posted is-late') : '' }}"
+                                        data-status="{{ $isPostedRow ? 'posted' : 'pending' }}"
+                                        data-on-time="{{ $isOnTimeRow ? '1' : '0' }}"
+                                        title="{{ $statusTooltip }}"
+                                        {{ $canEdit ? '' : 'disabled' }}
+                                    >{!! $isPostedRow ? ($isOnTimeRow ? '&#10003; On Time' : '&#10003; Late') : 'Pending' !!}</button>
+
+                                    @if ($canEdit)
+                                        <button
+                                            type="button"
+                                            class="wcc-story-inline js-wcc-story-btn {{ ($isStoryRow && !$isPostedRow) ? '' : 'd-none' }}"
+                                            data-verified="{{ $plan->is_story_verified ? '1' : '0' }}"
+                                            title="Mark 24h Story as Posted"
+                                        >&middot; Mark Posted</button>
+                                    @endif
+                                </div>
+
+                                <div class="wcc-url-line mt-2">
+                                    <input
+                                        type="url"
+                                        class="wcc-url-line-input js-wcc-proof-input bg-transparent border-0 border-b border-white/10 focus:border-white/30 p-0 pb-1 text-xs w-full"
+                                        data-field="proof_url"
+                                        value="{{ $proofValue }}"
+                                        placeholder="Paste live URL..."
+                                        aria-label="{{ $dayName }} Live URL"
+                                        {{ $canEdit ? '' : 'readonly' }}
+                                    >
+                                    <a
+                                        href="{{ $proofValue ?: '#' }}"
+                                        target="_blank"
+                                        rel="noopener"
+                                        class="wcc-open-url js-wcc-open-proof {{ filled($proofValue) ? '' : 'd-none' }} no-print"
+                                        title="Open live post"
+                                    >&nearr;</a>
+                                </div>
+                            </td>
+                        </tr>
+                    @endforeach
                 @endforeach
             </tbody>
         </table>
@@ -521,7 +697,9 @@
 
 <style>
     .wcc-flat-wrap {
+        width: 100%;
         max-width: 100%;
+        min-width: 0;
         color: #f8efe6;
     }
 
@@ -625,6 +803,86 @@
     }
     .wcc-flat-notice.is-error {
         color: #fda4af;
+    }
+
+    /* Monthly Target Progress Bar (laleen-minimal-ui — open 3-column strip, zero nested boxes) */
+    .wcc-monthly-strip {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 20px;
+        padding: 14px 18px;
+        margin-bottom: 18px;
+        border-radius: 14px;
+        background: linear-gradient(180deg, rgba(34, 22, 27, 0.90) 0%, rgba(21, 14, 18, 0.95) 100%);
+        border: 1px solid rgba(229, 184, 168, 0.14);
+    }
+    @media (max-width: 768px) {
+        .wcc-monthly-strip {
+            grid-template-columns: 1fr;
+            gap: 14px;
+            padding: 14px 15px;
+        }
+    }
+    .wcc-monthly-col {
+        display: flex;
+        flex-direction: column;
+        gap: 7px;
+        min-width: 0;
+    }
+    @media (min-width: 769px) {
+        .wcc-monthly-col + .wcc-monthly-col {
+            padding-left: 20px;
+            border-left: 1px solid rgba(255, 255, 255, 0.06);
+        }
+    }
+    .wcc-monthly-head {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 8px;
+        flex-wrap: wrap;
+    }
+    .wcc-monthly-label {
+        font-size: 0.72rem;
+        font-weight: 500;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        color: #9e8981;
+    }
+    .wcc-monthly-value {
+        font-size: 0.8rem;
+        color: #b8a29a;
+        font-variant-numeric: tabular-nums;
+    }
+    .wcc-monthly-value strong {
+        color: #f8efe6;
+        font-weight: 600;
+    }
+    .wcc-monthly-sub {
+        font-size: 0.73rem;
+        color: #8a756e;
+        margin-left: 3px;
+    }
+    .wcc-mini-track {
+        width: 100%;
+        height: 4px;
+        border-radius: 9999px;
+        background: rgba(255, 255, 255, 0.08);
+        overflow: hidden;
+    }
+    .wcc-mini-fill {
+        height: 100%;
+        border-radius: 9999px;
+        transition: width 400ms cubic-bezier(0.22, 1, 0.36, 1), background-color 250ms ease;
+    }
+    .wcc-mini-fill.is-in-progress {
+        background: #DDA29E;
+    }
+    .wcc-mini-fill.is-complete {
+        background: #6ee7b7;
+    }
+    .wcc-mini-fill.is-empty {
+        background: transparent;
     }
 
     /* Row 2: Flat Week & Execution Summary + Minimalist Progress Bar */
@@ -799,11 +1057,23 @@
     /* Borderless Editorial 7-Day Table */
     .wcc-table-wrap {
         width: 100%;
+        max-width: 100%;
         overflow-x: visible;
     }
     @media (max-width: 900px) {
+        .layout-page,
+        .content-wrapper,
+        .container-xxl {
+            min-width: 0 !important;
+            max-width: 100vw !important;
+            overflow-x: hidden !important;
+        }
+        .wcc-flat-wrap {
+            overflow-x: hidden;
+        }
         .wcc-table-wrap {
             overflow-x: auto;
+            -webkit-overflow-scrolling: touch;
         }
     }
 
@@ -832,22 +1102,29 @@
         padding-right: 0;
     }
 
-    .wcc-th-day { width: 13%; }
-    .wcc-th-focus { width: 18%; }
-    .wcc-th-visual { width: 27%; }
-    .wcc-th-caption { width: 27%; }
+    .wcc-th-day { width: 16%; }
+    .wcc-th-focus { width: 19%; }
+    .wcc-th-visual { width: 25%; }
+    .wcc-th-caption { width: 25%; }
     .wcc-th-proof { width: 15%; }
 
-    .wcc-flat-table tbody tr {
+    .wcc-flat-table tbody tr.wcc-day-group-end {
         border-bottom: 1px solid rgba(255, 255, 255, 0.10);
     }
+    .wcc-flat-table tbody tr.wcc-day-slot-mid {
+        border-bottom: 1px dashed rgba(255, 255, 255, 0.06);
+    }
     .wcc-flat-table tbody td {
-        padding: 20px 18px 20px 0;
+        padding: 18px 16px 18px 0;
         vertical-align: top;
         color: #f8efe6;
     }
+    .wcc-flat-table tbody tr.is-extra-slot td {
+        padding-top: 12px;
+        padding-bottom: 16px;
+    }
 
-    /* Column 1: Day & Assign */
+    /* Column 1: Day, 4-Story Daily Tracker & Multi-Slot Controls */
     .wcc-day-name {
         font-size: 0.76rem;
         font-weight: 600;
@@ -864,6 +1141,141 @@
         color: #e5b8a8;
         font-weight: 500;
     }
+
+    .wcc-story-tracker {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        margin-top: 8px;
+        flex-wrap: wrap;
+    }
+    .wcc-story-pills {
+        display: inline-flex;
+        align-items: center;
+        gap: 3px;
+    }
+    .wcc-story-pill {
+        width: 20px;
+        height: 20px;
+        padding: 0;
+        border-radius: 5px;
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        background: rgba(255, 255, 255, 0.03);
+        color: #8a756e;
+        font-size: 0.68rem;
+        font-weight: 600;
+        line-height: 1;
+        cursor: pointer;
+        font-variant-numeric: tabular-nums;
+        transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+    }
+    .wcc-story-pill:hover:not(:disabled) {
+        border-color: rgba(229, 184, 168, 0.45);
+        color: #f8efe6;
+    }
+    .wcc-story-pill.is-filled {
+        background: rgba(229, 184, 168, 0.22);
+        border-color: rgba(229, 184, 168, 0.55);
+        color: #f8efe6;
+    }
+    .wcc-story-pill.is-filled.is-complete {
+        background: rgba(110, 231, 183, 0.18);
+        border-color: rgba(110, 231, 183, 0.55);
+        color: #6ee7b7;
+    }
+    .wcc-story-pill:disabled {
+        cursor: default;
+        opacity: 0.7;
+    }
+    .wcc-story-count {
+        font-size: 0.7rem;
+        font-weight: 600;
+        color: #8a756e;
+        font-variant-numeric: tabular-nums;
+    }
+    .wcc-story-tracker.is-complete .wcc-story-count {
+        color: #6ee7b7;
+    }
+
+    .wcc-add-slot-btn {
+        display: inline-block;
+        margin-top: 8px;
+        padding: 0;
+        background: transparent;
+        border: 0;
+        font-size: 0.72rem;
+        font-weight: 500;
+        color: #e5b8a8;
+        opacity: 0.8;
+        cursor: pointer;
+        transition: opacity 0.15s ease, color 0.15s ease;
+    }
+    .wcc-add-slot-btn:hover {
+        opacity: 1;
+        color: #f8efe6;
+    }
+    .wcc-extra-slot-head {
+        display: flex;
+        align-items: center;
+        flex-wrap: nowrap;
+        white-space: nowrap;
+        gap: 6px;
+        margin-bottom: 4px;
+    }
+    .wcc-extra-slot-badge {
+        font-size: 0.69rem;
+        font-weight: 600;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        color: #9e8981;
+    }
+    .wcc-remove-slot-btn {
+        background: transparent;
+        border: 0;
+        padding: 0;
+        font-size: 0.71rem;
+        color: rgba(253, 164, 175, 0.7);
+        cursor: pointer;
+        transition: color 0.15s ease;
+    }
+    .wcc-remove-slot-btn:hover {
+        color: #fda4af;
+    }
+
+    /* Compact Platform Toggles (IG · TT · FB) */
+    .wcc-platform-row {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        margin-top: 7px;
+    }
+    .wcc-plat-pill {
+        padding: 2px 6px;
+        border-radius: 4px;
+        border: 1px solid rgba(255, 255, 255, 0.10);
+        background: transparent;
+        color: #7c6963;
+        font-size: 0.65rem;
+        font-weight: 600;
+        letter-spacing: 0.04em;
+        line-height: 1.3;
+        cursor: pointer;
+        transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+    }
+    .wcc-plat-pill:hover:not(:disabled) {
+        border-color: rgba(229, 184, 168, 0.40);
+        color: #d8c7c0;
+    }
+    .wcc-plat-pill.is-active {
+        background: rgba(229, 184, 168, 0.16);
+        border-color: rgba(229, 184, 168, 0.42);
+        color: #e5b8a8;
+    }
+    .wcc-plat-pill:disabled {
+        cursor: default;
+        opacity: 0.7;
+    }
+
     .wcc-select-stack {
         display: flex;
         flex-direction: column;
@@ -986,8 +1398,13 @@
     .wcc-plain-status:hover:not(:disabled) {
         color: #d8c7c0;
     }
-    .wcc-plain-status.is-posted {
+    .wcc-plain-status.is-posted,
+    .wcc-plain-status.is-on-time {
         color: #6ee7b7;
+        font-weight: 500;
+    }
+    .wcc-plain-status.is-late {
+        color: #d4a373;
         font-weight: 500;
     }
     .wcc-story-inline {
@@ -1233,7 +1650,17 @@ document.addEventListener('DOMContentLoaded', function () {
     const csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content')
         || '{{ csrf_token() }}';
     const currentWeek = @json($currentWeek);
+    const activeMonthKey = @json($monthlySummary['month_key'] ?? $weekStart->format('Y-m'));
+    const activeEditorId = @json($activeEditorId);
     const metaUpdateUrl = @json(route('kpi.content-calendar.update-meta'));
+    const dailyStoriesUrl = @json(route('kpi.content-calendar.daily-stories'));
+    const addItemUrl = @json(route('kpi.content-calendar.add-item'));
+    const canEditCalendar = @json($canEdit);
+    const presetFormats = @json($presetFormats);
+    const branchOptions = @json($branchOptions);
+    const staffOptions = @json($staff->map(fn ($m) => ['id' => $m->id, 'name' => $m->name])->values()->all());
+    const platformEntries = @json($platformMap);
+    const tableBody = document.getElementById('wccTableBody');
 
     const toastEl = document.getElementById('wccToast');
     const saveIndicator = document.getElementById('wccSaveIndicator');
@@ -1289,10 +1716,50 @@ document.addEventListener('DOMContentLoaded', function () {
         ta.addEventListener('focus', () => autoResizeTextarea(ta));
     });
 
+    function setBarState(fillEl, pct) {
+        if (!fillEl) return;
+        const clamped = Math.max(0, Math.min(100, Number.isFinite(pct) ? pct : 0));
+        fillEl.style.width = clamped + '%';
+        fillEl.classList.remove('is-complete', 'is-in-progress', 'is-empty');
+        if (clamped >= 100) {
+            fillEl.classList.add('is-complete');
+        } else if (clamped > 0) {
+            fillEl.classList.add('is-in-progress');
+        } else {
+            fillEl.classList.add('is-empty');
+        }
+    }
+
+    function updateMonthlySummaryStrip(summary) {
+        if (!summary) return;
+        const vPosted = document.getElementById('wccMonthlyVideosPosted');
+        const vTarget = document.getElementById('wccMonthlyVideosTarget');
+        const vBar = document.getElementById('wccMonthlyVideosBar');
+        const sTotal = document.getElementById('wccMonthlyStoriesTotal');
+        const sExp = document.getElementById('wccMonthlyStoriesExpected');
+        const sBar = document.getElementById('wccMonthlyStoriesBar');
+        const oPct = document.getElementById('wccMonthlyOnTimePct');
+        const oCnt = document.getElementById('wccMonthlyOnTimeCount');
+        const oPlan = document.getElementById('wccMonthlyPlannedCount');
+        const oBar = document.getElementById('wccMonthlyOnTimeBar');
+
+        if (vPosted && typeof summary.videos_posted !== 'undefined') vPosted.textContent = summary.videos_posted;
+        if (vTarget && typeof summary.videos_target !== 'undefined') vTarget.textContent = summary.videos_target;
+        if (typeof summary.videos_pct !== 'undefined') setBarState(vBar, Number(summary.videos_pct));
+
+        if (sTotal && typeof summary.stories_capped_total !== 'undefined') sTotal.textContent = summary.stories_capped_total;
+        if (sExp && typeof summary.stories_expected_mtd !== 'undefined') sExp.textContent = summary.stories_expected_mtd;
+        if (typeof summary.stories_pct !== 'undefined') setBarState(sBar, Number(summary.stories_pct));
+
+        if (oPct && typeof summary.on_time_pct !== 'undefined') oPct.textContent = summary.on_time_pct + '%';
+        if (oCnt && typeof summary.on_time_posted !== 'undefined') oCnt.textContent = summary.on_time_posted;
+        if (oPlan && typeof summary.planned_count !== 'undefined') oPlan.textContent = summary.planned_count;
+        if (typeof summary.on_time_pct !== 'undefined') setBarState(oBar, Number(summary.on_time_pct));
+    }
+
     function updateWeeklyStatsBanner(stats) {
         if (!stats) return;
-        const completedEl = document.getElementById('wccCompletedCount');
-        const pctEl = document.getElementById('wccExecutionPct');
+        const summaryEl = document.getElementById('wccWeekPostedSummary');
         const reelsEl = document.getElementById('wccReelsCount');
         const postsEl = document.getElementById('wccPostsCount');
         const storiesEl = document.getElementById('wccStoriesCount');
@@ -1309,26 +1776,13 @@ document.addEventListener('DOMContentLoaded', function () {
             clampedPct = Math.max(0, Math.min(100, Number.isFinite(computedPct) ? computedPct : 0));
         }
 
-        if (completedEl && typeof stats.completed_count !== 'undefined') {
-            completedEl.textContent = stats.completed_count;
-        }
-        if (pctEl) {
-            pctEl.textContent = clampedPct + '%';
+        if (summaryEl) {
+            summaryEl.innerHTML = `<strong id="wccCompletedCount">${rawCompleted}</strong>/${rawTotal} Posted (<span id="wccExecutionPct">${clampedPct}%</span>)`;
         }
         if (trackEl) {
             trackEl.setAttribute('aria-valuenow', String(clampedPct));
         }
-        if (fillEl) {
-            fillEl.style.width = clampedPct + '%';
-            fillEl.classList.remove('is-complete', 'is-in-progress', 'is-empty');
-            if (clampedPct >= 100) {
-                fillEl.classList.add('is-complete');
-            } else if (clampedPct > 0) {
-                fillEl.classList.add('is-in-progress');
-            } else {
-                fillEl.classList.add('is-empty');
-            }
-        }
+        setBarState(fillEl, clampedPct);
         if (reelsEl && typeof stats.reels_count !== 'undefined') {
             reelsEl.textContent = stats.reels_count;
         }
@@ -1347,12 +1801,23 @@ document.addEventListener('DOMContentLoaded', function () {
     function syncRowUi(row, plan) {
         if (!row || !plan) return;
         const isPosted = plan.status === 'posted';
+        const isOnTime = plan.on_time !== false;
 
         const statusBtn = row.querySelector('.js-wcc-status-btn');
         if (statusBtn) {
             statusBtn.dataset.status = isPosted ? 'posted' : 'pending';
+            statusBtn.dataset.onTime = isOnTime ? '1' : '0';
             statusBtn.classList.toggle('is-posted', isPosted);
-            statusBtn.innerHTML = isPosted ? '&#10003; Posted' : 'Pending';
+            statusBtn.classList.toggle('is-on-time', isPosted && isOnTime);
+            statusBtn.classList.toggle('is-late', isPosted && !isOnTime);
+            statusBtn.innerHTML = isPosted
+                ? (isOnTime ? '&#10003; On Time' : '&#10003; Late')
+                : 'Pending';
+            statusBtn.title = isPosted
+                ? (isOnTime
+                    ? ('Posted on ' + (plan.posted_at_label || plan.date || '') + ' (On Time)')
+                    : ('Posted late on ' + (plan.posted_at_label || '') + ' (Scheduled ' + (plan.date || '') + ')'))
+                : 'Click after pasting live URL to mark Posted';
         }
 
         const proofInput = row.querySelector('.js-wcc-proof-input');
@@ -1376,6 +1841,14 @@ document.addEventListener('DOMContentLoaded', function () {
             storyBtn.classList.toggle('d-none', !(plan.is_story_format && !isPosted));
             storyBtn.dataset.verified = plan.is_story_verified ? '1' : '0';
         }
+
+        if (Array.isArray(plan.platforms)) {
+            row.querySelectorAll('.js-wcc-platform-pill').forEach((pill) => {
+                const on = plan.platforms.includes(pill.dataset.platform);
+                pill.classList.toggle('is-active', on);
+                pill.setAttribute('aria-pressed', on ? 'true' : 'false');
+            });
+        }
     }
 
     async function patchRow(row, payload) {
@@ -1386,7 +1859,11 @@ document.addEventListener('DOMContentLoaded', function () {
                 'Accept': 'application/json',
                 'X-CSRF-TOKEN': csrfToken,
             },
-            body: JSON.stringify(payload),
+            body: JSON.stringify({
+                ...payload,
+                month_key: activeMonthKey,
+                specialist_id: activeEditorId,
+            }),
         });
 
         const data = await res.json().catch(() => ({}));
@@ -1396,162 +1873,439 @@ document.addEventListener('DOMContentLoaded', function () {
 
         syncRowUi(row, data.plan);
         updateWeeklyStatsBanner(data.weekly_stats);
+        updateMonthlySummaryStrip(data.monthly_summary);
         return data;
     }
 
-    // Inline selects (Branch & Assignee)
-    document.querySelectorAll('.js-wcc-field').forEach((sel) => {
-        sel.addEventListener('change', async () => {
-            const row = sel.closest('.wcc-day-row');
-            const field = sel.dataset.field;
-            try {
-                await patchRow(row, { [field]: sel.value });
-                flashSaved('Saved');
-            } catch (err) {
-                showToast(err.message, true);
+    function escapeHtml(str) {
+        return String(str ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;');
+    }
+
+    function refreshDayGroupBorders(dayName) {
+        if (!tableBody) return;
+        const rows = Array.from(tableBody.querySelectorAll(`.wcc-day-row[data-day-name="${dayName}"]`));
+        rows.forEach((r, idx) => {
+            const isLast = idx === rows.length - 1;
+            r.classList.toggle('wcc-day-group-end', isLast);
+            r.classList.toggle('wcc-day-slot-mid', !isLast);
+            r.dataset.slotIndex = String(idx);
+            const badge = r.querySelector('.wcc-extra-slot-badge');
+            if (badge && idx > 0) {
+                badge.textContent = `Post #${idx + 1}`;
             }
         });
-    });
+    }
 
-    // Format select
-    document.querySelectorAll('.js-wcc-format').forEach((sel) => {
-        sel.addEventListener('change', async () => {
-            const row = sel.closest('.wcc-day-row');
-            const statusBtn = row.querySelector('.js-wcc-status-btn');
-            const storyBtn = row.querySelector('.js-wcc-story-btn');
-            const isPosted = statusBtn?.dataset.status === 'posted';
-            if (storyBtn) {
-                storyBtn.classList.toggle('d-none', !(isStoryFormatValue(sel.value) && !isPosted));
-            }
-            try {
-                await patchRow(row, { format: sel.value });
-                flashSaved('Saved');
-            } catch (err) {
-                showToast(err.message, true);
-            }
+    function buildExtraSlotRowHtml(plan, slotIdx) {
+        const dayName = plan.day_of_week;
+        const branchOptsHtml = branchOptions.map((b) =>
+            `<option value="${escapeHtml(b)}" ${plan.branch === b ? 'selected' : ''}>${escapeHtml(b)}</option>`
+        ).join('');
+        const staffOptsHtml = `<option value="">Assign</option>` + staffOptions.map((s) =>
+            `<option value="${escapeHtml(s.name)}" ${plan.assigned_to === s.name ? 'selected' : ''}>${escapeHtml(s.name)}</option>`
+        ).join('');
+        const formatOptsHtml = `<option value="">Format</option>` + presetFormats.map((f) =>
+            `<option value="${escapeHtml(f)}" ${plan.format === f ? 'selected' : ''}>${escapeHtml(f)}</option>`
+        ).join('');
+        const activePlats = Array.isArray(plan.platforms) ? plan.platforms : ['instagram', 'tiktok', 'facebook'];
+        const platHtml = Object.entries(platformEntries).map(([key, label]) => {
+            const on = activePlats.includes(key);
+            return `<button type="button" class="wcc-plat-pill js-wcc-platform-pill ${on ? 'is-active' : ''}" data-platform="${escapeHtml(key)}" aria-pressed="${on ? 'true' : 'false'}">${escapeHtml(label)}</button>`;
+        }).join('');
+
+        return `
+            <tr
+                class="wcc-day-row wcc-day-group-end is-extra-slot"
+                data-plan-id="${plan.id}"
+                data-inline-url="${escapeHtml(plan.inline_url)}"
+                data-toggle-url="${escapeHtml(plan.toggle_url)}"
+                data-destroy-url="${escapeHtml(plan.destroy_url)}"
+                data-day-name="${escapeHtml(dayName)}"
+                data-row-date="${escapeHtml(plan.date || '')}"
+                data-slot-index="${slotIdx}"
+            >
+                <td class="py-5 align-top wcc-td-day">
+                    <div class="wcc-extra-slot-head">
+                        <span class="wcc-extra-slot-badge">Post #${slotIdx + 1}</span>
+                        <button type="button" class="wcc-remove-slot-btn js-wcc-remove-slot no-print" title="Remove extra post slot">&times; Remove</button>
+                    </div>
+                    <div class="wcc-select-stack">
+                        <select class="wcc-flat-select js-wcc-field bg-transparent border-0 p-0 pr-4 text-xs opacity-75 hover:opacity-100 focus:ring-0 cursor-pointer" data-field="branch">${branchOptsHtml}</select>
+                        <select class="wcc-flat-select js-wcc-field bg-transparent border-0 p-0 pr-4 text-xs opacity-75 hover:opacity-100 focus:ring-0 cursor-pointer" data-field="assigned_to">${staffOptsHtml}</select>
+                    </div>
+                </td>
+                <td class="py-5 align-top wcc-td-focus">
+                    <input type="text" class="wcc-flat-focus js-wcc-text-field text-sm font-medium bg-transparent border-0 p-0 focus:ring-0 focus:outline-none w-full" data-field="focus" value="${escapeHtml(plan.focus || '')}" placeholder="Topic or offer...">
+                    <div class="mt-1.5">
+                        <select class="wcc-flat-select js-wcc-format bg-transparent border-0 p-0 pr-4 text-xs opacity-75 hover:opacity-100 focus:ring-0 cursor-pointer" data-field="format">${formatOptsHtml}</select>
+                    </div>
+                    <div class="wcc-platform-row" role="group">${platHtml}</div>
+                </td>
+                <td class="py-5 align-top wcc-td-visual">
+                    <textarea class="wcc-flat-textarea js-wcc-text-field js-wcc-autosize bg-transparent border-0 ring-0 focus:ring-0 focus:outline-none p-0 resize-none overflow-hidden w-full text-sm leading-relaxed" data-field="visual_concept" rows="1" placeholder="Visual or video concept..."></textarea>
+                </td>
+                <td class="py-5 align-top wcc-td-caption">
+                    <textarea class="wcc-flat-textarea js-wcc-text-field js-wcc-autosize js-wcc-caption-input bg-transparent border-0 ring-0 focus:ring-0 focus:outline-none p-0 resize-none overflow-hidden w-full text-sm leading-relaxed" data-field="caption_cta" rows="1" placeholder="Caption hook & CTA..."></textarea>
+                    <button type="button" class="wcc-copy-caption js-wcc-copy-caption text-xs opacity-45 hover:opacity-100 mt-1.5 inline-block no-print">Copy caption</button>
+                </td>
+                <td class="py-5 align-top wcc-td-proof">
+                    <div class="wcc-status-line">
+                        <button type="button" class="wcc-plain-status js-wcc-status-btn" data-status="pending" data-on-time="1">Pending</button>
+                        <button type="button" class="wcc-story-inline js-wcc-story-btn d-none" data-verified="0">&middot; Mark Posted</button>
+                    </div>
+                    <div class="wcc-url-line mt-2">
+                        <input type="url" class="wcc-url-line-input js-wcc-proof-input bg-transparent border-0 border-b border-white/10 focus:border-white/30 p-0 pb-1 text-xs w-full" data-field="proof_url" value="" placeholder="Paste live URL...">
+                        <a href="#" target="_blank" rel="noopener" class="wcc-open-url js-wcc-open-proof d-none no-print" title="Open live post">&nearr;</a>
+                    </div>
+                </td>
+            </tr>`;
+    }
+
+    function bindRowEvents(row) {
+        if (!row || row.dataset.bound === '1') return;
+        row.dataset.bound = '1';
+
+        row.querySelectorAll('.js-wcc-autosize').forEach((ta) => {
+            autoResizeTextarea(ta);
+            ta.addEventListener('input', () => autoResizeTextarea(ta));
+            ta.addEventListener('focus', () => autoResizeTextarea(ta));
         });
-    });
 
-    // Focus, Visual Concept & Caption blur save
-    document.querySelectorAll('.js-wcc-text-field').forEach((input) => {
-        input.dataset.lastSaved = input.value;
+        row.querySelectorAll('.js-wcc-field').forEach((sel) => {
+            sel.addEventListener('change', async () => {
+                const field = sel.dataset.field;
+                try {
+                    await patchRow(row, { [field]: sel.value });
+                    flashSaved('Saved');
+                } catch (err) {
+                    showToast(err.message, true);
+                }
+            });
+        });
 
-        if (input.tagName === 'INPUT') {
+        row.querySelectorAll('.js-wcc-format').forEach((sel) => {
+            sel.addEventListener('change', async () => {
+                const statusBtn = row.querySelector('.js-wcc-status-btn');
+                const storyBtn = row.querySelector('.js-wcc-story-btn');
+                const isPosted = statusBtn?.dataset.status === 'posted';
+                if (storyBtn) {
+                    storyBtn.classList.toggle('d-none', !(isStoryFormatValue(sel.value) && !isPosted));
+                }
+                try {
+                    await patchRow(row, { format: sel.value });
+                    flashSaved('Saved');
+                } catch (err) {
+                    showToast(err.message, true);
+                }
+            });
+        });
+
+        row.querySelectorAll('.js-wcc-platform-pill').forEach((pill) => {
+            pill.addEventListener('click', async () => {
+                if (pill.disabled) return;
+                const allPills = Array.from(row.querySelectorAll('.js-wcc-platform-pill'));
+                const willBeActive = !pill.classList.contains('is-active');
+                const activeCount = allPills.filter((p) => p.classList.contains('is-active')).length;
+                if (!willBeActive && activeCount <= 1) {
+                    return; // Keep at least 1 platform active
+                }
+                pill.classList.toggle('is-active', willBeActive);
+                pill.setAttribute('aria-pressed', willBeActive ? 'true' : 'false');
+                const selectedPlatforms = allPills
+                    .filter((p) => p.classList.contains('is-active'))
+                    .map((p) => p.dataset.platform);
+                try {
+                    await patchRow(row, { platforms: selectedPlatforms });
+                    flashSaved('Saved');
+                } catch (err) {
+                    showToast(err.message, true);
+                }
+            });
+        });
+
+        row.querySelectorAll('.js-wcc-text-field').forEach((input) => {
+            input.dataset.lastSaved = input.value;
+            if (input.tagName === 'INPUT') {
+                input.addEventListener('keydown', (e) => {
+                    if (e.key === 'Enter') {
+                        e.preventDefault();
+                        input.blur();
+                    }
+                });
+            }
+            input.addEventListener('blur', async () => {
+                if (input.readOnly) return;
+                if (input.value === input.dataset.lastSaved) return;
+                const field = input.dataset.field;
+                try {
+                    await patchRow(row, { [field]: input.value });
+                    input.dataset.lastSaved = input.value;
+                    flashSaved('Saved');
+                } catch (err) {
+                    showToast(err.message, true);
+                }
+            });
+        });
+
+        row.querySelectorAll('.js-wcc-proof-input').forEach((input) => {
+            input.dataset.lastSaved = input.value;
             input.addEventListener('keydown', (e) => {
                 if (e.key === 'Enter') {
                     e.preventDefault();
                     input.blur();
                 }
             });
-        }
+            input.addEventListener('blur', async () => {
+                if (input.readOnly) return;
+                const trimmed = input.value.trim();
+                if (trimmed === (input.dataset.lastSaved || '').trim()) return;
+                try {
+                    const data = await patchRow(row, { proof_url: trimmed });
+                    input.dataset.lastSaved = data.plan?.proof_url || '';
+                    flashSaved(data.plan?.status === 'posted' ? (data.plan?.on_time ? 'On Time' : 'Posted Late') : 'Saved');
+                } catch (err) {
+                    showToast(err.message, true);
+                }
+            });
+        });
 
-        input.addEventListener('blur', async () => {
-            if (input.readOnly) return;
-            if (input.value === input.dataset.lastSaved) return;
-            const row = input.closest('.wcc-day-row');
-            const field = input.dataset.field;
-            try {
-                await patchRow(row, { [field]: input.value });
-                input.dataset.lastSaved = input.value;
-                flashSaved('Saved');
-            } catch (err) {
-                showToast(err.message, true);
-            }
+        row.querySelectorAll('.js-wcc-status-btn').forEach((btn) => {
+            btn.addEventListener('click', async () => {
+                const proofInput = row.querySelector('.js-wcc-proof-input');
+                const formatSelect = row.querySelector('.js-wcc-format');
+                try {
+                    const res = await fetch(row.dataset.toggleUrl, {
+                        method: 'PATCH',
+                        headers: {
+                            'Content-Type': 'application/json',
+                            'Accept': 'application/json',
+                            'X-CSRF-TOKEN': csrfToken,
+                        },
+                        body: JSON.stringify({
+                            field: 'posted',
+                            proof_url: proofInput ? proofInput.value.trim() : '',
+                            format: formatSelect ? formatSelect.value : '',
+                            month_key: activeMonthKey,
+                            specialist_id: activeEditorId,
+                        }),
+                    });
+                    const data = await res.json().catch(() => ({}));
+                    if (!res.ok) {
+                        throw new Error(data.message || 'Paste a live URL first to mark Posted.');
+                    }
+                    syncRowUi(row, data.plan);
+                    updateWeeklyStatsBanner(data.weekly_stats);
+                    updateMonthlySummaryStrip(data.monthly_summary);
+                    flashSaved(data.plan?.status === 'posted' ? (data.plan?.on_time ? 'On Time' : 'Posted Late') : 'Pending');
+                } catch (err) {
+                    showToast(err.message, true);
+                }
+            });
+        });
+
+        row.querySelectorAll('.js-wcc-story-btn').forEach((btn) => {
+            btn.addEventListener('click', async () => {
+                const formatSelect = row.querySelector('.js-wcc-format');
+                try {
+                    const res = await fetch(row.dataset.toggleUrl, {
+                        method: 'PATCH',
+                        headers: {
+                            'Content-Type': 'application/json',
+                            'Accept': 'application/json',
+                            'X-CSRF-TOKEN': csrfToken,
+                        },
+                        body: JSON.stringify({
+                            field: 'story_verified',
+                            is_story_verified: true,
+                            format: formatSelect ? formatSelect.value : '',
+                            month_key: activeMonthKey,
+                            specialist_id: activeEditorId,
+                        }),
+                    });
+                    const data = await res.json().catch(() => ({}));
+                    if (!res.ok) {
+                        throw new Error(data.message || 'Unable to verify story.');
+                    }
+                    syncRowUi(row, data.plan);
+                    updateWeeklyStatsBanner(data.weekly_stats);
+                    updateMonthlySummaryStrip(data.monthly_summary);
+                    flashSaved('Story Posted');
+                } catch (err) {
+                    showToast(err.message, true);
+                }
+            });
+        });
+
+        row.querySelectorAll('.js-wcc-copy-caption').forEach((btn) => {
+            btn.addEventListener('click', async () => {
+                const ta = row.querySelector('.js-wcc-caption-input');
+                const text = (ta?.value || '').trim();
+                if (!text) {
+                    showToast('No caption text to copy yet.', true);
+                    return;
+                }
+                try {
+                    await copyToClipboard(text);
+                    btn.textContent = '✓ Copied';
+                    setTimeout(() => { btn.textContent = 'Copy caption'; }, 1500);
+                } catch (_) {
+                    showToast('Could not copy caption.', true);
+                }
+            });
+        });
+
+        row.querySelectorAll('.js-wcc-remove-slot').forEach((btn) => {
+            btn.addEventListener('click', async () => {
+                const dayName = row.dataset.dayName;
+                btn.disabled = true;
+                try {
+                    const res = await fetch(row.dataset.destroyUrl, {
+                        method: 'DELETE',
+                        headers: {
+                            'Content-Type': 'application/json',
+                            'Accept': 'application/json',
+                            'X-CSRF-TOKEN': csrfToken,
+                        },
+                        body: JSON.stringify({
+                            month_key: activeMonthKey,
+                            specialist_id: activeEditorId,
+                        }),
+                    });
+                    const data = await res.json().catch(() => ({}));
+                    if (!res.ok) {
+                        throw new Error(data.message || 'Unable to remove post slot.');
+                    }
+                    row.remove();
+                    refreshDayGroupBorders(dayName);
+                    updateWeeklyStatsBanner(data.weekly_stats);
+                    updateMonthlySummaryStrip(data.monthly_summary);
+                    flashSaved('Removed');
+                } catch (err) {
+                    btn.disabled = false;
+                    showToast(err.message, true);
+                }
+            });
+        });
+    }
+
+    // Bind all initial rows
+    document.querySelectorAll('.wcc-day-row').forEach(bindRowEvents);
+
+    // Decoupled 4-Story Daily Tracker (click pill k to set k; click active top pill k to decrement to k-1)
+    document.querySelectorAll('.wcc-story-tracker').forEach((tracker) => {
+        tracker.querySelectorAll('.js-wcc-story-pill').forEach((pill) => {
+            pill.addEventListener('click', async () => {
+                if (pill.disabled) return;
+                const dateStr = tracker.dataset.storyDate;
+                const currentCount = Number(tracker.dataset.storyCount || 0);
+                const targetCount = Number(tracker.dataset.storyTarget || 4);
+                const clickedVal = Number(pill.dataset.storyValue || 0);
+                const nextCount = clickedVal === currentCount ? Math.max(0, clickedVal - 1) : clickedVal;
+
+                try {
+                    const res = await fetch(dailyStoriesUrl, {
+                        method: 'PATCH',
+                        headers: {
+                            'Content-Type': 'application/json',
+                            'Accept': 'application/json',
+                            'X-CSRF-TOKEN': csrfToken,
+                        },
+                        body: JSON.stringify({
+                            date: dateStr,
+                            stories_count: nextCount,
+                            user_id: activeEditorId,
+                            month_key: activeMonthKey,
+                        }),
+                    });
+                    const data = await res.json().catch(() => ({}));
+                    if (!res.ok) {
+                        throw new Error(data.message || 'Unable to update daily stories.');
+                    }
+
+                    const savedCount = Number(data.stories_count ?? nextCount);
+                    const savedTarget = Number(data.daily_target ?? targetCount);
+                    const isComplete = savedCount >= savedTarget;
+
+                    tracker.dataset.storyCount = String(savedCount);
+                    tracker.classList.toggle('is-complete', isComplete);
+                    const countEl = tracker.querySelector('.js-wcc-story-count');
+                    if (countEl) {
+                        countEl.textContent = `${savedCount}/${savedTarget}`;
+                    }
+                    tracker.querySelectorAll('.js-wcc-story-pill').forEach((p) => {
+                        const v = Number(p.dataset.storyValue || 0);
+                        p.classList.toggle('is-filled', savedCount >= v);
+                        p.classList.toggle('is-complete', isComplete);
+                    });
+
+                    updateMonthlySummaryStrip(data.monthly_summary);
+                    flashSaved(`Stories ${savedCount}/${savedTarget}`);
+                } catch (err) {
+                    showToast(err.message, true);
+                }
+            });
         });
     });
 
-    // Live Proof URL input
-    document.querySelectorAll('.js-wcc-proof-input').forEach((input) => {
-        input.dataset.lastSaved = input.value;
-
-        input.addEventListener('keydown', (e) => {
-            if (e.key === 'Enter') {
-                e.preventDefault();
-                input.blur();
-            }
-        });
-
-        input.addEventListener('blur', async () => {
-            if (input.readOnly) return;
-            const trimmed = input.value.trim();
-            if (trimmed === (input.dataset.lastSaved || '').trim()) return;
-            const row = input.closest('.wcc-day-row');
-            try {
-                const data = await patchRow(row, { proof_url: trimmed });
-                input.dataset.lastSaved = data.plan?.proof_url || '';
-                flashSaved(data.plan?.status === 'posted' ? 'Posted' : 'Saved');
-            } catch (err) {
-                showToast(err.message, true);
-            }
-        });
-    });
-
-    // Status toggle (Pending <-> ✓ Posted)
-    document.querySelectorAll('.js-wcc-status-btn').forEach((btn) => {
+    // "+ Add Post" button per day (multi-slot daily video/post planning)
+    document.querySelectorAll('.js-wcc-add-slot').forEach((btn) => {
         btn.addEventListener('click', async () => {
-            const row = btn.closest('.wcc-day-row');
-            const proofInput = row.querySelector('.js-wcc-proof-input');
-            const formatSelect = row.querySelector('.js-wcc-format');
+            if (!canEditCalendar) return;
+            const dayName = btn.dataset.dayName;
+            btn.disabled = true;
             try {
-                const res = await fetch(row.dataset.toggleUrl, {
-                    method: 'PATCH',
+                const res = await fetch(addItemUrl, {
+                    method: 'POST',
                     headers: {
                         'Content-Type': 'application/json',
                         'Accept': 'application/json',
                         'X-CSRF-TOKEN': csrfToken,
                     },
                     body: JSON.stringify({
-                        field: 'posted',
-                        proof_url: proofInput ? proofInput.value.trim() : '',
-                        format: formatSelect ? formatSelect.value : '',
+                        week_start_date: currentWeek,
+                        day_of_week: dayName,
+                        specialist_id: activeEditorId,
+                        month_key: activeMonthKey,
                     }),
                 });
                 const data = await res.json().catch(() => ({}));
                 if (!res.ok) {
-                    throw new Error(data.message || 'Paste a live URL first to mark Posted.');
+                    throw new Error(data.message || 'Unable to add post slot.');
                 }
-                syncRowUi(row, data.plan);
+
+                const existingDayRows = tableBody
+                    ? Array.from(tableBody.querySelectorAll(`.wcc-day-row[data-day-name="${dayName}"]`))
+                    : [];
+                const lastDayRow = existingDayRows[existingDayRows.length - 1];
+                if (lastDayRow && data.plan) {
+                    const slotIdx = existingDayRows.length;
+                    const tempTbody = document.createElement('tbody');
+                    tempTbody.innerHTML = buildExtraSlotRowHtml(data.plan, slotIdx);
+                    const newRow = tempTbody.firstElementChild;
+                    if (newRow) {
+                        lastDayRow.insertAdjacentElement('afterend', newRow);
+                        bindRowEvents(newRow);
+                        refreshDayGroupBorders(dayName);
+                        newRow.querySelector('.js-wcc-text-field')?.focus();
+                    }
+                }
+
                 updateWeeklyStatsBanner(data.weekly_stats);
-                flashSaved(data.plan?.status === 'posted' ? 'Posted' : 'Pending');
+                updateMonthlySummaryStrip(data.monthly_summary);
+                flashSaved('Slot added');
             } catch (err) {
                 showToast(err.message, true);
+            } finally {
+                btn.disabled = false;
             }
         });
     });
 
-    // Inline "Mark Posted" for 24h Story formats
-    document.querySelectorAll('.js-wcc-story-btn').forEach((btn) => {
-        btn.addEventListener('click', async () => {
-            const row = btn.closest('.wcc-day-row');
-            const formatSelect = row.querySelector('.js-wcc-format');
-            try {
-                const res = await fetch(row.dataset.toggleUrl, {
-                    method: 'PATCH',
-                    headers: {
-                        'Content-Type': 'application/json',
-                        'Accept': 'application/json',
-                        'X-CSRF-TOKEN': csrfToken,
-                    },
-                    body: JSON.stringify({
-                        field: 'story_verified',
-                        is_story_verified: true,
-                        format: formatSelect ? formatSelect.value : '',
-                    }),
-                });
-                const data = await res.json().catch(() => ({}));
-                if (!res.ok) {
-                    throw new Error(data.message || 'Unable to verify story.');
-                }
-                syncRowUi(row, data.plan);
-                updateWeeklyStatsBanner(data.weekly_stats);
-                flashSaved('Story Posted');
-            } catch (err) {
-                showToast(err.message, true);
-            }
-        });
-    });
-
-    // Clipboard helper + "Copy caption" below caption
+    // Clipboard helper
     async function copyToClipboard(text) {
         if (navigator.clipboard && window.isSecureContext) {
             await navigator.clipboard.writeText(text);
@@ -1566,25 +2320,6 @@ document.addEventListener('DOMContentLoaded', function () {
         document.execCommand('copy');
         document.body.removeChild(ta);
     }
-
-    document.querySelectorAll('.js-wcc-copy-caption').forEach((btn) => {
-        btn.addEventListener('click', async () => {
-            const row = btn.closest('.wcc-day-row');
-            const ta = row.querySelector('.js-wcc-caption-input');
-            const text = (ta?.value || '').trim();
-            if (!text) {
-                showToast('No caption text to copy yet.', true);
-                return;
-            }
-            try {
-                await copyToClipboard(text);
-                btn.textContent = '✓ Copied';
-                setTimeout(() => { btn.textContent = 'Copy caption'; }, 1500);
-            } catch (_) {
-                showToast('Could not copy caption.', true);
-            }
-        });
-    });
 
     // Strategy & Tips Toggle + Copy Hashtags + Inline Save
     const toggleStrategyBtn = document.getElementById('wccToggleStrategyBtn');

@@ -3107,7 +3107,7 @@ class StaffKpiScorecardService
         ]);
 
         $workspaceUrl = $canOpenWorkspace ? route('kpi.social-media.index', $baseParams) : null;
-        $calUrl = $canOpenWorkspace ? route('kpi.content-calendar.index', ['month' => $month]) : null;
+        $calUrl = $canOpenWorkspace ? route('kpi.content-calendar.index', $baseParams) : null;
         $gfxUrl = $canOpenWorkspace ? route('kpi.social-media.content-execution', $baseParams) : null;
         $driveUrl = $canOpenWorkspace ? route('kpi.social-media.asset-management', $baseParams) : null;
 
@@ -3134,6 +3134,39 @@ class StaffKpiScorecardService
         $tCal = $pillarTone($pCal['pct'] ?? null, !empty($pCal['scored']));
         $tGfx = $pillarTone($pGfx['pct'] ?? null, !empty($pGfx['scored']));
         $tDrive = $pillarTone($pDrive['pct'] ?? null, !empty($pDrive['scored']));
+
+        $fmtPts = static function (float $val): string {
+            $s = number_format($val, 1);
+
+            return str_ends_with($s, '.0') ? substr($s, 0, -2) : $s;
+        };
+
+        $calVideosPosted = (int) ($pCal['videos_posted'] ?? 0);
+        $calVideosTarget = max(1, (int) ($pCal['videos_target'] ?? 25));
+        $calVideosPts = (float) ($pCal['videos_points'] ?? 0.0);
+        $calStoriesCapped = (int) ($pCal['stories_capped_total'] ?? 0);
+        $calStoriesExpected = (int) ($pCal['stories_expected_mtd'] ?? 0);
+        $calStoriesPts = (float) ($pCal['stories_points'] ?? 0.0);
+        $calOnTimePct = (float) ($pCal['on_time_pct'] ?? 0.0);
+        $calOnTimePts = (float) ($pCal['on_time_points'] ?? 0.0);
+        $calLateCount = (int) ($pCal['late_count'] ?? 0);
+
+        $calBreakdownLines = !empty($pCal['scored'])
+            ? [
+                [
+                    'text' => "Videos: {$calVideosPosted}/{$calVideosTarget} (" . $fmtPts($calVideosPts) . '/25 pts)',
+                    'tone' => ($pCal['videos_pct'] ?? 0) >= 85 ? 'hl-emerald' : (($pCal['videos_pct'] ?? 0) >= 60 ? 'hl-champagne' : 'hl-ruby'),
+                ],
+                [
+                    'text' => "Daily Stories: {$calStoriesCapped}/{$calStoriesExpected} (" . $fmtPts($calStoriesPts) . '/15 pts)',
+                    'tone' => ($pCal['stories_pct'] ?? 0) >= 85 ? 'hl-emerald' : (($pCal['stories_pct'] ?? 0) >= 60 ? 'hl-champagne' : 'hl-ruby'),
+                ],
+                [
+                    'text' => 'On-Time Plan: ' . $fmtPts($calOnTimePct) . '% (' . $fmtPts($calOnTimePts) . '/5 pts)',
+                    'tone' => $calOnTimePct >= 85 ? 'hl-emerald' : ($calOnTimePct >= 60 ? 'hl-champagne' : 'hl-ruby'),
+                ],
+            ]
+            : [];
 
         $gfxTotal = (int) ($pGfx['graphic_requests_total'] ?? 0) > 0
             ? (int) ($pGfx['graphic_requests_scored_total'] ?? $pGfx['graphic_requests_total'] ?? 0)
@@ -3178,13 +3211,14 @@ class StaffKpiScorecardService
                     'hero_unit' => !empty($pCal['scored']) ? (number_format((float) $pCal['points'], 1) . '/45 pts') : null,
                     'delta_segments' => !empty($pCal['scored'])
                         ? [
-                            ['text' => ($pCal['posted_on_time_count'] ?? 0) . '/' . ($pCal['planned_count'] ?? 0) . ' scheduled items posted', 'class' => $tCal['hl']],
-                            ['text' => ' • IG · TikTok · FB'],
+                            ['text' => ($pCal['posted_on_time_count'] ?? 0) . '/' . ($pCal['planned_count'] ?? 0) . ' on time', 'class' => $tCal['hl']],
+                            ['text' => $calLateCount > 0 ? " • {$calLateCount} late" : ' • IG · TikTok · FB'],
                         ]
                         : [
-                            ['text' => 'No scheduled calendar posts yet', 'class' => 'hl-champagne'],
+                            ['text' => 'Future month — not started yet', 'class' => 'hl-champagne'],
                             ['text' => ' • 45% pillar weight'],
                         ],
+                    'breakdown_lines' => $calBreakdownLines,
                     'bar_pct' => !empty($pCal['scored']) ? max(4.0, min(100.0, (float) $pCal['pct'])) : 0.0,
                     'bar_class' => $tCal['bar'],
                     'scale_left' => '0%',

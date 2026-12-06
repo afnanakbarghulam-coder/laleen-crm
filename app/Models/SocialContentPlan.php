@@ -53,6 +53,20 @@ class SocialContentPlan extends Model
 
     public const STATUSES = ['pending', 'posted'];
 
+    public const CONTENT_TYPE_VIDEO = 'video';
+    public const CONTENT_TYPE_CAROUSEL = 'carousel';
+    public const CONTENT_TYPE_STATIC = 'static';
+    public const CONTENT_TYPE_GRAPHIC = 'graphic';
+    public const CONTENT_TYPE_STORY = 'story';
+
+    public const PLATFORMS = [
+        'instagram' => 'IG',
+        'tiktok' => 'TT',
+        'facebook' => 'FB',
+    ];
+
+    public const DEFAULT_VIDEO_PLATFORMS = ['instagram', 'tiktok', 'facebook'];
+
     public const WEEKLY_REEL_TARGET = 4;
     public const WEEKLY_STORIES_TARGET = 7;
 
@@ -63,6 +77,7 @@ class SocialContentPlan extends Model
         'week_start_date',
         'date',
         'day_of_week',
+        'sort_order',
         'branch',
         'target_branch',
         'assigned_user_id',
@@ -70,6 +85,7 @@ class SocialContentPlan extends Model
         'focus',
         'format',
         'platform',
+        'platforms',
         'content_type',
         'has_offer_link',
         'on_time',
@@ -93,6 +109,8 @@ class SocialContentPlan extends Model
     ];
 
     protected $casts = [
+        'sort_order' => 'integer',
+        'platforms' => 'array',
         'is_story_verified' => 'boolean',
         'has_offer_link' => 'boolean',
         'on_time' => 'boolean',
@@ -156,6 +174,25 @@ class SocialContentPlan extends Model
                 $plan->status = ($plan->is_reel_posted || ($plan->are_stories_posted && empty($plan->reel_content)))
                     ? 'posted'
                     : 'pending';
+            }
+
+            // Auto-derive content_type from format when format changed or content_type is empty
+            if ($plan->isDirty('format') || empty($plan->content_type)) {
+                $derived = $plan->deriveContentType();
+                if ($derived !== null) {
+                    $plan->content_type = $derived;
+                }
+            }
+
+            // Keep legacy `platform` column synced with primary platform in `platforms` JSON
+            if (is_array($plan->platforms)) {
+                $normalizedPlatforms = self::normalizePlatforms($plan->platforms);
+                $plan->platforms = $normalizedPlatforms;
+                if ($normalizedPlatforms !== []) {
+                    $plan->platform = $normalizedPlatforms[0];
+                }
+            } elseif (empty($plan->platform)) {
+                $plan->platform = 'instagram';
             }
         });
     }
@@ -222,7 +259,115 @@ class SocialContentPlan extends Model
             return filled($this->reel_content);
         }
 
-        return stripos($target, 'reel') !== false || stripos($target, 'video') !== false;
+        return stripos($target, 'reel') !== false
+            || stripos($target, 'video') !== false
+            || stripos($target, 'tiktok') !== false;
+    }
+
+    public function deriveContentType(?string $format = null): ?string
+    {
+        $target = strtolower(trim((string) ($format ?? $this->format ?? '')));
+        if ($target !== '') {
+            if (str_contains($target, 'reel') || str_contains($target, 'video') || str_contains($target, 'tiktok')) {
+                return self::CONTENT_TYPE_VIDEO;
+            }
+            if (str_contains($target, 'carousel')) {
+                return self::CONTENT_TYPE_CAROUSEL;
+            }
+            if (str_contains($target, 'story')) {
+                return self::CONTENT_TYPE_STORY;
+            }
+            if (str_contains($target, 'graphic')) {
+                return self::CONTENT_TYPE_GRAPHIC;
+            }
+            if (str_contains($target, 'static') || str_contains($target, 'post')) {
+                return self::CONTENT_TYPE_STATIC;
+            }
+        }
+
+        if (filled($this->reel_content)) {
+            return self::CONTENT_TYPE_VIDEO;
+        }
+
+        return null;
+    }
+
+    public function isVideo(): bool
+    {
+        if ($this->is_reel_skipped) {
+            return false;
+        }
+
+        if (strtolower(trim((string) $this->content_type)) === self::CONTENT_TYPE_VIDEO) {
+            return true;
+        }
+
+        if (filled($this->format)) {
+            return $this->isReelFormat($this->format);
+        }
+
+        return filled($this->reel_content) || (bool) $this->is_reel_posted;
+    }
+
+    public function hasPlannedContent(): bool
+    {
+        return filled($this->focus)
+            || filled($this->format)
+            || filled($this->effectiveVisualConcept())
+            || filled($this->caption_cta)
+            || $this->isCompleted();
+    }
+
+    /**
+     * @param  mixed  $raw
+     * @return list<string>
+     */
+    public static function normalizePlatforms(mixed $raw): array
+    {
+        if (!is_array($raw)) {
+            return [];
+        }
+
+        $allowed = array_keys(self::PLATFORMS);
+        $clean = [];
+        foreach ($raw as $item) {
+            $key = strtolower(trim((string) $item));
+            if (in_array($key, $allowed, true) && !in_array($key, $clean, true)) {
+                $clean[] = $key;
+            }
+        }
+
+        return $clean;
+    }
+
+    /**
+     * @return list<string>
+     */
+    public function effectivePlatforms(): array
+    {
+        $stored = self::normalizePlatforms($this->platforms);
+        if ($stored !== []) {
+            return $stored;
+        }
+
+        $primary = strtolower(trim((string) ($this->platform ?? '')));
+        if (array_key_exists($primary, self::PLATFORMS)) {
+            return [$primary];
+        }
+
+        return $this->isVideo() ? self::DEFAULT_VIDEO_PLATFORMS : ['instagram'];
+    }
+
+    /**
+     * Evaluate whether a published post met its scheduled calendar date in Asia/Qatar
+     * (posted on or before `exactDate()->endOfDay()` in Asia/Qatar).
+     */
+    public function computeOnTime(?Carbon $postedAt = null): bool
+    {
+        $deadline = $this->exactDate()->copy()->endOfDay();
+        $moment = ($postedAt ?? $this->posted_at ?? now('Asia/Qatar'))->copy()->timezone('Asia/Qatar');
+
+        return $moment->lte($deadline);
     }
 
     public function isCompleted(): bool
@@ -251,14 +396,19 @@ class SocialContentPlan extends Model
     }
 
     /**
-     * Resolve the exact 'Y-m-d' calendar date represented by week_start_date (Monday)
-     * plus day_of_week offset (Monday = +0 ... Sunday = +6).
+     * Resolve the exact 'Y-m-d' calendar date in Asia/Qatar represented by `date`
+     * (or `week_start_date` Monday + `day_of_week` offset).
      */
     public function exactDate(): Carbon
     {
+        $rawDate = substr(trim((string) ($this->date ?? '')), 0, 10);
+        if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $rawDate)) {
+            return Carbon::createFromFormat('Y-m-d', $rawDate, 'Asia/Qatar')->startOfDay();
+        }
+
         $rawWeekStart = substr(trim((string) $this->week_start_date), 0, 10);
 
-        return Carbon::createFromFormat('Y-m-d', $rawWeekStart)
+        return Carbon::createFromFormat('Y-m-d', $rawWeekStart, 'Asia/Qatar')
             ->startOfDay()
             ->addDays($this->dayOffset());
     }

@@ -24,11 +24,16 @@ class SocialMediaKpiSetting extends Model
         'facebook' => 'Facebook',
     ];
 
+    public const DEFAULT_MONTHLY_VIDEOS_TARGET = 25;
+    public const DEFAULT_DAILY_STORIES_TARGET = 4;
+
     protected $table = 'social_media_kpi_settings';
 
     protected $fillable = [
         'month_key',
         'user_id',
+        'monthly_videos_target',
+        'daily_stories_target',
         'min_reels_per_week',
         'min_stories_per_day',
         'min_offer_stories_per_day',
@@ -42,6 +47,8 @@ class SocialMediaKpiSetting extends Model
     ];
 
     protected $casts = [
+        'monthly_videos_target' => 'integer',
+        'daily_stories_target' => 'integer',
         'min_reels_per_week' => 'integer',
         'min_stories_per_day' => 'integer',
         'min_offer_stories_per_day' => 'integer',
@@ -63,6 +70,20 @@ class SocialMediaKpiSetting extends Model
     public function stageLabel(): string
     {
         return self::EMPLOYMENT_STAGES[$this->employment_stage] ?? '2-Week Free Trial';
+    }
+
+    public function monthlyVideosTarget(): int
+    {
+        $val = (int) ($this->monthly_videos_target ?? 0);
+
+        return $val > 0 ? $val : self::DEFAULT_MONTHLY_VIDEOS_TARGET;
+    }
+
+    public function dailyStoriesTarget(): int
+    {
+        $val = (int) ($this->daily_stories_target ?? 0);
+
+        return $val > 0 ? $val : self::DEFAULT_DAILY_STORIES_TARGET;
     }
 
     /**
@@ -127,9 +148,11 @@ class SocialMediaKpiSetting extends Model
         return new self([
             'month_key' => $monthKey,
             'user_id' => $specialistId,
+            'monthly_videos_target' => self::DEFAULT_MONTHLY_VIDEOS_TARGET,
+            'daily_stories_target' => self::DEFAULT_DAILY_STORIES_TARGET,
             'min_reels_per_week' => null,
             'min_stories_per_day' => null,
-            'min_offer_stories_per_day' => 2,
+            'min_offer_stories_per_day' => 0,
             'inbound_queries_target' => null,
             'influencers_per_branch_target' => 2,
             'is_baseline_month' => false,

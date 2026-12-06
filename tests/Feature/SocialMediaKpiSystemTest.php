@@ -8,6 +8,7 @@ use App\Models\Lead;
 use App\Models\Service;
 use App\Models\ServiceCategory;
 use App\Models\SocialContentPlan;
+use App\Models\SocialDailyStoryLog;
 use App\Models\SocialMediaContentLog;
 use App\Models\SocialMediaDmSpotCheck;
 use App\Models\SocialMediaDriveAudit;
@@ -131,47 +132,74 @@ class SocialMediaKpiSystemTest extends TestCase
             ]);
         }
 
-        // Calendar (45%): 18/20 posted = 90% => 40.5 pts; Graphics (35%): 4/4 on-time error-free = 100% => 35.0 pts
+        // Calendar (45% on Nov 20, 2026: elapsedDays=20, expectedVideos=16.67, expectedStories=80):
+        // 17 on-time videos => 25.0/25 + 5.0/5 on-time; 16 days * 4 stories = 64/80 => 12.0/15 => Calendar = 42.0/45 pts
+        // Graphics (35%): 4/4 on-time error-free = 100% => 35.0 pts
+        for ($d = 1; $d <= 17; $d++) {
+            $dt = Carbon::create(2026, 11, $d, 15, 0, 0, 'Asia/Qatar');
+            SocialContentPlan::create([
+                'week_start_date' => $dt->copy()->startOfWeek(Carbon::MONDAY)->toDateString(),
+                'date' => $dt->toDateString(),
+                'day_of_week' => $dt->format('l'),
+                'sort_order' => 0,
+                'assigned_user_id' => $this->specialist->id,
+                'focus' => "Nov Reel {$d}",
+                'format' => 'Reel / Short Video',
+                'platforms' => ['instagram', 'tiktok', 'facebook'],
+                'proof_url' => "https://instagram.com/reel/nov_band_{$d}",
+                'status' => 'posted',
+                'posted_at' => $dt,
+                'on_time' => true,
+            ]);
+        }
+        for ($d = 1; $d <= 16; $d++) {
+            SocialDailyStoryLog::create([
+                'date' => Carbon::create(2026, 11, $d, 12, 0, 0, 'Asia/Qatar')->toDateString(),
+                'user_id' => $this->specialist->id,
+                'stories_count' => 4,
+                'updated_by' => $this->specialist->id,
+            ]);
+        }
+
         $editorLog = SocialMediaContentLog::create([
             'month_key' => $month,
             'week_start' => '2026-11-02',
             'specialist_id' => $this->specialist->id,
             'platform' => 'instagram',
-            'content_type' => 'reel',
-            'planned_count' => 20,
-            'posted_on_time_count' => 18,
-            'offer_stories_compliant_days' => 18,
+            'content_type' => 'offer_graphic',
             'offer_graphics_requested' => 4,
             'offer_graphics_on_time_error_free' => 4,
             'logged_by' => $this->specialist->id,
         ]);
 
-        // Band 1 — Target Met (>= 85): 40.5 + 35.0 + 20.0 = 95.5 / 100
+        // Band 1 — Target Met (>= 85): 42.0 + 35.0 + 20.0 = 97.0 / 100
         $editorTargetMet = $service->buildEditorScorecard($month, $this->specialist);
         $this->assertSame(100, $editorTargetMet['active_weight']);
-        $this->assertEquals(40.5, $editorTargetMet['pillars']['calendar_execution']['points']);
+        $this->assertEquals(42.0, $editorTargetMet['pillars']['calendar_execution']['points']);
         $this->assertEquals(35.0, $editorTargetMet['pillars']['graphic_posts']['points']);
         $this->assertEquals(20.0, $editorTargetMet['pillars']['drive_audits']['points']);
-        $this->assertEquals(95.5, $editorTargetMet['overall_score']);
+        $this->assertEquals(97.0, $editorTargetMet['overall_score']);
         $this->assertSame('Target Met', $editorTargetMet['band']['label']);
         $this->assertSame('emerald', $editorTargetMet['band']['tone']);
 
         // Band 2 — Needs Improvement (70–84): fail 1 Drive Audit (15.0/20) + 3/4 Graphics (26.25/35)
-        // Total = 40.5 + 26.25 + 15.0 = 81.75 => 81.8 / 100
+        // Total = 42.0 + 26.25 + 15.0 = 83.25 => 83.3 / 100
         SocialMediaDriveAudit::first()->update(['passed' => false, 'unfiled_clips_count' => 3]);
         $editorLog->update(['offer_graphics_on_time_error_free' => 3]);
 
         $editorNeedsImp = $service->buildEditorScorecard($month, $this->specialist);
         $this->assertEquals(15.0, $editorNeedsImp['pillars']['drive_audits']['points']);
         $this->assertEquals(26.25, $editorNeedsImp['pillars']['graphic_posts']['points']);
-        $this->assertEquals(81.8, $editorNeedsImp['overall_score']);
+        $this->assertEquals(83.3, $editorNeedsImp['overall_score']);
         $this->assertSame('Needs Improvement', $editorNeedsImp['band']['label']);
         $this->assertSame('amber', $editorNeedsImp['band']['tone']);
 
-        // Band 3 — Underperforming (< 70): drop Calendar to 10/20 (22.5/45) => 22.5 + 26.25 + 15.0 = 63.75 => 63.8 / 100
-        $editorLog->update(['posted_on_time_count' => 10]);
+        // Band 3 — Underperforming (< 70): remove stories & leave 7 on-time videos (10.5/25 + 0/15 + 5/5 = 15.5/45)
+        // Total = 15.5 + 26.25 + 15.0 = 56.75 => 56.8 / 100
+        SocialDailyStoryLog::query()->delete();
+        SocialContentPlan::query()->orderByDesc('id')->limit(10)->delete();
         $editorUnder = $service->buildEditorScorecard($month, $this->specialist);
-        $this->assertEquals(63.8, $editorUnder['overall_score']);
+        $this->assertEquals(56.8, $editorUnder['overall_score']);
         $this->assertSame('Underperforming', $editorUnder['band']['label']);
         $this->assertSame('rose', $editorUnder['band']['tone']);
 
@@ -428,7 +456,7 @@ class SocialMediaKpiSystemTest extends TestCase
             'updated_by' => $this->admin->id,
         ]);
 
-        // Editor data: Calendar 9/10 = 90% (40.5/45), Graphics 4/4 = 100% (35/35), Assets 1/1 = 100% (20/20) => 95.5 / 100
+        // Editor data: Calendar 17 on-time videos + 20 days * 4 stories = 45/45, Graphics 4/4 = 35/35, Assets 1/1 = 20/20 => 100.0 / 100
         SocialMediaDriveAudit::create([
             'audit_date' => '2026-11-06',
             'month_key' => $month,
@@ -437,14 +465,37 @@ class SocialMediaKpiSystemTest extends TestCase
             'unfiled_clips_count' => 0,
             'checked_by' => $this->admin->id,
         ]);
+        for ($d = 1; $d <= 20; $d++) {
+            $dt = Carbon::create(2026, 11, $d, 15, 0, 0, 'Asia/Qatar');
+            SocialDailyStoryLog::create([
+                'date' => $dt->toDateString(),
+                'user_id' => $this->specialist->id,
+                'stories_count' => 4,
+                'updated_by' => $this->specialist->id,
+            ]);
+            if ($d <= 17) {
+                SocialContentPlan::create([
+                    'week_start_date' => $dt->copy()->startOfWeek(Carbon::MONDAY)->toDateString(),
+                    'date' => $dt->toDateString(),
+                    'day_of_week' => $dt->format('l'),
+                    'sort_order' => 0,
+                    'assigned_user_id' => $this->specialist->id,
+                    'focus' => "Exec Reel {$d}",
+                    'format' => 'Reel / Short Video',
+                    'platforms' => ['instagram', 'tiktok', 'facebook'],
+                    'proof_url' => "https://instagram.com/reel/exec_{$d}",
+                    'status' => 'posted',
+                    'posted_at' => $dt,
+                    'on_time' => true,
+                ]);
+            }
+        }
         SocialMediaContentLog::create([
             'month_key' => $month,
             'week_start' => '2026-11-02',
             'specialist_id' => $this->specialist->id,
             'platform' => 'instagram',
-            'content_type' => 'reel',
-            'planned_count' => 10,
-            'posted_on_time_count' => 9,
+            'content_type' => 'offer_graphic',
             'offer_graphics_requested' => 4,
             'offer_graphics_on_time_error_free' => 4,
             'logged_by' => $this->specialist->id,
@@ -553,8 +604,8 @@ class SocialMediaKpiSystemTest extends TestCase
         $this->assertSame('Maya Al-Mansoor', $editorVm['name']);
         $this->assertSame('Social Media Editor', $editorVm['role_label']);
         $this->assertCount(3, $editorVm['cards']);
-        $this->assertEquals(95.5, $editorVm['overall_pct']);
-        $this->assertSame('95.5 / 100 · Target Met', $editorVm['overall_badge']);
+        $this->assertEquals(100.0, $editorVm['overall_pct']);
+        $this->assertSame('100.0 / 100 · Target Met', $editorVm['overall_badge']);
 
         $agentVm = $vms[$agentKey];
         $this->assertSame('Laila Al-Kuwari', $agentVm['name']);
@@ -839,7 +890,9 @@ class SocialMediaKpiSystemTest extends TestCase
             ->assertSee('Manage weekly schedules, graphic posts, and Drive assets.')
             ->assertSee('View KPIs')
             ->assertSee('id="socialMediaKpiSettingsModal"', false)
-            ->assertSee('name="influencers_per_branch_target"', false)
+            ->assertSee('name="monthly_videos_target"', false)
+            ->assertSee('name="daily_stories_target"', false)
+            ->assertDontSee('name="influencers_per_branch_target"', false)
             ->assertDontSee('Underperforming')
             ->assertDontSee('/ 100')
             ->assertDontSee('KPI 1')
@@ -990,7 +1043,7 @@ class SocialMediaKpiSystemTest extends TestCase
 
         $editorUrls = array_column($vms['sm_editor_' . $this->specialist->id]['cards'], 'tag_url');
         $this->assertSame([
-            route('kpi.content-calendar.index', ['month' => $month]),
+            route('kpi.content-calendar.index', ['month' => $month, 'specialist' => $this->specialist->id]),
             route('kpi.social-media.content-execution', ['month' => $month, 'specialist' => $this->specialist->id]),
             route('kpi.social-media.asset-management', ['month' => $month, 'specialist' => $this->specialist->id]),
         ], $editorUrls);
@@ -1156,7 +1209,7 @@ class SocialMediaKpiSystemTest extends TestCase
                 ->assertDontSee('Influencer Collaborations')
                 ->assertDontSee('DM &amp; Comment Management', false)
                 ->assertDontSee('Qualified Inbound Queries')
-                ->assertSee('2 / 7 posted this week')
+                ->assertSee('1 / 25 videos · 0 / 4 stories today')
                 ->assertSee('View KPIs')
                 ->assertSee(route('kpi.content-calendar.index', ['month' => $month, 'specialist' => $this->specialist->id]))
                 ->assertDontSee('Underperforming')
@@ -1303,28 +1356,30 @@ class SocialMediaKpiSystemTest extends TestCase
             ->assertDontSee('KPI 2')
             ->assertDontSee('/ 25 pts');
 
-        // 4. Executive KPI Dashboard scores Editor's Calendar pillar (4/4 = 100% => 45.0/45 pts) + Graphic Posts pillar (1/2 = 50% => 17.5/35 pts)
-        //    Normalized across active weight 80 (Calendar 45 + Graphics 35): 62.5 / 80 = 78.1 / 100 (Needs Improvement)
+        // 4. Executive KPI Dashboard scores Editor's Calendar pillar using the 3-part 45-pt formula
+        //    (4 on-time videos out of 16.67 MTD target = 6.0/25 pts + 0/80 stories = 0.0/15 pts + 4/4 on-time = 5.0/5 pts => 11.0/45 pts = 24.4%)
+        //    + Graphic Posts pillar (1/2 = 50% => 17.5/35 pts)
+        //    Normalized across active weight 80 (Calendar 45 + Graphics 35): 28.5 / 80 = 35.6 / 100 (Underperforming)
         $service = app(SocialMediaKpiScoreService::class);
         $editorCard = $service->buildEditorScorecard($month, $this->specialist);
         $pCal = $editorCard['pillars']['calendar_execution'];
         $pGfx = $editorCard['pillars']['graphic_posts'];
-        $this->assertEquals(100.0, $pCal['pct']);
-        $this->assertEquals(45.0, $pCal['points']);
+        $this->assertEquals(24.4, $pCal['pct']);
+        $this->assertEquals(11.0, $pCal['points']);
         $this->assertEquals(50.0, $pGfx['graphics_accuracy_pct']);
         $this->assertEquals(17.5, $pGfx['points']);
         $this->assertSame(2, $pGfx['graphic_posts_crm_uploaded']);
         $this->assertSame(80, $editorCard['active_weight']);
-        $this->assertEquals(78.1, $editorCard['overall_score']);
+        $this->assertEquals(35.6, $editorCard['overall_score']);
 
         $execResp = $this->actingAs($this->admin)
             ->get(route('kpi.hub', ['month' => $month]))
             ->assertOk();
         $editorVm = $execResp->viewData('scorecardViewModels')['sm_editor_' . $this->specialist->id];
-        $this->assertSame('100.0%', $editorVm['cards'][0]['hero_main']);
+        $this->assertSame('24.4%', $editorVm['cards'][0]['hero_main']);
         $this->assertSame('50.0%', $editorVm['cards'][1]['hero_main']);
-        $this->assertEquals(78.1, $editorVm['overall_pct']);
-        $this->assertSame('78.1 / 100 · Needs Improvement', $editorVm['overall_badge']);
+        $this->assertEquals(35.6, $editorVm['overall_pct']);
+        $this->assertSame('35.6 / 100 · Underperforming', $editorVm['overall_badge']);
     }
 
     public function test_graphic_post_request_upload_complete_revision_kpi2_and_strict_rbac(): void

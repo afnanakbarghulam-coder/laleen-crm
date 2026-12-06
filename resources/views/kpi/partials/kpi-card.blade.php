@@ -184,6 +184,14 @@
 
     <div class="luxe-card-delta">{!! $deltaSafeHtml !!}</div>
 
+    @if (!empty($card['breakdown_lines']) && is_array($card['breakdown_lines']))
+        <div class="luxe-card-breakdown" style="margin-top: 8px; padding-top: 8px; border-top: 1px solid rgba(255, 255, 255, 0.06); display: flex; flex-direction: column; gap: 3px; font-size: 0.76rem; line-height: 1.4; font-variant-numeric: tabular-nums; color: #b8a29a;">
+            @foreach ($card['breakdown_lines'] as $bLine)
+                <div class="{{ $bLine['tone'] ?? '' }}">{{ $bLine['text'] ?? '' }}</div>
+            @endforeach
+        </div>
+    @endif
+
     <div class="luxe-card-viz viz-bar">
         <div class="luxe-bar-track">
             <div class="luxe-bar-fill {{ $card['bar_class'] ?? 'fill-rose-gold' }}" style="width: {{ $barPct }}%"></div>

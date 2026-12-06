@@ -7,6 +7,8 @@ use App\Models\Appointment;
 use App\Models\KpiChatEvaluation;
 use App\Models\Lead;
 use App\Models\Service;
+use App\Models\SocialContentPlan;
+use App\Models\SocialDailyStoryLog;
 use App\Models\SocialLateReplyLog;
 use App\Models\SocialMediaContentLog;
 use App\Models\SocialMediaDmSpotCheck;
@@ -464,14 +466,32 @@ class StaffKpiUpgradesTest extends TestCase
             'within_48h_sla' => true,
             'checked_by' => $this->admin->id,
         ]);
+        SocialContentPlan::create([
+            'week_start_date' => '2026-11-30',
+            'date' => $today,
+            'day_of_week' => 'Tuesday',
+            'sort_order' => 0,
+            'assigned_user_id' => $this->editorUser->id,
+            'focus' => 'Dec Day 1 Reel',
+            'format' => 'Reel / Short Video',
+            'platforms' => ['instagram', 'tiktok', 'facebook'],
+            'proof_url' => 'https://instagram.com/reel/dec1_pass',
+            'status' => 'posted',
+            'posted_at' => Carbon::parse('2026-12-01 15:00:00', 'Asia/Qatar'),
+            'on_time' => true,
+        ]);
+        SocialDailyStoryLog::create([
+            'date' => $today,
+            'user_id' => $this->editorUser->id,
+            'stories_count' => 4,
+            'updated_by' => $this->editorUser->id,
+        ]);
         SocialMediaContentLog::create([
             'month_key' => $month,
             'week_start' => '2026-11-30',
             'specialist_id' => $this->editorUser->id,
             'platform' => 'instagram',
-            'content_type' => 'reel',
-            'planned_count' => 10,
-            'posted_on_time_count' => 10,
+            'content_type' => 'offer_graphic',
             'offer_graphics_requested' => 4,
             'offer_graphics_on_time_error_free' => 4,
             'logged_by' => $this->editorUser->id,

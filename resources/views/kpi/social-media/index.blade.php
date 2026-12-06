@@ -6,7 +6,7 @@
     $pillars = $scorecard['pillars'];
     $pDrive = $pillars['drive_audits'];
     $pContent = $pillars['content_execution'];
-    $setting = $scorecard['setting'];
+    $setting = $scorecard['editor_scorecard']['setting'] ?? $scorecard['setting'];
 
     $staffOptions = $editors->isNotEmpty() ? $editors : $specialists;
     $staffIdVal = $selectedEditor?->id ?? $selectedSpecialist?->id;
@@ -42,7 +42,7 @@
             'icon' => 'bx-calendar',
             'title' => 'Weekly Content Calendar',
             'desc' => 'Schedule and publish daily Reels and Stories across Instagram, TikTok, and Facebook.',
-            'meta' => $weeklyCalendar['completed_count'] . ' / ' . $weeklyCalendar['total_days'] . ' posted ' . ($weeklyCalendar['is_current_week'] ? 'this week' : 'that week'),
+            'meta' => $weeklyCalendar['meta_label'] ?? ($weeklyCalendar['completed_count'] . ' / ' . $weeklyCalendar['total_days'] . ' posted ' . ($weeklyCalendar['is_current_week'] ? 'this week' : 'that week')),
             'url' => $calUrl,
         ],
         [
@@ -137,8 +137,10 @@
 
     @include('kpi.social-media.partials._settings-modal', [
         'settingsTitle' => 'Content Targets & Settings',
+        'settingsScope' => 'content',
         'settingsReturnTo' => 'content',
         'returnSpecialistId' => $staffIdVal,
+        'setting' => $setting,
     ])
 </div>
 

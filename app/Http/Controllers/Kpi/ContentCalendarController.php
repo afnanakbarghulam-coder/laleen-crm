@@ -5,9 +5,11 @@ namespace App\Http\Controllers\Kpi;
 use App\Http\Controllers\Controller;
 use App\Models\SocialContentPlan;
 use App\Models\SocialContentWeek;
+use App\Models\SocialDailyStoryLog;
 use App\Models\SocialLateReplyLog;
 use App\Models\User;
 use App\Services\WeeklyContentPlanPdfParser;
+use App\Support\SocialMediaKpiScoreService;
 use Carbon\Carbon;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
@@ -18,54 +20,121 @@ use Throwable;
 
 class ContentCalendarController extends Controller
 {
+    public function __construct(private readonly SocialMediaKpiScoreService $scoreService)
+    {
+    }
+
     public function index(Request $request)
     {
+        $nowQatar = now('Asia/Qatar');
         $weekStart = $request->filled('week')
-            ? Carbon::parse($request->query('week'))->startOfWeek(Carbon::MONDAY)
-            : now()->startOfWeek(Carbon::MONDAY);
+            ? Carbon::parse($request->query('week'), 'Asia/Qatar')->startOfWeek(Carbon::MONDAY)
+            : $nowQatar->copy()->startOfWeek(Carbon::MONDAY);
 
         $weekStartStr = $weekStart->toDateString();
+        $weekEnd = $weekStart->copy()->addDays(6);
 
+        $selectedEditor = $this->resolveTargetEditor($request);
+        $rawSpecialistQuery = $request->query('specialist') ?: $request->query('staff_id');
+        $requestedSpecialistParam = is_numeric($rawSpecialistQuery) && (int) $rawSpecialistQuery > 0
+            ? (int) $rawSpecialistQuery
+            : null;
+
+        // Auto-seed 1 base slot per day (Monday..Sunday) only if that day currently has 0 rows
         foreach (SocialContentPlan::DAYS_OF_WEEK as $idx => $dayName) {
-            try {
-                SocialContentPlan::firstOrCreate(
-                    [
+            $hasDayRow = SocialContentPlan::where('week_start_date', $weekStartStr)
+                ->where('day_of_week', $dayName)
+                ->exists();
+
+            if (!$hasDayRow) {
+                try {
+                    SocialContentPlan::create([
                         'week_start_date' => $weekStartStr,
                         'day_of_week' => $dayName,
-                    ],
-                    [
+                        'sort_order' => 0,
                         'date' => $weekStart->copy()->addDays($idx)->toDateString(),
                         'branch' => 'All Branches',
                         'target_branch' => 'All Branches',
+                        'platform' => 'instagram',
+                        'platforms' => SocialContentPlan::DEFAULT_VIDEO_PLATFORMS,
                         'status' => 'pending',
-                    ]
-                );
-            } catch (QueryException $e) {
-                if (!str_contains($e->getMessage(), 'UNIQUE constraint failed') && !str_contains($e->getMessage(), 'Duplicate entry')) {
-                    throw $e;
+                        'on_time' => true,
+                    ]);
+                } catch (QueryException $e) {
+                    if (!str_contains($e->getMessage(), 'UNIQUE constraint failed') && !str_contains($e->getMessage(), 'Duplicate entry')) {
+                        throw $e;
+                    }
                 }
             }
         }
 
-        $plansByDay = SocialContentPlan::where('week_start_date', $weekStartStr)
-            ->get()
-            ->keyBy(fn (SocialContentPlan $p) => SocialContentPlan::normalizeDayName($p->day_of_week));
+        $allWeekPlans = SocialContentPlan::where('week_start_date', $weekStartStr)
+            ->orderBy('sort_order')
+            ->orderBy('id')
+            ->get();
 
-        $days = collect(SocialContentPlan::DAYS_OF_WEEK)->map(fn ($dayName) => $plansByDay->get($dayName));
+        $daysGrouped = collect(SocialContentPlan::DAYS_OF_WEEK)->mapWithKeys(function (string $dayName) use ($allWeekPlans, $requestedSpecialistParam) {
+            $dayRows = $allWeekPlans
+                ->filter(fn (SocialContentPlan $p) => SocialContentPlan::normalizeDayName($p->day_of_week) === $dayName)
+                ->values();
+
+            if ($requestedSpecialistParam !== null && $dayRows->count() > 1) {
+                $scoped = $dayRows->filter(
+                    fn (SocialContentPlan $p) => $p->assigned_user_id === null || (int) $p->assigned_user_id === $requestedSpecialistParam
+                )->values();
+                if ($scoped->isNotEmpty()) {
+                    $dayRows = $scoped;
+                }
+            }
+
+            return [$dayName => $dayRows];
+        });
+
+        $days = $daysGrouped->flatten(1)->values();
 
         $weekMeta = null;
         if (Schema::hasTable('social_content_weeks')) {
             $weekMeta = SocialContentWeek::where('week_start_date', $weekStartStr)->first();
         }
 
-        $staff = User::orderBy('name')->get(['id', 'name']);
-        $weekEnd = $weekStart->copy()->addDays(6);
+        // Load daily 4-story logs for Monday..Sunday scoped to selectedEditor (with NULL fallback)
+        $dailyStoryLogs = [];
+        if (Schema::hasTable('social_daily_story_logs')) {
+            $editorId = $selectedEditor?->id;
+            $weekStories = SocialDailyStoryLog::query()
+                ->where('date', '>=', $weekStartStr)
+                ->where('date', '<=', $weekEnd->toDateString())
+                ->when($editorId !== null, function ($q) use ($editorId) {
+                    $q->where(function ($sq) use ($editorId) {
+                        $sq->where('user_id', $editorId)->orWhereNull('user_id');
+                    });
+                })
+                ->orderBy('date')
+                ->orderBy('id')
+                ->get()
+                ->groupBy(fn (SocialDailyStoryLog $l) => substr((string) $l->date, 0, 10));
 
-        $referenceMonthDate = $weekEnd->month !== $weekStart->month && now('Asia/Qatar')->format('Y-m') === $weekEnd->format('Y-m')
+            foreach ($weekStories as $dateKey => $group) {
+                $chosen = $editorId !== null ? $group->firstWhere('user_id', $editorId) : null;
+                $chosen = $chosen ?? $group->sortByDesc('stories_count')->first();
+                $dailyStoryLogs[$dateKey] = max(0, (int) ($chosen?->stories_count ?? 0));
+            }
+        }
+
+        $staff = User::where('is_active', true)->orderBy('name')->get(['id', 'name']);
+
+        $rawMonthQuery = trim((string) $request->query('month', ''));
+        $referenceMonthDate = $weekEnd->month !== $weekStart->month && $nowQatar->format('Y-m') === $weekEnd->format('Y-m')
             ? $weekEnd->copy()
             : $weekStart->copy();
-        $monthStart = $referenceMonthDate->copy()->startOfMonth()->startOfDay();
-        $monthEnd = $referenceMonthDate->copy()->endOfMonth()->endOfDay();
+
+        $summaryMonthKey = (preg_match('/^\d{4}-\d{2}$/', $rawMonthQuery)
+            && ($rawMonthQuery === $weekStart->format('Y-m') || $rawMonthQuery === $weekEnd->format('Y-m')))
+            ? $rawMonthQuery
+            : $referenceMonthDate->format('Y-m');
+
+        $monthStart = Carbon::createFromFormat('Y-m-d', $summaryMonthKey . '-01', 'Asia/Qatar')->startOfMonth()->startOfDay();
+        $monthEnd = $monthStart->copy()->endOfMonth()->endOfDay();
 
         $weekLateReplyLogs = collect();
         $monthLateReplyLogs = collect();
@@ -83,11 +152,19 @@ class ContentCalendarController extends Controller
                 ->get();
         }
 
+        $monthlySummary = $this->buildMonthlySummary($summaryMonthKey, $selectedEditor);
+
         return view('kpi.content-calendar.index', [
             'weekStart' => $weekStart,
             'weekEnd' => $weekEnd,
             'weekMeta' => $weekMeta,
             'days' => $days,
+            'daysGrouped' => $daysGrouped,
+            'dailyStoryLogs' => $dailyStoryLogs,
+            'monthlySummary' => $monthlySummary,
+            'selectedEditor' => $selectedEditor,
+            'requestedSpecialistParam' => $requestedSpecialistParam,
+            'todayQatarStr' => $nowQatar->toDateString(),
             'previousWeek' => $weekStart->copy()->subWeek()->toDateString(),
             'nextWeek' => $weekStart->copy()->addWeek()->toDateString(),
             'currentWeek' => $weekStartStr,
@@ -96,6 +173,221 @@ class ContentCalendarController extends Controller
             'weekLateReplyLogs' => $weekLateReplyLogs,
             'monthLateReplyLogs' => $monthLateReplyLogs,
             'lateRepliesMonthLabel' => $monthStart->format('F Y'),
+        ]);
+    }
+
+    private function resolveTargetEditor(Request $request): ?User
+    {
+        $user = $request->user();
+        if ($user && $user->isSocialMediaEditor()) {
+            return $user;
+        }
+
+        $requestedId = (int) (
+            $request->query('specialist')
+            ?: $request->input('specialist_id')
+            ?: $request->input('user_id')
+            ?: $request->query('staff_id')
+            ?: 0
+        );
+        if ($requestedId > 0) {
+            $matched = User::find($requestedId);
+            if ($matched) {
+                return $matched;
+            }
+        }
+
+        return $this->scoreService->activeEditors()->first();
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function buildMonthlySummary(string $monthKey, ?User $editor = null): array
+    {
+        $scorecard = $this->scoreService->buildEditorScorecard($monthKey, $editor);
+        $pCal = $scorecard['pillars']['calendar_execution'];
+
+        $videosPosted = (int) ($pCal['videos_posted'] ?? 0);
+        $videosTarget = max(1, (int) ($pCal['videos_target'] ?? 25));
+        $videosPct = min(100, (int) round(($videosPosted / $videosTarget) * 100));
+
+        $storiesCapped = (int) ($pCal['stories_capped_total'] ?? 0);
+        $storiesExpected = (int) ($pCal['stories_expected_mtd'] ?? 0);
+        $dailyStoriesTarget = max(1, (int) ($pCal['daily_stories_target'] ?? 4));
+        $storiesPct = min(100, (int) round((float) ($pCal['stories_pct'] ?? 0)));
+
+        $onTimePosted = (int) ($pCal['posted_on_time_count'] ?? 0);
+        $plannedCount = (int) ($pCal['planned_count'] ?? 0);
+        $lateCount = (int) ($pCal['late_count'] ?? 0);
+        $onTimePct = (int) round((float) ($pCal['on_time_pct'] ?? 0));
+
+        return [
+            'month_key' => $scorecard['month_key'],
+            'month_label' => $scorecard['month_label'],
+            'is_current_month' => (bool) $scorecard['is_current_month'],
+            'elapsed_days' => (int) ($pCal['elapsed_days'] ?? 0),
+            'days_in_month' => (int) ($pCal['days_in_month'] ?? 30),
+            'videos_posted' => $videosPosted,
+            'videos_target' => $videosTarget,
+            'videos_pct' => $videosPct,
+            'stories_capped_total' => $storiesCapped,
+            'stories_expected_mtd' => $storiesExpected,
+            'daily_stories_target' => $dailyStoriesTarget,
+            'stories_pct' => $storiesPct,
+            'on_time_posted' => $onTimePosted,
+            'planned_count' => $plannedCount,
+            'late_count' => $lateCount,
+            'on_time_pct' => $onTimePct,
+        ];
+    }
+
+    private function resolveSummaryMonthForPlan(Request $request, SocialContentPlan $plan): string
+    {
+        $raw = trim((string) ($request->input('month_key') ?? $request->query('month') ?? ''));
+        if (preg_match('/^\d{4}-\d{2}$/', $raw)) {
+            return $raw;
+        }
+
+        return $plan->exactDate()->format('Y-m');
+    }
+
+    /**
+     * Add an additional video/post slot on a specific day of the week (multi-slot daily planning).
+     */
+    public function addDayItem(Request $request)
+    {
+        $this->requireCalendarEdit($request);
+
+        $validated = $request->validate([
+            'week_start_date' => 'required|date',
+            'day_of_week' => 'required|string|max:24',
+            'specialist_id' => 'nullable|integer|exists:users,id',
+            'month_key' => ['nullable', 'regex:/^\d{4}-\d{2}$/'],
+            'format' => 'nullable|string|max:120',
+            'branch' => ['nullable', Rule::in(SocialContentPlan::BRANCHES)],
+        ]);
+
+        $weekStartCarbon = Carbon::parse($validated['week_start_date'], 'Asia/Qatar')->startOfWeek(Carbon::MONDAY);
+        $weekStartStr = $weekStartCarbon->toDateString();
+        $dayName = SocialContentPlan::normalizeDayName($validated['day_of_week']);
+
+        if (!in_array($dayName, SocialContentPlan::DAYS_OF_WEEK, true)) {
+            return response()->json(['message' => 'Invalid day of week.'], 422);
+        }
+
+        $dayIdx = array_search($dayName, SocialContentPlan::DAYS_OF_WEEK, true);
+        $exactDate = $weekStartCarbon->copy()->addDays((int) $dayIdx)->toDateString();
+
+        $nextSortOrder = (int) SocialContentPlan::where('week_start_date', $weekStartStr)
+            ->where('day_of_week', $dayName)
+            ->max('sort_order') + 1;
+
+        $targetEditor = $this->resolveTargetEditor($request);
+        $branch = SocialContentPlan::normalizeBranch($validated['branch'] ?? 'All Branches');
+        $format = trim((string) ($validated['format'] ?? '')) ?: 'Reel / Short Video';
+
+        $plan = SocialContentPlan::create([
+            'week_start_date' => $weekStartStr,
+            'date' => $exactDate,
+            'day_of_week' => $dayName,
+            'sort_order' => $nextSortOrder,
+            'branch' => $branch,
+            'target_branch' => $branch === 'Al Wakrah' ? 'Wakrah' : $branch,
+            'assigned_user_id' => $targetEditor?->id,
+            'assigned_to' => $targetEditor?->name,
+            'format' => $format,
+            'platform' => 'instagram',
+            'platforms' => SocialContentPlan::DEFAULT_VIDEO_PLATFORMS,
+            'status' => 'pending',
+            'on_time' => true,
+        ]);
+
+        $monthKey = $this->resolveSummaryMonthForPlan($request, $plan);
+
+        return response()->json([
+            'message' => 'Post slot added.',
+            'plan' => $this->serializePlan($plan),
+            'weekly_stats' => $this->weeklyStats($weekStartStr),
+            'monthly_summary' => $this->buildMonthlySummary($monthKey, $targetEditor),
+        ], 201);
+    }
+
+    /**
+     * Remove an extra added post slot on a day (preserves at least 1 base slot per day).
+     */
+    public function destroyItem(Request $request, SocialContentPlan $plan)
+    {
+        $this->requireCalendarEdit($request);
+
+        $weekStartStr = substr((string) $plan->week_start_date, 0, 10);
+        $dayName = SocialContentPlan::normalizeDayName($plan->day_of_week);
+        $monthKey = $this->resolveSummaryMonthForPlan($request, $plan);
+        $targetEditor = $this->resolveTargetEditor($request);
+
+        $siblingCount = SocialContentPlan::where('week_start_date', $weekStartStr)
+            ->where('day_of_week', $dayName)
+            ->count();
+
+        if ($siblingCount <= 1) {
+            return response()->json([
+                'message' => 'Each day keeps at least one base slot. Clear its fields instead.',
+            ], 422);
+        }
+
+        $deletedId = $plan->id;
+        $plan->delete();
+
+        return response()->json([
+            'message' => 'Post slot removed.',
+            'deleted_id' => $deletedId,
+            'weekly_stats' => $this->weeklyStats($weekStartStr),
+            'monthly_summary' => $this->buildMonthlySummary($monthKey, $targetEditor),
+        ]);
+    }
+
+    /**
+     * Save daily 4-Story tracker count (decoupled from Reels/video slots, applies 7 days/week).
+     */
+    public function updateDailyStories(Request $request)
+    {
+        $this->requireCalendarEdit($request);
+
+        $validated = $request->validate([
+            'date' => 'required|date',
+            'stories_count' => 'required|integer|min:0|max:20',
+            'user_id' => 'nullable|integer|exists:users,id',
+            'specialist_id' => 'nullable|integer|exists:users,id',
+            'notes' => 'nullable|string|max:255',
+            'month_key' => ['nullable', 'regex:/^\d{4}-\d{2}$/'],
+        ]);
+
+        $dateCarbon = Carbon::parse($validated['date'], 'Asia/Qatar');
+        $dateStr = $dateCarbon->toDateString();
+        $targetEditor = $this->resolveTargetEditor($request);
+        $count = (int) $validated['stories_count'];
+
+        $log = SocialDailyStoryLog::upsertForDate(
+            date: $dateStr,
+            userId: $targetEditor?->id,
+            storiesCount: $count,
+            updatedBy: $request->user()?->id,
+            notes: $validated['notes'] ?? null,
+            updateNotes: $request->exists('notes')
+        );
+
+        $monthKey = trim((string) ($validated['month_key'] ?? '')) ?: $dateCarbon->format('Y-m');
+        $monthlySummary = $this->buildMonthlySummary($monthKey, $targetEditor);
+        $dailyTarget = (int) ($monthlySummary['daily_stories_target'] ?? 4);
+
+        return response()->json([
+            'message' => 'Stories updated.',
+            'date' => $dateStr,
+            'user_id' => $log->user_id,
+            'stories_count' => (int) $log->stories_count,
+            'daily_target' => $dailyTarget,
+            'completed' => (int) $log->stories_count >= $dailyTarget,
+            'monthly_summary' => $monthlySummary,
         ]);
     }
 
@@ -135,11 +427,11 @@ class ContentCalendarController extends Controller
                 ->with('error', $e->getMessage());
         }
 
-        $selectedMonday = Carbon::parse($validated['week_start_date'])->startOfWeek(Carbon::MONDAY);
+        $selectedMonday = Carbon::parse($validated['week_start_date'], 'Asia/Qatar')->startOfWeek(Carbon::MONDAY);
         $autoDetect = $request->boolean('auto_detect_week', true);
 
         if ($autoDetect && !empty($extracted['explicit_week_start_date'])) {
-            $targetMonday = Carbon::parse($extracted['explicit_week_start_date'])->startOfWeek(Carbon::MONDAY);
+            $targetMonday = Carbon::parse($extracted['explicit_week_start_date'], 'Asia/Qatar')->startOfWeek(Carbon::MONDAY);
         } else {
             $targetMonday = $selectedMonday;
         }
@@ -161,7 +453,7 @@ class ContentCalendarController extends Controller
                         'pro_tips' => !empty($extracted['pro_tips']) ? $extracted['pro_tips'] : ($existingMeta?->pro_tips ?? []),
                         'hashtags' => $extracted['hashtags'] ?? $existingMeta?->hashtags,
                         'source_pdf_name' => $pdfFile->getClientOriginalName(),
-                        'uploaded_at' => now(),
+                        'uploaded_at' => now('Asia/Qatar'),
                         'uploaded_by' => auth()->id(),
                     ]
                 );
@@ -170,10 +462,11 @@ class ContentCalendarController extends Controller
             foreach (SocialContentPlan::DAYS_OF_WEEK as $idx => $dayName) {
                 $dayData = $extracted['days'][$dayName] ?? [];
 
-                $existing = SocialContentPlan::where([
-                    'week_start_date' => $weekStartStr,
-                    'day_of_week' => $dayName,
-                ])->first();
+                $existing = SocialContentPlan::where('week_start_date', $weekStartStr)
+                    ->where('day_of_week', $dayName)
+                    ->orderBy('sort_order')
+                    ->orderBy('id')
+                    ->first();
 
                 $preservedBranch = $existing ? $existing->effectiveBranch() : 'All Branches';
                 $preservedAssignedTo = $existing?->assigned_to;
@@ -184,10 +477,12 @@ class ContentCalendarController extends Controller
                 $preservedStoryVerified = (bool) ($existing?->is_story_verified ?? false);
                 $preservedStatus = $alreadyPosted ? 'posted' : ($existing?->status ?: 'pending');
                 $preservedPostedAt = $existing?->posted_at ?? $existing?->reel_posted_at ?? $existing?->stories_posted_at;
+                $preservedOnTime = $existing ? ($existing->on_time ?? true) : true;
 
-                $plan = SocialContentPlan::firstOrNew([
+                $plan = $existing ?: new SocialContentPlan([
                     'week_start_date' => $weekStartStr,
                     'day_of_week' => $dayName,
+                    'sort_order' => 0,
                 ]);
 
                 $plan->date = $targetMonday->copy()->addDays($idx)->toDateString();
@@ -209,10 +504,17 @@ class ContentCalendarController extends Controller
                     $plan->caption_cta = $dayData['caption_cta'];
                 }
 
+                if ($plan->platforms === null) {
+                    $plan->platforms = $plan->isVideo()
+                        ? SocialContentPlan::DEFAULT_VIDEO_PLATFORMS
+                        : ['instagram'];
+                }
+
                 $plan->proof_url = $preservedProofUrl;
                 $plan->is_story_verified = $preservedStoryVerified;
                 $plan->status = $preservedStatus;
                 $plan->posted_at = $preservedPostedAt;
+                $plan->on_time = $preservedOnTime;
 
                 $this->syncLegacyColumns($plan);
                 $plan->save();
@@ -381,11 +683,16 @@ class ContentCalendarController extends Controller
             'assigned_to' => 'nullable|string|max:255',
             'focus' => 'nullable|string|max:255',
             'format' => 'nullable|string|max:120',
+            'platform' => ['nullable', Rule::in(array_keys(SocialContentPlan::PLATFORMS))],
+            'platforms' => 'nullable|array',
+            'platforms.*' => ['string', Rule::in(array_keys(SocialContentPlan::PLATFORMS))],
             'visual_concept' => 'nullable|string|max:5000',
             'caption_cta' => 'nullable|string|max:5000',
             'proof_url' => 'nullable|string|max:2048',
             'is_story_verified' => 'nullable|boolean',
             'status' => ['nullable', Rule::in(SocialContentPlan::STATUSES)],
+            'month_key' => ['nullable', 'regex:/^\d{4}-\d{2}$/'],
+            'specialist_id' => 'nullable|integer|exists:users,id',
         ]);
 
         if ($request->exists('branch') || $request->exists('target_branch')) {
@@ -415,11 +722,26 @@ class ContentCalendarController extends Controller
         if ($request->exists('format')) {
             $val = trim((string) ($validated['format'] ?? ''));
             $plan->format = $val !== '' ? $val : null;
+            $plan->content_type = $plan->deriveContentType($plan->format);
             if (!$plan->isStoryFormat() && $plan->is_story_verified && empty($plan->proof_url)) {
                 $plan->is_story_verified = false;
                 $plan->status = 'pending';
                 $plan->posted_at = null;
+                $plan->on_time = true;
             }
+        }
+
+        if ($request->exists('platforms')) {
+            $cleanPlatforms = SocialContentPlan::normalizePlatforms($validated['platforms'] ?? []);
+            if ($cleanPlatforms === []) {
+                $cleanPlatforms = ['instagram'];
+            }
+            $plan->platforms = $cleanPlatforms;
+            $plan->platform = $cleanPlatforms[0];
+        } elseif ($request->exists('platform') && filled($validated['platform'] ?? null)) {
+            $plat = strtolower(trim((string) $validated['platform']));
+            $plan->platform = $plat;
+            $plan->platforms = [$plat];
         }
 
         if ($request->exists('visual_concept')) {
@@ -468,29 +790,37 @@ class ContentCalendarController extends Controller
                     ], 422);
                 }
                 $plan->status = 'posted';
-                $plan->posted_at = $plan->posted_at ?? now();
+                $plan->posted_at = $plan->posted_at ?? now('Asia/Qatar');
+                $plan->on_time = $plan->computeOnTime($plan->posted_at);
             } else {
                 $plan->status = 'pending';
                 $plan->posted_at = null;
+                $plan->on_time = true;
             }
         } elseif ($request->exists('proof_url') || $request->exists('is_story_verified')) {
             // Entering a valid live URL or checking Story Verified automatically unlocks/marks Posted
             if ($hasValidProof || $hasStoryProof) {
                 $plan->status = 'posted';
-                $plan->posted_at = $plan->posted_at ?? now();
+                $plan->posted_at = $plan->posted_at ?? now('Asia/Qatar');
+                $plan->on_time = $plan->computeOnTime($plan->posted_at);
             } else {
                 $plan->status = 'pending';
                 $plan->posted_at = null;
+                $plan->on_time = true;
             }
         }
 
         $this->syncLegacyColumns($plan);
         $plan->save();
 
+        $monthKey = $this->resolveSummaryMonthForPlan($request, $plan);
+        $targetEditor = $this->resolveTargetEditor($request);
+
         return response()->json([
             'message' => 'Saved.',
             'plan' => $this->serializePlan($plan),
             'weekly_stats' => $this->weeklyStats($plan->week_start_date),
+            'monthly_summary' => $this->buildMonthlySummary($monthKey, $targetEditor),
         ]);
     }
 
@@ -521,7 +851,7 @@ class ContentCalendarController extends Controller
             'days.*.is_reel_skipped' => 'nullable|boolean',
         ]);
 
-        $weekStartCarbon = Carbon::parse($validated['week_start_date'])->startOfWeek(Carbon::MONDAY);
+        $weekStartCarbon = Carbon::parse($validated['week_start_date'], 'Asia/Qatar')->startOfWeek(Carbon::MONDAY);
         $weekStart = $weekStartCarbon->toDateString();
         $days = $validated['days'] ?? [];
         $gateErrors = [];
@@ -538,7 +868,11 @@ class ContentCalendarController extends Controller
         DB::transaction(function () use ($weekStart, $weekStartCarbon, $days, $request, $allowedSkipDays, &$gateErrors) {
             foreach (SocialContentPlan::DAYS_OF_WEEK as $idx => $dayName) {
                 $content = $days[$dayName] ?? [];
-                $existing = SocialContentPlan::where(['week_start_date' => $weekStart, 'day_of_week' => $dayName])->first();
+                $existing = SocialContentPlan::where('week_start_date', $weekStart)
+                    ->where('day_of_week', $dayName)
+                    ->orderBy('sort_order')
+                    ->orderBy('id')
+                    ->first();
 
                 $usesUnifiedFields = array_key_exists('focus', $content)
                     || array_key_exists('format', $content)
@@ -582,13 +916,16 @@ class ContentCalendarController extends Controller
                     if (($content['status'] ?? null) === 'posted' && !$hasValidProof && !$hasStoryProof) {
                         $plan->status = 'pending';
                         $plan->posted_at = null;
+                        $plan->on_time = true;
                         $gateErrors[] = $this->missingProofMessage($plan);
                     } elseif ($wantsPosted && ($hasValidProof || $hasStoryProof)) {
                         $plan->status = 'posted';
-                        $plan->posted_at = $plan->posted_at ?? now();
+                        $plan->posted_at = $plan->posted_at ?? now('Asia/Qatar');
+                        $plan->on_time = $plan->computeOnTime($plan->posted_at);
                     } else {
                         $plan->status = 'pending';
                         $plan->posted_at = null;
+                        $plan->on_time = true;
                     }
 
                     $this->syncLegacyColumns($plan);
@@ -711,10 +1048,12 @@ class ContentCalendarController extends Controller
 
                 if ($turningStoryOn) {
                     $plan->status = 'posted';
-                    $plan->posted_at = $plan->posted_at ?? now();
+                    $plan->posted_at = $plan->posted_at ?? now('Asia/Qatar');
+                    $plan->on_time = $plan->computeOnTime($plan->posted_at);
                 } elseif (empty($plan->proof_url)) {
                     $plan->status = 'pending';
                     $plan->posted_at = null;
+                    $plan->on_time = true;
                 }
             } else {
                 if ($request->exists('is_story_verified') && $plan->isStoryFormat()) {
@@ -734,10 +1073,12 @@ class ContentCalendarController extends Controller
                     }
 
                     $plan->status = 'posted';
-                    $plan->posted_at = $plan->posted_at ?? now();
+                    $plan->posted_at = $plan->posted_at ?? now('Asia/Qatar');
+                    $plan->on_time = $plan->computeOnTime($plan->posted_at);
                 } else {
                     $plan->status = 'pending';
                     $plan->posted_at = null;
+                    $plan->on_time = true;
                     if ($plan->isStoryFormat() && empty($plan->proof_url)) {
                         $plan->is_story_verified = false;
                     }
@@ -747,12 +1088,17 @@ class ContentCalendarController extends Controller
             $this->syncLegacyColumns($plan);
             $plan->save();
 
+            $monthKey = $this->resolveSummaryMonthForPlan($request, $plan);
+            $targetEditor = $this->resolveTargetEditor($request);
+
             return response()->json([
                 'plan' => $this->serializePlan($plan),
                 'status' => $plan->status,
                 'is_story_verified' => $plan->is_story_verified,
                 'proof_url' => $plan->proof_url,
+                'on_time' => (bool) ($plan->on_time ?? true),
                 'weekly_stats' => $this->weeklyStats($plan->week_start_date),
+                'monthly_summary' => $this->buildMonthlySummary($monthKey, $targetEditor),
             ]);
         }
 
@@ -848,8 +1194,9 @@ class ContentCalendarController extends Controller
     }
 
     /**
-     * Mirror unified deliverable columns onto legacy columns so KpiHubController,
-     * DashboardScorecardBuilder, and LaleenCommandCenterService stay 100% consistent.
+     * Mirror unified deliverable columns onto legacy columns cleanly.
+     * IMPORTANT: Never falsely mark `are_stories_posted = true` when a Reel/Video/Post is marked posted —
+     * daily Stories are tracked independently in `social_daily_story_logs`.
      */
     private function syncLegacyColumns(SocialContentPlan $plan): void
     {
@@ -859,21 +1206,16 @@ class ContentCalendarController extends Controller
         if ($plan->isStoryFormat()) {
             $plan->stories_content = $conceptText ?: $plan->stories_content;
             $plan->are_stories_posted = $isPosted;
-            $plan->stories_posted_at = $isPosted ? ($plan->posted_at ?? now()) : null;
+            $plan->stories_posted_at = $isPosted ? ($plan->posted_at ?? now('Asia/Qatar')) : null;
             if (filled($plan->proof_url)) {
                 $plan->reel_link = $plan->proof_url;
             }
         } else {
             $plan->reel_content = $conceptText ?: $plan->reel_content;
-            if (filled($plan->caption_cta)) {
-                $plan->stories_content = $plan->caption_cta;
-            }
             $plan->reel_link = $plan->proof_url;
             $plan->is_reel_skipped = false;
             $plan->is_reel_posted = $isPosted;
-            $plan->are_stories_posted = $isPosted;
-            $plan->reel_posted_at = $isPosted ? ($plan->posted_at ?? now()) : null;
-            $plan->stories_posted_at = $isPosted ? ($plan->posted_at ?? now()) : null;
+            $plan->reel_posted_at = $isPosted ? ($plan->posted_at ?? now('Asia/Qatar')) : null;
         }
     }
 
@@ -914,22 +1256,38 @@ class ContentCalendarController extends Controller
      */
     private function serializePlan(SocialContentPlan $plan): array
     {
+        $postedAtQatar = $plan->posted_at
+            ? $plan->posted_at->copy()->timezone('Asia/Qatar')
+            : null;
+        $isPosted = $plan->isCompleted();
+        $isOnTime = $isPosted ? (bool) ($plan->on_time ?? true) : true;
+
         return [
             'id' => $plan->id,
             'day_of_week' => $plan->day_of_week,
-            'date' => $plan->date,
+            'sort_order' => (int) ($plan->sort_order ?? 0),
+            'date' => $plan->exactDate()->toDateString(),
             'branch' => $plan->effectiveBranch(),
             'assigned_user_id' => $plan->assigned_user_id,
             'assigned_to' => $plan->assigned_to,
             'focus' => $plan->focus,
             'format' => $plan->format,
+            'content_type' => $plan->content_type ?: $plan->deriveContentType(),
+            'is_video' => $plan->isVideo(),
             'is_story_format' => $plan->isStoryFormat(),
+            'platform' => $plan->platform ?: ($plan->effectivePlatforms()[0] ?? 'instagram'),
+            'platforms' => $plan->effectivePlatforms(),
             'visual_concept' => $plan->effectiveVisualConcept(),
             'caption_cta' => $plan->caption_cta,
             'proof_url' => $plan->effectiveProofUrl(),
             'is_story_verified' => (bool) $plan->is_story_verified,
-            'status' => $plan->isCompleted() ? 'posted' : 'pending',
-            'posted_at' => optional($plan->posted_at)->toIso8601String(),
+            'status' => $isPosted ? 'posted' : 'pending',
+            'on_time' => $isOnTime,
+            'posted_at' => optional($postedAtQatar)->toIso8601String(),
+            'posted_at_label' => $postedAtQatar ? $postedAtQatar->format('j M, g:i A') : null,
+            'inline_url' => route('kpi.content-calendar.inline-update', $plan),
+            'toggle_url' => route('kpi.content-calendar.toggle-status', $plan),
+            'destroy_url' => route('kpi.content-calendar.destroy-item', $plan),
         ];
     }
 
@@ -945,7 +1303,7 @@ class ContentCalendarController extends Controller
     {
         $plans = SocialContentPlan::where('week_start_date', $weekStart)->get();
 
-        $totalDays = 7;
+        $totalDays = max(7, $plans->count());
         $completedCount = min($totalDays, $plans->filter(fn (SocialContentPlan $p) => $p->isCompleted())->count());
         $executionPct = $totalDays > 0 ? (int) round(($completedCount / $totalDays) * 100) : 0;
 

@@ -1,4 +1,8 @@
 @if ($canManage)
+    @php
+        $resolvedScope = $settingsScope ?? (($settingsReturnTo ?? 'content') === 'social_media_management' ? 'social_media_management' : 'content');
+        $isContentScope = $resolvedScope === 'content';
+    @endphp
     <template x-teleport="body">
         <div
             id="socialMediaKpiSettingsModal"
@@ -25,8 +29,10 @@
                 <form method="POST" action="{{ route('kpi.social-media.settings.save') }}">
                     @csrf
                     <input type="hidden" name="month_key" value="{{ $selectedMonth }}">
+                    <input type="hidden" name="settings_scope" value="{{ $resolvedScope }}">
                     <input type="hidden" name="return_to" value="{{ $settingsReturnTo ?? 'content' }}">
                     @if (!empty($returnSpecialistId))
+                        <input type="hidden" name="user_id" value="{{ $returnSpecialistId }}">
                         <input type="hidden" name="return_specialist" value="{{ $returnSpecialistId }}">
                     @endif
 
@@ -36,47 +42,76 @@
                         @endif
 
                         <div class="row g-3">
-                            <div class="col-md-6">
-                                <label class="sm-field-lbl" for="sm_stage">Employment Stage</label>
-                                <select id="sm_stage" name="employment_stage" class="form-select sm-control">
-                                    @foreach ($employmentStages as $stKey => $stLabel)
-                                        <option value="{{ $stKey }}" {{ old('employment_stage', $setting->employment_stage) === $stKey ? 'selected' : '' }}>
-                                            {{ $stLabel }}
-                                        </option>
-                                    @endforeach
-                                </select>
-                            </div>
-                            <div class="col-md-6">
-                                <label class="sm-field-lbl" for="sm_offer_stories">Min Offer Stories / Day</label>
-                                <input id="sm_offer_stories" type="number" name="min_offer_stories_per_day" min="0" max="30" value="{{ old('min_offer_stories_per_day', $setting->min_offer_stories_per_day ?? 2) }}" class="form-control sm-control" required>
-                            </div>
-                            <div class="col-md-6">
-                                <label class="sm-field-lbl" for="sm_min_reels">Min Reels / Week (Optional)</label>
-                                <input id="sm_min_reels" type="number" name="min_reels_per_week" min="0" max="50" value="{{ old('min_reels_per_week', $setting->min_reels_per_week) }}" placeholder="e.g. 4" class="form-control sm-control">
-                            </div>
-                            <div class="col-md-6">
-                                <label class="sm-field-lbl" for="sm_min_stories">Min Stories / Day (Optional)</label>
-                                <input id="sm_min_stories" type="number" name="min_stories_per_day" min="0" max="50" value="{{ old('min_stories_per_day', $setting->min_stories_per_day) }}" placeholder="e.g. 5" class="form-control sm-control">
-                            </div>
-                            <div class="col-12">
-                                <div class="sm-divider-box">
-                                    <label class="sm-check-lbl mb-2">
-                                        <input type="checkbox" name="is_baseline_month" value="1" {{ old('is_baseline_month', $setting->is_baseline_month) ? 'checked' : '' }}>
-                                        <span style="color: #f8efe6; font-weight: 600;">Month 1 Baseline Mode</span>
-                                    </label>
-                                    <p class="sm-muted mb-3">Inbound Queries are recorded without penalizing the Social Media Agent KPI score while enabled.</p>
-                                    <div class="row g-3">
-                                        <div class="col-md-6">
-                                            <label class="sm-field-lbl" for="sm_inbound_target">Month 2+ Inbound Queries Target</label>
-                                            <input id="sm_inbound_target" type="number" name="inbound_queries_target" min="1" max="100000" value="{{ old('inbound_queries_target', $setting->inbound_queries_target) }}" placeholder="e.g. 120" class="form-control sm-control">
-                                        </div>
-                                        <div class="col-md-6">
-                                            <label class="sm-field-lbl" for="sm_inf_branch_target">Influencers / Branch Target</label>
-                                            <input id="sm_inf_branch_target" type="number" name="influencers_per_branch_target" min="1" max="20" value="{{ old('influencers_per_branch_target', $setting->influencers_per_branch_target ?? 2) }}" class="form-control sm-control" required>
+                            @if ($isContentScope)
+                                <div class="col-md-6">
+                                    <label class="sm-field-lbl" for="sm_monthly_videos">Monthly Videos Target</label>
+                                    <input
+                                        id="sm_monthly_videos"
+                                        type="number"
+                                        name="monthly_videos_target"
+                                        min="1"
+                                        max="200"
+                                        value="{{ old('monthly_videos_target', $setting->monthlyVideosTarget()) }}"
+                                        class="form-control sm-control"
+                                        required
+                                    >
+                                </div>
+                                <div class="col-md-6">
+                                    <label class="sm-field-lbl" for="sm_daily_stories">Daily Stories Target</label>
+                                    <input
+                                        id="sm_daily_stories"
+                                        type="number"
+                                        name="daily_stories_target"
+                                        min="1"
+                                        max="30"
+                                        value="{{ old('daily_stories_target', $setting->dailyStoriesTarget()) }}"
+                                        class="form-control sm-control"
+                                        required
+                                    >
+                                    <p class="sm-muted mt-1 mb-0" style="font-size: 0.72rem;">Applies all 7 days/week (including weekly off days).</p>
+                                </div>
+                                <div class="col-12">
+                                    <label class="sm-field-lbl" for="sm_stage">Employment Stage</label>
+                                    <select id="sm_stage" name="employment_stage" class="form-select sm-control">
+                                        @foreach ($employmentStages as $stKey => $stLabel)
+                                            <option value="{{ $stKey }}" {{ old('employment_stage', $setting->employment_stage) === $stKey ? 'selected' : '' }}>
+                                                {{ $stLabel }}
+                                            </option>
+                                        @endforeach
+                                    </select>
+                                </div>
+                            @else
+                                <div class="col-12">
+                                    <label class="sm-field-lbl" for="sm_stage">Employment Stage</label>
+                                    <select id="sm_stage" name="employment_stage" class="form-select sm-control">
+                                        @foreach ($employmentStages as $stKey => $stLabel)
+                                            <option value="{{ $stKey }}" {{ old('employment_stage', $setting->employment_stage) === $stKey ? 'selected' : '' }}>
+                                                {{ $stLabel }}
+                                            </option>
+                                        @endforeach
+                                    </select>
+                                </div>
+                                <div class="col-12">
+                                    <div class="sm-divider-box">
+                                        <label class="sm-check-lbl mb-2">
+                                            <input type="checkbox" name="is_baseline_month" value="1" {{ old('is_baseline_month', $setting->is_baseline_month) ? 'checked' : '' }}>
+                                            <span style="color: #f8efe6; font-weight: 600;">Month 1 Baseline Mode</span>
+                                        </label>
+                                        <p class="sm-muted mb-3">Inbound Queries are recorded without penalizing the Social Media Agent KPI score while enabled.</p>
+                                        <div class="row g-3">
+                                            <div class="col-md-6">
+                                                <label class="sm-field-lbl" for="sm_inbound_target">Month 2+ Inbound Queries Target</label>
+                                                <input id="sm_inbound_target" type="number" name="inbound_queries_target" min="1" max="100000" value="{{ old('inbound_queries_target', $setting->inbound_queries_target) }}" placeholder="e.g. 120" class="form-control sm-control">
+                                            </div>
+                                            <div class="col-md-6">
+                                                <label class="sm-field-lbl" for="sm_inf_branch_target">Influencers / Branch Target</label>
+                                                <input id="sm_inf_branch_target" type="number" name="influencers_per_branch_target" min="1" max="20" value="{{ old('influencers_per_branch_target', $setting->influencers_per_branch_target ?? 2) }}" class="form-control sm-control" required>
+                                            </div>
                                         </div>
                                     </div>
                                 </div>
-                            </div>
+                            @endif
+
                             <div class="col-md-6">
                                 <label class="sm-field-lbl" for="sm_hours">Working Hours</label>
                                 <input id="sm_hours" type="text" name="working_hours" value="{{ old('working_hours', $setting->working_hours) }}" placeholder="e.g. 10:00 AM - 7:00 PM QAT" class="form-control sm-control">

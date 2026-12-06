@@ -7,7 +7,7 @@
     $pDm = $pillars['dm_management'];
     $pInf = $pillars['influencers'];
     $pInbound = $pillars['inbound_queries'];
-    $setting = $scorecard['setting'];
+    $setting = $scorecard['agent_scorecard']['setting'] ?? $scorecard['setting'];
 
     $staffOptions = $agents->isNotEmpty() ? $agents : $specialists;
     $staffIdVal = $selectedAgent?->id ?? $selectedSpecialist?->id;
@@ -127,8 +127,10 @@
 
     @include('kpi.social-media.partials._settings-modal', [
         'settingsTitle' => 'Social Media Management Settings',
+        'settingsScope' => 'social_media_management',
         'settingsReturnTo' => 'social_media_management',
         'returnSpecialistId' => $staffIdVal,
+        'setting' => $setting,
     ])
 </div>
 

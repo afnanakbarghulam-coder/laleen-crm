@@ -309,9 +309,12 @@ class SocialMediaKpiController extends Controller
         $validated = $request->validate([
             'month_key' => ['required', 'regex:/^\d{4}-\d{2}$/'],
             'user_id' => ['nullable', 'integer', 'exists:users,id'],
+            'settings_scope' => ['nullable', Rule::in(['content', 'social_media_management', 'all'])],
+            'monthly_videos_target' => ['nullable', 'integer', 'min:1', 'max:200'],
+            'daily_stories_target' => ['nullable', 'integer', 'min:1', 'max:30'],
             'min_reels_per_week' => ['nullable', 'integer', 'min:0', 'max:50'],
             'min_stories_per_day' => ['nullable', 'integer', 'min:0', 'max:50'],
-            'min_offer_stories_per_day' => ['required', 'integer', 'min:0', 'max:30'],
+            'min_offer_stories_per_day' => ['nullable', 'integer', 'min:0', 'max:30'],
             'inbound_queries_target' => ['nullable', 'integer', 'min:1', 'max:100000'],
             'influencers_per_branch_target' => ['nullable', 'integer', 'min:1', 'max:20'],
             'is_baseline_month' => ['nullable', 'boolean'],
@@ -321,29 +324,79 @@ class SocialMediaKpiController extends Controller
         ]);
 
         $targetUserId = !empty($validated['user_id']) ? (int) $validated['user_id'] : null;
+        $scope = strtolower(trim((string) ($validated['settings_scope'] ?? 'all')));
+        $existing = SocialMediaKpiSetting::where('month_key', $validated['month_key'])
+            ->where(function ($q) use ($targetUserId) {
+                if ($targetUserId === null) {
+                    $q->whereNull('user_id');
+                } else {
+                    $q->where('user_id', $targetUserId);
+                }
+            })
+            ->first();
+
+        $effectiveFallback = $existing ?? SocialMediaKpiSetting::resolveEffective($validated['month_key'], $targetUserId);
 
         $payload = [
-            'min_reels_per_week' => $validated['min_reels_per_week'] ?? null,
-            'min_stories_per_day' => $validated['min_stories_per_day'] ?? null,
-            'min_offer_stories_per_day' => (int) $validated['min_offer_stories_per_day'],
-            'inbound_queries_target' => $validated['inbound_queries_target'] ?? null,
-            'is_baseline_month' => $request->boolean('is_baseline_month'),
             'employment_stage' => $validated['employment_stage'],
             'working_hours' => filled($validated['working_hours'] ?? null) ? trim((string) $validated['working_hours']) : null,
             'weekly_off' => filled($validated['weekly_off'] ?? null) ? trim((string) $validated['weekly_off']) : null,
             'updated_by' => $user->id,
         ];
-        if (Schema::hasColumn('social_media_kpi_settings', 'influencers_per_branch_target')) {
-            $payload['influencers_per_branch_target'] = max(1, (int) ($validated['influencers_per_branch_target'] ?? 2));
+
+        if ($scope === 'content') {
+            if (Schema::hasColumn('social_media_kpi_settings', 'monthly_videos_target')) {
+                $payload['monthly_videos_target'] = max(1, (int) ($validated['monthly_videos_target'] ?? $effectiveFallback->monthlyVideosTarget()));
+            }
+            if (Schema::hasColumn('social_media_kpi_settings', 'daily_stories_target')) {
+                $payload['daily_stories_target'] = max(1, (int) ($validated['daily_stories_target'] ?? $effectiveFallback->dailyStoriesTarget()));
+            }
+            // Preserve non-Content fields on existing row / defaults
+            $payload['min_offer_stories_per_day'] = $existing ? (int) ($existing->min_offer_stories_per_day ?? 0) : 0;
+            $payload['is_baseline_month'] = (bool) ($existing?->is_baseline_month ?? false);
+            $payload['inbound_queries_target'] = $existing?->inbound_queries_target;
+            if (Schema::hasColumn('social_media_kpi_settings', 'influencers_per_branch_target')) {
+                $payload['influencers_per_branch_target'] = max(1, (int) ($existing?->influencers_per_branch_target ?? 2));
+            }
+        } elseif ($scope === 'social_media_management') {
+            $payload['is_baseline_month'] = $request->boolean('is_baseline_month');
+            $payload['inbound_queries_target'] = $validated['inbound_queries_target'] ?? null;
+            if (Schema::hasColumn('social_media_kpi_settings', 'influencers_per_branch_target')) {
+                $payload['influencers_per_branch_target'] = max(1, (int) ($validated['influencers_per_branch_target'] ?? 2));
+            }
+            // Preserve Editor targets cleanly
+            if (Schema::hasColumn('social_media_kpi_settings', 'monthly_videos_target')) {
+                $payload['monthly_videos_target'] = $effectiveFallback->monthlyVideosTarget();
+            }
+            if (Schema::hasColumn('social_media_kpi_settings', 'daily_stories_target')) {
+                $payload['daily_stories_target'] = $effectiveFallback->dailyStoriesTarget();
+            }
+            $payload['min_offer_stories_per_day'] = $existing ? (int) ($existing->min_offer_stories_per_day ?? 0) : 0;
+        } else {
+            if (Schema::hasColumn('social_media_kpi_settings', 'monthly_videos_target')) {
+                $payload['monthly_videos_target'] = max(1, (int) ($validated['monthly_videos_target'] ?? $effectiveFallback->monthlyVideosTarget()));
+            }
+            if (Schema::hasColumn('social_media_kpi_settings', 'daily_stories_target')) {
+                $payload['daily_stories_target'] = max(1, (int) ($validated['daily_stories_target'] ?? $effectiveFallback->dailyStoriesTarget()));
+            }
+            $payload['min_reels_per_week'] = $validated['min_reels_per_week'] ?? null;
+            $payload['min_stories_per_day'] = $validated['min_stories_per_day'] ?? null;
+            $payload['min_offer_stories_per_day'] = (int) ($validated['min_offer_stories_per_day'] ?? 0);
+            $payload['inbound_queries_target'] = $validated['inbound_queries_target'] ?? null;
+            $payload['is_baseline_month'] = $request->boolean('is_baseline_month');
+            if (Schema::hasColumn('social_media_kpi_settings', 'influencers_per_branch_target')) {
+                $payload['influencers_per_branch_target'] = max(1, (int) ($validated['influencers_per_branch_target'] ?? 2));
+            }
         }
 
-        SocialMediaKpiSetting::updateOrCreate(
-            [
+        if ($existing) {
+            $existing->update($payload);
+        } else {
+            SocialMediaKpiSetting::create(array_merge([
                 'month_key' => $validated['month_key'],
                 'user_id' => $targetUserId,
-            ],
-            $payload
-        );
+            ], $payload));
+        }
 
         $returnTo = strtolower(trim((string) $request->input('return_to', 'content')));
         $targetRoute = $returnTo === 'social_media_management'
@@ -1548,7 +1601,7 @@ class SocialMediaKpiController extends Controller
             'selectedAgent' => $selectedAgent,
             'selectedSpecialist' => $selectedSpecialist,
             'scorecard' => $scorecard,
-            'weeklyCalendar' => $this->buildWeeklyCalendarSummary($selectedMonth),
+            'weeklyCalendar' => $this->buildWeeklyCalendarSummary($selectedMonth, $scorecard['editor_scorecard'] ?? []),
             'isAdmin' => (bool) ($user && $user->isAdmin()),
             'canManage' => $canManage,
             'canUploadGraphics' => $this->canExecuteEditorWork($user),
@@ -1568,11 +1621,15 @@ class SocialMediaKpiController extends Controller
     }
 
     /**
-     * Build a live weekly summary from `social_content_plans` for the planner card on the Hub.
+     * Build a live Content Calendar summary for the Marketing -> Content hub card,
+     * scoped to the selected Editor and Month:
+     *   - Current month: "X / 25 videos · Y / 4 stories today"
+     *   - Past month:    "X / 25 videos · Y% stories"
      *
-     * @return array{week_start: string, week_label: string, is_current_week: bool, completed_count: int, total_days: int, pct: int}
+     * @param  array<string, mixed>  $editorScorecard
+     * @return array<string, mixed>
      */
-    private function buildWeeklyCalendarSummary(string $selectedMonth): array
+    private function buildWeeklyCalendarSummary(string $selectedMonth, array $editorScorecard = []): array
     {
         $nowQatar = now('Asia/Qatar');
         $currentMonday = $nowQatar->copy()->startOfWeek(Carbon::MONDAY);
@@ -1604,8 +1661,20 @@ class SocialMediaKpiController extends Controller
 
         if (Schema::hasTable('social_content_plans')) {
             $plans = SocialContentPlan::where('week_start_date', $weekStartStr)->get();
+            $totalDays = max(7, $plans->count());
             $completedCount = min($totalDays, $plans->filter(fn (SocialContentPlan $p) => $p->isCompleted())->count());
         }
+
+        $pCal = $editorScorecard['pillars']['calendar_execution'] ?? [];
+        $videosPosted = (int) ($pCal['videos_posted'] ?? 0);
+        $videosTarget = max(1, (int) ($pCal['videos_target'] ?? SocialMediaKpiSetting::DEFAULT_MONTHLY_VIDEOS_TARGET));
+        $dailyStoriesTarget = max(1, (int) ($pCal['daily_stories_target'] ?? SocialMediaKpiSetting::DEFAULT_DAILY_STORIES_TARGET));
+        $todayStoriesCount = (int) ($pCal['today_stories_count'] ?? 0);
+        $storiesPct = (int) round((float) ($pCal['stories_pct'] ?? 0));
+
+        $metaLabel = $isCurrentMonth
+            ? "{$videosPosted} / {$videosTarget} videos · {$todayStoriesCount} / {$dailyStoriesTarget} stories today"
+            : "{$videosPosted} / {$videosTarget} videos · {$storiesPct}% stories";
 
         return [
             'week_start' => $weekStartStr,
@@ -1614,6 +1683,12 @@ class SocialMediaKpiController extends Controller
             'completed_count' => $completedCount,
             'total_days' => $totalDays,
             'pct' => (int) round(($completedCount / $totalDays) * 100),
+            'videos_posted' => $videosPosted,
+            'videos_target' => $videosTarget,
+            'today_stories_count' => $todayStoriesCount,
+            'daily_stories_target' => $dailyStoriesTarget,
+            'stories_pct' => $storiesPct,
+            'meta_label' => $metaLabel,
         ];
     }
 
