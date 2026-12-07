@@ -184,6 +184,9 @@ class SocialMediaKpiController extends Controller
             'equipmentOptions' => SocialMediaInfluencerCollab::EQUIPMENT_OPTIONS,
             'expectedResultsOptions' => SocialMediaInfluencerCollab::EXPECTED_RESULTS_OPTIONS,
             'rawFootageOptions' => SocialMediaInfluencerCollab::RAW_FOOTAGE_OPTIONS,
+            'brandAestheticFitOptions' => SocialMediaInfluencerCollab::BRAND_AESTHETIC_FIT_OPTIONS,
+            'hairLengthOptions' => SocialMediaInfluencerCollab::HAIR_LENGTH_OPTIONS,
+            'spokenLanguageOptions' => SocialMediaInfluencerCollab::SPOKEN_LANGUAGE_OPTIONS,
         ]));
     }
 
@@ -253,6 +256,9 @@ class SocialMediaKpiController extends Controller
             'equipmentOptions' => SocialMediaInfluencerCollab::EQUIPMENT_OPTIONS,
             'expectedResultsOptions' => SocialMediaInfluencerCollab::EXPECTED_RESULTS_OPTIONS,
             'rawFootageOptions' => SocialMediaInfluencerCollab::RAW_FOOTAGE_OPTIONS,
+            'brandAestheticFitOptions' => SocialMediaInfluencerCollab::BRAND_AESTHETIC_FIT_OPTIONS,
+            'hairLengthOptions' => SocialMediaInfluencerCollab::HAIR_LENGTH_OPTIONS,
+            'spokenLanguageOptions' => SocialMediaInfluencerCollab::SPOKEN_LANGUAGE_OPTIONS,
         ]));
     }
 
@@ -1027,6 +1033,11 @@ class SocialMediaKpiController extends Controller
             'handle' => ['nullable', 'string', 'max:120'],
             'platform' => ['required', Rule::in(array_keys(SocialMediaInfluencerCollab::PLATFORMS))],
             'follower_engagement' => ['nullable', 'string', 'max:120'],
+            'brand_aesthetic_fit' => ['nullable', Rule::in(array_keys(SocialMediaInfluencerCollab::BRAND_AESTHETIC_FIT_OPTIONS))],
+            'hair_length' => ['nullable', Rule::in(array_keys(SocialMediaInfluencerCollab::HAIR_LENGTH_OPTIONS))],
+            'spoken_language' => ['nullable', Rule::in(array_keys(SocialMediaInfluencerCollab::SPOKEN_LANGUAGE_OPTIONS))],
+            'shoot_dress_code' => ['nullable', 'string', 'max:255'],
+            'dress_code_confirmed' => ['nullable', 'boolean'],
             'visit_date' => ['nullable', 'date'],
             'arrival_time' => ['nullable', 'string', 'max:32'],
             'estimated_duration' => ['nullable', 'string', 'max:80'],
@@ -1077,6 +1088,11 @@ class SocialMediaKpiController extends Controller
             'handle' => filled($validated['handle'] ?? null) ? trim((string) $validated['handle']) : null,
             'platform' => $validated['platform'],
             'follower_engagement' => filled($validated['follower_engagement'] ?? null) ? trim((string) $validated['follower_engagement']) : null,
+            'brand_aesthetic_fit' => filled($validated['brand_aesthetic_fit'] ?? null) ? trim((string) $validated['brand_aesthetic_fit']) : null,
+            'hair_length' => filled($validated['hair_length'] ?? null) ? trim((string) $validated['hair_length']) : null,
+            'spoken_language' => filled($validated['spoken_language'] ?? null) ? trim((string) $validated['spoken_language']) : null,
+            'shoot_dress_code' => filled($validated['shoot_dress_code'] ?? null) ? trim((string) $validated['shoot_dress_code']) : null,
+            'dress_code_confirmed' => $request->boolean('dress_code_confirmed'),
             'visit_date' => $visitDate,
             'arrival_time' => filled($validated['arrival_time'] ?? null) ? trim((string) $validated['arrival_time']) : null,
             'estimated_duration' => filled($validated['estimated_duration'] ?? null) ? trim((string) $validated['estimated_duration']) : null,
@@ -1154,6 +1170,11 @@ class SocialMediaKpiController extends Controller
                 'handle',
                 'platform',
                 'follower_engagement',
+                'brand_aesthetic_fit',
+                'hair_length',
+                'spoken_language',
+                'shoot_dress_code',
+                'dress_code_confirmed',
                 'visit_date',
                 'arrival_time',
                 'estimated_duration',
@@ -1206,6 +1227,11 @@ class SocialMediaKpiController extends Controller
             'handle' => ['nullable', 'string', 'max:120'],
             'platform' => ['nullable', Rule::in(array_keys(SocialMediaInfluencerCollab::PLATFORMS))],
             'follower_engagement' => ['nullable', 'string', 'max:120'],
+            'brand_aesthetic_fit' => ['nullable', Rule::in(array_keys(SocialMediaInfluencerCollab::BRAND_AESTHETIC_FIT_OPTIONS))],
+            'hair_length' => ['nullable', Rule::in(array_keys(SocialMediaInfluencerCollab::HAIR_LENGTH_OPTIONS))],
+            'spoken_language' => ['nullable', Rule::in(array_keys(SocialMediaInfluencerCollab::SPOKEN_LANGUAGE_OPTIONS))],
+            'shoot_dress_code' => ['nullable', 'string', 'max:255'],
+            'dress_code_confirmed' => ['nullable', 'boolean'],
             'visit_date' => ['nullable', 'date'],
             'arrival_time' => ['nullable', 'string', 'max:32'],
             'estimated_duration' => ['nullable', 'string', 'max:80'],
@@ -1238,6 +1264,10 @@ class SocialMediaKpiController extends Controller
         $nullableStrings = [
             'handle',
             'follower_engagement',
+            'brand_aesthetic_fit',
+            'hair_length',
+            'spoken_language',
+            'shoot_dress_code',
             'arrival_time',
             'estimated_duration',
             'primary_focus',
@@ -1301,6 +1331,10 @@ class SocialMediaKpiController extends Controller
         if (array_key_exists('expected_live_date', $validated)) {
             $patch['expected_live_date'] = !empty($validated['expected_live_date']) ? Carbon::parse($validated['expected_live_date'])->toDateString() : null;
         }
+        if (!$request->boolean('_deliverables_submit') && ($request->boolean('_form_edit') || $request->has('dress_code_confirmed'))) {
+            $patch['dress_code_confirmed'] = $request->boolean('dress_code_confirmed');
+        }
+
         if ($request->boolean('_deliverables_submit')) {
             $liveUrl = array_key_exists('live_post_url', $patch) ? $patch['live_post_url'] : $collab->live_post_url;
             $driveUrl = array_key_exists('drive_folder_url', $patch) ? $patch['drive_folder_url'] : $collab->drive_folder_url;

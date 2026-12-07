@@ -227,10 +227,72 @@
             </div>
         </section>
 
-        {{-- 2. Scheduling & Location --}}
+        {{-- 2. Creator Screening & Shoot Details --}}
         <section class="inf-section">
             <div class="inf-section-head">
                 <span class="inf-section-num">2</span>
+                <h2 class="inf-section-title">Creator Screening &amp; Shoot Details</h2>
+            </div>
+
+            <div class="row g-3">
+                <div class="col-md-6">
+                    <label class="sm-field-lbl" for="f_brand_aesthetic_fit">On-Camera Presence &amp; Brand Fit</label>
+                    <select id="f_brand_aesthetic_fit" name="brand_aesthetic_fit" class="form-select sm-control">
+                        <option value="">Select brand fit...</option>
+                        @foreach (($brandAestheticFitOptions ?? \App\Models\SocialMediaInfluencerCollab::BRAND_AESTHETIC_FIT_OPTIONS) as $fitKey => $fitLabel)
+                            <option value="{{ $fitKey }}" {{ $val('brand_aesthetic_fit') === $fitKey ? 'selected' : '' }}>{{ $fitLabel }}</option>
+                        @endforeach
+                    </select>
+                </div>
+                <div class="col-md-6">
+                    <label class="sm-field-lbl" for="f_hair_length">Hair Length (For Hair Services)</label>
+                    <select id="f_hair_length" name="hair_length" class="form-select sm-control">
+                        <option value="">Select hair length...</option>
+                        @foreach (($hairLengthOptions ?? \App\Models\SocialMediaInfluencerCollab::HAIR_LENGTH_OPTIONS) as $hlKey => $hlLabel)
+                            <option value="{{ $hlKey }}" {{ $val('hair_length') === $hlKey ? 'selected' : '' }}>{{ $hlLabel }}</option>
+                        @endforeach
+                    </select>
+                </div>
+                <div class="col-md-6">
+                    <label class="sm-field-lbl" for="f_spoken_language">Spoken Communication &amp; Language</label>
+                    <select id="f_spoken_language" name="spoken_language" class="form-select sm-control">
+                        <option value="">Select language...</option>
+                        @foreach (($spokenLanguageOptions ?? \App\Models\SocialMediaInfluencerCollab::SPOKEN_LANGUAGE_OPTIONS) as $langKey => $langLabel)
+                            <option value="{{ $langKey }}" {{ $val('spoken_language') === $langKey ? 'selected' : '' }}>{{ $langLabel }}</option>
+                        @endforeach
+                    </select>
+                </div>
+                <div class="col-md-6">
+                    <div class="d-flex justify-content-between align-items-center mb-1">
+                        <label class="sm-field-lbl mb-0" for="f_shoot_dress_code">Shoot Dress Code</label>
+                        <label class="sm-check-lbl mb-0" for="f_dress_code_confirmed" style="font-size: 0.76rem; color: #e5b8a8;">
+                            <input type="hidden" name="dress_code_confirmed" value="0">
+                            <input
+                                id="f_dress_code_confirmed"
+                                type="checkbox"
+                                name="dress_code_confirmed"
+                                value="1"
+                                {{ (bool) $val('dress_code_confirmed', false) ? 'checked' : '' }}
+                            >
+                            <span>Confirmed</span>
+                        </label>
+                    </div>
+                    <input
+                        id="f_shoot_dress_code"
+                        type="text"
+                        name="shoot_dress_code"
+                        value="{{ $val('shoot_dress_code') }}"
+                        placeholder="e.g., Solid neutral tones (white, beige, black, blush) — no busy prints"
+                        class="form-control sm-control"
+                    >
+                </div>
+            </div>
+        </section>
+
+        {{-- 3. Scheduling & Location --}}
+        <section class="inf-section">
+            <div class="inf-section-head">
+                <span class="inf-section-num">3</span>
                 <h2 class="inf-section-title">Scheduling &amp; Location</h2>
             </div>
 
@@ -258,10 +320,10 @@
             </div>
         </section>
 
-        {{-- 3. The Exchange (Collaboration Terms) — Searchable CRM Services + Auto-Total QAR --}}
+        {{-- 4. The Exchange (Collaboration Terms) — Searchable CRM Services + Auto-Total QAR --}}
         <section class="inf-section">
             <div class="inf-section-head">
-                <span class="inf-section-num">3</span>
+                <span class="inf-section-num">4</span>
                 <h2 class="inf-section-title">The Exchange (Collaboration Terms)</h2>
             </div>
 
@@ -358,10 +420,10 @@
             </div>
         </section>
 
-        {{-- 4. Content Strategy & Deliverables --}}
+        {{-- 5. Content Strategy & Deliverables --}}
         <section class="inf-section">
             <div class="inf-section-head">
-                <span class="inf-section-num">4</span>
+                <span class="inf-section-num">5</span>
                 <h2 class="inf-section-title">Content Strategy &amp; Deliverables</h2>
             </div>
 
@@ -398,10 +460,10 @@
             </div>
         </section>
 
-        {{-- 5. Production & Quality Details --}}
+        {{-- 6. Production & Quality Details --}}
         <section class="inf-section">
             <div class="inf-section-head">
-                <span class="inf-section-num">5</span>
+                <span class="inf-section-num">6</span>
                 <h2 class="inf-section-title">Production &amp; Quality Details</h2>
             </div>
 
@@ -431,10 +493,10 @@
             </div>
         </section>
 
-        {{-- 6. Expected Results & Timeline --}}
+        {{-- 7. Expected Results & Timeline --}}
         <section class="inf-section">
             <div class="inf-section-head">
-                <span class="inf-section-num">6</span>
+                <span class="inf-section-num">7</span>
                 <h2 class="inf-section-title">Expected Results &amp; Timeline</h2>
             </div>
 

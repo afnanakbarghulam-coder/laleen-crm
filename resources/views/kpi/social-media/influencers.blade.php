@@ -142,6 +142,30 @@
                                     <div class="sm-muted">
                                         {{ $collab->handle ?: '—' }} &middot; {{ $collab->platformLabel() }}
                                     </div>
+                                    @if ($collab->hasScreeningDetails())
+                                        <div class="d-flex flex-wrap align-items-center gap-1 mt-1">
+                                            @if ($collab->brandAestheticFitLabel())
+                                                <span class="sm-status-pill {{ $collab->brandAestheticFitTone() }}" style="font-size: 0.66rem; padding: 1px 7px;">
+                                                    {{ $collab->brandAestheticFitLabel() }}
+                                                </span>
+                                            @endif
+                                            @if ($collab->spokenLanguageLabel())
+                                                <span class="sm-chip" style="font-size: 0.66rem; padding: 1px 7px;">
+                                                    {{ $collab->spokenLanguageLabel() }}
+                                                </span>
+                                            @endif
+                                            @if ($collab->hairLengthLabel() && $collab->hair_length !== 'na')
+                                                <span class="sm-chip" style="font-size: 0.66rem; padding: 1px 7px;">
+                                                    Hair: {{ $collab->hairLengthLabel() }}
+                                                </span>
+                                            @endif
+                                            @if ($collab->dress_code_confirmed)
+                                                <span class="sm-status-pill is-emerald" style="font-size: 0.66rem; padding: 1px 7px;">
+                                                    &#10003; Dress Code
+                                                </span>
+                                            @endif
+                                        </div>
+                                    @endif
                                 </td>
                                 <td class="sm-num">
                                     <div style="color: #f8efe6;">

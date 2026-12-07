@@ -93,6 +93,11 @@
         filled($collab->notes) ? ['label' => 'Additional Notes', 'value' => $collab->notes, 'full' => true, 'preline' => true] : null,
     ]));
 
+    $hasScreeningBlock = $collab->hasScreeningDetails();
+    $brandFitLabel = $collab->brandAestheticFitLabel();
+    $hairLengthLabel = $collab->hairLengthLabel();
+    $spokenLanguageLabel = $collab->spokenLanguageLabel();
+
     $branchBriefPayload = $collab->branchBriefText();
 @endphp
 
@@ -504,6 +509,50 @@
                 @endforeach
             </div>
         </section>
+
+        {{-- Group 1b: Creator Screening & Shoot Details (Only Shown When Populated) --}}
+        @if ($hasScreeningBlock)
+            <section class="inf-brief-group">
+                <h2 class="inf-brief-group-title">Creator Screening &amp; Shoot Details</h2>
+                <div class="inf-kv-grid">
+                    @if ($brandFitLabel)
+                        <div>
+                            <div class="inf-kv-label">On-Camera &amp; Brand Fit</div>
+                            <div class="mt-1">
+                                <span class="sm-status-pill {{ $collab->brandAestheticFitTone() }}">{{ $brandFitLabel }}</span>
+                            </div>
+                        </div>
+                    @endif
+                    @if ($hairLengthLabel)
+                        <div>
+                            <div class="inf-kv-label">Hair Length</div>
+                            <div class="inf-kv-val">{{ $hairLengthLabel }}</div>
+                        </div>
+                    @endif
+                    @if ($spokenLanguageLabel)
+                        <div>
+                            <div class="inf-kv-label">Spoken Language</div>
+                            <div class="inf-kv-val">{{ $spokenLanguageLabel }}</div>
+                        </div>
+                    @endif
+                    @if (filled($collab->shoot_dress_code) || $collab->dress_code_confirmed)
+                        <div style="grid-column: 1 / -1;">
+                            <div class="inf-kv-label">Shoot Dress Code</div>
+                            <div class="d-flex align-items-center flex-wrap gap-2 mt-1">
+                                @if (filled($collab->shoot_dress_code))
+                                    <span class="inf-kv-val">{{ $collab->shoot_dress_code }}</span>
+                                @endif
+                                @if ($collab->dress_code_confirmed)
+                                    <span class="sm-status-pill is-emerald">&#10003; Confirmed</span>
+                                @else
+                                    <span class="sm-chip">Pending Confirmation</span>
+                                @endif
+                            </div>
+                        </div>
+                    @endif
+                </div>
+            </section>
+        @endif
 
         {{-- Group 2: Services & Exchange --}}
         @if ($hasServicesBlock)

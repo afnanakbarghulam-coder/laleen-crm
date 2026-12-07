@@ -65,6 +65,28 @@ class SocialMediaInfluencerCollab extends Model
         'TBD',
     ];
 
+    public const BRAND_AESTHETIC_FIT_OPTIONS = [
+        'strong_fit' => 'Strong Brand Fit',
+        'moderate_fit' => 'Moderate Fit',
+        'not_a_fit' => 'Not a Fit',
+    ];
+
+    public const HAIR_LENGTH_OPTIONS = [
+        'na' => 'N/A (Non-Hair Service)',
+        'short' => 'Short',
+        'medium' => 'Medium (Shoulder-Length)',
+        'long' => 'Long',
+        'extra_long' => 'Extra Long',
+    ];
+
+    public const SPOKEN_LANGUAGE_OPTIONS = [
+        'english' => 'Fluent English',
+        'urdu' => 'Fluent Urdu',
+        'english_urdu' => 'Fluent English & Urdu',
+        'arabic' => 'Arabic',
+        'visual_only' => 'Visual Only (No Speaking)',
+    ];
+
     public const BRANCH_MONTHLY_TARGET = 2;
     public const TOTAL_MONTHLY_TARGET = 4;
 
@@ -82,6 +104,11 @@ class SocialMediaInfluencerCollab extends Model
         'handle',
         'platform',
         'follower_engagement',
+        'brand_aesthetic_fit',
+        'hair_length',
+        'spoken_language',
+        'shoot_dress_code',
+        'dress_code_confirmed',
         'visit_date',
         'arrival_time',
         'estimated_duration',
@@ -126,6 +153,7 @@ class SocialMediaInfluencerCollab extends Model
         'service_2_id' => 'integer',
         'service_3_id' => 'integer',
         'estimated_services_value_qar' => 'decimal:2',
+        'dress_code_confirmed' => 'boolean',
         'audience_approved_by_management' => 'boolean',
         'posted_within_72h_with_link' => 'boolean',
         'clean_video_saved_to_drive' => 'boolean',
@@ -252,6 +280,51 @@ class SocialMediaInfluencerCollab extends Model
         return self::APPROVAL_STATUSES[$this->approval_status] ?? 'Pending Approval';
     }
 
+    public function brandAestheticFitLabel(): ?string
+    {
+        if (empty($this->brand_aesthetic_fit)) {
+            return null;
+        }
+
+        return self::BRAND_AESTHETIC_FIT_OPTIONS[$this->brand_aesthetic_fit] ?? $this->brand_aesthetic_fit;
+    }
+
+    public function brandAestheticFitTone(): string
+    {
+        return match ($this->brand_aesthetic_fit) {
+            'strong_fit' => 'is-emerald',
+            'not_a_fit' => 'is-rose',
+            default => 'is-amber',
+        };
+    }
+
+    public function hairLengthLabel(): ?string
+    {
+        if (empty($this->hair_length)) {
+            return null;
+        }
+
+        return self::HAIR_LENGTH_OPTIONS[$this->hair_length] ?? $this->hair_length;
+    }
+
+    public function spokenLanguageLabel(): ?string
+    {
+        if (empty($this->spoken_language)) {
+            return null;
+        }
+
+        return self::SPOKEN_LANGUAGE_OPTIONS[$this->spoken_language] ?? $this->spoken_language;
+    }
+
+    public function hasScreeningDetails(): bool
+    {
+        return filled($this->brand_aesthetic_fit)
+            || filled($this->hair_length)
+            || filled($this->spoken_language)
+            || filled($this->shoot_dress_code)
+            || (bool) $this->dress_code_confirmed;
+    }
+
     public function branchBriefText(): string
     {
         $lines = [
@@ -271,6 +344,13 @@ class SocialMediaInfluencerCollab extends Model
                 . ($this->estimated_services_value_qar !== null ? (' (' . number_format((float) $this->estimated_services_value_qar, 0) . ' QAR)') : '');
         }
 
+        if ($this->hairLengthLabel()) {
+            $lines[] = 'Hair Length: ' . $this->hairLengthLabel();
+        }
+        if (filled($this->shoot_dress_code)) {
+            $lines[] = 'Dress Code: ' . $this->shoot_dress_code
+                . ($this->dress_code_confirmed ? ' (Confirmed)' : '');
+        }
         if ($this->filming_by) {
             $lines[] = "Filming By: {$this->filming_by}";
         }
