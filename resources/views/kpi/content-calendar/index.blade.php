@@ -7,8 +7,26 @@
         && !auth()->user()->isSocialMediaAgent();
     $canDeletePlan = auth()->check() && auth()->user()->isAdmin();
     $todayQatarStr = $todayQatarStr ?? now('Asia/Qatar')->toDateString();
-    $isCurrentWeek = $weekStart->toDateString() === now('Asia/Qatar')->startOfWeek(\Carbon\Carbon::MONDAY)->toDateString();
-    $rangeDisplay = $weekStart->format('j M') . ' – ' . $weekEnd->format('j M, Y');
+    $displayStart = $displayStart ?? $weekStart;
+    $displayEnd = $displayEnd ?? $weekEnd;
+    $isCurrentWeek = $isCurrentWeek ?? now('Asia/Qatar')->startOfDay()->betweenIncluded($displayStart->copy()->startOfDay(), $displayEnd->copy()->startOfDay());
+    $rangeDisplay = $rangeDisplay ?? \App\Http\Controllers\Kpi\ContentCalendarController::formatSliceRange($displayStart, $displayEnd);
+    $activeMonth = $activeMonth ?? $displayStart->format('Y-m');
+
+    if (!isset($visibleDays)) {
+        $visibleDays = [];
+        for ($cursor = $displayStart->copy()->startOfDay(); $cursor->lte($displayEnd->copy()->startOfDay()); $cursor->addDay()) {
+            $visibleDays[] = [
+                'day_name' => $cursor->format('l'),
+                'date' => $cursor->copy(),
+                'date_str' => $cursor->toDateString(),
+            ];
+        }
+    }
+    $visibleDayCount = count($visibleDays);
+    $sliceDaysRangeLabel = $displayStart->isSameDay($displayEnd)
+        ? $displayStart->format('l')
+        : ($displayStart->format('l') . '–' . $displayEnd->format('l'));
 
     $proTipsList = $weekMeta ? $weekMeta->normalizedProTips() : [];
     $hasWeekMeta = $weekMeta && ($weekMeta->hasAnyMetadata() || filled($weekMeta->source_pdf_name));
@@ -61,17 +79,38 @@
     $dailyStoriesTarget = max(1, (int) ($monthlySummary['daily_stories_target'] ?? 4));
     $storyPillNumbers = range(1, min(10, max(4, $dailyStoriesTarget)));
 
-    $daysGrouped = $daysGrouped ?? collect(\App\Models\SocialContentPlan::DAYS_OF_WEEK)->mapWithKeys(function ($dayName) use ($days) {
+    $daysGrouped = $daysGrouped ?? collect($visibleDays)->mapWithKeys(function (array $dayMeta) use ($days) {
+        $dayName = $dayMeta['day_name'];
+
         return [$dayName => $days->filter(fn ($p) => $p && \App\Models\SocialContentPlan::normalizeDayName($p->day_of_week) === $dayName)->values()];
     });
 
-    $rawBackMonth = trim((string) request()->query('month', ''));
-    $backMonthParam = preg_match('/^\d{4}-\d{2}$/', $rawBackMonth) ? $rawBackMonth : null;
-    $sharedNavQuery = array_filter([
-        'month' => $backMonthParam,
+    $prevFallbackDate = $displayStart->copy()->subDay();
+    $nextFallbackDate = $displayEnd->copy()->addDay();
+    $todayQatarCarbon = \Carbon\Carbon::parse($todayQatarStr, 'Asia/Qatar');
+
+    $previousWeekUrl = $previousWeekUrl ?? route('kpi.content-calendar.index', array_filter([
+        'week' => $previousWeek ?? $prevFallbackDate->toDateString(),
+        'month' => $prevFallbackDate->format('Y-m'),
         'specialist' => $requestedSpecialistParam,
-    ], fn ($v) => $v !== null && $v !== '');
-    $socialMediaHubBackUrl = route('kpi.social-media.index', $sharedNavQuery);
+    ], fn ($v) => $v !== null && $v !== ''));
+
+    $nextWeekUrl = $nextWeekUrl ?? route('kpi.content-calendar.index', array_filter([
+        'week' => $nextWeek ?? $nextFallbackDate->toDateString(),
+        'month' => $nextFallbackDate->format('Y-m'),
+        'specialist' => $requestedSpecialistParam,
+    ], fn ($v) => $v !== null && $v !== ''));
+
+    $currentWeekUrl = $currentWeekUrl ?? route('kpi.content-calendar.index', array_filter([
+        'week' => $todayQatarCarbon->toDateString(),
+        'month' => $todayQatarCarbon->format('Y-m'),
+        'specialist' => $requestedSpecialistParam,
+    ], fn ($v) => $v !== null && $v !== ''));
+
+    $socialMediaHubBackUrl = $socialMediaHubBackUrl ?? route('kpi.social-media.index', array_filter([
+        'month' => $activeMonth,
+        'specialist' => $requestedSpecialistParam,
+    ], fn ($v) => $v !== null && $v !== ''));
 @endphp
 
 @section('content')
@@ -124,10 +163,21 @@
     </div>
 
     {{-- MONTHLY TARGET PROGRESS BAR (Minimalist 3-Column Strip) --}}
-    <div class="wcc-monthly-strip" id="wccMonthlySummaryStrip" aria-label="Monthly Editor Targets">
+    <div
+        class="wcc-monthly-strip"
+        id="wccMonthlySummaryStrip"
+        data-month-key="{{ $monthlySummary['month_key'] }}"
+        data-month-label="{{ $monthlySummary['month_label'] }}"
+        aria-label="Monthly Editor Targets"
+    >
         <div class="wcc-monthly-col">
             <div class="wcc-monthly-head">
-                <span class="wcc-monthly-label">Videos</span>
+                <span class="wcc-monthly-label">
+                    Videos
+                    @if (empty($monthlySummary['is_current_month']))
+                        <span class="wcc-monthly-sub">&middot; {{ $monthlySummary['month_label'] }}</span>
+                    @endif
+                </span>
                 <span class="wcc-monthly-value">
                     <strong id="wccMonthlyVideosPosted">{{ $monthlySummary['videos_posted'] }}</strong> / <span id="wccMonthlyVideosTarget">{{ $monthlySummary['videos_target'] }}</span> this month
                 </span>
@@ -188,14 +238,14 @@
     @endphp
     <div class="wcc-week-strip">
         <div class="wcc-week-left">
-            <a href="{{ route('kpi.content-calendar.index', array_merge($sharedNavQuery, ['week' => $previousWeek])) }}" class="wcc-week-nav-link no-print">&lt; Previous</a>
+            <a href="{{ $previousWeekUrl }}" class="wcc-week-nav-link no-print">&lt; Previous</a>
             <span class="wcc-sep no-print">&middot;</span>
             <strong class="wcc-week-label">{{ $rangeDisplay }}</strong>
             <span class="wcc-sep no-print">&middot;</span>
-            <a href="{{ route('kpi.content-calendar.index', array_merge($sharedNavQuery, ['week' => $nextWeek])) }}" class="wcc-week-nav-link no-print">Next &gt;</a>
+            <a href="{{ $nextWeekUrl }}" class="wcc-week-nav-link no-print">Next &gt;</a>
             @unless ($isCurrentWeek)
                 <span class="wcc-sep no-print">&middot;</span>
-                <a href="{{ route('kpi.content-calendar.index', $sharedNavQuery) }}" class="wcc-week-today-link no-print">Current Week</a>
+                <a href="{{ $currentWeekUrl }}" class="wcc-week-today-link no-print">Current Week</a>
             @endunless
         </div>
 
@@ -352,11 +402,12 @@
                 </tr>
             </thead>
             <tbody id="wccTableBody">
-                @foreach (\App\Models\SocialContentPlan::DAYS_OF_WEEK as $dayIndex => $dayName)
+                @foreach ($visibleDays as $dayMeta)
                     @php
+                        $dayName = $dayMeta['day_name'];
+                        $rowDate = $dayMeta['date'];
+                        $rowDateStr = $dayMeta['date_str'];
                         $dayPlans = collect($daysGrouped->get($dayName) ?? []);
-                        $rowDate = \Carbon\Carbon::parse($currentWeek, 'Asia/Qatar')->addDays($dayIndex);
-                        $rowDateStr = $rowDate->toDateString();
                         $isToday = $rowDateStr === $todayQatarStr;
                         $storiesCountForDay = (int) ($dailyStoryLogs[$rowDateStr] ?? 0);
                         $storiesPlanForDay = (string) ($dailyStoryPlans[$rowDateStr] ?? '');
@@ -599,7 +650,7 @@
             <div class="wcc-modal-head">
                 <div>
                     <h2 class="wcc-modal-title" id="wccPdfModalTitle">Upload Plan PDF</h2>
-                    <p class="wcc-modal-sub">Imports Monday–Sunday deliverables, strategy objective, pro-tips &amp; hashtags into <strong>{{ $rangeDisplay }}</strong>.</p>
+                    <p class="wcc-modal-sub">Imports {{ $sliceDaysRangeLabel }} deliverables, strategy objective, pro-tips &amp; hashtags into <strong>{{ $rangeDisplay }}</strong>.</p>
                 </div>
                 <button type="button" class="wcc-modal-close" id="wccClosePdfModalBtn" aria-label="Close">&times;</button>
             </div>
@@ -611,7 +662,10 @@
                 id="wccPdfUploadForm"
             >
                 @csrf
-                <input type="hidden" name="week_start_date" value="{{ $currentWeek }}">
+                <input type="hidden" name="week_start_date" value="{{ $displayStart->toDateString() }}">
+                @if ($requestedSpecialistParam)
+                    <input type="hidden" name="specialist" value="{{ $requestedSpecialistParam }}">
+                @endif
 
                 <label for="wccPdfFileInput" class="wcc-dropzone" id="wccDropzone">
                     <input
@@ -659,13 +713,17 @@
                 </div>
 
                 <p class="wcc-modal-sub" style="margin-bottom: 18px;">
-                    This will permanently clear all 7 daily slots, captions, strategy notes, and hashtags for <strong>{{ $rangeDisplay }}</strong>. Other weeks will not be affected.
+                    This will permanently clear all {{ $visibleDayCount }} daily {{ \Illuminate\Support\Str::plural('slot', $visibleDayCount) }}, captions, strategy notes, and hashtags for <strong>{{ $rangeDisplay }}</strong>. Other weeks and months will not be affected.
                 </p>
 
                 <form method="POST" action="{{ route('kpi.content-calendar.destroy-week') }}" id="wccDeleteWeekForm">
                     @csrf
                     @method('DELETE')
-                    <input type="hidden" name="week_start_date" value="{{ $currentWeek }}">
+                    <input type="hidden" name="week_start_date" value="{{ $displayStart->toDateString() }}">
+                    <input type="hidden" name="month" value="{{ $activeMonth }}">
+                    @if ($requestedSpecialistParam)
+                        <input type="hidden" name="specialist" value="{{ $requestedSpecialistParam }}">
+                    @endif
 
                     <div class="wcc-modal-foot">
                         <button type="button" class="wcc-text-action" id="wccCancelDeleteModalBtn">Cancel</button>
@@ -1706,7 +1764,8 @@ document.addEventListener('DOMContentLoaded', function () {
     const csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content')
         || '{{ csrf_token() }}';
     const currentWeek = @json($currentWeek);
-    const activeMonthKey = @json($monthlySummary['month_key'] ?? $weekStart->format('Y-m'));
+    const visibleDayCount = @json($visibleDayCount);
+    const activeMonthKey = @json($activeMonth);
     const activeEditorId = @json($activeEditorId);
     const metaUpdateUrl = @json(route('kpi.content-calendar.update-meta'));
     const dailyStoriesUrl = @json(route('kpi.content-calendar.daily-stories'));
@@ -1820,7 +1879,7 @@ document.addEventListener('DOMContentLoaded', function () {
         const trackEl = document.getElementById('wccProgressTrack');
         const fillEl = document.getElementById('wccProgressFill');
 
-        const rawTotal = typeof stats.total_days !== 'undefined' ? Number(stats.total_days) : 7;
+        const rawTotal = typeof stats.total_days !== 'undefined' ? Number(stats.total_days) : visibleDayCount;
         const rawCompleted = typeof stats.completed_count !== 'undefined' ? Number(stats.completed_count) : 0;
         let clampedPct = 0;
         if (rawTotal > 0) {

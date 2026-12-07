@@ -347,21 +347,33 @@
                 <p class="lt-subtitle">Laleen Salon Work compliance tracker &amp; private Branch &amp; Staff legal documents vault.</p>
             </div>
 
-            <div class="lt-top-tabs" role="tablist" aria-label="Legal Module Sections">
-                <a href="{{ route('legal.tasks.index', ['tab' => 'work']) }}"
-                   class="lt-top-tab {{ $activeTab === 'work' ? 'active' : '' }}"
-                   role="tab" aria-selected="{{ $activeTab === 'work' ? 'true' : 'false' }}">
-                    <i class="bx bx-briefcase-alt-2"></i>
-                    <span>Laleen Salon Work</span>
-                    <span class="lt-tab-badge">{{ $workEntries->count() }}</span>
-                </a>
-                <a href="{{ route('legal.tasks.index', ['tab' => 'vault', 'vault' => $vaultSubTab]) }}"
-                   class="lt-top-tab {{ $activeTab === 'vault' ? 'active' : '' }}"
-                   role="tab" aria-selected="{{ $activeTab === 'vault' ? 'true' : 'false' }}">
-                    <i class="bx bx-folder-open"></i>
-                    <span>Legal Documents Vault</span>
-                    <span class="lt-tab-badge">{{ $totalVaultCount }}</span>
-                </a>
+            <div class="d-flex align-items-center flex-wrap gap-2">
+                @if (!empty($portalRoleManuals))
+                    <button type="button"
+                            class="rm-drawer-trigger-btn"
+                            data-open-manuals-drawer="{{ $portalDefaultManualRole ?? 'legal_team' }}"
+                            title="Open Role Manuals">
+                        <i class="bx bx-help-circle"></i>
+                        <span>Role Manuals</span>
+                    </button>
+                @endif
+
+                <div class="lt-top-tabs" role="tablist" aria-label="Legal Module Sections">
+                    <a href="{{ route('legal.tasks.index', ['tab' => 'work']) }}"
+                       class="lt-top-tab {{ $activeTab === 'work' ? 'active' : '' }}"
+                       role="tab" aria-selected="{{ $activeTab === 'work' ? 'true' : 'false' }}">
+                        <i class="bx bx-briefcase-alt-2"></i>
+                        <span>Laleen Salon Work</span>
+                        <span class="lt-tab-badge">{{ $workEntries->count() }}</span>
+                    </a>
+                    <a href="{{ route('legal.tasks.index', ['tab' => 'vault', 'vault' => $vaultSubTab]) }}"
+                       class="lt-top-tab {{ $activeTab === 'vault' ? 'active' : '' }}"
+                       role="tab" aria-selected="{{ $activeTab === 'vault' ? 'true' : 'false' }}">
+                        <i class="bx bx-folder-open"></i>
+                        <span>Legal Documents Vault</span>
+                        <span class="lt-tab-badge">{{ $totalVaultCount }}</span>
+                    </a>
+                </div>
             </div>
         </div>
 
@@ -1104,4 +1116,6 @@
             }
         });
     </script>
+
+    @include('guide.partials.role-manuals-drawer')
 @endsection

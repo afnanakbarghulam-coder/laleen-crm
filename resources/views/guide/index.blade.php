@@ -2,89 +2,38 @@
 @section('title', 'Laleen Team Guide')
 
 @section('content')
+    @include('guide.partials.role-manual-styles')
     @php
-        use App\Http\Controllers\GuideController;
-
-        $playbookCount = count($playbooks);
-        $hasMultiplePlaybooks = $playbookCount > 1;
-        $toneClass = match ($scopeBadge['tone'] ?? 'champagne') {
-            'emerald' => 'gd-scope-emerald',
-            'amber' => 'gd-scope-amber',
-            'rose' => 'gd-scope-rose',
-            default => 'gd-scope-champagne',
-        };
+        $currentSection = $activeSection ?? 'guides';
     @endphp
 
-    <div class="gd-hub-wrapper" id="guideHubRoot" data-initial-tab="{{ $activeTab }}">
+    <div
+        class="gd-hub-wrapper rm-scope"
+        id="guideHubRoot"
+        data-active-role="{{ $activeRoleKey }}"
+        data-viewer-role="{{ $viewerRoleKey }}"
+    >
         {{-- =====================================================================
-             1. CLEAN HERO HEADER
+             1. COMPACT PAGE HEADER
              ===================================================================== --}}
-        <header class="gd-hero mb-4">
-            <div class="gd-hero-main">
-                <div>
-                    <div class="d-flex align-items-center gap-2 mb-1">
-                        <h1 class="gd-hero-title mb-0">Laleen Team Guide</h1>
-                        <span class="gd-scope-pill {{ $toneClass }}">{{ $scopeBadge['label'] }}</span>
-                    </div>
-                    <p class="gd-hero-subtitle mb-0">Your daily workflow, booking rules, and targets.</p>
-                </div>
-
-                <div class="gd-hero-tools gd-no-print">
-                    <div class="gd-search-wrap">
-                        <i class="bx bx-search gd-search-icon"></i>
-                        <input
-                            type="search"
-                            id="gdSearchInput"
-                            class="gd-search-input"
-                            placeholder="Search workflows or buttons… (/)"
-                            autocomplete="off"
-                            aria-label="Search guide"
-                        >
-                        <button type="button" id="gdSearchClear" class="gd-search-clear d-none" title="Clear search">&times;</button>
-                    </div>
-
-                    <button type="button" class="gd-print-btn" onclick="window.print()" title="Print or Save PDF">
-                        <i class="bx bx-printer"></i>
-                        <span>Print / Save PDF</span>
-                    </button>
-                </div>
-            </div>
-
-            @if (!empty($showAdminPreviewBar))
-                <div class="gd-preview-row gd-no-print">
-                    <span class="gd-preview-label">Preview Role:</span>
-                    <div class="gd-preview-pills">
-                        @foreach ($previewRoles as $roleKey => $roleLabel)
-                            <a href="{{ route('guide.index', $roleKey === 'all' ? [] : ['preview_role' => $roleKey]) }}"
-                               class="gd-preview-pill {{ $activePreviewRole === $roleKey ? 'active' : '' }}">
-                                {{ $roleLabel }}
-                            </a>
-                        @endforeach
-                    </div>
-                </div>
-            @endif
-
-            <div id="gdSearchStatus" class="gd-search-status d-none gd-no-print" aria-live="polite"></div>
+        <header class="gd-hero gd-no-print">
+            <h1 class="gd-hero-title mb-0">Laleen Team Guide</h1>
+            <p class="gd-hero-subtitle mb-0">Role manuals, CRM workflows, and live KPI scorecards.</p>
         </header>
 
         {{-- =====================================================================
-             TOP SUB-TAB NAVIGATION (GUIDES · PRESENTATIONS · BRAINSTORM & IDEAS)
+             MINIMALIST BORDERLESS UNDERLINE TAB STRIP
              ===================================================================== --}}
-        @php
-            $currentSection = $activeSection ?? 'guides';
-        @endphp
-        <nav class="gd-top-subtabs gd-no-print mb-4" aria-label="CRM Guides Sections">
+        <nav class="gd-top-subtabs gd-no-print" aria-label="CRM Guides Sections">
             <button type="button"
                     class="gd-subtab-btn {{ $currentSection === 'guides' ? 'active' : '' }}"
                     data-guide-section-btn="guides">
-                <i class="bx bx-book-open"></i>
-                <span>Role &amp; SOP Guides</span>
+                <span>Role Manuals</span>
             </button>
 
             <button type="button"
                     class="gd-subtab-btn {{ $currentSection === 'presentations' ? 'active' : '' }}"
                     data-guide-section-btn="presentations">
-                <i class="bx bx-slideshow"></i>
                 <span>Presentations</span>
                 <span class="gd-subtab-count">{{ isset($presentations) ? $presentations->count() : 0 }}</span>
             </button>
@@ -92,206 +41,92 @@
             <button type="button"
                     class="gd-subtab-btn {{ $currentSection === 'ideas' ? 'active' : '' }}"
                     data-guide-section-btn="ideas">
-                <i class="bx bx-bulb"></i>
-                <span>Brainstorm &amp; Ideas</span>
+                <span>Ideas</span>
                 <span class="gd-subtab-count">{{ isset($ideas) ? $ideas->count() : 0 }}</span>
             </button>
         </nav>
 
         <div id="gdSectionGuides" data-guide-section="guides" class="{{ $currentSection === 'guides' ? '' : 'd-none' }}">
-        {{-- =====================================================================
-             2. HORIZONTAL CATEGORY PILLS (NO SIDEBAR SQUEEZE)
-             ===================================================================== --}}
-        @if ($hasMultiplePlaybooks)
-            <nav class="gd-cat-bar gd-no-print mb-4" aria-label="Guide Categories">
-                <button type="button"
-                        class="gd-cat-pill {{ $activeTab === 'all' ? 'active' : '' }}"
-                        data-playbook-btn="all">
-                    <i class="bx bx-grid-alt"></i>
-                    <span>All</span>
-                </button>
+            {{-- CLEAN SINGLE-ROW ROLE MANUALS TOOLBAR --}}
+            <div class="rm-toolbar gd-no-print">
+                <div class="rm-toolbar-left">
+                    <div class="rm-role-dropdown" id="gdRoleDropdown">
+                        <button
+                            type="button"
+                            id="gdRoleSelect"
+                            class="rm-role-trigger"
+                            aria-haspopup="listbox"
+                            aria-expanded="false"
+                            aria-controls="gdRoleMenu"
+                            aria-label="Select Role Manual"
+                        >
+                            <span class="rm-role-trigger-text">{{ $activeManual['label'] }}{{ !empty($activeManual['is_own_role']) ? ' (Your Role)' : '' }}</span>
+                            <i class="bx bx-chevron-down rm-role-chevron" aria-hidden="true"></i>
+                        </button>
 
-                @foreach ($playbooks as $pbKey => $playbook)
-                    <button type="button"
-                            class="gd-cat-pill {{ $activeTab === $pbKey ? 'active' : '' }}"
-                            data-playbook-btn="{{ $pbKey }}">
-                        <i class="bx {{ $playbook['icon'] }}"></i>
-                        <span>{{ $playbook['short_title'] }}</span>
-                    </button>
-                @endforeach
-            </nav>
-        @endif
-
-        {{-- =====================================================================
-             3. ZERO-MODULE FALLBACK vs. CLEAN FULL-WIDTH PLAYBOOKS
-             ===================================================================== --}}
-        @if (empty($playbooks))
-            <article class="gd-card">
-                <div class="gd-card-head">
-                    <div class="gd-card-head-left">
-                        <span class="gd-card-orb"><i class="bx bx-user-check"></i></span>
-                        <h3 class="gd-card-title mb-0">General Account &amp; Getting Module Access</h3>
-                    </div>
-                    <a href="{{ route('dashboard') }}" class="gd-action-btn gd-no-print">Open Dashboard &nearr;</a>
-                </div>
-
-                <div class="gd-track">
-                    <div class="gd-track-step">
-                        <div class="gd-track-head">
-                            <span class="gd-track-dot">1</span>
-                            <span class="gd-track-line"></span>
-                        </div>
-                        <div class="gd-track-title">Account Active</div>
-                        <div class="gd-track-desc">Your Laleen CRM login is active and ready.</div>
-                    </div>
-                    <div class="gd-track-step">
-                        <div class="gd-track-head">
-                            <span class="gd-track-dot">2</span>
-                            <span class="gd-track-line"></span>
-                        </div>
-                        <div class="gd-track-title">Request Modules</div>
-                        <div class="gd-track-desc">Ask your Admin to enable your workspace modules.</div>
-                    </div>
-                    <div class="gd-track-step">
-                        <div class="gd-track-head">
-                            <span class="gd-track-dot">3</span>
-                        </div>
-                        <div class="gd-track-title">Refresh Guide</div>
-                        <div class="gd-track-desc">Reload <span class="g-ui-pill">CRM Guide &amp; SOPs</span> once enabled.</div>
-                    </div>
-                </div>
-            </article>
-        @else
-            <div id="gdPlaybooksContainer">
-                @foreach ($playbooks as $pbKey => $playbook)
-                    @php
-                        $isSectionVisible = ($activeTab === 'all' || $activeTab === $pbKey);
-                    @endphp
-                    <section class="gd-playbook-section {{ $isSectionVisible ? '' : 'd-none' }}"
-                             data-playbook-section="{{ $pbKey }}"
-                             id="playbook-{{ $pbKey }}">
-
-                        <div class="gd-section-header">
-                            <h2 class="gd-section-title mb-0">{{ $playbook['title'] }}</h2>
-                        </div>
-
-                        {{-- ROLE TARGETS STRIP --}}
-                        @if (!empty($playbook['targets']))
-                            <div class="gd-targets-strip" data-playbook-targets>
-                                @foreach ($playbook['targets'] as $target)
-                                    <div class="gd-stat-item">
-                                        <i class="bx {{ $target['icon'] }} gd-stat-icon"></i>
-                                        <div>
-                                            <span class="gd-stat-val">{{ $target['value'] }}</span>
-                                            <span class="gd-stat-lbl">{{ $target['label'] }}</span>
-                                        </div>
-                                    </div>
-                                @endforeach
-                            </div>
-                        @endif
-
-                        {{-- CLEAN 2-ZONE SOP CARDS --}}
-                        <div class="gd-cards-stack">
-                            @foreach ($playbook['cards'] as $card)
-                                <article class="gd-card" data-sop-card id="{{ $card['id'] }}">
-                                    {{-- HEADER ROW: ICON + CLEAR TITLE + INLINE TARGET TAG + ACTION BUTTON --}}
-                                    <div class="gd-card-head">
-                                        <div class="gd-card-head-left">
-                                            <span class="gd-card-orb">
-                                                <i class="bx {{ $card['icon'] ?? 'bx-layer' }}"></i>
-                                            </span>
-                                            <div class="d-flex align-items-center flex-wrap gap-2">
-                                                <h3 class="gd-card-title mb-0">{{ $card['title'] }}</h3>
-                                                @if (!empty($card['target']))
-                                                    <span class="gd-target-tag">{{ $card['target'] }}</span>
-                                                @endif
-                                            </div>
-                                        </div>
-
-                                        @if (!empty($card['actions']))
-                                            <div class="gd-card-actions gd-no-print">
-                                                @foreach ($card['actions'] as $action)
-                                                    <a href="{{ $action['url'] }}" class="gd-action-btn">
-                                                        {{ $action['label'] }}
-                                                    </a>
-                                                @endforeach
-                                            </div>
+                        <div id="gdRoleMenu" class="rm-role-menu d-none" role="listbox" aria-label="Role Manuals">
+                            @foreach ($roleSwitcher as $item)
+                                <a
+                                    href="{{ route('guide.index', ['role' => $item['key']]) }}"
+                                    class="rm-role-option {{ $activeRoleKey === $item['key'] ? 'is-selected' : '' }}"
+                                    role="option"
+                                    aria-selected="{{ $activeRoleKey === $item['key'] ? 'true' : 'false' }}"
+                                    data-role-option="{{ $item['key'] }}"
+                                >
+                                    <span class="rm-role-option-label">
+                                        <span>{{ $item['label'] }}</span>
+                                        @if (!empty($item['is_own']))
+                                            <span class="rm-role-own-meta">(Your Role)</span>
                                         @endif
-                                    </div>
-
-                                    {{-- OPTIONAL BORDERLESS INLINE VISUAL STRIPS (ZERO EXTRA BOX WRAPPER) --}}
-                                    @if (!empty($card['inline_strip']))
-                                        @if ($card['inline_strip'] === 'lead_priority')
-                                            <div class="gd-inline-strip" aria-label="Lead Priority Order">
-                                                <span class="gd-pill-red">🔴 No Show</span>
-                                                <span class="gd-strip-arr">&rarr;</span>
-                                                <span class="gd-pill-orange">🟠 Cancelled</span>
-                                                <span class="gd-strip-arr">&rarr;</span>
-                                                <span class="gd-pill-yellow">🟡 Follow-Up</span>
-                                                <span class="gd-strip-arr">&rarr;</span>
-                                                <span class="gd-pill-purple">🟣 Combos</span>
-                                                <span class="gd-strip-arr">&rarr;</span>
-                                                <span class="gd-pill-neutral">⚪ Inquiry</span>
-                                            </div>
-                                        @elseif ($card['inline_strip'] === 'ads_separation')
-                                            <div class="gd-inline-strip" aria-label="Paid Ads Separation Flow">
-                                                <span class="gd-pill-neutral">Paid Ads Log &amp; Core Leads = <strong>100% Separate</strong></span>
-                                                <span class="gd-strip-arr">&rarr;</span>
-                                                <span class="gd-pill-neutral">Shared 8-Digit Phone</span>
-                                                <span class="gd-strip-arr">&rarr;</span>
-                                                <span class="gd-pill-green">Paid POS Auto-Sync</span>
-                                            </div>
-                                        @elseif ($card['inline_strip'] === 'manager_window')
-                                            <div class="gd-inline-strip" aria-label="Manager Weekly Evaluation Window">
-                                                <span class="gd-pill-green">🟢 Mon: Open</span>
-                                                <span class="gd-strip-dot">&middot;</span>
-                                                <span class="gd-pill-green">🟢 Tue: Open</span>
-                                                <span class="gd-strip-dot">&middot;</span>
-                                                <span class="gd-pill-muted">🔒 Wed&ndash;Sun: Locked</span>
-                                            </div>
-                                        @endif
-                                    @endif
-
-                                    {{-- ZONE 1: BORDERLESS HORIZONTAL STEP TRACK (1 ─── 2 ─── 3) --}}
-                                    <div class="gd-track">
-                                        @foreach ($card['flow'] as $idx => $step)
-                                            <div class="gd-track-step">
-                                                <div class="gd-track-head">
-                                                    <span class="gd-track-dot">{{ $idx + 1 }}</span>
-                                                    @if (!$loop->last)
-                                                        <span class="gd-track-line" aria-hidden="true"></span>
-                                                    @endif
-                                                </div>
-                                                <div class="gd-track-title">{{ $step['title'] }}</div>
-                                                <div class="gd-track-desc">{!! GuideController::renderInlineChips($step['desc']) !!}</div>
-                                            </div>
-                                        @endforeach
-                                    </div>
-
-                                    {{-- ZONE 2: SINGLE-LINE HAIRLINE GUARDRAIL FOOTER (✓ · ✕) --}}
-                                    <div class="gd-guardrail-row">
-                                        <div class="gd-guard-item gd-guard-do">
-                                            <span class="gd-guard-icon-do">&check;</span>
-                                            <span>{!! GuideController::renderInlineChips($card['do_rule']) !!}</span>
-                                        </div>
-                                        <div class="gd-guard-item gd-guard-avoid">
-                                            <span class="gd-guard-icon-avoid">&times;</span>
-                                            <span>{!! GuideController::renderInlineChips($card['avoid_rule']) !!}</span>
-                                        </div>
-                                    </div>
-                                </article>
+                                    </span>
+                                    <i class="bx bx-check rm-role-option-check" aria-hidden="true"></i>
+                                </a>
                             @endforeach
                         </div>
-                    </section>
-                @endforeach
+                    </div>
 
-                <div id="gdEmptySearchState" class="gd-card text-center py-5 d-none">
-                    <h4 class="mb-1" style="color: #f8efe6; font-size: 16px;">No matching workflows</h4>
-                    <p class="text-muted small mb-3">Try searching for "Booking Agent", "Combo", "Complaint", "Monday", or "Checkout".</p>
-                    <button type="button" class="gd-action-btn mx-auto" id="gdResetSearchBtn">Clear Search</button>
+                    @if ($activeRoleKey !== $viewerRoleKey)
+                        <a
+                            href="{{ route('guide.index', ['role' => $viewerRoleKey]) }}"
+                            class="rm-my-role-link"
+                            data-my-role-link
+                        >My Role</a>
+                    @endif
+                </div>
+
+                <div class="rm-toolbar-right">
+                    <div class="gd-search-wrap">
+                        <i class="bx bx-search gd-search-icon"></i>
+                        <input
+                            type="search"
+                            id="gdSearchInput"
+                            class="gd-search-input"
+                            placeholder="Search manual..."
+                            autocomplete="off"
+                            aria-label="Search role manual"
+                        >
+                        <button type="button" id="gdSearchClear" class="gd-search-clear d-none" title="Clear search">&times;</button>
+                    </div>
+
+                    <button type="button" class="gd-print-btn" onclick="window.print()" title="Print PDF">
+                        <i class="bx bx-printer"></i>
+                        <span>Print PDF</span>
+                    </button>
                 </div>
             </div>
-        @endif
+
+            <div id="gdSearchStatus" class="gd-search-status d-none gd-no-print" aria-live="polite"></div>
+
+            {{-- MINIMALISTIC 5-BLOCK ROLE MANUAL --}}
+            <div id="gdManualContainer">
+                @include('guide.partials.role-manual-body', ['manual' => $activeManual])
+
+                <div id="gdEmptySearchState" class="rm-card text-center py-5 mt-3 d-none">
+                    <h4 class="mb-1" style="color: #f8efe6; font-size: 16px;">No matching sections in this role manual</h4>
+                    <p class="text-muted small mb-3">Try another keyword or switch to a different role above.</p>
+                    <button type="button" class="rm-action-btn mx-auto" id="gdResetSearchBtn">Clear Search</button>
+                </div>
+            </div>
         </div>
 
         <div id="gdSectionPresentations" data-guide-section="presentations" class="{{ $currentSection === 'presentations' ? '' : 'd-none' }}">
@@ -337,31 +172,26 @@
             white-space: nowrap;
         }
 
-        /* 1. HERO HEADER */
+        /* 1. COMPACT PAGE HEADER */
         .gd-hero {
-            padding: 4px 0 16px;
-            border-bottom: 1px solid var(--gd-hairline);
-        }
-
-        .gd-hero-main {
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            gap: 16px;
-            flex-wrap: wrap;
+            padding: 4px 0 0;
+            margin-bottom: 14px;
         }
 
         .gd-hero-title {
-            font-size: 22px;
-            font-weight: 800;
+            font-family: 'Playfair Display', Georgia, serif;
+            font-size: 1.75rem;
+            font-weight: 600;
+            line-height: 1.18;
             color: var(--gd-cream);
             letter-spacing: -0.015em;
         }
 
         .gd-hero-subtitle {
             font-size: 13.5px;
-            color: var(--gd-muted);
-            margin-top: 2px;
+            color: #9c857d;
+            margin-top: 4px;
+            line-height: 1.45;
         }
 
         .gd-scope-pill {
@@ -398,16 +228,9 @@
             color: #f3d9a4;
         }
 
-        .gd-hero-tools {
-            display: flex;
-            align-items: center;
-            gap: 10px;
-            flex-wrap: wrap;
-        }
-
         .gd-search-wrap {
             position: relative;
-            width: 250px;
+            width: 220px;
         }
 
         .gd-search-icon {
@@ -415,22 +238,22 @@
             left: 11px;
             top: 50%;
             transform: translateY(-50%);
-            color: var(--gd-muted);
+            color: #9c857d;
             font-size: 15px;
             pointer-events: none;
         }
 
         .gd-search-input {
             width: 100%;
-            height: 36px;
-            padding: 5px 28px 5px 34px;
-            border-radius: 9px;
-            border: 1px solid var(--gd-border-strong);
-            background: rgba(20, 13, 16, 0.72);
+            height: 38px;
+            padding: 0 28px 0 34px;
+            border-radius: 10px;
+            border: 1px solid rgba(229, 184, 168, 0.20);
+            background: #160f13;
             color: var(--gd-cream);
-            font-size: 12.5px;
+            font-size: 13px;
             outline: none;
-            transition: border-color 0.16s ease;
+            transition: border-color 0.16s ease, box-shadow 0.16s ease;
         }
 
         .gd-search-input::placeholder {
@@ -438,7 +261,8 @@
         }
 
         .gd-search-input:focus {
-            border-color: var(--gd-rose);
+            border-color: #d98f83;
+            box-shadow: 0 0 0 2px rgba(217, 143, 131, 0.18);
         }
 
         .gd-search-clear {
@@ -456,75 +280,31 @@
         }
 
         .gd-print-btn {
-            height: 36px;
+            height: 38px;
             display: inline-flex;
             align-items: center;
+            justify-content: center;
             gap: 6px;
-            padding: 0 13px;
-            border-radius: 9px;
-            border: 1px solid var(--gd-border-strong);
-            background: rgba(229, 184, 168, 0.08);
-            color: var(--gd-cream);
-            font-size: 12px;
-            font-weight: 700;
+            padding: 0 14px;
+            border-radius: 10px;
+            border: 1px solid rgba(229, 184, 168, 0.20);
+            background: rgba(255, 255, 255, 0.025);
+            color: #e5b8a8;
+            font-size: 12.5px;
+            font-weight: 600;
             cursor: pointer;
-            transition: background 0.16s ease;
+            transition: background 0.16s ease, border-color 0.16s ease, color 0.16s ease;
             white-space: nowrap;
         }
 
         .gd-print-btn:hover {
-            background: rgba(229, 184, 168, 0.18);
-        }
-
-        /* ADMIN PREVIEW COMPACT LINE */
-        .gd-preview-row {
-            margin-top: 12px;
-            display: flex;
-            align-items: center;
-            gap: 8px;
-            flex-wrap: wrap;
-        }
-
-        .gd-preview-label {
-            font-size: 11px;
-            font-weight: 700;
-            text-transform: uppercase;
-            letter-spacing: 0.04em;
-            color: var(--gd-muted);
-        }
-
-        .gd-preview-pills {
-            display: flex;
-            align-items: center;
-            gap: 6px;
-            flex-wrap: wrap;
-        }
-
-        .gd-preview-pill {
-            padding: 3px 10px;
-            border-radius: 999px;
-            font-size: 11.5px;
-            font-weight: 600;
-            text-decoration: none;
-            color: var(--gd-muted);
-            border: 1px solid var(--gd-border);
-            background: transparent;
-            transition: all 0.15s ease;
-        }
-
-        .gd-preview-pill:hover {
-            color: var(--gd-cream);
-            border-color: var(--gd-border-strong);
-        }
-
-        .gd-preview-pill.active {
-            background: rgba(229, 184, 168, 0.2);
-            border-color: var(--gd-rose);
+            background: rgba(229, 184, 168, 0.10);
+            border-color: rgba(229, 184, 168, 0.38);
             color: var(--gd-cream);
         }
 
         .gd-search-status {
-            margin-top: 8px;
+            margin: -12px 0 16px;
             font-size: 12px;
             color: #f3d9a4;
         }
@@ -872,7 +652,8 @@
             }
 
             .gd-playbook-section,
-            .gd-card {
+            .gd-card,
+            .rm-card {
                 display: block !important;
                 background: #ffffff !important;
                 color: #111111 !important;
@@ -882,9 +663,10 @@
                 margin-bottom: 14px !important;
             }
 
-            .gd-targets-strip {
-                background: #f8f8f8 !important;
-                border: 1px solid #cccccc !important;
+            .gd-targets-strip,
+            .rm-role-header {
+                background: #ffffff !important;
+                border-bottom: 1px solid #cccccc !important;
             }
 
             .gd-hero-title,
@@ -895,52 +677,90 @@
             .gd-track-desc,
             .gd-guard-do,
             .gd-guard-avoid,
+            .rm-role-title,
+            .rm-role-mission,
+            .rm-section-label,
+            .rm-routine-head,
+            .rm-routine-list li,
+            .rm-wf-title,
+            .rm-track-title,
+            .rm-track-desc,
+            .rm-kpi-headline,
+            .rm-kpi-pillar-name,
+            .rm-kpi-target,
+            .rm-kpi-details,
+            .rm-standards-note,
+            .rm-rule-do,
+            .rm-rule-dont,
+            .rm-band-pill,
+            .rm-kpi-weight,
+            .rm-target-chip,
             .g-ui-pill,
             .ui-chip {
                 color: #111111 !important;
             }
 
             .g-ui-pill,
-            .ui-chip {
-                background: #eeeeee !important;
-                border: 1px solid #999999 !important;
+            .ui-chip,
+            .rm-kpi-weight,
+            .rm-target-chip,
+            .rm-band-pill {
+                background: #f2f2f2 !important;
+                border: 1px solid #bbbbbb !important;
             }
 
             .gd-hero-subtitle,
-            .gd-stat-lbl {
+            .gd-stat-lbl,
+            .rm-role-hub-line,
+            .rm-crm-path,
+            .rm-kpi-note {
                 color: #444444 !important;
             }
 
-            .gd-guardrail-row {
+            .gd-guardrail-row,
+            .rm-kpi-row,
+            .rm-rule-row + .rm-rule-row,
+            .rm-bands-strip {
                 border-top: 1px solid #dddddd !important;
+            }
+
+            .rm-routine-col + .rm-routine-col {
+                border-left: 1px solid #dddddd !important;
             }
         }
 
-        /* TOP SUB-TABS */
+        /* MINIMALIST BORDERLESS UNDERLINE SUB-TABS */
         .gd-top-subtabs {
-            display: inline-flex;
+            display: flex;
             align-items: center;
-            flex-wrap: wrap;
-            gap: 6px;
-            padding: 5px;
-            border-radius: 14px;
-            background: rgba(20, 13, 16, 0.78);
-            border: 1px solid var(--gd-border);
+            gap: 24px;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+            margin-bottom: 20px;
+            overflow-x: auto;
+            scrollbar-width: none;
+        }
+
+        .gd-top-subtabs::-webkit-scrollbar {
+            display: none;
         }
 
         .gd-subtab-btn {
+            position: relative;
             display: inline-flex;
             align-items: center;
             gap: 7px;
-            padding: 8px 16px;
-            border-radius: 10px;
-            border: 1px solid transparent;
+            padding: 9px 2px 11px;
+            margin-bottom: -1px;
+            border: none;
+            border-bottom: 2px solid transparent;
             background: transparent;
-            color: var(--gd-muted);
-            font-size: 13px;
-            font-weight: 700;
+            color: #9c857d;
+            font-size: 13.5px;
+            font-weight: 600;
+            letter-spacing: 0.005em;
             cursor: pointer;
-            transition: all 0.16s ease;
+            white-space: nowrap;
+            transition: color 0.16s ease, border-color 0.16s ease;
         }
 
         .gd-subtab-btn:hover {
@@ -948,18 +768,42 @@
         }
 
         .gd-subtab-btn.active {
-            background: linear-gradient(135deg, rgba(217, 143, 131, 0.22), rgba(212, 163, 115, 0.18));
-            border-color: rgba(229, 184, 168, 0.36);
             color: var(--gd-cream);
+            border-bottom-color: var(--gd-rose);
         }
 
         .gd-subtab-count {
-            font-size: 11px;
-            font-weight: 800;
-            padding: 1px 7px;
+            font-size: 11.5px;
+            font-weight: 600;
+            font-variant-numeric: tabular-nums;
+            padding: 1px 6px;
             border-radius: 999px;
-            background: rgba(255, 255, 255, 0.08);
-            color: #f3d9a4;
+            background: rgba(255, 255, 255, 0.05);
+            color: #9c857d;
+            transition: background 0.16s ease, color 0.16s ease;
+        }
+
+        .gd-subtab-btn.active .gd-subtab-count {
+            background: rgba(229, 184, 168, 0.14);
+            color: var(--gd-rose);
+        }
+
+        @media (max-width: 767.98px) {
+            .gd-top-subtabs {
+                gap: 18px;
+                margin-bottom: 16px;
+            }
+
+            .gd-search-wrap {
+                flex: 1 1 auto;
+                width: auto;
+                min-width: 0;
+            }
+
+            .gd-print-btn {
+                flex-shrink: 0;
+                padding: 0 12px;
+            }
         }
 
         .gd-subbar {
@@ -1780,15 +1624,49 @@
             const root = document.getElementById('guideHubRoot');
             if (!root) return;
 
-            const navButtons = Array.from(document.querySelectorAll('[data-playbook-btn]'));
-            const sections = Array.from(document.querySelectorAll('[data-playbook-section]'));
+            const roleDropdown = document.getElementById('gdRoleDropdown');
+            const roleTrigger = document.getElementById('gdRoleSelect');
+            const roleMenu = document.getElementById('gdRoleMenu');
+
+            function setRoleMenuOpen(open) {
+                if (!roleDropdown || !roleTrigger || !roleMenu) return;
+                roleDropdown.classList.toggle('is-open', open);
+                roleMenu.classList.toggle('d-none', !open);
+                roleTrigger.setAttribute('aria-expanded', open ? 'true' : 'false');
+            }
+
+            if (roleTrigger && roleMenu) {
+                roleTrigger.addEventListener('click', function (e) {
+                    e.stopPropagation();
+                    setRoleMenuOpen(roleMenu.classList.contains('d-none'));
+                });
+
+                document.addEventListener('click', function (e) {
+                    if (roleDropdown && !roleDropdown.contains(e.target)) {
+                        setRoleMenuOpen(false);
+                    }
+                });
+
+                document.addEventListener('keydown', function (e) {
+                    if (e.key === 'Escape' && !roleMenu.classList.contains('d-none')) {
+                        setRoleMenuOpen(false);
+                        roleTrigger.focus();
+                    }
+                });
+            }
+
+            const manualContainer = document.getElementById('gdManualContainer');
+            const searchBlocks = manualContainer
+                ? Array.from(manualContainer.querySelectorAll('[data-manual-searchable]'))
+                : [];
+            const workflowSection = manualContainer
+                ? manualContainer.querySelector('.rm-workflows-stack')?.closest('section')
+                : null;
             const searchInput = document.getElementById('gdSearchInput');
             const searchClear = document.getElementById('gdSearchClear');
             const searchStatus = document.getElementById('gdSearchStatus');
             const emptyState = document.getElementById('gdEmptySearchState');
             const resetSearchBtn = document.getElementById('gdResetSearchBtn');
-
-            let activePlaybook = root.getAttribute('data-initial-tab') || 'all';
 
             function applyFilter() {
                 const query = (searchInput ? searchInput.value : '').trim().toLowerCase();
@@ -1798,44 +1676,32 @@
                     searchClear.classList.toggle('d-none', !isSearching);
                 }
 
-                let matchedCards = 0;
+                let matched = 0;
 
-                sections.forEach(section => {
-                    const pbKey = section.getAttribute('data-playbook-section');
-                    const sectionCards = Array.from(section.querySelectorAll('[data-sop-card]'));
-                    const sectionHeaderText = (section.querySelector('.gd-section-header')?.textContent || '').toLowerCase();
-                    const targetsText = (section.querySelector('[data-playbook-targets]')?.textContent || '').toLowerCase();
-
+                searchBlocks.forEach(block => {
                     if (!isSearching) {
-                        sectionCards.forEach(c => c.classList.remove('d-none'));
-                        const showSection = (activePlaybook === 'all' || activePlaybook === pbKey);
-                        section.classList.toggle('d-none', !showSection);
-                        if (showSection) {
-                            matchedCards += sectionCards.length;
-                        }
+                        block.classList.remove('d-none');
+                        matched++;
                         return;
                     }
 
-                    let visibleInSection = 0;
-                    sectionCards.forEach(card => {
-                        const haystack = (card.textContent + ' ' + sectionHeaderText + ' ' + targetsText).toLowerCase();
-                        const hit = haystack.includes(query);
-                        card.classList.toggle('d-none', !hit);
-                        if (hit) {
-                            visibleInSection++;
-                            matchedCards++;
-                        }
-                    });
-
-                    section.classList.toggle('d-none', visibleInSection === 0);
+                    const hit = (block.textContent || '').toLowerCase().includes(query);
+                    block.classList.toggle('d-none', !hit);
+                    if (hit) matched++;
                 });
+
+                if (workflowSection) {
+                    const wfCards = Array.from(workflowSection.querySelectorAll('[data-manual-searchable]'));
+                    const anyWfVisible = !isSearching || wfCards.some(c => !c.classList.contains('d-none'));
+                    workflowSection.classList.toggle('d-none', !anyWfVisible);
+                }
 
                 if (searchStatus) {
                     if (isSearching) {
                         searchStatus.classList.remove('d-none');
-                        searchStatus.textContent = matchedCards === 1
-                            ? `1 workflow matched "${searchInput.value.trim()}"`
-                            : `${matchedCards} workflows matched "${searchInput.value.trim()}"`;
+                        searchStatus.textContent = matched === 1
+                            ? `1 section matched "${searchInput.value.trim()}"`
+                            : `${matched} sections matched "${searchInput.value.trim()}"`;
                     } else {
                         searchStatus.classList.add('d-none');
                         searchStatus.textContent = '';
@@ -1843,28 +1709,9 @@
                 }
 
                 if (emptyState) {
-                    emptyState.classList.toggle('d-none', !(isSearching && matchedCards === 0));
+                    emptyState.classList.toggle('d-none', !(isSearching && matched === 0));
                 }
             }
-
-            navButtons.forEach(btn => {
-                btn.addEventListener('click', function () {
-                    activePlaybook = this.getAttribute('data-playbook-btn') || 'all';
-                    navButtons.forEach(b => b.classList.toggle('active', b === this));
-
-                    if (searchInput && searchInput.value.trim() !== '') {
-                        searchInput.value = '';
-                    }
-
-                    try {
-                        const url = new URL(window.location.href);
-                        url.searchParams.set('tab', activePlaybook);
-                        window.history.replaceState({}, '', url.toString());
-                    } catch (e) {}
-
-                    applyFilter();
-                });
-            });
 
             if (searchInput) {
                 searchInput.addEventListener('input', applyFilter);
@@ -1886,6 +1733,8 @@
 
             document.addEventListener('keydown', function (e) {
                 if (!searchInput) return;
+                const guidesSection = document.getElementById('gdSectionGuides');
+                if (guidesSection && guidesSection.classList.contains('d-none')) return;
                 const tag = (e.target && e.target.tagName) ? e.target.tagName.toLowerCase() : '';
                 const isInputFocused = tag === 'input' || tag === 'textarea' || tag === 'select' || e.target?.isContentEditable;
 
@@ -1902,11 +1751,10 @@
 
         (function () {
             /* =====================================================================
-               1. TOP SUB-TABS (GUIDES · PRESENTATIONS · BRAINSTORM & IDEAS)
+               1. TOP SUB-TABS (ROLE MANUALS · PRESENTATIONS · IDEAS)
                ===================================================================== */
             const sectionBtns = Array.from(document.querySelectorAll('[data-guide-section-btn]'));
             const sectionPanels = Array.from(document.querySelectorAll('[data-guide-section]'));
-            const heroTools = document.querySelector('.gd-hero-tools');
 
             function activateSection(secKey, syncUrl) {
                 sectionBtns.forEach(btn => {
@@ -1915,9 +1763,6 @@
                 sectionPanels.forEach(panel => {
                     panel.classList.toggle('d-none', panel.getAttribute('data-guide-section') !== secKey);
                 });
-                if (heroTools) {
-                    heroTools.classList.toggle('d-none', secKey !== 'guides');
-                }
                 if (syncUrl) {
                     try {
                         const url = new URL(window.location.href);
@@ -2575,7 +2420,7 @@
                 grid.appendChild(makeCol('col-md-3', 'Eyebrow', 'eyebrow', 'input', data.eyebrow || '', 'e.g., STEP 1'));
                 grid.appendChild(makeCol('col-md-5', 'Slide Title', 'title', 'input', data.title || '', 'Concise headline'));
                 grid.appendChild(makeCol('col-md-4', 'Visual Layout', 'layout', 'select', data.layout || defaultLayout || 'cards'));
-                grid.appendChild(makeCol('col-md-4', 'Highlight Metric', 'highlight_metric', 'input', data.highlight_metric || '', 'e.g., 2,500 QAR'));
+                grid.appendChild(makeCol('col-md-4', 'Highlight Metric', 'highlight_metric', 'input', data.highlight_metric || '', 'e.g., 15,000 QAR'));
                 grid.appendChild(makeCol('col-md-4', 'Subtitle / Takeaway', 'subtitle', 'input', data.subtitle || '', '1-line executive takeaway'));
                 grid.appendChild(makeCol('col-md-4', 'Footer Note', 'footer_note', 'input', data.footer_note || '', 'Optional bottom note'));
                 grid.appendChild(makeCol('col-md-6', 'Key Points (1 line per bullet)', 'body_points', 'textarea', ptsStr, 'Concise supporting bullet points...', 3));

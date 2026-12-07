@@ -6,6 +6,7 @@ use App\Models\LegalDocument;
 use App\Models\LegalTask;
 use App\Models\Staff;
 use App\Models\StaffDocument;
+use App\Support\RoleManualBuilder;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
@@ -60,6 +61,16 @@ class LegalTaskController extends Controller
         $canEditLegal = (bool) ($request->user()?->canEdit('legal_tasks'));
         $todayQatar = Carbon::now('Asia/Qatar');
 
+        $portalRoleManuals = [];
+        $portalRoleSwitcher = [];
+        $portalDefaultManualRole = null;
+        if ($request->user()?->isLegalTeam()) {
+            $manualBuilder = app(RoleManualBuilder::class);
+            $portalRoleManuals = $manualBuilder->buildAllForViewer($request->user());
+            $portalRoleSwitcher = $manualBuilder->roleSwitcherItems($request->user());
+            $portalDefaultManualRole = 'legal_team';
+        }
+
         return view('legal.tasks', compact(
             'activeTab',
             'vaultSubTab',
@@ -71,7 +82,10 @@ class LegalTaskController extends Controller
             'staffLegalDocuments',
             'staffMembers',
             'canEditLegal',
-            'todayQatar'
+            'todayQatar',
+            'portalRoleManuals',
+            'portalRoleSwitcher',
+            'portalDefaultManualRole'
         ));
     }
 

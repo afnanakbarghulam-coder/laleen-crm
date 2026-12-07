@@ -222,12 +222,16 @@ PROMPT;
     protected function normalizeExtractedPlan(array $decoded, string $provider): array
     {
         $explicitWeekStart = null;
+        $explicitAnchorDate = null;
         $rawExplicit = trim((string) ($decoded['explicit_week_start_date'] ?? ''));
         if ($rawExplicit !== '' && strtolower($rawExplicit) !== 'null') {
             try {
-                $explicitWeekStart = Carbon::parse($rawExplicit)->startOfWeek(Carbon::MONDAY)->toDateString();
+                $parsedExplicit = Carbon::parse($rawExplicit, 'Asia/Qatar')->startOfDay();
+                $explicitAnchorDate = $parsedExplicit->toDateString();
+                $explicitWeekStart = $parsedExplicit->copy()->startOfWeek(Carbon::MONDAY)->toDateString();
             } catch (\Throwable) {
                 $explicitWeekStart = null;
+                $explicitAnchorDate = null;
             }
         }
 
@@ -309,6 +313,7 @@ PROMPT;
         return [
             'provider' => $provider,
             'explicit_week_start_date' => $explicitWeekStart,
+            'explicit_anchor_date' => $explicitAnchorDate,
             'strategy_objective' => $strategyObjective,
             'pro_tips' => $proTips,
             'hashtags' => $hashtags,

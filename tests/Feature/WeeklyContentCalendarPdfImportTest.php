@@ -521,7 +521,7 @@ class WeeklyContentCalendarPdfImportTest extends TestCase
 
     public function test_posting_progress_bar_renders_exact_width_and_state_for_empty_partial_full_and_zero_total(): void
     {
-        $week = '2026-11-30';
+        $week = '2026-11-09';
 
         // 1. Empty week (0/7 Posted => 0%, empty state)
         $emptyResp = $this->actingAs($this->admin)

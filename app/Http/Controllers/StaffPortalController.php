@@ -12,6 +12,7 @@ use App\Models\StaffDeduction;
 use App\Models\StaffDocument;
 use App\Models\StaffLeave;
 use App\Models\User;
+use App\Support\RoleManualBuilder;
 use App\Support\StaffContractPdfGenerator;
 use App\Support\StaffKpiScorecardService;
 use App\Support\StaffServiceProductionService;
@@ -25,7 +26,8 @@ class StaffPortalController extends Controller
 {
     public function __construct(
         private readonly StaffKpiScorecardService $scorecardService,
-        private readonly StaffServiceProductionService $productionService
+        private readonly StaffServiceProductionService $productionService,
+        private readonly RoleManualBuilder $manualBuilder
     ) {}
 
     private const ALLOWED_TABS = ['overview', 'performance', 'skills', 'contracts', 'documents', 'leaves'];
@@ -402,6 +404,15 @@ class StaffPortalController extends Controller
             ? $this->buildLeavesPayload($staff, $nowQatar, $leaveTypeFilter)
             : null;
 
+        $portalRoleManuals = [];
+        $portalRoleSwitcher = [];
+        $portalDefaultManualRole = null;
+        if (!$isAdminPreview && $isSalonStaff) {
+            $portalRoleManuals = $this->manualBuilder->buildAllForViewer($user);
+            $portalRoleSwitcher = $this->manualBuilder->roleSwitcherItems($user);
+            $portalDefaultManualRole = 'salon_staff';
+        }
+
         return [
             'user' => $user,
             'staff' => $staff,
@@ -418,6 +429,9 @@ class StaffPortalController extends Controller
             'isLeaveEligible' => $isLeaveEligible,
             'isSkillsEligible' => $isSkillsEligible,
             'isAdminPreview' => $isAdminPreview,
+            'portalRoleManuals' => $portalRoleManuals,
+            'portalRoleSwitcher' => $portalRoleSwitcher,
+            'portalDefaultManualRole' => $portalDefaultManualRole,
             'portalTabRoute' => $isAdminPreview && $staff
                 ? fn (string $tab, array $extra = []) => route('portal.admin-preview', array_merge(['staff' => $staff->id, 'tab' => $tab], $extra))
                 : fn (string $tab, array $extra = []) => route('portal.profile', array_merge(['tab' => $tab], $extra)),

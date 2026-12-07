@@ -24,15 +24,121 @@ class ContentCalendarController extends Controller
     {
     }
 
+    /**
+     * Resolve a month-bounded calendar week slice in Asia/Qatar.
+     *
+     * Every visible calendar slice is strictly clamped to its active month
+     * (`[$displayStart, $displayEnd] ⊆ [$monthStart, $monthEnd]`), while preserving
+     * the canonical Monday `$canonicalWeekStart` for backward-compatible DB queries.
+     *
+     * @return array{
+     *     anchor: Carbon,
+     *     active_month: string,
+     *     month_start: Carbon,
+     *     month_end: Carbon,
+     *     canonical_week_start: Carbon,
+     *     canonical_week_end: Carbon,
+     *     display_start: Carbon,
+     *     display_end: Carbon,
+     *     visible_days: array<int, array{day_name: string, date: Carbon, date_str: string}>,
+     *     range_label: string,
+     *     is_current_week: bool,
+     *     prev_date: Carbon,
+     *     next_date: Carbon
+     * }
+     */
+    public static function resolveMonthBoundedSlice(
+        ?string $weekParam = null,
+        ?string $monthParam = null,
+        ?Carbon $nowQatar = null
+    ): array {
+        $todayQatar = ($nowQatar ? $nowQatar->copy()->timezone('Asia/Qatar') : now('Asia/Qatar'))->startOfDay();
+        $cleanWeek = trim((string) ($weekParam ?? ''));
+        $cleanMonth = trim((string) ($monthParam ?? ''));
+
+        $anchor = null;
+        if ($cleanWeek !== '') {
+            try {
+                $anchor = Carbon::parse($cleanWeek, 'Asia/Qatar')->startOfDay();
+            } catch (Throwable) {
+                $anchor = null;
+            }
+        }
+
+        if ($anchor === null && preg_match('/^\d{4}-\d{2}$/', $cleanMonth)) {
+            if ($cleanMonth === $todayQatar->format('Y-m')) {
+                $anchor = $todayQatar->copy();
+            } else {
+                $anchor = Carbon::createFromFormat('Y-m-d', $cleanMonth . '-01', 'Asia/Qatar')->startOfDay();
+            }
+        }
+
+        if ($anchor === null) {
+            $anchor = $todayQatar->copy();
+        }
+
+        $activeMonth = $anchor->format('Y-m');
+        $monthStart = $anchor->copy()->startOfMonth()->startOfDay();
+        $monthEnd = $anchor->copy()->endOfMonth()->startOfDay();
+
+        $canonicalWeekStart = $anchor->copy()->startOfWeek(Carbon::MONDAY)->startOfDay();
+        $canonicalWeekEnd = $canonicalWeekStart->copy()->endOfWeek(Carbon::SUNDAY)->startOfDay();
+
+        $displayStart = $canonicalWeekStart->copy()->max($monthStart)->startOfDay();
+        $displayEnd = $canonicalWeekEnd->copy()->min($monthEnd)->startOfDay();
+
+        $visibleDays = [];
+        for ($cursor = $displayStart->copy(); $cursor->lte($displayEnd); $cursor->addDay()) {
+            $visibleDays[] = [
+                'day_name' => $cursor->format('l'),
+                'date' => $cursor->copy(),
+                'date_str' => $cursor->toDateString(),
+            ];
+        }
+
+        return [
+            'anchor' => $anchor,
+            'active_month' => $activeMonth,
+            'month_start' => $monthStart,
+            'month_end' => $monthEnd,
+            'canonical_week_start' => $canonicalWeekStart,
+            'canonical_week_end' => $canonicalWeekEnd,
+            'display_start' => $displayStart,
+            'display_end' => $displayEnd,
+            'visible_days' => $visibleDays,
+            'range_label' => self::formatSliceRange($displayStart, $displayEnd),
+            'is_current_week' => $todayQatar->betweenIncluded($displayStart, $displayEnd),
+            'prev_date' => $displayStart->copy()->subDay(),
+            'next_date' => $displayEnd->copy()->addDay(),
+        ];
+    }
+
+    public static function formatSliceRange(Carbon $displayStart, Carbon $displayEnd): string
+    {
+        if ($displayStart->isSameDay($displayEnd)) {
+            return $displayStart->format('j M, Y');
+        }
+
+        return $displayStart->format('j M') . ' – ' . $displayEnd->format('j M, Y');
+    }
+
     public function index(Request $request)
     {
         $nowQatar = now('Asia/Qatar');
-        $weekStart = $request->filled('week')
-            ? Carbon::parse($request->query('week'), 'Asia/Qatar')->startOfWeek(Carbon::MONDAY)
-            : $nowQatar->copy()->startOfWeek(Carbon::MONDAY);
+        $slice = self::resolveMonthBoundedSlice(
+            $request->filled('week') ? (string) $request->query('week') : null,
+            $request->filled('month') ? (string) $request->query('month') : null,
+            $nowQatar
+        );
 
-        $weekStartStr = $weekStart->toDateString();
-        $weekEnd = $weekStart->copy()->addDays(6);
+        $canonicalWeekStart = $slice['canonical_week_start'];
+        $weekStartStr = $canonicalWeekStart->toDateString();
+        $displayStart = $slice['display_start'];
+        $displayEnd = $slice['display_end'];
+        $displayStartStr = $displayStart->toDateString();
+        $displayEndStr = $displayEnd->toDateString();
+        $visibleDays = $slice['visible_days'];
+        $activeMonth = $slice['active_month'];
 
         $selectedEditor = $this->resolveTargetEditor($request);
         $rawSpecialistQuery = $request->query('specialist') ?: $request->query('staff_id');
@@ -40,8 +146,11 @@ class ContentCalendarController extends Controller
             ? (int) $rawSpecialistQuery
             : null;
 
-        // Auto-seed 1 base slot per day (Monday..Sunday) only if that day currently has 0 rows
-        foreach (SocialContentPlan::DAYS_OF_WEEK as $idx => $dayName) {
+        // Auto-seed 1 base slot per visible day strictly inside [$displayStart, $displayEnd]
+        foreach ($visibleDays as $dayMeta) {
+            $dayName = $dayMeta['day_name'];
+            $dateStr = $dayMeta['date_str'];
+
             $hasDayRow = SocialContentPlan::where('week_start_date', $weekStartStr)
                 ->where('day_of_week', $dayName)
                 ->exists();
@@ -52,7 +161,7 @@ class ContentCalendarController extends Controller
                         'week_start_date' => $weekStartStr,
                         'day_of_week' => $dayName,
                         'sort_order' => 0,
-                        'date' => $weekStart->copy()->addDays($idx)->toDateString(),
+                        'date' => $dateStr,
                         'branch' => 'All Branches',
                         'target_branch' => 'All Branches',
                         'assigned_user_id' => $selectedEditor?->id,
@@ -70,13 +179,21 @@ class ContentCalendarController extends Controller
             }
         }
 
-        $allWeekPlans = SocialContentPlan::where('week_start_date', $weekStartStr)
+        // Load only rows whose exact calendar date lies within [$displayStart, $displayEnd]
+        $allSlicePlans = SocialContentPlan::where('week_start_date', $weekStartStr)
             ->orderBy('sort_order')
             ->orderBy('id')
-            ->get();
+            ->get()
+            ->filter(function (SocialContentPlan $plan) use ($displayStartStr, $displayEndStr): bool {
+                $exact = $plan->exactDate()->toDateString();
 
-        $daysGrouped = collect(SocialContentPlan::DAYS_OF_WEEK)->mapWithKeys(function (string $dayName) use ($allWeekPlans, $requestedSpecialistParam) {
-            $dayRows = $allWeekPlans
+                return $exact >= $displayStartStr && $exact <= $displayEndStr;
+            })
+            ->values();
+
+        $daysGrouped = collect($visibleDays)->mapWithKeys(function (array $dayMeta) use ($allSlicePlans, $requestedSpecialistParam) {
+            $dayName = $dayMeta['day_name'];
+            $dayRows = $allSlicePlans
                 ->filter(fn (SocialContentPlan $p) => SocialContentPlan::normalizeDayName($p->day_of_week) === $dayName)
                 ->values();
 
@@ -99,14 +216,14 @@ class ContentCalendarController extends Controller
             $weekMeta = SocialContentWeek::where('week_start_date', $weekStartStr)->first();
         }
 
-        // Load daily 4-story logs & plans for Monday..Sunday scoped to selectedEditor (with NULL fallback)
+        // Load daily 4-story logs & plans strictly within [$displayStart, $displayEnd]
         $dailyStoryLogs = [];
         $dailyStoryPlans = [];
         if (Schema::hasTable('social_daily_story_logs')) {
             $editorId = $selectedEditor?->id;
             $weekStories = SocialDailyStoryLog::query()
-                ->where('date', '>=', $weekStartStr)
-                ->where('date', '<=', $weekEnd->toDateString())
+                ->where('date', '>=', $displayStartStr)
+                ->where('date', '<=', $displayEndStr)
                 ->when($editorId !== null, function ($q) use ($editorId) {
                     $q->where(function ($sq) use ($editorId) {
                         $sq->where('user_id', $editorId)->orWhereNull('user_id');
@@ -127,24 +244,14 @@ class ContentCalendarController extends Controller
 
         $staff = User::where('is_active', true)->orderBy('name')->get(['id', 'name']);
 
-        $rawMonthQuery = trim((string) $request->query('month', ''));
-        $referenceMonthDate = $weekEnd->month !== $weekStart->month && $nowQatar->format('Y-m') === $weekEnd->format('Y-m')
-            ? $weekEnd->copy()
-            : $weekStart->copy();
-
-        $summaryMonthKey = (preg_match('/^\d{4}-\d{2}$/', $rawMonthQuery)
-            && ($rawMonthQuery === $weekStart->format('Y-m') || $rawMonthQuery === $weekEnd->format('Y-m')))
-            ? $rawMonthQuery
-            : $referenceMonthDate->format('Y-m');
-
-        $monthStart = Carbon::createFromFormat('Y-m-d', $summaryMonthKey . '-01', 'Asia/Qatar')->startOfMonth()->startOfDay();
-        $monthEnd = $monthStart->copy()->endOfMonth()->endOfDay();
+        $monthStart = $slice['month_start']->copy()->startOfDay();
+        $monthEnd = $slice['month_end']->copy()->endOfDay();
 
         $weekLateReplyLogs = collect();
         $monthLateReplyLogs = collect();
         if (Schema::hasTable('social_late_reply_logs')) {
             $weekLateReplyLogs = SocialLateReplyLog::with('logger:id,name')
-                ->whereBetween('incident_at', [$weekStart->copy()->startOfDay(), $weekEnd->copy()->endOfDay()])
+                ->whereBetween('incident_at', [$displayStart->copy()->startOfDay(), $displayEnd->copy()->endOfDay()])
                 ->orderByDesc('incident_at')
                 ->orderByDesc('id')
                 ->get();
@@ -156,11 +263,44 @@ class ContentCalendarController extends Controller
                 ->get();
         }
 
-        $monthlySummary = $this->buildMonthlySummary($summaryMonthKey, $selectedEditor);
+        $monthlySummary = $this->buildMonthlySummary($activeMonth, $selectedEditor);
+
+        $prevDate = $slice['prev_date'];
+        $nextDate = $slice['next_date'];
+
+        $previousWeekUrl = route('kpi.content-calendar.index', array_filter([
+            'week' => $prevDate->toDateString(),
+            'month' => $prevDate->format('Y-m'),
+            'specialist' => $requestedSpecialistParam,
+        ], fn ($v) => $v !== null && $v !== ''));
+
+        $nextWeekUrl = route('kpi.content-calendar.index', array_filter([
+            'week' => $nextDate->toDateString(),
+            'month' => $nextDate->format('Y-m'),
+            'specialist' => $requestedSpecialistParam,
+        ], fn ($v) => $v !== null && $v !== ''));
+
+        $currentWeekUrl = route('kpi.content-calendar.index', array_filter([
+            'week' => $nowQatar->toDateString(),
+            'month' => $nowQatar->format('Y-m'),
+            'specialist' => $requestedSpecialistParam,
+        ], fn ($v) => $v !== null && $v !== ''));
+
+        $socialMediaHubBackUrl = route('kpi.social-media.index', array_filter([
+            'month' => $activeMonth,
+            'specialist' => $requestedSpecialistParam,
+        ], fn ($v) => $v !== null && $v !== ''));
 
         return view('kpi.content-calendar.index', [
-            'weekStart' => $weekStart,
-            'weekEnd' => $weekEnd,
+            'weekStart' => $displayStart,
+            'weekEnd' => $displayEnd,
+            'displayStart' => $displayStart,
+            'displayEnd' => $displayEnd,
+            'canonicalWeekStart' => $canonicalWeekStart,
+            'visibleDays' => $visibleDays,
+            'rangeDisplay' => $slice['range_label'],
+            'isCurrentWeek' => $slice['is_current_week'],
+            'activeMonth' => $activeMonth,
             'weekMeta' => $weekMeta,
             'days' => $days,
             'daysGrouped' => $daysGrouped,
@@ -170,11 +310,15 @@ class ContentCalendarController extends Controller
             'selectedEditor' => $selectedEditor,
             'requestedSpecialistParam' => $requestedSpecialistParam,
             'todayQatarStr' => $nowQatar->toDateString(),
-            'previousWeek' => $weekStart->copy()->subWeek()->toDateString(),
-            'nextWeek' => $weekStart->copy()->addWeek()->toDateString(),
+            'previousWeek' => $prevDate->toDateString(),
+            'nextWeek' => $nextDate->toDateString(),
+            'previousWeekUrl' => $previousWeekUrl,
+            'nextWeekUrl' => $nextWeekUrl,
+            'currentWeekUrl' => $currentWeekUrl,
+            'socialMediaHubBackUrl' => $socialMediaHubBackUrl,
             'currentWeek' => $weekStartStr,
             'staff' => $staff,
-            'weeklyStats' => $this->weeklyStats($weekStartStr),
+            'weeklyStats' => $this->weeklyStats($weekStartStr, $displayStart, $displayEnd),
             'weekLateReplyLogs' => $weekLateReplyLogs,
             'monthLateReplyLogs' => $monthLateReplyLogs,
             'lateRepliesMonthLabel' => $monthStart->format('F Y'),
@@ -313,7 +457,7 @@ class ContentCalendarController extends Controller
         return response()->json([
             'message' => 'Post slot added.',
             'plan' => $this->serializePlan($plan),
-            'weekly_stats' => $this->weeklyStats($weekStartStr),
+            'weekly_stats' => $this->weeklyStatsForPlan($plan),
             'monthly_summary' => $this->buildMonthlySummary($monthKey, $targetEditor),
         ], 201);
     }
@@ -341,12 +485,19 @@ class ContentCalendarController extends Controller
         }
 
         $deletedId = $plan->id;
+        $planExactDateStr = $plan->exactDate()->toDateString();
         $plan->delete();
+
+        $slice = self::resolveMonthBoundedSlice($planExactDateStr);
 
         return response()->json([
             'message' => 'Post slot removed.',
             'deleted_id' => $deletedId,
-            'weekly_stats' => $this->weeklyStats($weekStartStr),
+            'weekly_stats' => $this->weeklyStats(
+                $slice['canonical_week_start']->toDateString(),
+                $slice['display_start'],
+                $slice['display_end']
+            ),
             'monthly_summary' => $this->buildMonthlySummary($monthKey, $targetEditor),
         ]);
     }
@@ -449,22 +600,25 @@ class ContentCalendarController extends Controller
                 ->with('error', $e->getMessage());
         }
 
-        $selectedMonday = Carbon::parse($validated['week_start_date'], 'Asia/Qatar')->startOfWeek(Carbon::MONDAY);
         $autoDetect = $request->boolean('auto_detect_week', true);
+        $explicitDate = trim((string) ($extracted['explicit_anchor_date'] ?? $extracted['explicit_week_start_date'] ?? ''));
 
-        if ($autoDetect && !empty($extracted['explicit_week_start_date'])) {
-            $targetMonday = Carbon::parse($extracted['explicit_week_start_date'], 'Asia/Qatar')->startOfWeek(Carbon::MONDAY);
-        } else {
-            $targetMonday = $selectedMonday;
-        }
+        $targetAnchorStr = ($autoDetect && $explicitDate !== '')
+            ? $explicitDate
+            : (string) $validated['week_start_date'];
 
+        $slice = self::resolveMonthBoundedSlice($targetAnchorStr);
+        $targetMonday = $slice['canonical_week_start'];
         $weekStartStr = $targetMonday->toDateString();
-        $weekEnd = $targetMonday->copy()->addDays(6);
-        $rangeLabel = $targetMonday->format('j M') . ' – ' . $weekEnd->format('j M, Y');
+        $displayStart = $slice['display_start'];
+        $displayEnd = $slice['display_end'];
+        $displayStartStr = $displayStart->toDateString();
+        $visibleDays = $slice['visible_days'];
+        $rangeLabel = $slice['range_label'];
 
         $weekMeta = null;
 
-        DB::transaction(function () use ($weekStartStr, $targetMonday, $extracted, $pdfFile, &$weekMeta) {
+        DB::transaction(function () use ($weekStartStr, $visibleDays, $extracted, $pdfFile, &$weekMeta) {
             if (Schema::hasTable('social_content_weeks')) {
                 $existingMeta = SocialContentWeek::where('week_start_date', $weekStartStr)->first();
 
@@ -481,7 +635,10 @@ class ContentCalendarController extends Controller
                 );
             }
 
-            foreach (SocialContentPlan::DAYS_OF_WEEK as $idx => $dayName) {
+            // Write parsed rows strictly for days inside the visible month-clamped [$displayStart, $displayEnd] slice
+            foreach ($visibleDays as $dayMeta) {
+                $dayName = $dayMeta['day_name'];
+                $dateStr = $dayMeta['date_str'];
                 $dayData = $extracted['days'][$dayName] ?? [];
 
                 $existing = SocialContentPlan::where('week_start_date', $weekStartStr)
@@ -507,7 +664,7 @@ class ContentCalendarController extends Controller
                     'sort_order' => 0,
                 ]);
 
-                $plan->date = $targetMonday->copy()->addDays($idx)->toDateString();
+                $plan->date = $dateStr;
                 $plan->branch = $preservedBranch;
                 $plan->target_branch = $preservedBranch === 'Al Wakrah' ? 'Wakrah' : $preservedBranch;
                 $plan->assigned_to = $preservedAssignedTo;
@@ -544,26 +701,31 @@ class ContentCalendarController extends Controller
         });
 
         $message = "Content plan imported for {$rangeLabel}";
+        $redirectParams = array_filter([
+            'week' => $displayStartStr,
+            'specialist' => $request->input('specialist'),
+        ], fn ($v) => $v !== null && $v !== '');
 
         if ($request->expectsJson()) {
             session()->flash('success', $message);
 
             return response()->json([
                 'message' => $message,
-                'week_start_date' => $weekStartStr,
-                'redirect_url' => route('kpi.content-calendar.index', ['week' => $weekStartStr]),
+                'week_start_date' => $displayStartStr,
+                'redirect_url' => route('kpi.content-calendar.index', $redirectParams),
                 'week_meta' => $weekMeta,
-                'weekly_stats' => $this->weeklyStats($weekStartStr),
+                'weekly_stats' => $this->weeklyStats($weekStartStr, $displayStart, $displayEnd),
             ]);
         }
 
         return redirect()
-            ->route('kpi.content-calendar.index', ['week' => $weekStartStr])
+            ->route('kpi.content-calendar.index', $redirectParams)
             ->with('success', $message);
     }
 
     /**
-     * Permanently clear weekly metadata and all 7 daily deliverable slots strictly for the specified week_start_date.
+     * Permanently clear deliverable slots strictly within the active month-clamped slice
+     * (never deleting prior- or next-month rows that share the same canonical Monday).
      */
     public function destroyWeek(Request $request)
     {
@@ -571,35 +733,58 @@ class ContentCalendarController extends Controller
 
         $validated = $request->validate([
             'week_start_date' => 'required|date',
+            'month' => ['nullable', 'regex:/^\d{4}-\d{2}$/'],
+            'specialist' => 'nullable|integer',
         ]);
 
-        $targetMonday = Carbon::parse($validated['week_start_date'])->startOfWeek(Carbon::MONDAY);
-        $weekStartStr = $targetMonday->toDateString();
-        $weekEnd = $targetMonday->copy()->addDays(6);
-        $rangeLabel = $targetMonday->format('j M') . ' – ' . $weekEnd->format('j M, Y');
+        $slice = self::resolveMonthBoundedSlice($validated['week_start_date'], $validated['month'] ?? null);
+        $canonicalWeekStartStr = $slice['canonical_week_start']->toDateString();
+        $displayStartStr = $slice['display_start']->toDateString();
+        $displayEndStr = $slice['display_end']->toDateString();
+        $rangeLabel = $slice['range_label'];
 
-        DB::transaction(function () use ($weekStartStr) {
-            if (Schema::hasTable('social_content_weeks')) {
-                SocialContentWeek::where('week_start_date', $weekStartStr)->delete();
+        DB::transaction(function () use ($canonicalWeekStartStr, $displayStartStr, $displayEndStr) {
+            $idsInSlice = SocialContentPlan::where('week_start_date', $canonicalWeekStartStr)
+                ->get()
+                ->filter(function (SocialContentPlan $plan) use ($displayStartStr, $displayEndStr): bool {
+                    $exact = $plan->exactDate()->toDateString();
+
+                    return $exact >= $displayStartStr && $exact <= $displayEndStr;
+                })
+                ->pluck('id')
+                ->all();
+
+            if (!empty($idsInSlice)) {
+                SocialContentPlan::whereIn('id', $idsInSlice)->delete();
             }
 
-            SocialContentPlan::where('week_start_date', $weekStartStr)->delete();
+            if (Schema::hasTable('social_content_weeks')) {
+                $hasRemainingSiblingMonthRows = SocialContentPlan::where('week_start_date', $canonicalWeekStartStr)->exists();
+                if (!$hasRemainingSiblingMonthRows) {
+                    SocialContentWeek::where('week_start_date', $canonicalWeekStartStr)->delete();
+                }
+            }
         });
 
         $flashMessage = "Success: Content calendar for {$rangeLabel} has been deleted.";
+        $redirectParams = array_filter([
+            'week' => $displayStartStr,
+            'month' => $validated['month'] ?? null,
+            'specialist' => $validated['specialist'] ?? null,
+        ], fn ($v) => $v !== null && $v !== '');
 
         if ($request->expectsJson()) {
             session()->flash('success', $flashMessage);
 
             return response()->json([
                 'message' => $flashMessage,
-                'week_start_date' => $weekStartStr,
-                'redirect_url' => route('kpi.content-calendar.index', ['week' => $weekStartStr]),
+                'week_start_date' => $displayStartStr,
+                'redirect_url' => route('kpi.content-calendar.index', $redirectParams),
             ]);
         }
 
         return redirect()
-            ->route('kpi.content-calendar.index', ['week' => $weekStartStr])
+            ->route('kpi.content-calendar.index', $redirectParams)
             ->with('success', $flashMessage);
     }
 
@@ -870,7 +1055,7 @@ class ContentCalendarController extends Controller
         return response()->json([
             'message' => 'Saved.',
             'plan' => $this->serializePlan($plan),
-            'weekly_stats' => $this->weeklyStats($plan->week_start_date),
+            'weekly_stats' => $this->weeklyStatsForPlan($plan),
             'monthly_summary' => $this->buildMonthlySummary($monthKey, $targetEditor),
         ]);
     }
@@ -1154,7 +1339,7 @@ class ContentCalendarController extends Controller
                 'is_story_verified' => $plan->is_story_verified,
                 'proof_url' => $plan->proof_url,
                 'on_time' => (bool) ($plan->on_time ?? true),
-                'weekly_stats' => $this->weeklyStats($plan->week_start_date),
+                'weekly_stats' => $this->weeklyStatsForPlan($plan),
                 'monthly_summary' => $this->buildMonthlySummary($monthKey, $targetEditor),
             ]);
         }
@@ -1366,13 +1551,38 @@ class ContentCalendarController extends Controller
             ->count();
     }
 
-    private function weeklyStats(string $weekStart): array
+    private function weeklyStatsForPlan(SocialContentPlan $plan): array
+    {
+        $slice = self::resolveMonthBoundedSlice($plan->exactDate()->toDateString());
+
+        return $this->weeklyStats(
+            $slice['canonical_week_start']->toDateString(),
+            $slice['display_start'],
+            $slice['display_end']
+        );
+    }
+
+    private function weeklyStats(string $weekStart, ?Carbon $sliceStart = null, ?Carbon $sliceEnd = null): array
     {
         $plans = SocialContentPlan::where('week_start_date', $weekStart)->get();
+
+        if ($sliceStart !== null && $sliceEnd !== null) {
+            $minDateStr = $sliceStart->toDateString();
+            $maxDateStr = $sliceEnd->toDateString();
+            $plans = $plans->filter(function (SocialContentPlan $plan) use ($minDateStr, $maxDateStr): bool {
+                $exact = $plan->exactDate()->toDateString();
+
+                return $exact >= $minDateStr && $exact <= $maxDateStr;
+            })->values();
+            $defaultSliceDays = max(1, (int) $sliceStart->diffInDays($sliceEnd) + 1);
+        } else {
+            $defaultSliceDays = 7;
+        }
+
         $activeFeedPlans = $plans->reject(fn (SocialContentPlan $p) => $p->isStoriesOnly());
         $storiesOnlyCount = $plans->count() - $activeFeedPlans->count();
 
-        $totalDays = $plans->isEmpty() ? 7 : $activeFeedPlans->count();
+        $totalDays = $plans->isEmpty() ? $defaultSliceDays : $activeFeedPlans->count();
         $completedCount = min($totalDays, $activeFeedPlans->filter(fn (SocialContentPlan $p) => $p->isCompleted())->count());
         $executionPct = $totalDays > 0 ? (int) round(($completedCount / $totalDays) * 100) : 0;
 

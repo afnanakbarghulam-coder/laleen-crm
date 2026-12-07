@@ -740,4 +740,162 @@ class ContentCalendarEditorTargetsUpgradeTest extends TestCase
         $this->assertSame($this->editor->id, $monday->assigned_user_id);
         $this->assertSame($this->editor->name, $monday->assigned_to);
     }
+
+    public function test_month_bounded_calendar_clamps_december_week_1_and_week_5_strictly_within_december(): void
+    {
+        // 1. December Week 1: ?month=2026-12&week=2026-12-01 => 1 Dec – 6 Dec, 2026 (Tue–Sun, 6 days)
+        $week1Resp = $this->actingAs($this->admin)
+            ->get(route('kpi.content-calendar.index', ['month' => '2026-12', 'week' => '2026-12-01']))
+            ->assertOk();
+
+        $week1Resp->assertSee('1 Dec – 6 Dec, 2026')
+            ->assertSee('0</strong>/6 Posted (<span id="wccExecutionPct">0%</span>)', false)
+            ->assertSee('data-month-key="2026-12"', false)
+            ->assertSee('TUESDAY')
+            ->assertSee('01 Dec')
+            ->assertSee('SUNDAY')
+            ->assertSee('06 Dec')
+            ->assertDontSee('30 Nov')
+            ->assertDontSee('data-row-date="2026-11-30"', false)
+            ->assertSee('week=2026-11-30&amp;month=2026-11', false)
+            ->assertSee('week=2026-12-07&amp;month=2026-12', false);
+
+        // Must NOT auto-seed 2026-11-30 in DB; must seed exact 6 December days under canonical Monday 2026-11-30
+        $this->assertDatabaseMissing('social_content_plans', [
+            'week_start_date' => '2026-11-30',
+            'date' => '2026-11-30',
+        ]);
+        $this->assertSame(6, SocialContentPlan::where('week_start_date', '2026-11-30')->count());
+
+        // 2. December final partial week: ?month=2026-12&week=2026-12-28 => 28 Dec – 31 Dec, 2026 (Mon–Thu, 4 days)
+        $week5Resp = $this->actingAs($this->admin)
+            ->get(route('kpi.content-calendar.index', ['month' => '2026-12', 'week' => '2026-12-28']))
+            ->assertOk();
+
+        $week5Resp->assertSee('28 Dec – 31 Dec, 2026')
+            ->assertSee('0</strong>/4 Posted (<span id="wccExecutionPct">0%</span>)', false)
+            ->assertSee('data-month-key="2026-12"', false)
+            ->assertSee('MONDAY')
+            ->assertSee('28 Dec')
+            ->assertSee('THURSDAY')
+            ->assertSee('31 Dec')
+            ->assertDontSee('01 Jan')
+            ->assertDontSee('data-row-date="2027-01-01"', false)
+            ->assertSee('week=2027-01-01&amp;month=2027-01', false);
+
+        $this->assertDatabaseMissing('social_content_plans', [
+            'week_start_date' => '2026-12-28',
+            'date' => '2027-01-01',
+        ]);
+        $this->assertSame(4, SocialContentPlan::where('week_start_date', '2026-12-28')->count());
+
+        // Following Next > from 28 Dec – 31 Dec lands on 1 Jan – 3 Jan, 2027 with January 2027 monthly strip
+        $janResp = $this->actingAs($this->admin)
+            ->get(route('kpi.content-calendar.index', ['week' => '2027-01-01', 'month' => '2027-01']))
+            ->assertOk();
+
+        $janResp->assertSee('1 Jan – 3 Jan, 2027')
+            ->assertSee('0</strong>/3 Posted (<span id="wccExecutionPct">0%</span>)', false)
+            ->assertSee('data-month-key="2027-01"', false)
+            ->assertSee('FRIDAY')
+            ->assertSee('01 Jan')
+            ->assertDontSee('31 Dec');
+    }
+
+    public function test_previous_link_from_december_week_1_lands_on_single_day_nov_30_with_november_kpis(): void
+    {
+        // Seed 2 posted videos in November 2026 so November monthly strip distinctly shows 2/25
+        foreach (['2026-11-10' => 'Tuesday', '2026-11-11' => 'Wednesday'] as $dt => $dayName) {
+            SocialContentPlan::create([
+                'week_start_date' => '2026-11-09',
+                'date' => $dt,
+                'day_of_week' => $dayName,
+                'assigned_user_id' => $this->editor->id,
+                'focus' => "Nov Video {$dayName}",
+                'format' => 'Reel / Short Video',
+                'proof_url' => "https://instagram.com/reel/nov_{$dayName}",
+                'status' => 'posted',
+                'posted_at' => Carbon::parse("{$dt} 18:00:00", 'Asia/Qatar'),
+                'on_time' => true,
+            ]);
+        }
+
+        // Navigate via < Previous from 1 Dec – 6 Dec, 2026 => ?week=2026-11-30&month=2026-11
+        $nov30Resp = $this->actingAs($this->admin)
+            ->get(route('kpi.content-calendar.index', ['week' => '2026-11-30', 'month' => '2026-11']))
+            ->assertOk();
+
+        $nov30Resp->assertSee('30 Nov, 2026')
+            ->assertDontSee('30 Nov – 30 Nov, 2026')
+            ->assertSee('0</strong>/1 Posted (<span id="wccExecutionPct">0%</span>)', false)
+            ->assertSee('MONDAY')
+            ->assertSee('30 Nov')
+            ->assertDontSee('01 Dec')
+            ->assertDontSee('data-row-date="2026-12-01"', false)
+            ->assertSee('data-month-key="2026-11"', false)
+            ->assertSee('<strong id="wccMonthlyVideosPosted">2</strong>', false)
+            ->assertSee('week=2026-11-29&amp;month=2026-11', false)
+            ->assertSee('week=2026-12-01&amp;month=2026-12', false)
+            ->assertSee(route('kpi.social-media.index', ['month' => '2026-11']), false);
+
+        // Only 2026-11-30 seeded for canonical Monday 2026-11-30 — zero December rows leaked!
+        $this->assertSame(1, SocialContentPlan::where('week_start_date', '2026-11-30')->count());
+        $this->assertDatabaseHas('social_content_plans', [
+            'week_start_date' => '2026-11-30',
+            'date' => '2026-11-30',
+        ]);
+    }
+
+    public function test_deleting_december_week_1_slice_preserves_november_30_records_and_content_hub_link_clamps_to_dec_1(): void
+    {
+        // Seed a posted November 30 record (canonical Monday 2026-11-30)
+        $nov30 = SocialContentPlan::create([
+            'week_start_date' => '2026-11-30',
+            'date' => '2026-11-30',
+            'day_of_week' => 'Monday',
+            'assigned_user_id' => $this->editor->id,
+            'focus' => 'Protected Nov 30 Finale Reel',
+            'format' => 'Reel / Short Video',
+            'proof_url' => 'https://instagram.com/reel/nov30_protected',
+            'status' => 'posted',
+            'posted_at' => Carbon::create(2026, 11, 30, 18, 0, 0, 'Asia/Qatar'),
+            'on_time' => true,
+        ]);
+
+        // Open 1 Dec – 6 Dec, 2026 -> seeds 6 December rows while showing 0/6 Posted (NOT 1/7!)
+        $dec1Resp = $this->actingAs($this->admin)
+            ->get(route('kpi.content-calendar.index', ['month' => '2026-12', 'week' => '2026-12-01']))
+            ->assertOk();
+
+        $dec1Resp->assertSee('1 Dec – 6 Dec, 2026')
+            ->assertSee('0</strong>/6 Posted (<span id="wccExecutionPct">0%</span>)', false)
+            ->assertDontSee('Protected Nov 30 Finale Reel');
+
+        // Delete the 1 Dec – 6 Dec, 2026 slice
+        $this->actingAs($this->admin)
+            ->delete(route('kpi.content-calendar.destroy-week'), [
+                'week_start_date' => '2026-12-01',
+                'month' => '2026-12',
+            ])
+            ->assertRedirect(route('kpi.content-calendar.index', ['week' => '2026-12-01', 'month' => '2026-12']))
+            ->assertSessionHas('success', 'Success: Content calendar for 1 Dec – 6 Dec, 2026 has been deleted.');
+
+        // All 6 December rows are deleted, while November 30 remains 100% untouched!
+        $this->assertDatabaseHas('social_content_plans', [
+            'id' => $nov30->id,
+            'date' => '2026-11-30',
+            'focus' => 'Protected Nov 30 Finale Reel',
+            'status' => 'posted',
+        ]);
+        $this->assertSame(1, SocialContentPlan::where('week_start_date', '2026-11-30')->count());
+
+        // Content Hub card for December 2026 (while today is Nov 20, 2026) links to week=2026-12-01 (NEVER week=2026-11-30)
+        $hubResp = $this->actingAs($this->admin)
+            ->get(route('kpi.social-media.index', ['month' => '2026-12', 'specialist' => $this->editor->id]))
+            ->assertOk();
+
+        $hubResp->assertSee('month=2026-12', false)
+            ->assertSee('week=2026-12-01', false)
+            ->assertDontSee('week=2026-11-30', false);
+    }
 }

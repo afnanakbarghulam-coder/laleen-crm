@@ -1666,37 +1666,53 @@ class SocialMediaKpiController extends Controller
     private function buildWeeklyCalendarSummary(string $selectedMonth, array $editorScorecard = []): array
     {
         $nowQatar = now('Asia/Qatar');
-        $currentMonday = $nowQatar->copy()->startOfWeek(Carbon::MONDAY);
         $isCurrentMonth = $selectedMonth === $nowQatar->format('Y-m');
 
-        $targetMonday = $currentMonday->copy();
+        $anchorDateStr = null;
         if (!$isCurrentMonth) {
-            $monthStart = Carbon::createFromFormat('Y-m-d', $selectedMonth . '-01', 'Asia/Qatar')->startOfMonth();
-            $monthEnd = $monthStart->copy()->endOfMonth();
+            $monthStart = Carbon::createFromFormat('Y-m-d', $selectedMonth . '-01', 'Asia/Qatar')->startOfMonth()->startOfDay();
+            $monthEnd = $monthStart->copy()->endOfMonth()->startOfDay();
+            $minDateStr = $monthStart->toDateString();
+            $maxDateStr = $monthEnd->toDateString();
             $firstMonday = $monthStart->copy()->startOfWeek(Carbon::MONDAY);
             $lastMonday = $monthEnd->copy()->startOfWeek(Carbon::MONDAY);
 
-            $latestWeekInMonth = Schema::hasTable('social_content_plans')
+            $latestInMonthDate = Schema::hasTable('social_content_plans')
                 ? SocialContentPlan::query()
                     ->whereDate('week_start_date', '>=', $firstMonday->toDateString())
                     ->whereDate('week_start_date', '<=', $lastMonday->toDateString())
-                    ->orderByDesc('week_start_date')
-                    ->value('week_start_date')
+                    ->get()
+                    ->map(fn (SocialContentPlan $p) => $p->exactDate()->toDateString())
+                    ->filter(fn (string $d) => $d >= $minDateStr && $d <= $maxDateStr)
+                    ->sortDesc()
+                    ->first()
                 : null;
 
-            $targetMonday = $latestWeekInMonth
-                ? Carbon::parse($latestWeekInMonth, 'Asia/Qatar')->startOfWeek(Carbon::MONDAY)
-                : $firstMonday;
+            $anchorDateStr = $latestInMonthDate ?: $minDateStr;
         }
 
-        $weekStartStr = $targetMonday->toDateString();
-        $totalDays = 7;
+        $slice = ContentCalendarController::resolveMonthBoundedSlice($anchorDateStr, $selectedMonth, $nowQatar);
+        $canonicalWeekStartStr = $slice['canonical_week_start']->toDateString();
+        $displayStart = $slice['display_start'];
+        $displayEnd = $slice['display_end'];
+        $displayStartStr = $displayStart->toDateString();
+        $displayEndStr = $displayEnd->toDateString();
+
+        $totalDays = count($slice['visible_days']);
         $completedCount = 0;
 
         if (Schema::hasTable('social_content_plans')) {
-            $plans = SocialContentPlan::where('week_start_date', $weekStartStr)->get();
-            $totalDays = max(7, $plans->count());
-            $completedCount = min($totalDays, $plans->filter(fn (SocialContentPlan $p) => $p->isCompleted())->count());
+            $plans = SocialContentPlan::where('week_start_date', $canonicalWeekStartStr)
+                ->get()
+                ->filter(function (SocialContentPlan $p) use ($displayStartStr, $displayEndStr): bool {
+                    $exact = $p->exactDate()->toDateString();
+
+                    return $exact >= $displayStartStr && $exact <= $displayEndStr;
+                });
+
+            $activeFeedPlans = $plans->reject(fn (SocialContentPlan $p) => $p->isStoriesOnly());
+            $totalDays = $plans->isEmpty() ? count($slice['visible_days']) : $activeFeedPlans->count();
+            $completedCount = min($totalDays, $activeFeedPlans->filter(fn (SocialContentPlan $p) => $p->isCompleted())->count());
         }
 
         $pCal = $editorScorecard['pillars']['calendar_execution'] ?? [];
@@ -1711,12 +1727,12 @@ class SocialMediaKpiController extends Controller
             : "{$videosPosted} / {$videosTarget} videos · {$storiesPct}% stories";
 
         return [
-            'week_start' => $weekStartStr,
-            'week_label' => $targetMonday->format('j M') . ' – ' . $targetMonday->copy()->addDays(6)->format('j M'),
-            'is_current_week' => $weekStartStr === $currentMonday->toDateString(),
+            'week_start' => $displayStartStr,
+            'week_label' => $slice['range_label'],
+            'is_current_week' => $slice['is_current_week'],
             'completed_count' => $completedCount,
             'total_days' => $totalDays,
-            'pct' => (int) round(($completedCount / $totalDays) * 100),
+            'pct' => $totalDays > 0 ? (int) round(($completedCount / $totalDays) * 100) : 0,
             'videos_posted' => $videosPosted,
             'videos_target' => $videosTarget,
             'today_stories_count' => $todayStoriesCount,

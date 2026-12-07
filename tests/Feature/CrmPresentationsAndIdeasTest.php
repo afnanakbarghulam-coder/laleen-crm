@@ -104,9 +104,9 @@ class CrmPresentationsAndIdeasTest extends TestCase
         // Staff and Admin can render /guide, /guide/presentations, and /guide/ideas with 200 OK
         $guideResp = $this->actingAs($this->agent)->get(route('guide.index'));
         $guideResp->assertOk();
-        $guideResp->assertSee('Role &amp; SOP Guides', false);
+        $guideResp->assertSee('Role Manuals');
         $guideResp->assertSee('Presentations');
-        $guideResp->assertSee('Brainstorm &amp; Ideas', false);
+        $guideResp->assertSee('Ideas');
         $guideResp->assertSee('1,000 QAR Makeover Giveaway Plan');
         $guideResp->assertSee('6 Slides');
         $guideResp->assertSee('Present Deck');

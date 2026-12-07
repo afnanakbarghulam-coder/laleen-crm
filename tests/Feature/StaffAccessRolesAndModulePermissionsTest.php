@@ -230,9 +230,9 @@ class StaffAccessRolesAndModulePermissionsTest extends TestCase
 
         // 5. Guide & Staff Contracts Integration
         $guideResp = $this->actingAs($specialist)->get(route('guide.index'))->assertOk();
-        $guideResp->assertSee('data-initial-tab="marketing_content"', false);
+        $guideResp->assertSee('data-active-role="marketing_specialist"', false);
         $guideResp->assertSee('Marketing Specialist');
-        $guideResp->assertSee('Paid Ads & Organic Content');
+        $guideResp->assertSee('Paid Ads Lead Attribution');
 
         $contractProfile = StaffContract::resolveUserContractProfile($specialist);
         $this->assertSame('Marketing Specialist', $contractProfile['tag']);
@@ -327,9 +327,9 @@ class StaffAccessRolesAndModulePermissionsTest extends TestCase
 
         // 4. Guide & Staff Contracts integration
         $guideResp = $this->actingAs($editor)->get(route('guide.index'))->assertOk();
-        $guideResp->assertSee('data-initial-tab="marketing_content"', false);
+        $guideResp->assertSee('data-active-role="social_media_editor"', false);
         $guideResp->assertSee('Social Media Editor');
-        $guideResp->assertSee('Paid Ads & Organic Content');
+        $guideResp->assertSee('Weekly Content Calendar Execution');
 
         $contractProfile = StaffContract::resolveUserContractProfile($editor);
         $this->assertSame('Social Media Editor', $contractProfile['tag']);
@@ -442,8 +442,9 @@ class StaffAccessRolesAndModulePermissionsTest extends TestCase
 
         // 4. Guide & Staff Contracts integration
         $guideResp = $this->actingAs($agent)->get(route('guide.index'))->assertOk();
-        $guideResp->assertSee('data-initial-tab="marketing_content"', false);
+        $guideResp->assertSee('data-active-role="social_media_agent"', false);
         $guideResp->assertSee('Social Media Agent');
+        $guideResp->assertSee('DM &amp; Comment 15-Minute SLA', false);
 
         $contractProfile = StaffContract::resolveUserContractProfile($agent);
         $this->assertSame('Social Media Agent', $contractProfile['tag']);

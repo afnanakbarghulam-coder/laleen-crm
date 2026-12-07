@@ -582,6 +582,15 @@
 
         @if (!$isAdminPreview)
             <div class="d-flex align-items-center flex-wrap gap-2">
+                @if (!empty($portalRoleManuals))
+                    <button type="button" class="mp-btn-ghost"
+                            data-open-manuals-drawer="{{ $portalDefaultManualRole ?? 'salon_staff' }}"
+                            style="border-color: rgba(217, 143, 131, 0.38); color: #f3d9d2;"
+                            title="Open Role Manuals">
+                        <i class="bx bx-help-circle"></i>
+                        <span>Role Manuals</span>
+                    </button>
+                @endif
                 @if (auth()->user()?->canViewMonthlyOffers())
                     <a href="{{ route('offers.index') }}" class="mp-btn-ghost"
                        style="border-color: rgba(212, 163, 115, 0.34); color: #f3d9a4;">
@@ -1930,4 +1939,6 @@
         @endif
     });
 </script>
+
+@include('guide.partials.role-manuals-drawer')
 @endsection

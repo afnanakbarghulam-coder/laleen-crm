@@ -2,13 +2,27 @@
 
 namespace Tests\Feature;
 
+use App\Models\SocialMediaKpiSetting;
+use App\Models\Staff;
 use App\Models\User;
+use App\Support\RoleManualBuilder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
 class CrmGuideModuleTest extends TestCase
 {
     use RefreshDatabase;
+
+    private function makeActiveUserForRole(string $roleKey, ?string $email = null): User
+    {
+        return User::factory()->create([
+            'name' => 'Team Member ' . ucwords(str_replace('_', ' ', $roleKey)),
+            'email' => $email ?? ("member.{$roleKey}@laleen.test"),
+            'role' => $roleKey,
+            'is_active' => true,
+            'permissions' => User::defaultPermissionsForRole($roleKey),
+        ]);
+    }
 
     public function test_guest_and_deactivated_users_cannot_access_guide(): void
     {
@@ -18,7 +32,7 @@ class CrmGuideModuleTest extends TestCase
         $deactivated = User::factory()->create([
             'role' => 'agent',
             'is_active' => false,
-            'permissions' => ['leads' => 'edit', 'bookings' => 'edit'],
+            'permissions' => User::defaultPermissionsForRole('agent'),
         ]);
 
         $this->actingAs($deactivated)
@@ -28,521 +42,445 @@ class CrmGuideModuleTest extends TestCase
         $this->assertGuest();
     }
 
-    public function test_authenticated_users_see_sidebar_and_header_guide_links(): void
+    public function test_every_active_role_with_guide_access_defaults_to_its_own_manual_and_shows_ten_role_switcher(): void
     {
-        $user = User::factory()->create([
-            'name' => 'Areeba',
-            'role' => 'agent',
-            'is_active' => true,
-            'permissions' => [
-                'leads' => 'edit',
-                'bookings' => 'edit',
-            ],
-        ]);
-
-        $response = $this->actingAs($user)->get(route('guide.index'));
-
-        $response->assertOk();
-        $response->assertSee('CRM Guide & SOPs');
-        $response->assertSee(route('guide.index'), false);
-        $response->assertSee('Laleen Team Guide');
-        $response->assertSee('Your daily workflow, booking rules, and targets.');
-        $response->assertSee('Print / Save PDF');
-    }
-
-    public function test_minimal_ui_anti_nesting_zero_meta_copy_and_agent_stat_filtering(): void
-    {
-        $agent = User::factory()->create([
-            'name' => 'Areeba',
-            'email' => 'areeba@laleen.test',
-            'role' => 'agent',
-            'is_active' => true,
-            'permissions' => [
-                'leads' => 'edit',
-                'bookings' => 'edit',
-                'services' => 'view',
-                'kpis' => 'view',
-            ],
-        ]);
-
-        $response = $this->actingAs($agent)->get(route('guide.index'));
-        $response->assertOk();
-
-        // Zero developer/meta copy or legacy clutter headers
-        $response->assertDontSee('5-second visual playbooks');
-        $response->assertDontSee('Server-filtered view');
-        $response->assertDontSee('Role Playbooks');
-        $response->assertDontSee('Details / Formula');
-        $response->assertDontSee('When to Use & Goal');
-        $response->assertDontSee('Exact Step-by-Step Clicks');
-        $response->assertDontSee('Golden Rules');
-
-        // Zero raw route paths in visible copy
-        $response->assertDontSee('(/kpis/agents)');
-        $response->assertDontSee('(/leads)');
-        $response->assertDontSee('(/appointments/calendar)');
-        $response->assertDontSee('(/services)');
-
-        // Inline visual UI pills rendered
-        $response->assertSee('<span class="g-ui-pill">+ Log Sign-In</span>', false);
-        $response->assertSee('<span class="g-ui-pill">Booking Agent</span>', false);
-        $response->assertSee('<span class="g-ui-pill">Redeem Package</span>', false);
-
-        // Step 3 check-out edit bug absent
-        $response->assertDontSee('check-out time');
-        $response->assertDontSee('update check-out');
-
-        // Chat Agent sees only her 3 core targets (no ≤ 48h Complaint SLA noise)
-        $response->assertSee('13 / Day');
-        $response->assertSee('≥ 85%');
-        $response->assertSee('≥ 30%');
-        $response->assertDontSee('≤ 48h');
-        $response->assertDontSee('Complaint SLA');
-
-        // Clean borderless horizontal category pills & tracks rendered
-        $response->assertSee('gd-cat-bar', false);
-        $response->assertSee('gd-track', false);
-        $response->assertSee('Visit 1 Paid');
-        $response->assertSee('0.00 QAR');
-    }
-
-    public function test_chat_agent_sees_only_allowed_playbooks_with_zero_admin_or_finance_html_leakage(): void
-    {
-        $agent = User::factory()->create([
-            'name' => 'Zoya',
-            'email' => 'zoya@laleen.test',
-            'role' => 'agent',
-            'is_active' => true,
-            'permissions' => [
-                'leads' => 'edit',
-                'bookings' => 'edit',
-                'services' => 'view',
-                'kpis' => 'view',
-                'finance' => 'none',
-                'clients' => 'none',
-                'staff_management' => 'none',
-                'ecommerce' => 'none',
-            ],
-        ]);
-
-        $response = $this->actingAs($agent)->get(route('guide.index'));
-
-        $response->assertOk();
-        $response->assertSee('data-initial-tab="chat_cs"', false);
-        $response->assertSee('Customer Service & Booking Desk');
-
-        // Allowed playbooks & exact SOP labels
-        $response->assertSee('Chat & Leads');
-        $response->assertSee('+ Log Sign-In');
-        $response->assertSee('Booking Agent');
-        $response->assertSee('13/Day Booking Quota');
-        $response->assertSee('Calendar, Combos & Reception');
-        $response->assertSee('+ Add Combo');
-        $response->assertSee('Redeem Package');
-
-        // Strict zero HTML leakage for gated sub-cards and restricted playbooks
-        $response->assertDontSee('POS Checkout & Split Payments');
-        $response->assertDontSee('Walk-In Sale');
-        $response->assertDontSee('Paid Ads & Organic Content');
-        $response->assertDontSee('Branch Managers, Staff Sales & HR');
-        $response->assertDontSee('E-commerce Hub (PK & QA)');
-        $response->assertDontSee('Branch P&L');
-        $response->assertDontSee('CLI Maintenance');
-        $response->assertDontSee('Staff Access');
-        $response->assertDontSee('Manage / Extend');
-        $response->assertDontSee('Preview Role:');
-
-        // Non-admin attempting ?preview_role=all cannot escalate visibility
-        $tampered = $this->actingAs($agent)->get(route('guide.index', ['preview_role' => 'all']));
-        $tampered->assertOk();
-        $tampered->assertDontSee('Branch P&L');
-        $tampered->assertDontSee('CLI Maintenance');
-        $tampered->assertDontSee('Preview Role:');
-    }
-
-    public function test_branch_manager_defaults_to_managers_tab_with_strict_finance_and_admin_isolation(): void
-    {
-        $ahana = User::factory()->create([
-            'name' => 'Ahana',
-            'email' => 'ahana@laleen.test',
-            'role' => 'manager',
-            'is_active' => true,
-            'permissions' => [
-                'kpis' => 'edit',
-                'bookings' => 'edit',
-                'services' => 'view',
-                'finance' => 'none',
-                'ecommerce' => 'none',
-                'staff_management' => 'none',
-                'leads' => 'none',
-            ],
-        ]);
-
-        $response = $this->actingAs($ahana)->get(route('guide.index'));
-
-        $response->assertOk();
-        $response->assertSee('data-initial-tab="managers_hr"', false);
-        $response->assertSee('Branch Manager · Old Airport');
-        $response->assertSee('Branch Managers, Staff Sales & HR');
-        $response->assertSee('Mon – Tue');
-        $response->assertSee('100% Roster');
-        $response->assertSee('🟢 Mon: Open');
-        $response->assertSee('Monday Staff Evaluation Compliance');
-        $response->assertSee('Branch Mystery Shopper Assessments');
-        $response->assertSee('Staff Sales & Upsell Coaching');
-
-        // Must NOT leak Admin grading steps, Finance/POS, E-commerce, or Admin governance
-        $response->assertDontSee('+ New Branch Evaluation');
-        $response->assertDontSee('POS Checkout & Split Payments');
-        $response->assertDontSee('E-commerce Hub (PK & QA)');
-        $response->assertDontSee('Branch P&L');
-        $response->assertDontSee('CLI Maintenance');
-        $response->assertDontSee('Staff Access');
-        $response->assertDontSee('Manage / Extend');
-        $response->assertDontSee('Preview Role:');
-    }
-
-    public function test_marketing_specialist_defaults_to_marketing_content_playbook(): void
-    {
-        $sana = User::factory()->create([
-            'name' => 'Sana',
-            'email' => 'sana@laleen.test',
-            'role' => 'user',
-            'is_active' => true,
-            'permissions' => [
-                'kpis' => 'edit',
-                'clients' => 'view',
-                'finance' => 'none',
-                'bookings' => 'none',
-                'leads' => 'none',
-                'ecommerce' => 'none',
-                'staff_management' => 'none',
-            ],
-        ]);
-
-        $response = $this->actingAs($sana)->get(route('guide.index'));
-
-        $response->assertOk();
-        $response->assertSee('data-initial-tab="marketing_content"', false);
-        $response->assertSee('Marketing & Content');
-        $response->assertSee('Paid Ads & Organic Content');
-        $response->assertSee('100% Separate');
-        $response->assertSee('Weekly Content Calendar');
-        $response->assertSee('Clients, Loyalty & Retention Radar');
-
-        $response->assertDontSee('Admin Breach Log');
-        $response->assertDontSee('Manage / Extend');
-        $response->assertDontSee('Branch P&L');
-        $response->assertDontSee('CLI Maintenance');
-        $response->assertDontSee('Preview Role:');
-    }
-
-    public function test_regular_admin_sees_all_playbooks_and_preview_switcher_without_super_admin_users_card(): void
-    {
-        $admin = User::factory()->create([
-            'name' => 'Executive Admin',
-            'email' => 'admin@laleen.qa',
-            'role' => 'admin',
-            'is_active' => true,
-        ]);
-
-        $response = $this->actingAs($admin)->get(route('guide.index'));
-
-        $response->assertOk();
-        $response->assertSee('data-initial-tab="all"', false);
-        $response->assertSee('Preview Role:');
-
-        // All 7 playbooks + Admin-only cards visible
-        $response->assertSee('Chat Agents & CS Lead');
-        $response->assertSee('Calendar, Combos & Reception');
-        $response->assertSee('POS Checkout & Split Payments');
-        $response->assertSee('Clients, Loyalty & Retention Radar');
-        $response->assertSee('Admin Package Override');
-        $response->assertSee('Manage / Extend');
-        $response->assertSee('Paid Ads & Organic Content');
-        $response->assertSee('Branch Managers, Staff Sales & HR');
-        $response->assertSee('E-commerce Hub (PK & QA)');
-        $response->assertSee('Admin, Branch P&L & System Maintenance');
-        $response->assertSee('Branch P&L & Sales Ledger');
-        $response->assertSee('CLI Maintenance & Health Gates');
-
-        // Zero raw route URLs in copy
-        $response->assertDontSee('(/users)');
-        $response->assertDontSee('(/revenue)');
-
-        // Super-Admin exclusive Staff Access card MUST NOT be visible to regular admin
-        $response->assertDontSee('Staff Access & Permissions');
-        $response->assertDontSee('Open Staff Access');
-
-        // Admin ?preview_role=agent renders exact filtered Agent SOPs while keeping the Admin preview switcher
-        $previewResponse = $this->actingAs($admin)->get(route('guide.index', ['preview_role' => 'agent']));
-        $previewResponse->assertOk();
-        $previewResponse->assertSee('Chat Agent View');
-        $previewResponse->assertSee('Preview Role:');
-        $previewResponse->assertDontSee('Server-filtered view');
-        $previewResponse->assertSee('data-initial-tab="chat_cs"', false);
-        $previewResponse->assertSee('Chat & Leads');
-        $previewResponse->assertSee('Calendar, Combos & Reception');
-
-        $previewResponse->assertDontSee('POS Checkout & Split Payments');
-        $previewResponse->assertDontSee('Admin Package Override');
-        $previewResponse->assertDontSee('Manage / Extend');
-        $previewResponse->assertDontSee('Paid Ads & Organic Content');
-        $previewResponse->assertDontSee('Branch Managers, Staff Sales & HR');
-        $previewResponse->assertDontSee('E-commerce Hub (PK & QA)');
-        $previewResponse->assertDontSee('Branch P&L & Sales Ledger');
-        $previewResponse->assertDontSee('CLI Maintenance & Health Gates');
-    }
-
-    public function test_super_admin_sees_staff_access_provisioning_sop_card(): void
-    {
-        $superAdmin = User::factory()->create([
-            'name' => 'Afnan',
-            'email' => 'afnanakbarghulam@gmail.com',
-            'role' => 'admin',
-            'is_active' => true,
-        ]);
-
-        $response = $this->actingAs($superAdmin)->get(route('guide.index'));
-
-        $response->assertOk();
-        $response->assertSee('Super-Admin');
-        $response->assertSee('Staff Access & Permissions');
-        $response->assertSee('Open Staff Access');
-    }
-
-    public function test_zero_permission_user_receives_clean_200_onboarding_fallback_without_sop_leaks(): void
-    {
-        $newAccount = User::factory()->create([
-            'name' => 'New Trainee',
-            'email' => 'trainee@laleen.test',
-            'role' => 'user',
-            'is_active' => true,
-            'permissions' => [],
-        ]);
-
-        $response = $this->actingAs($newAccount)->get(route('guide.index'));
-
-        $response->assertOk();
-        $response->assertSee('data-initial-tab="general"', false);
-        $response->assertSee('General Account & Getting Module Access');
-        $response->assertSee('Open Dashboard');
-
-        // Zero SOP playbooks leaked & zero meta jargon
-        $response->assertDontSee('Role-Scoped Security Active');
-        $response->assertDontSee('(/profile)');
-        $response->assertDontSee('Chat Agents & CS Lead');
-        $response->assertDontSee('Calendar, Combos & Reception');
-        $response->assertDontSee('Clients, Loyalty & Retention Radar');
-        $response->assertDontSee('Paid Ads & Organic Content');
-        $response->assertDontSee('Branch Managers, Staff Sales & HR');
-        $response->assertDontSee('E-commerce Hub (PK & QA)');
-        $response->assertDontSee('Branch P&L');
-        $response->assertDontSee('CLI Maintenance');
-        $response->assertDontSee('Staff Access');
-        $response->assertDontSee('Preview Role:');
-    }
-
-    public function test_admin_can_preview_all_six_role_personas_cleanly(): void
-    {
-        $admin = User::factory()->create([
-            'name' => 'Executive Admin',
-            'email' => 'admin-preview@laleen.qa',
-            'role' => 'admin',
-            'is_active' => true,
-        ]);
-
-        $expectedDefaultTabs = [
-            'all' => 'all',
-            'agent' => 'chat_cs',
-            'manager' => 'managers_hr',
-            'marketing' => 'marketing_content',
-            'frontdesk' => 'frontdesk_pos',
-            'ecommerce' => 'ecommerce',
+        $guideRoles = [
+            'admin' => 'Company Governance &amp; Branch Execution Audits',
+            'ops_lead' => 'Remote Teams Attainment (Strict 100% Pass Rule)',
+            'sales_coordinator' => '4 Equal Pillars (25% Each)',
+            'salon_manager' => '4 Equal Branch Pillars (25% Each; 33.3% If Stock Unconfigured)',
+            'agent' => '13 Bookings/Day Quota &amp; Chat Quality',
+            'marketing_specialist' => '3 Equal Paid Ads Pillars (33.3% Each on Executive KPIs)',
+            'social_media_editor' => '25 Videos/Mo',
+            'social_media_agent' => 'DM &amp; Comment 15-Minute SLA',
         ];
 
-        foreach ($expectedDefaultTabs as $previewKey => $expectedTab) {
-            $resp = $this->actingAs($admin)->get(route('guide.index', ['preview_role' => $previewKey]));
-            $resp->assertOk();
-            $resp->assertSee('data-initial-tab="' . $expectedTab . '"', false);
-            $resp->assertSee('Preview Role:');
+        foreach ($guideRoles as $roleKey => $expectedSignature) {
+            $user = $this->makeActiveUserForRole($roleKey, "default.{$roleKey}@laleen.test");
+
+            $response = $this->actingAs($user)
+                ->get(route('guide.index'))
+                ->assertOk()
+                ->assertSee('CRM Guide & SOPs')
+                ->assertSee('Laleen Team Guide')
+                ->assertSee('Role manuals, CRM workflows, and live KPI scorecards.')
+                ->assertSee('Role Manuals')
+                ->assertSee('Presentations')
+                ->assertSee('Ideas')
+                ->assertSee('Print PDF')
+                ->assertSee('placeholder="Search manual..."', false)
+                ->assertSee('id="gdRoleSelect"', false)
+                ->assertSee('data-active-role="' . $roleKey . '"', false)
+                ->assertSee('data-viewer-role="' . $roleKey . '"', false)
+                ->assertSee(User::ACTIVE_ROLES[$roleKey] . ' (Your Role)')
+                ->assertDontSee('data-my-role-link', false)
+                ->assertDontSee('rm-role-pill', false)
+                ->assertSee('Your Role')
+                ->assertSee('1. Your Routine')
+                ->assertSee('2. How You Work in the CRM')
+                ->assertSee('3. How Your KPI Score Works')
+                ->assertSee('4. Non-Negotiable Rules')
+                ->assertSee($expectedSignature, false);
+
+            // All 10 active roles must be available inside the single-row Role Selector dropdown
+            foreach (array_keys(User::ACTIVE_ROLES) as $activeRoleSlug) {
+                $response->assertSee('data-role-option="' . $activeRoleSlug . '"', false);
+            }
         }
     }
 
-    public function test_calendar_and_combos_renders_two_uniform_three_column_combo_cards_with_strict_admin_override_isolation(): void
+    public function test_any_guide_user_can_switch_across_all_ten_role_manuals_and_legacy_preview_role_aliases(): void
     {
-        $frontdesk = User::factory()->create([
-            'name' => 'Reception',
-            'email' => 'reception@laleen.test',
-            'role' => 'staff',
-            'is_active' => true,
-            'permissions' => [
-                'bookings' => 'edit',
-                'services' => 'view',
-                'products' => 'view',
-                'clients' => 'edit',
-                'finance' => 'edit',
-                'leads' => 'none',
-                'kpis' => 'none',
-                'staff_management' => 'none',
-                'ecommerce' => 'none',
-            ],
-        ]);
+        $chatAgent = $this->makeActiveUserForRole('agent', 'switcher.agent@laleen.test');
 
-        $staffResponse = $this->actingAs($frontdesk)->get(route('guide.index'));
-        $staffResponse->assertOk();
-        $staffResponse->assertSee('data-initial-tab="frontdesk_pos"', false);
+        // Chat Agent can browse all 10 active role manuals via ?role={role_key}
+        foreach (User::ACTIVE_ROLES as $roleKey => $roleLabel) {
+            $resp = $this->actingAs($chatAgent)
+                ->get(route('guide.index', ['role' => $roleKey]))
+                ->assertOk()
+                ->assertSee('data-active-role="' . $roleKey . '"', false)
+                ->assertSee('data-viewer-role="agent"', false)
+                ->assertSee($roleLabel);
 
-        // Card A: Combos · Visit 1 & Pending Slots (3-column 1 ── 2 ── 3 + single-line ✓ / ✕)
-        $staffResponse->assertSee('Combos · Visit 1 & Pending Slots');
-        $staffResponse->assertSee('7-Day Validity');
-        $staffResponse->assertSee('Add Combo Services');
-        $staffResponse->assertSee('<span class="g-ui-pill">+ Add Combo</span>', false);
-        $staffResponse->assertSee('<span class="g-ui-pill">Do today</span>', false);
-        $staffResponse->assertSee('Pay 100% At Checkout');
-        $staffResponse->assertSee('Check Client Profile');
-        $staffResponse->assertSee('<span class="g-ui-pill">View Full Profile</span>', false);
-        $staffResponse->assertSee('<span class="g-ui-pill">Combo Packages</span>', false);
-        $staffResponse->assertSee('Build distinct-service packages in');
-        $staffResponse->assertSee('Pending slots stay locked until Visit 1 is paid in full');
+            if ($roleKey === 'agent') {
+                $resp->assertSee('<span class="rm-your-role-pill">Your Role</span>', false)
+                    ->assertDontSee('data-my-role-link', false);
+            } else {
+                $resp->assertDontSee('<span class="rm-your-role-pill">Your Role</span>', false)
+                    ->assertSee('data-my-role-link', false)
+                    ->assertSee('>My Role</a>', false);
+            }
+        }
 
-        // Card B: Combos · Visit 2+ Redemption (3-column 1 ── 2 ── 3 + single-line ✓ / ✕)
-        $staffResponse->assertSee('Combos · Visit 2+ Redemption');
-        $staffResponse->assertSee('0.00 QAR Checkout');
-        $staffResponse->assertSee('Select Returning Client');
-        $staffResponse->assertSee('Redeem Pending Slots');
-        $staffResponse->assertSee('<span class="g-ui-pill">Redeem Package</span>', false);
-        $staffResponse->assertSee('Close At 0.00 QAR');
-        $staffResponse->assertSee('<span class="g-ui-pill">1/N</span>', false);
-        $staffResponse->assertSee('restore slots to her profile');
-        $staffResponse->assertSee('Unused pending slots auto-expire after Day 7 (Doha time)');
+        // Backward-compatible ?preview_role= aliases resolve cleanly onto canonical active roles
+        $aliases = [
+            'branch_manager' => 'salon_manager',
+            'manager' => 'salon_manager',
+            'marketing' => 'marketing_specialist',
+            'frontdesk' => 'salon_manager',
+            'social_media_editor' => 'social_media_editor',
+            'social_media_agent' => 'social_media_agent',
+            'all' => 'agent', // falls back cleanly to viewer's own role
+        ];
 
-        // Zero vertical 5-stage lists or 3-column Q&A blocks
-        $staffResponse->assertDontSee('gd-stages-track', false);
-        $staffResponse->assertDontSee('gd-edge-row', false);
-        $staffResponse->assertDontSee('What happens to the rest:');
-
-        // Non-admin must NEVER receive Manage / Extend in HTML
-        $staffResponse->assertDontSee('Manage / Extend');
-        $staffResponse->assertDontSee('Admin:');
-
-        // Zero raw URLs leaked
-        $staffResponse->assertDontSee('(/combos)');
-        $staffResponse->assertDontSee('(/customers)');
-
-        // Real Admin receives inline "· Admin: Manage / Extend on profile", while frontdesk preview strips it
-        $admin = User::factory()->create([
-            'name' => 'Admin Lead',
-            'email' => 'admin-combo@laleen.qa',
-            'role' => 'admin',
-            'is_active' => true,
-        ]);
-
-        $adminResponse = $this->actingAs($admin)->get(route('guide.index'));
-        $adminResponse->assertOk();
-        $adminResponse->assertSee('· Admin: <span class="g-ui-pill">Manage / Extend</span> on profile', false);
-
-        $frontdeskPreview = $this->actingAs($admin)->get(route('guide.index', ['preview_role' => 'frontdesk']));
-        $frontdeskPreview->assertOk();
-        $frontdeskPreview->assertSee('Combos · Visit 1 & Pending Slots');
-        $frontdeskPreview->assertSee('Combos · Visit 2+ Redemption');
-        $frontdeskPreview->assertDontSee('Manage / Extend');
-        $frontdeskPreview->assertDontSee('· Admin:');
+        foreach ($aliases as $alias => $expectedRole) {
+            $this->actingAs($chatAgent)
+                ->get(route('guide.index', ['preview_role' => $alias]))
+                ->assertOk()
+                ->assertSee('data-active-role="' . $expectedRole . '"', false);
+        }
     }
 
-    public function test_branch_manager_and_admin_see_complaints_48h_sla_cards_with_strict_role_isolation(): void
+    public function test_clickable_deep_links_strictly_respect_logged_in_viewer_permissions(): void
     {
-        $manager = User::factory()->create([
-            'name' => 'Rhea',
-            'email' => 'rhea@laleen.test',
-            'role' => 'manager',
-            'is_active' => true,
-            'permissions' => [
-                'kpis' => 'edit',
-                'bookings' => 'edit',
-                'clients' => 'edit',
-                'services' => 'view',
-                'products' => 'view',
-                'staff_management' => 'view',
-                'leads' => 'none',
-                'finance' => 'none',
-                'ecommerce' => 'none',
-            ],
+        // 1. Chat Agent viewing Admin manual sees text workflow & CRM paths, but ZERO Admin/Finance/Roles links
+        $chatAgent = $this->makeActiveUserForRole('agent', 'perms.agent@laleen.test');
+
+        $agentViewingAdmin = $this->actingAs($chatAgent)
+            ->get(route('guide.index', ['role' => 'admin']))
+            ->assertOk()
+            ->assertSee('Executive KPI &amp; Audit Governance', false)
+            ->assertSee('Finance P&amp;L, Complaints &amp; Staff Access', false)
+            ->assertDontSee(route('appointments.revenue.index'), false)
+            ->assertDontSee(route('users.index'), false)
+            ->assertDontSee(route('command-center.index'), false)
+            ->assertDontSee('5. Quick Access Links');
+
+        // Chat Agent viewing Social Media Editor manual sees full text workflow, but NO Content Hub / Drive / Graphic shortcuts
+        $this->actingAs($chatAgent)
+            ->get(route('guide.index', ['role' => 'social_media_editor']))
+            ->assertOk()
+            ->assertSee('Weekly Content Calendar Execution')
+            ->assertSee('Marketing → Content → Weekly Content Calendar')
+            ->assertDontSee('Open Content Calendar ↗')
+            ->assertDontSee('Open Graphic Posts ↗')
+            ->assertDontSee('Open Asset Management ↗');
+
+        // Chat Agent viewing Salon Manager manual sees text, NO Finance Sales Ledger or Branch Stock links
+        $this->actingAs($chatAgent)
+            ->get(route('guide.index', ['role' => 'salon_manager']))
+            ->assertOk()
+            ->assertSee('Floor Bookings, Combos &amp; Blind EOD Close', false)
+            ->assertDontSee(route('appointments.revenue.index', ['tab' => 'sales-ledger']), false)
+            ->assertDontSee(route('stock.index'), false);
+
+        // 2. Social Media Editor viewing Marketing Specialist manual gets ZERO Paid Ads links (deny-social-media)
+        $smEditor = $this->makeActiveUserForRole('social_media_editor', 'perms.editor@laleen.test');
+        $this->actingAs($smEditor)
+            ->get(route('guide.index', ['role' => 'marketing_specialist']))
+            ->assertOk()
+            ->assertSee('Paid Ads Lead Attribution')
+            ->assertDontSee(route('kpi.ads.index'), false)
+            ->assertDontSee(route('kpi.ads-plan.index'), false)
+            ->assertDontSee(route('marketing.ads.index'), false);
+
+        // 3. Regular Admin sees Finance & Branch Audits, but NOT Super-Admin Roles & Access link
+        $regularAdmin = $this->makeActiveUserForRole('admin', 'regular.admin@laleen.qa');
+        $this->actingAs($regularAdmin)
+            ->get(route('guide.index', ['role' => 'admin']))
+            ->assertOk()
+            ->assertSee(route('appointments.revenue.index'), false)
+            ->assertSee(route('kpi.branch-evaluation.index'), false)
+            ->assertDontSee(route('users.index'), false);
+
+        // 4. Super-Admin sees Roles & Access shortcut cleanly
+        $superAdmin = $this->makeActiveUserForRole('admin', 'afnanakbarghulam@gmail.com');
+        $this->actingAs($superAdmin)
+            ->get(route('guide.index', ['role' => 'admin']))
+            ->assertOk()
+            ->assertSee(route('users.index'), false);
+    }
+
+    public function test_live_kpi_targets_and_dynamic_settings_sync_accurately_across_all_ten_roles(): void
+    {
+        $admin = $this->makeActiveUserForRole('admin', 'kpi.audit.admin@laleen.qa');
+
+        // Default Social Media Editor (25 videos/mo, 4 stories/day, 45/35/20, No Reel Stories Only)
+        $this->actingAs($admin)
+            ->get(route('guide.index', ['role' => 'social_media_editor']))
+            ->assertOk()
+            ->assertSee('25 Videos/Mo')
+            ->assertSee('4 Stories/Day')
+            ->assertSee('45%')
+            ->assertSee('35%')
+            ->assertSee('20%')
+            ->assertSee('No Reel (Stories Only)')
+            ->assertSee('Stories Plan')
+            ->assertSee('85 – 100');
+
+        // Default Social Media Agent (45/30/25, <= 15 min, 2 Old Airport + 2 Al Wakrah, Creator Screening & Shoot Dress Code)
+        $this->actingAs($admin)
+            ->get(route('guide.index', ['role' => 'social_media_agent']))
+            ->assertOk()
+            ->assertSee('45%')
+            ->assertSee('30%')
+            ->assertSee('25%')
+            ->assertSee('≤ 15 Min')
+            ->assertSee('2 Old Airport + 2 Al Wakrah')
+            ->assertSee('Creator Screening &amp; Shoot Details', false)
+            ->assertSee('Shoot Dress Code');
+
+        // Marketing Specialist (15,000 QAR/month per branch, 30,000 QAR combined, >= 20%)
+        $this->actingAs($admin)
+            ->get(route('guide.index', ['role' => 'marketing_specialist']))
+            ->assertOk()
+            ->assertSee('15,000 QAR / Month')
+            ->assertSee('30,000 QAR')
+            ->assertSee('≥ 20%');
+
+        // Chat Agent (13/day excluding cancelled, Leads & Daily Follow-Ups, Calendar Bookings, Client profiles, Service Steps)
+        $this->actingAs($admin)
+            ->get(route('guide.index', ['role' => 'agent']))
+            ->assertOk()
+            ->assertSee('13 / Day')
+            ->assertSee('EXCLUDED')
+            ->assertSee('Leads &amp; Daily Follow-Up Queue', false)
+            ->assertSee('Calendar Bookings &amp; Client Profiles', false)
+            ->assertSee('Service Steps')
+            ->assertSee('≥ 85% Average');
+
+        // Sales Coordinator (plain professional English, Management-owned Chat QA, 4 live KPIs + Core Operational Standards)
+        $this->actingAs($admin)
+            ->get(route('guide.index', ['role' => 'sales_coordinator']))
+            ->assertOk()
+            ->assertSee('Monday weekly off')
+            ->assertSee('26 / Day')
+            ->assertSee('780 per 30-Day Month')
+            ->assertSee('≥ 85.0%')
+            ->assertSee('Management grades the chats; the Sales Coordinator coaches agents and makes sure mistakes are fixed.')
+            ->assertSee('Review management&#039;s completed 15-point Chat QA evaluations', false)
+            ->assertSee('≥ 30.0%')
+            ->assertSee('100% Within 48 Hours')
+            ->assertSee('Saturday Evening (4:30 PM – 12:00 AM PKT)')
+            ->assertSee('Sunday Morning (9:00 AM – 4:30 PM PKT)')
+            ->assertSee('Marketing &amp; Paid Ads Coordination', false)
+            ->assertSee('Marketing Specialist')
+            ->assertSee('Google Reviews')
+            ->assertSee('hiring, onboarding, and full CRM/sales training')
+            ->assertSee('Daily Bookings')
+            ->assertSee('Appointment Calendar')
+            ->assertSee('Ads Lists')
+            ->assertSee('Agent Daily Target Reports')
+            ->assertSee('Core Operational Standards')
+            ->assertDontSee('Log routine 15-point Chat QA evaluations')
+            ->assertDontSee('never 0 graded')
+            ->assertDontSee('Never 0 Graded')
+            ->assertDontSee('liaise')
+            ->assertDontSee('conversion bottlenecks')
+            ->assertDontSee('CRM hygiene')
+            ->assertDontSee('usability improvements')
+            ->assertDontSee('Prorated MTD');
+
+        // Admin manual confirms management conducts & logs routine 15-point Chat QA evaluations for Sales Coordinator review
+        $this->actingAs($admin)
+            ->get(route('guide.index', ['role' => 'admin']))
+            ->assertOk()
+            ->assertSee('Conduct and log routine 15-point Chat QA evaluations in the CRM so the Sales Coordinator can review results and coach chat agents.');
+
+        // Salon Manager (100% Mon-Tue, >= 85% Mystery Shopper, <= 48h & 0 Open, >= 85% Stock Health, Blind EOD Close, 1,700 QAR)
+        $this->actingAs($admin)
+            ->get(route('guide.index', ['role' => 'salon_manager']))
+            ->assertOk()
+            ->assertSee('100% Roster (Mon–Tue)')
+            ->assertSee('≥ 85% Average')
+            ->assertSee('≤ 48h &amp; 0 Open', false)
+            ->assertSee('≥ 85% Above Par')
+            ->assertSee('Blind EOD Close')
+            ->assertSee('1,700 QAR');
+
+        // Ops Lead (4 / 4 remote teams passing)
+        $this->actingAs($admin)
+            ->get(route('guide.index', ['role' => 'ops_lead']))
+            ->assertOk()
+            ->assertSee('4 / 4 Remote Teams Passing')
+            ->assertSee('Strict 100% Pass Rule');
+
+        // Salon Staff (>= 4.0 / 5.0, 0 Complaints, >= 90% On-Time)
+        $this->actingAs($admin)
+            ->get(route('guide.index', ['role' => 'salon_staff']))
+            ->assertOk()
+            ->assertSee('≥ 4.0 / 5.0')
+            ->assertSee('0 Complaints')
+            ->assertSee('≥ 90% On-Time');
+
+        // Legal Team (>= 85% Completed, 0 Overdue Tasks)
+        $this->actingAs($admin)
+            ->get(route('guide.index', ['role' => 'legal_team']))
+            ->assertOk()
+            ->assertSee('≥ 85% Completed')
+            ->assertSee('0 Overdue Tasks');
+
+        // Dynamic SocialMediaKpiSetting auto-sync updates Editor & Agent manuals immediately
+        SocialMediaKpiSetting::create([
+            'month_key' => now('Asia/Qatar')->format('Y-m'),
+            'user_id' => null,
+            'monthly_videos_target' => 30,
+            'daily_stories_target' => 5,
+            'influencers_per_branch_target' => 3,
+            'inbound_queries_target' => 120,
+            'is_baseline_month' => false,
+            'employment_stage' => SocialMediaKpiSetting::STAGE_CONFIRMED,
+            'updated_by' => $admin->id,
         ]);
 
-        $mgrResponse = $this->actingAs($manager)->get(route('guide.index'));
-        $mgrResponse->assertOk();
-        $mgrResponse->assertSee('data-initial-tab="managers_hr"', false);
+        $this->actingAs($admin)
+            ->get(route('guide.index', ['role' => 'social_media_editor']))
+            ->assertOk()
+            ->assertSee('30 Videos/Mo')
+            ->assertSee('5 Stories/Day');
 
-        // Top target strip includes ≤ 48h Complaint SLA
-        $mgrResponse->assertSee('≤ 48h');
-        $mgrResponse->assertSee('Complaint SLA');
+        $this->actingAs($admin)
+            ->get(route('guide.index', ['role' => 'social_media_agent']))
+            ->assertOk()
+            ->assertSee('6/Month (3 Old Airport + 3 Al Wakrah)')
+            ->assertSee('120 Qualified Queries / Month');
+    }
 
-        // Card A: Complaints · Logging & Intake (uniform 1 ── 2 ── 3 + single-line ✓ / ✕)
-        $mgrResponse->assertSee('Complaints · Logging & Intake');
-        $mgrResponse->assertSee('Same-Day Log');
-        $mgrResponse->assertSee('Open Complaints ↗');
-        $mgrResponse->assertSee(route('staffs.index', ['tab' => 'complaints']), false);
-        $mgrResponse->assertSee('Open & Attach Client');
-        $mgrResponse->assertSee('<span class="g-ui-pill">+ Log Complaint</span>', false);
-        $mgrResponse->assertSee('Tag Staff & Issue');
-        $mgrResponse->assertSee('<span class="g-ui-pill">What Happened</span>', false);
-        $mgrResponse->assertSee('Save & Start SLA');
-        $mgrResponse->assertSee('<span class="g-ui-pill">Save Complaint</span>', false);
-        $mgrResponse->assertSee('<span class="g-ui-pill">Pending HR</span>', false);
-        $mgrResponse->assertSee('Log every walk-in, WhatsApp, or review complaint the same day');
-        $mgrResponse->assertSee('Never promise free redos or refunds off-system without a logged ticket');
+    public function test_outdated_legacy_text_dev_noise_and_hardcoded_names_are_completely_absent_across_all_ten_manuals(): void
+    {
+        $admin = $this->makeActiveUserForRole('admin', 'clean.audit@laleen.qa');
 
-        // Card B: Complaints · 48h Resolution & Outcome (uniform 1 ── 2 ── 3 + single-line ✓ / ✕)
-        $mgrResponse->assertSee('Complaints · 48h Resolution & Outcome');
-        $mgrResponse->assertSee('SLA: ≤ 48 Hours');
-        $mgrResponse->assertSee('Contact Within 48h');
-        $mgrResponse->assertSee('Record Recovery & Impact');
-        $mgrResponse->assertSee('<span class="g-ui-pill">Corrective Action</span>', false);
-        $mgrResponse->assertSee('<span class="g-ui-pill">Manager Feedback</span>', false);
-        $mgrResponse->assertSee('Close & Feed HR Review');
-        $mgrResponse->assertSee('<span class="g-ui-pill">Resolved</span>', false);
-        $mgrResponse->assertSee('Review open branch complaints daily until zero tickets breach 48h');
-        $mgrResponse->assertSee('before the client confirms or completes her redo/refund');
+        $forbiddenPhrases = [
+            'Outbound Reactivation',
+            'Due Back',
+            'Silent Clients',
+            'Legacy 7k',
+            'Package Renewals',
+            'No-Double-Messaging Shield',
+            'Promote to Lead',
+            '2,500 QAR',
+            '4 Reels',
+            '>2h Social SLA',
+            'packages:expire',
+            'kpi:sync-ad-leads',
+            'php artisan test',
+            'Kept even if client Cancels',
+            'CLI Maintenance',
+            'Server-filtered view',
+            '5-second visual playbooks',
+            'Sana',
+            'Ayan',
+            'Laden',
+            'Arbab',
+            'Areeba',
+            'Ahana',
+            'Sundus',
+            'PKR',
+            'salary',
+            'Salary',
+        ];
 
-        // Non-admin manager does NOT receive Admin payroll Deduction / Generate Notice override terms or raw URLs
-        $mgrResponse->assertDontSee('Deduction');
-        $mgrResponse->assertDontSee('Generate Notice');
-        $mgrResponse->assertDontSee('(/staffs');
+        foreach (array_keys(User::ACTIVE_ROLES) as $roleKey) {
+            $fullHtml = (string) $this->actingAs($admin)
+                ->get(route('guide.index', ['role' => $roleKey]))
+                ->assertOk()
+                ->getContent();
 
-        // Admin sees both Complaints cards + Admin Deduction / Generate Notice terms, and ?preview_role=branch_manager works cleanly
-        $admin = User::factory()->create([
-            'name' => 'Executive Admin',
-            'email' => 'admin-complaints@laleen.qa',
-            'role' => 'admin',
-            'is_active' => true,
-        ]);
+            $startPos = strpos($fullHtml, 'id="gdSectionGuides"');
+            $endPos = strpos($fullHtml, 'id="gdSectionPresentations"');
+            $this->assertNotFalse($startPos);
+            $this->assertNotFalse($endPos);
+            $guidesHtml = substr($fullHtml, (int) $startPos, (int) $endPos - (int) $startPos);
 
-        $adminResponse = $this->actingAs($admin)->get(route('guide.index'));
-        $adminResponse->assertOk();
-        $adminResponse->assertSee('Complaints · Logging & Intake');
-        $adminResponse->assertSee('Complaints · 48h Resolution & Outcome');
-        $adminResponse->assertSee('<span class="g-ui-pill">Deduction</span>', false);
-        $adminResponse->assertSee('<span class="g-ui-pill">Generate Notice</span>', false);
+            foreach ($forbiddenPhrases as $phrase) {
+                $this->assertStringNotContainsString(
+                    $phrase,
+                    $guidesHtml,
+                    "Forbidden legacy/outbound/hardcoded phrase '{$phrase}' appeared in role manual '{$roleKey}'."
+                );
+            }
 
-        $previewMgr = $this->actingAs($admin)->get(route('guide.index', ['preview_role' => 'branch_manager']));
-        $previewMgr->assertOk();
-        $previewMgr->assertSee('Branch Manager View');
-        $previewMgr->assertSee('data-initial-tab="managers_hr"', false);
-        $previewMgr->assertSee('≤ 48h');
-        $previewMgr->assertSee('Complaint SLA');
-        $previewMgr->assertSee('Complaints · Logging & Intake');
-        $previewMgr->assertSee('Complaints · 48h Resolution & Outcome');
-        $previewMgr->assertDontSee('Deduction');
-        $previewMgr->assertDontSee('Generate Notice');
-
-        // Unauthorized roles (Marketing, E-commerce, Front-Desk) receive zero HTML leakage of Branch Manager Complaints cards
-        foreach (['marketing', 'ecommerce', 'frontdesk'] as $unauthPreview) {
-            $unauthResp = $this->actingAs($admin)->get(route('guide.index', ['preview_role' => $unauthPreview]));
-            $unauthResp->assertOk();
-            $unauthResp->assertDontSee('Complaints · Logging & Intake');
-            $unauthResp->assertDontSee('Complaints · 48h Resolution & Outcome');
-            $unauthResp->assertDontSee('Open Complaints ↗');
+            // Ensure no bonus/salary monetary amounts appear in any manual
+            $this->assertDoesNotMatchRegularExpression(
+                '/\b\d[\d,]*(?:\.\d+)?\s*(?:QAR|PKR|USD)\s*(?:salary|bonus|commission|stipend)\b/i',
+                $guidesHtml,
+                "Salary or bonus amount leaked into role manual '{$roleKey}'."
+            );
+            $this->assertDoesNotMatchRegularExpression(
+                '/\b(?:salary|bonus|commission|stipend)\s*(?:of|:)?\s*\d[\d,]*/i',
+                $guidesHtml,
+                "Salary or bonus amount leaked into role manual '{$roleKey}'."
+            );
         }
+    }
+
+    public function test_isolated_salon_staff_and_legal_team_get_role_manuals_drawer_without_breaking_portal_isolation(): void
+    {
+        // 1. Salon Staff — strictly portal-isolated from /guide & CRM modules, gets drawer inside /my-profile
+        $salonUser = $this->makeActiveUserForRole('salon_staff', 'stylist.drawer@laleen.qa');
+        Staff::create([
+            'name' => 'Stylist Portal Member',
+            'branch' => 'old_airport',
+            'is_remote' => false,
+            'bookable' => true,
+            'user_id' => $salonUser->id,
+        ]);
+
+        // Remains strictly blocked (403) from /guide and CRM operational routes
+        $this->actingAs($salonUser)->get(route('guide.index'))->assertForbidden();
+        $this->actingAs($salonUser)->get(route('dashboard'))->assertForbidden();
+        $this->actingAs($salonUser)->get(route('appointments.revenue.index'))->assertForbidden();
+
+        // Sees ? Role Manuals trigger + slide-over drawer defaulted to salon_staff with clean Role Selector dropdown
+        $portalResp = $this->actingAs($salonUser)
+            ->get(route('portal.profile'))
+            ->assertOk()
+            ->assertSee('Role Manuals')
+            ->assertSee('id="roleManualsDrawer"', false)
+            ->assertSee('data-default-role="salon_staff"', false)
+            ->assertSee('data-drawer-role-select', false)
+            ->assertSee('data-drawer-role-option="salon_staff"', false)
+            ->assertSee('data-drawer-role-option="admin"', false)
+            ->assertSee('data-drawer-my-role', false)
+            ->assertSee('Salon Staff (Your Role)')
+            ->assertDontSee('rm-role-pill', false)
+            ->assertSee('data-drawer-role-panel="salon_staff"', false)
+            ->assertSee('data-drawer-role-panel="social_media_editor"', false)
+            ->assertSee('data-drawer-role-panel="admin"', false)
+            ->assertSee('Check-In Time Punctuality')
+            // Zero unauthorized CRM links leaked inside the drawer!
+            ->assertDontSee(route('guide.index'), false)
+            ->assertDontSee(route('kpi.hub'), false)
+            ->assertDontSee(route('appointments.revenue.index'), false)
+            ->assertDontSee(route('stock.index'), false)
+            ->assertDontSee(route('legal.tasks.index'), false);
+
+        // 2. Legal Team — strictly isolated from /guide & non-legal modules, gets drawer inside /legal-tasks
+        $legalUser = $this->makeActiveUserForRole('legal_team', 'counsel.drawer@laleen.qa');
+
+        $this->actingAs($legalUser)->get(route('guide.index'))->assertForbidden();
+        $this->actingAs($legalUser)->get(route('dashboard'))->assertForbidden();
+        $this->actingAs($legalUser)->get(route('kpi.hub'))->assertForbidden();
+
+        $legalResp = $this->actingAs($legalUser)
+            ->get(route('legal.tasks.index'))
+            ->assertOk()
+            ->assertSee('Role Manuals')
+            ->assertSee('id="roleManualsDrawer"', false)
+            ->assertSee('data-default-role="legal_team"', false)
+            ->assertSee('data-drawer-role-select', false)
+            ->assertSee('data-drawer-role-option="legal_team"', false)
+            ->assertSee('data-drawer-role-option="ops_lead"', false)
+            ->assertSee('data-drawer-my-role', false)
+            ->assertSee('Legal Team (Your Role)')
+            ->assertDontSee('rm-role-pill', false)
+            ->assertSee('data-drawer-role-panel="legal_team"', false)
+            ->assertSee('data-drawer-role-panel="ops_lead"', false)
+            ->assertSee('data-drawer-role-panel="social_media_agent"', false)
+            ->assertSee('MTD Legal Task Completion')
+            // Zero unauthorized CRM links leaked inside the drawer!
+            ->assertDontSee(route('guide.index'), false)
+            ->assertDontSee(route('kpi.hub'), false)
+            ->assertDontSee(route('appointments.revenue.index'), false)
+            ->assertDontSee(route('stock.index'), false)
+            ->assertDontSee(route('portal.profile'), false);
+    }
+
+    public function test_role_manual_builder_covers_exact_active_roles_registry(): void
+    {
+        $this->assertEqualsCanonicalizing(
+            array_keys(User::ACTIVE_ROLES),
+            array_keys(RoleManualBuilder::ROLE_META)
+        );
     }
 }
