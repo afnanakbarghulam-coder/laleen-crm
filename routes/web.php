@@ -452,6 +452,13 @@ Route::middleware(['auth', 'active', 'portal-isolated'])->group(function () {
     Route::middleware('module:products')->group(function () {
         Route::get('/products', [ProductController::class, 'index'])->name('products.index');
         Route::get('/products/rd-sourcing', [ProductRdController::class, 'index'])->name('products.rd.index');
+        Route::get('/products/rd-sourcing/items/{item}/regional/{market}/designs/{type}', [ProductRdController::class, 'showPackagingDesign'])
+            ->whereIn('market', ['qatar', 'pakistan'])
+            ->whereIn('type', ['sticker', 'thank_you_card'])
+            ->name('products.rd.items.designs.show');
+        Route::get('/products/rd-sourcing/items/{item}/regional/{market}/sticker-design', [ProductRdController::class, 'showStickerDesign'])
+            ->whereIn('market', ['qatar', 'pakistan'])
+            ->name('products.rd.items.sticker-design.show');
     });
     Route::middleware('module:products,edit')->group(function () {
         Route::post('/products', [ProductController::class, 'store'])->name('products.store');
@@ -461,6 +468,20 @@ Route::middleware(['auth', 'active', 'portal-isolated'])->group(function () {
         Route::post('/products/rd-sourcing/items', [ProductRdController::class, 'storeItem'])->name('products.rd.items.store');
         Route::match(['put', 'patch'], '/products/rd-sourcing/items/{item}', [ProductRdController::class, 'updateItem'])->name('products.rd.items.update');
         Route::delete('/products/rd-sourcing/items/{item}/regional/{market}', [ProductRdController::class, 'destroyRegionalRow'])->name('products.rd.items.regional.destroy');
+        Route::post('/products/rd-sourcing/items/{item}/regional/{market}/designs/{type}', [ProductRdController::class, 'uploadPackagingDesign'])
+            ->whereIn('market', ['qatar', 'pakistan'])
+            ->whereIn('type', ['sticker', 'thank_you_card'])
+            ->name('products.rd.items.designs.upload');
+        Route::delete('/products/rd-sourcing/items/{item}/regional/{market}/designs/{type}', [ProductRdController::class, 'destroyPackagingDesign'])
+            ->whereIn('market', ['qatar', 'pakistan'])
+            ->whereIn('type', ['sticker', 'thank_you_card'])
+            ->name('products.rd.items.designs.destroy');
+        Route::post('/products/rd-sourcing/items/{item}/regional/{market}/sticker-design', [ProductRdController::class, 'uploadStickerDesign'])
+            ->whereIn('market', ['qatar', 'pakistan'])
+            ->name('products.rd.items.sticker-design.upload');
+        Route::delete('/products/rd-sourcing/items/{item}/regional/{market}/sticker-design', [ProductRdController::class, 'destroyStickerDesign'])
+            ->whereIn('market', ['qatar', 'pakistan'])
+            ->name('products.rd.items.sticker-design.destroy');
         Route::delete('/products/rd-sourcing/items/{item}', [ProductRdController::class, 'destroyItem'])->name('products.rd.items.destroy');
         Route::patch('/products/rd-sourcing/items/{item}/packaging-status', [ProductRdController::class, 'cyclePackagingStatus'])->name('products.rd.items.packaging-status');
         Route::match(['put', 'patch'], '/products/rd-sourcing/items/{item}/battlecard', [ProductRdController::class, 'saveBattlecard'])->name('products.rd.items.battlecard');
