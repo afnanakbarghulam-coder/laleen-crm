@@ -329,7 +329,7 @@ class StaffAccessRolesAndModulePermissionsTest extends TestCase
         $guideResp = $this->actingAs($editor)->get(route('guide.index'))->assertOk();
         $guideResp->assertSee('data-active-role="social_media_editor"', false);
         $guideResp->assertSee('Social Media Editor');
-        $guideResp->assertSee('Weekly Content Calendar Execution');
+        $guideResp->assertSee('Weekly Content Calendar');
 
         $contractProfile = StaffContract::resolveUserContractProfile($editor);
         $this->assertSame('Social Media Editor', $contractProfile['tag']);
@@ -444,7 +444,7 @@ class StaffAccessRolesAndModulePermissionsTest extends TestCase
         $guideResp = $this->actingAs($agent)->get(route('guide.index'))->assertOk();
         $guideResp->assertSee('data-active-role="social_media_agent"', false);
         $guideResp->assertSee('Social Media Agent');
-        $guideResp->assertSee('DM &amp; Comment 15-Minute SLA', false);
+        $guideResp->assertSee('DM &amp; Comment Management', false);
 
         $contractProfile = StaffContract::resolveUserContractProfile($agent);
         $this->assertSame('Social Media Agent', $contractProfile['tag']);

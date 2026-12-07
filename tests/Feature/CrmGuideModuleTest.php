@@ -49,10 +49,10 @@ class CrmGuideModuleTest extends TestCase
             'ops_lead' => 'Remote Teams Attainment (Strict 100% Pass Rule)',
             'sales_coordinator' => '4 Equal Pillars (25% Each)',
             'salon_manager' => '4 Equal Branch Pillars (25% Each; 33.3% If Stock Unconfigured)',
-            'agent' => '13 Bookings/Day Quota &amp; Chat Quality',
+            'agent' => '13 Confirmed Bookings/Day &amp; Chat Quality',
             'marketing_specialist' => '3 Equal Paid Ads Pillars (33.3% Each on Executive KPIs)',
             'social_media_editor' => '25 Videos/Mo',
-            'social_media_agent' => 'DM &amp; Comment 15-Minute SLA',
+            'social_media_agent' => 'DM &amp; Comment Management',
         ];
 
         foreach ($guideRoles as $roleKey => $expectedSignature) {
@@ -150,7 +150,7 @@ class CrmGuideModuleTest extends TestCase
         $this->actingAs($chatAgent)
             ->get(route('guide.index', ['role' => 'social_media_editor']))
             ->assertOk()
-            ->assertSee('Weekly Content Calendar Execution')
+            ->assertSee('Weekly Content Calendar')
             ->assertSee('Marketing → Content → Weekly Content Calendar')
             ->assertDontSee('Open Content Calendar ↗')
             ->assertDontSee('Open Graphic Posts ↗')
@@ -195,7 +195,7 @@ class CrmGuideModuleTest extends TestCase
     {
         $admin = $this->makeActiveUserForRole('admin', 'kpi.audit.admin@laleen.qa');
 
-        // Default Social Media Editor (25 videos/mo, 4 stories/day, 45/35/20, No Reel Stories Only)
+        // Default Social Media Editor (25 videos/mo, 4 stories/day, 45/35/20, moodboard, hooks/captions/CTA, 48h Drive, creatives)
         $this->actingAs($admin)
             ->get(route('guide.index', ['role' => 'social_media_editor']))
             ->assertOk()
@@ -206,19 +206,37 @@ class CrmGuideModuleTest extends TestCase
             ->assertSee('20%')
             ->assertSee('No Reel (Stories Only)')
             ->assertSee('Stories Plan')
-            ->assertSee('85 – 100');
+            ->assertSee('brand moodboard')
+            ->assertSee('strong opening hooks')
+            ->assertSee('clean captions')
+            ->assertSee('booking CTA')
+            ->assertSee('offer flyers')
+            ->assertSee('price cards')
+            ->assertSee('paid ad creatives')
+            ->assertSee('48 hours')
+            ->assertSee('Branch → Month → Raw / Final')
+            ->assertSee('85 – 100')
+            ->assertDontSee('Bonus Eligible');
 
-        // Default Social Media Agent (45/30/25, <= 15 min, 2 Old Airport + 2 Al Wakrah, Creator Screening & Shoot Dress Code)
+        // Default Social Media Agent (45/30/25, 15 min SLA, 100% WhatsApp routing, Doha female audience, Creator Screening, 72h, offer feedback)
         $this->actingAs($admin)
             ->get(route('guide.index', ['role' => 'social_media_agent']))
             ->assertOk()
             ->assertSee('45%')
             ->assertSee('30%')
             ->assertSee('25%')
+            ->assertSee('15 minutes')
             ->assertSee('≤ 15 Min')
+            ->assertSee('100% WhatsApp routing')
+            ->assertSee('real Doha female audience')
             ->assertSee('2 Old Airport + 2 Al Wakrah')
             ->assertSee('Creator Screening &amp; Shoot Details', false)
-            ->assertSee('Shoot Dress Code');
+            ->assertSee('Shoot Dress Code')
+            ->assertSee('72 hours')
+            ->assertSee('clean video files')
+            ->assertSee('DM customer feedback and competitor insights')
+            ->assertSee('monthly offer planning')
+            ->assertDontSee('Bonus Eligible');
 
         // Marketing Specialist (15,000 QAR/month per branch, 30,000 QAR combined, >= 20%)
         $this->actingAs($admin)
@@ -228,16 +246,26 @@ class CrmGuideModuleTest extends TestCase
             ->assertSee('30,000 QAR')
             ->assertSee('≥ 20%');
 
-        // Chat Agent (13/day excluding cancelled, Leads & Daily Follow-Ups, Calendar Bookings, Client profiles, Service Steps)
+        // Chat Agent (7.5h/day, shift check-ins & handovers, combos/offers, cancelled/no-shows, branch escalation, 13 confirmed/day, >= 85.0% QA)
         $this->actingAs($admin)
             ->get(route('guide.index', ['role' => 'agent']))
             ->assertOk()
-            ->assertSee('13 / Day')
-            ->assertSee('EXCLUDED')
-            ->assertSee('Leads &amp; Daily Follow-Up Queue', false)
-            ->assertSee('Calendar Bookings &amp; Client Profiles', false)
-            ->assertSee('Service Steps')
-            ->assertSee('≥ 85% Average');
+            ->assertSee('7.5 hours/day')
+            ->assertSee('daily shift check-in on time')
+            ->assertSee('shift handover notes')
+            ->assertSee('combos')
+            ->assertSee('active monthly offers')
+            ->assertSee('cancelled bookings')
+            ->assertSee('no-shows')
+            ->assertSee('branch managers')
+            ->assertSee('escalate complex service consultations')
+            ->assertSee('13 confirmed bookings/day')
+            ->assertSee('cancelled, soft-deleted, and Salon Staff bookings do not count')
+            ->assertSee('≥ 85.0%')
+            ->assertSee('Leads &amp; Daily Follow-Ups', false)
+            ->assertSee('Booking &amp; Live Availability', false)
+            ->assertSee('Services, Offers &amp; Escalations', false)
+            ->assertSee('Service Steps');
 
         // Sales Coordinator (plain professional English, Management-owned Chat QA, 4 live KPIs + Core Operational Standards)
         $this->actingAs($admin)
@@ -365,9 +393,16 @@ class CrmGuideModuleTest extends TestCase
             'Areeba',
             'Ahana',
             'Sundus',
+            'Zoya',
+            'Ahmad',
+            'Hassaan',
+            'Minal',
             'PKR',
             'salary',
             'Salary',
+            'Bonus Eligible',
+            'bonus',
+            'Bonus',
         ];
 
         foreach (array_keys(User::ACTIVE_ROLES) as $roleKey) {
