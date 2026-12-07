@@ -88,7 +88,19 @@
                                 data-market="{{ $row['market'] }}"
                                 data-product-name="{{ $row['product'] }}"
                                 data-market-label="{{ $row['market_label'] }}">
-                                <td class="laleen-rd-strong">{{ $row['product'] }}</td>
+                                <td>
+                                    <div class="laleen-rd-strong">{{ $row['product'] }}</div>
+                                    <div class="laleen-rd-sku-cost {{ ($row['est_unit_cost_display'] || $row['total_sku_spend_display']) ? '' : 'd-none' }}"
+                                         data-sku-cost-slot="{{ $row['row_key'] }}"
+                                         title="{{ $row['unit_cost_tooltip'] }}">
+                                        @if ($row['est_unit_cost_display'])
+                                            <span class="laleen-rd-sku-unit">{{ $row['est_unit_cost_display'] }}</span>
+                                        @endif
+                                        @if ($row['total_sku_spend_display'])
+                                            <span class="laleen-rd-sku-spend">Spend: {{ $row['total_sku_spend_display'] }}</span>
+                                        @endif
+                                    </div>
+                                </td>
                                 <td class="laleen-rd-plain">{{ $row['market_label'] }}</td>
                                 <td>
                                     @if ($canEditProducts)
@@ -401,6 +413,8 @@
                 </table>
             </div>
         </section>
+
+        @include('products._production_orders')
     </div>
 
     {{-- SHARED DARK-LUXURY DESIGN PREVIEW MODAL (Sticker & Thank You Card — Viewers & Editors) --}}
@@ -983,6 +997,321 @@
             transform: translateY(0);
         }
 
+        /* Section 1 Per-SKU Est. Unit Cost Sub-Line */
+        .laleen-rd-sku-cost {
+            margin-top: 4px;
+            display: flex;
+            flex-direction: column;
+            gap: 1px;
+            line-height: 1.25;
+            cursor: help;
+        }
+
+        .laleen-rd-sku-unit {
+            font-size: 0.72rem;
+            font-weight: 500;
+            color: #e5b8a8;
+        }
+
+        .laleen-rd-sku-spend {
+            font-size: 0.68rem;
+            color: #8a756e;
+        }
+
+        /* Section 3: Production Orders & R&D Expenses (Minimalist Hairline Aesthetic) */
+        .laleen-rd-sec-head {
+            display: flex;
+            align-items: baseline;
+            justify-content: space-between;
+            flex-wrap: wrap;
+            gap: 10px;
+        }
+
+        .laleen-rd-filter-bar {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            flex-wrap: wrap;
+            gap: 10px 14px;
+            padding: 6px 0 10px 0;
+        }
+
+        .laleen-rd-filter-group {
+            display: flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 6px;
+        }
+
+        .laleen-rd-filter-currencies {
+            padding-left: 10px;
+            border-left: 1px solid rgba(255, 255, 255, 0.10);
+        }
+
+        .laleen-rd-filter-pill {
+            display: inline-flex;
+            align-items: center;
+            padding: 3px 10px;
+            border-radius: 999px;
+            border: 1px solid rgba(255, 255, 255, 0.08);
+            background: transparent;
+            color: #9e8981;
+            font-size: 0.74rem;
+            font-weight: 500;
+            cursor: pointer;
+            appearance: none;
+            -webkit-appearance: none;
+            transition: color 0.15s ease, border-color 0.15s ease, background-color 0.15s ease;
+        }
+
+        .laleen-rd-filter-pill:hover {
+            color: #f8efe6;
+            border-color: rgba(229, 184, 168, 0.28);
+        }
+
+        .laleen-rd-filter-pill.is-active {
+            color: #f8efe6;
+            border-color: rgba(229, 184, 168, 0.45);
+            background: rgba(229, 184, 168, 0.10);
+        }
+
+        .laleen-rd-currency-strip {
+            display: flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 12px 24px;
+            padding: 11px 0;
+            margin-bottom: 6px;
+            border-top: 1px solid rgba(255, 255, 255, 0.08);
+            border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+        }
+
+        .laleen-rd-currency-block {
+            display: inline-flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 10px 18px;
+        }
+
+        .laleen-rd-currency-block + .laleen-rd-currency-block {
+            padding-left: 22px;
+            border-left: 1px solid rgba(255, 255, 255, 0.10);
+        }
+
+        .laleen-rd-currency-tag {
+            display: inline-flex;
+            align-items: center;
+            padding: 2px 7px;
+            border-radius: 5px;
+            background: rgba(229, 184, 168, 0.12);
+            color: #e5b8a8;
+            font-size: 0.68rem;
+            font-weight: 700;
+            letter-spacing: 0.08em;
+        }
+
+        .laleen-rd-currency-metric {
+            display: inline-flex;
+            align-items: baseline;
+            gap: 6px;
+        }
+
+        .laleen-rd-currency-label {
+            font-size: 0.74rem;
+            color: #9e8981;
+        }
+
+        .laleen-rd-currency-val {
+            font-size: 0.85rem;
+            font-weight: 600;
+            color: #f8efe6;
+        }
+
+        .laleen-rd-currency-val.is-paid {
+            color: #6ee7b7;
+        }
+
+        .laleen-rd-currency-val.is-due {
+            color: #f5b3a6;
+        }
+
+        .laleen-rd-currency-val.is-clear {
+            color: #8a756e;
+            font-weight: 500;
+        }
+
+        #rdOrdersTable tbody td {
+            vertical-align: top;
+            padding: 13px 12px 13px 0;
+            line-height: 22px;
+        }
+
+        .laleen-rd-order-sub {
+            margin-top: 2px;
+            font-size: 0.72rem;
+            line-height: 1.3;
+            color: #8a756e;
+            max-width: 210px;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
+        .laleen-rd-order-sub .is-paid-text {
+            color: #6ee7b7;
+        }
+
+        .laleen-rd-order-sub .is-due-text {
+            color: #f5b3a6;
+        }
+
+        .laleen-rd-order-row-actions {
+            display: inline-flex;
+            align-items: center;
+            gap: 2px;
+        }
+
+        /* Add / Edit Production Order Modal */
+        .laleen-rd-order-dialog {
+            width: min(640px, calc(100vw - 28px));
+        }
+
+        #rdOrderForm {
+            display: flex;
+            flex-direction: column;
+            min-height: 0;
+            flex: 1 1 auto;
+        }
+
+        .laleen-rd-order-grid {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 12px 16px;
+        }
+
+        .laleen-rd-calc-divider {
+            height: 1px;
+            background: rgba(255, 255, 255, 0.08);
+            margin: 16px 0 14px 0;
+        }
+
+        .laleen-rd-calc-grid {
+            display: grid;
+            grid-template-columns: 0.85fr 0.9fr 1.15fr 1.1fr;
+            gap: 12px;
+        }
+
+        .laleen-rd-field {
+            display: flex;
+            flex-direction: column;
+            gap: 5px;
+            min-width: 0;
+        }
+
+        .laleen-rd-field > label {
+            font-size: 0.74rem;
+            font-weight: 500;
+            color: #b8a29a;
+            margin: 0;
+        }
+
+        .laleen-rd-modal-control {
+            width: 100%;
+            height: 36px;
+            padding: 0 10px;
+            border-radius: 9px;
+            border: 1px solid rgba(229, 184, 168, 0.18);
+            background: rgba(15, 10, 12, 0.72);
+            color: #f8efe6;
+            font-size: 0.84rem;
+            outline: none;
+            transition: border-color 0.15s ease;
+        }
+
+        .laleen-rd-modal-control:focus {
+            border-color: #e5b8a8;
+        }
+
+        .laleen-rd-modal-control option {
+            background-color: #191115;
+            color: #f8efe6;
+        }
+
+        .laleen-rd-live-calc-strip {
+            display: flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 8px 12px;
+            margin-top: 12px;
+            padding: 9px 0 2px 0;
+            border-top: 1px solid rgba(255, 255, 255, 0.07);
+            font-size: 0.78rem;
+            color: #9e8981;
+        }
+
+        .laleen-rd-live-calc-strip strong {
+            color: #e5b8a8;
+            font-weight: 600;
+        }
+
+        .laleen-rd-live-calc-strip .laleen-rd-dot {
+            color: rgba(255, 255, 255, 0.22);
+        }
+
+        .laleen-rd-modal-file-trigger {
+            display: flex;
+            align-items: center;
+            height: 36px;
+            padding: 0 11px;
+            border-radius: 9px;
+            border: 1px dashed rgba(229, 184, 168, 0.28);
+            background: rgba(255, 255, 255, 0.02);
+            color: #b8a29a;
+            font-size: 0.78rem;
+            font-weight: 500;
+            cursor: pointer;
+            margin: 0;
+            overflow: hidden;
+            transition: border-color 0.15s ease, color 0.15s ease;
+        }
+
+        .laleen-rd-modal-file-trigger:hover {
+            border-color: #e5b8a8;
+            color: #f8efe6;
+        }
+
+        .laleen-rd-modal-file-trigger span {
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
+        .laleen-rd-form-err {
+            padding: 8px 12px;
+            border-radius: 8px;
+            border: 1px solid rgba(251, 113, 133, 0.35);
+            background: rgba(251, 113, 133, 0.08);
+            color: #fda4af;
+            font-size: 0.78rem;
+        }
+
+        @media (max-width: 640px) {
+            .laleen-rd-order-grid {
+                grid-template-columns: 1fr;
+            }
+            .laleen-rd-calc-grid {
+                grid-template-columns: repeat(2, minmax(0, 1fr));
+            }
+            .laleen-rd-currency-block + .laleen-rd-currency-block {
+                padding-left: 0;
+                border-left: none;
+            }
+            .laleen-rd-filter-currencies {
+                padding-left: 0;
+                border-left: none;
+            }
+        }
+
         @media print {
             .no-print {
                 display: none !important;
@@ -994,7 +1323,11 @@
             .laleen-rd-flat-select,
             .laleen-rd-strong,
             .laleen-rd-plain,
-            .laleen-rd-blocked {
+            .laleen-rd-blocked,
+            .laleen-rd-currency-val,
+            .laleen-rd-currency-label,
+            .laleen-rd-sku-unit,
+            .laleen-rd-sku-spend {
                 color: #111111 !important;
                 background: #ffffff !important;
             }
@@ -1012,6 +1345,10 @@
     const CAN_EDIT = @json($canEditProducts);
     const CSRF_TOKEN = @json(csrf_token());
     const STICKER_UNLOCKED_OPTIONS = @json($stickerUnlockedStatuses);
+    const ORDER_STATUS_OPTIONS = @json(\App\Models\ProductRdOrder::STATUSES);
+    const INITIAL_ORDERS = @json($orderRows ?? []);
+    const ORDER_STORE_URL = @json(route('products.rd.orders.store'));
+    const TODAY_ISO = @json(now('Asia/Qatar')->toDateString());
     const PKG_URL_TEMPLATE = @json(route('products.rd.items.packaging-status', ['item' => '__ID__']));
     const SAMPLE_URL_TEMPLATE = @json(route('products.rd.samples.update', ['sample' => '__ID__']));
 
@@ -1133,6 +1470,81 @@
                 downloadUrl: previewBtn.getAttribute('data-download-url') || '',
                 isImage: previewBtn.getAttribute('data-is-image') === '1',
             });
+        });
+
+        const ALLOWED_RECEIPT_EXTS = ['pdf', 'png', 'jpg', 'jpeg', 'webp'];
+        const ordersTable = document.getElementById('rdOrdersTable');
+        const ordersTbody = document.getElementById('rdOrdersTbody');
+        const orderFilterBar = document.getElementById('rdOrderFilterBar');
+        const currencySummaryStrip = document.getElementById('rdCurrencySummaryStrip');
+
+        let ordersState = Array.isArray(INITIAL_ORDERS) ? [...INITIAL_ORDERS] : [];
+        let activeOrderScope = 'all';
+        let activeOrderCurrency = 'all';
+
+        // Shared Design Preview Modal also serves Section 3 Order Receipts (viewers & editors)
+        ordersTable?.addEventListener('click', (e) => {
+            const previewBtn = e.target.closest('[data-order-receipt-preview-btn]');
+            if (!previewBtn) return;
+            openDesignPreview({
+                productName: previewBtn.getAttribute('data-context-label') || 'Order Receipt',
+                marketLabel: '',
+                designLabel: '',
+                fileName: previewBtn.getAttribute('data-file-name') || 'Order Receipt',
+                previewUrl: previewBtn.getAttribute('data-preview-url') || '',
+                downloadUrl: previewBtn.getAttribute('data-download-url') || '',
+                isImage: previewBtn.getAttribute('data-is-image') === '1',
+            });
+        });
+
+        function applyOrderFilters() {
+            if (!ordersTbody) return;
+            const rows = ordersTbody.querySelectorAll('tr[data-order-row]');
+            let visibleCount = 0;
+
+            rows.forEach((tr) => {
+                const scope = tr.getAttribute('data-order-scope') || 'shared';
+                const curr = tr.getAttribute('data-order-currency') || 'PKR';
+                const scopeMatch = activeOrderScope === 'all' || scope === activeOrderScope;
+                const currMatch = activeOrderCurrency === 'all' || curr === activeOrderCurrency;
+                const show = scopeMatch && currMatch;
+                tr.classList.toggle('d-none', !show);
+                if (show) visibleCount++;
+            });
+
+            const existingNoMatch = ordersTbody.querySelector('tr[data-no-filter-match]');
+            if (rows.length > 0 && visibleCount === 0) {
+                if (!existingNoMatch) {
+                    const colCount = CAN_EDIT ? 9 : 8;
+                    const noMatchTr = document.createElement('tr');
+                    noMatchTr.setAttribute('data-no-filter-match', '1');
+                    noMatchTr.innerHTML = `<td colspan="${colCount}" class="laleen-rd-blocked">No orders match the selected filter.</td>`;
+                    ordersTbody.appendChild(noMatchTr);
+                }
+            } else if (existingNoMatch) {
+                existingNoMatch.remove();
+            }
+        }
+
+        orderFilterBar?.addEventListener('click', (e) => {
+            const scopeBtn = e.target.closest('[data-order-filter-scope]');
+            if (scopeBtn) {
+                activeOrderScope = scopeBtn.getAttribute('data-order-filter-scope') || 'all';
+                orderFilterBar.querySelectorAll('[data-order-filter-scope]').forEach((b) => {
+                    b.classList.toggle('is-active', b === scopeBtn);
+                });
+                applyOrderFilters();
+                return;
+            }
+
+            const currBtn = e.target.closest('[data-order-filter-currency]');
+            if (currBtn) {
+                activeOrderCurrency = currBtn.getAttribute('data-order-filter-currency') || 'all';
+                orderFilterBar.querySelectorAll('[data-order-filter-currency]').forEach((b) => {
+                    b.classList.toggle('is-active', b === currBtn);
+                });
+                applyOrderFilters();
+            }
         });
 
         if (!CAN_EDIT) return;
@@ -1617,6 +2029,667 @@
                     flashSaved('Offline', true);
                 }
             });
+        });
+
+        // =========================================================================
+        // SECTION 3: PRODUCTION ORDERS & R&D EXPENSES (EDITORS — STRICTLY ISOLATED)
+        // =========================================================================
+        const orderModal = document.getElementById('rdOrderModal');
+        const orderForm = document.getElementById('rdOrderForm');
+        const orderModalTitle = document.getElementById('rdOrderModalTitle');
+        const orderSubmitBtn = document.getElementById('rdOrderSubmitBtn');
+        const orderFormError = document.getElementById('rdOrderFormError');
+        const orderSkuSelect = document.getElementById('rdOrderSkuSelect');
+        const orderComponentSelect = document.getElementById('rdOrderComponentSelect');
+        const orderSupplierInput = document.getElementById('rdOrderSupplierInput');
+        const orderDateInput = document.getElementById('rdOrderDateInput');
+        const orderCurrencySelect = document.getElementById('rdOrderCurrencySelect');
+        const orderQuantityInput = document.getElementById('rdOrderQuantityInput');
+        const orderTotalCostInput = document.getElementById('rdOrderTotalCostInput');
+        const orderUnitCostInput = document.getElementById('rdOrderUnitCostInput');
+        const orderStatusSelect = document.getElementById('rdOrderStatusSelect');
+        const orderAmountPaidInput = document.getElementById('rdOrderAmountPaidInput');
+        const orderNotesInput = document.getElementById('rdOrderNotesInput');
+        const orderReceiptInput = document.getElementById('rdOrderReceiptInput');
+        const orderReceiptLabel = document.getElementById('rdOrderReceiptLabel');
+        const liveUnitCostText = document.getElementById('rdLiveUnitCostText');
+        const liveBalanceDueText = document.getElementById('rdLiveBalanceDueText');
+
+        if (orderModal && orderModal.parentElement !== document.body) {
+            document.body.appendChild(orderModal);
+        }
+
+        let editingOrderId = null;
+        let lastCalcDriver = 'total';
+
+        function formatMoneyJs(amount, currency) {
+            const num = Number.isFinite(amount) ? amount : 0;
+            const isWhole = Math.abs(num - Math.round(num)) < 0.005;
+            return `${currency} ${num.toLocaleString('en-US', {
+                minimumFractionDigits: isWhole ? 0 : 2,
+                maximumFractionDigits: isWhole ? 0 : 2,
+            })}`;
+        }
+
+        function formatUnitMoneyJs(unit, currency) {
+            const num = Number.isFinite(unit) ? unit : 0;
+            if (Math.abs(num - Math.round(num)) < 0.0001) {
+                return `${currency} ${Math.round(num).toLocaleString('en-US')}`;
+            }
+            const twoDec = Math.round(num * 100) / 100;
+            if (Math.abs(num - twoDec) < 0.0001 || num >= 1) {
+                return `${currency} ${num.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+            }
+            return `${currency} ${parseFloat(num.toFixed(4)).toString()}`;
+        }
+
+        function refreshLiveCalculatorReadout() {
+            const curr = orderCurrencySelect?.value || 'PKR';
+            const qty = Math.max(1, parseInt(orderQuantityInput?.value || '1', 10) || 1);
+            const total = Math.max(0, parseFloat(orderTotalCostInput?.value || '0') || 0);
+            const paid = Math.max(0, parseFloat(orderAmountPaidInput?.value || '0') || 0);
+            const unit = qty > 0 ? total / qty : 0;
+            const due = Math.max(0, total - paid);
+
+            if (liveUnitCostText) liveUnitCostText.textContent = formatUnitMoneyJs(unit, curr);
+            if (liveBalanceDueText) liveBalanceDueText.textContent = formatMoneyJs(due, curr);
+        }
+
+        function syncUnitFromTotal() {
+            const qty = Math.max(1, parseInt(orderQuantityInput?.value || '1', 10) || 1);
+            const total = parseFloat(orderTotalCostInput?.value || '');
+            if (Number.isFinite(total) && total >= 0 && orderUnitCostInput) {
+                const unit = total / qty;
+                orderUnitCostInput.value = unit > 0 ? String(parseFloat(unit.toFixed(4))) : '0';
+            } else if (orderUnitCostInput) {
+                orderUnitCostInput.value = '';
+            }
+            if (orderStatusSelect && (orderStatusSelect.value === 'paid' || orderStatusSelect.value === 'received')) {
+                const curPaid = parseFloat(orderAmountPaidInput?.value || '0') || 0;
+                if (curPaid <= 0 && Number.isFinite(total) && total > 0 && orderAmountPaidInput) {
+                    orderAmountPaidInput.value = total.toFixed(2);
+                }
+            }
+            refreshLiveCalculatorReadout();
+        }
+
+        function syncTotalFromUnit() {
+            const qty = Math.max(1, parseInt(orderQuantityInput?.value || '1', 10) || 1);
+            const unit = parseFloat(orderUnitCostInput?.value || '');
+            if (Number.isFinite(unit) && unit >= 0 && orderTotalCostInput) {
+                const total = Math.round(unit * qty * 100) / 100;
+                orderTotalCostInput.value = total.toFixed(2);
+            }
+            refreshLiveCalculatorReadout();
+        }
+
+        orderSkuSelect?.addEventListener('change', () => {
+            const selectedOpt = orderSkuSelect.options[orderSkuSelect.selectedIndex];
+            const suggestedCurrency = selectedOpt?.getAttribute('data-currency');
+            if (suggestedCurrency && orderCurrencySelect) {
+                orderCurrencySelect.value = suggestedCurrency;
+            }
+            refreshLiveCalculatorReadout();
+        });
+
+        orderTotalCostInput?.addEventListener('input', () => {
+            lastCalcDriver = 'total';
+            syncUnitFromTotal();
+        });
+
+        orderUnitCostInput?.addEventListener('input', () => {
+            lastCalcDriver = 'unit';
+            syncTotalFromUnit();
+        });
+
+        orderQuantityInput?.addEventListener('input', () => {
+            if (lastCalcDriver === 'unit' && (parseFloat(orderUnitCostInput?.value || '0') || 0) > 0) {
+                syncTotalFromUnit();
+            } else {
+                syncUnitFromTotal();
+            }
+        });
+
+        orderCurrencySelect?.addEventListener('change', refreshLiveCalculatorReadout);
+        orderAmountPaidInput?.addEventListener('input', refreshLiveCalculatorReadout);
+
+        orderStatusSelect?.addEventListener('change', () => {
+            const st = orderStatusSelect.value;
+            const total = parseFloat(orderTotalCostInput?.value || '0') || 0;
+            const curPaid = parseFloat(orderAmountPaidInput?.value || '0') || 0;
+            if (st === 'quoted' && orderAmountPaidInput) {
+                orderAmountPaidInput.value = '0';
+            } else if ((st === 'paid' || st === 'received') && curPaid <= 0 && total > 0 && orderAmountPaidInput) {
+                orderAmountPaidInput.value = total.toFixed(2);
+            }
+            refreshLiveCalculatorReadout();
+        });
+
+        orderReceiptInput?.addEventListener('change', () => {
+            const file = orderReceiptInput.files?.[0];
+            if (!orderReceiptLabel) return;
+            orderReceiptLabel.textContent = file
+                ? file.name
+                : (orderReceiptLabel.getAttribute('data-default-label') || '↑ Attach PDF / Image (max 20 MB)');
+        });
+
+        function openOrderModal(order = null) {
+            if (!orderModal || !orderForm) return;
+            editingOrderId = order ? order.id : null;
+            lastCalcDriver = 'total';
+
+            orderForm.reset();
+            if (orderFormError) {
+                orderFormError.textContent = '';
+                orderFormError.classList.add('d-none');
+            }
+
+            if (order) {
+                if (orderModalTitle) orderModalTitle.textContent = 'Edit Production Order';
+                if (orderSubmitBtn) orderSubmitBtn.textContent = 'Update Order';
+                if (orderSkuSelect) orderSkuSelect.value = order.regional_sku || '';
+                if (orderComponentSelect) orderComponentSelect.value = order.component_type || 'formula';
+                if (orderSupplierInput) orderSupplierInput.value = order.supplier_name || '';
+                if (orderDateInput) orderDateInput.value = order.order_date || '';
+                if (orderCurrencySelect) orderCurrencySelect.value = order.currency || 'PKR';
+                if (orderQuantityInput) orderQuantityInput.value = String(order.quantity || 1);
+                if (orderTotalCostInput) orderTotalCostInput.value = Number(order.total_cost || 0).toFixed(2);
+                if (orderUnitCostInput) orderUnitCostInput.value = Number(order.unit_cost || 0) > 0 ? String(parseFloat(Number(order.unit_cost).toFixed(4))) : '0';
+                if (orderStatusSelect) orderStatusSelect.value = order.status || 'quoted';
+                if (orderAmountPaidInput) orderAmountPaidInput.value = Number(order.amount_paid || 0).toFixed(2);
+                if (orderNotesInput) orderNotesInput.value = order.notes || '';
+                if (orderReceiptLabel) {
+                    orderReceiptLabel.textContent = order.receipt?.has_receipt
+                        ? `Replace: ${order.receipt.name}`
+                        : (orderReceiptLabel.getAttribute('data-default-label') || '↑ Attach PDF / Image (max 20 MB)');
+                }
+            } else {
+                if (orderModalTitle) orderModalTitle.textContent = 'Add Production Order';
+                if (orderSubmitBtn) orderSubmitBtn.textContent = 'Save Order';
+                if (orderSkuSelect) orderSkuSelect.value = '';
+                if (orderComponentSelect) orderComponentSelect.value = 'bottle';
+                if (orderDateInput) orderDateInput.value = TODAY_ISO;
+                if (orderCurrencySelect) orderCurrencySelect.value = 'PKR';
+                if (orderQuantityInput) orderQuantityInput.value = '1';
+                if (orderTotalCostInput) orderTotalCostInput.value = '';
+                if (orderUnitCostInput) orderUnitCostInput.value = '';
+                if (orderStatusSelect) orderStatusSelect.value = 'quoted';
+                if (orderAmountPaidInput) orderAmountPaidInput.value = '0';
+                if (orderReceiptLabel) {
+                    orderReceiptLabel.textContent = orderReceiptLabel.getAttribute('data-default-label') || '↑ Attach PDF / Image (max 20 MB)';
+                }
+            }
+
+            refreshLiveCalculatorReadout();
+            orderModal.classList.remove('d-none');
+            document.body.style.overflow = 'hidden';
+            setTimeout(() => orderSkuSelect?.focus(), 40);
+        }
+
+        function closeOrderModal() {
+            if (!orderModal || orderModal.classList.contains('d-none')) return;
+            orderModal.classList.add('d-none');
+            document.body.style.overflow = '';
+            editingOrderId = null;
+        }
+
+        document.addEventListener('click', (e) => {
+            if (e.target.closest('[data-open-add-order]')) {
+                openOrderModal(null);
+            }
+        });
+        document.getElementById('rdOrderModalCloseBtn')?.addEventListener('click', closeOrderModal);
+        document.getElementById('rdOrderCancelBtn')?.addEventListener('click', closeOrderModal);
+        orderModal?.addEventListener('click', (e) => {
+            if (e.target === orderModal) closeOrderModal();
+        });
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape') closeOrderModal();
+        });
+
+        function renderCurrencySummaries(summaries) {
+            if (!currencySummaryStrip) return;
+            if (!Array.isArray(summaries) || summaries.length === 0) {
+                currencySummaryStrip.innerHTML = '';
+                currencySummaryStrip.classList.add('d-none');
+                return;
+            }
+
+            currencySummaryStrip.innerHTML = summaries.map((s) => `
+                <div class="laleen-rd-currency-block" data-currency-summary="${escapeHtml(s.currency)}">
+                    <span class="laleen-rd-currency-tag">${escapeHtml(s.currency)}</span>
+                    <span class="laleen-rd-currency-metric">
+                        <span class="laleen-rd-currency-label">Total Ordered</span>
+                        <strong class="laleen-rd-currency-val">${escapeHtml(s.total_ordered_display)}</strong>
+                    </span>
+                    <span class="laleen-rd-currency-metric">
+                        <span class="laleen-rd-currency-label">Paid</span>
+                        <strong class="laleen-rd-currency-val is-paid">${escapeHtml(s.total_paid_display)}</strong>
+                    </span>
+                    <span class="laleen-rd-currency-metric">
+                        <span class="laleen-rd-currency-label">Balance Due</span>
+                        <strong class="laleen-rd-currency-val ${Number(s.balance_due) > 0 ? 'is-due' : 'is-clear'}">${escapeHtml(s.balance_due_display)}</strong>
+                    </span>
+                </div>
+            `).join('');
+            currencySummaryStrip.classList.remove('d-none');
+        }
+
+        function renderSkuCostRollups(rollups) {
+            if (!rollups || typeof rollups !== 'object') return;
+            document.querySelectorAll('[data-sku-cost-slot]').forEach((slot) => {
+                const key = slot.getAttribute('data-sku-cost-slot');
+                const r = rollups[key];
+                if (!r || (!r.est_unit_cost_display && !r.total_sku_spend_display)) {
+                    slot.innerHTML = '';
+                    slot.setAttribute('title', '');
+                    slot.classList.add('d-none');
+                    return;
+                }
+
+                let html = '';
+                if (r.est_unit_cost_display) {
+                    html += `<span class="laleen-rd-sku-unit">${escapeHtml(r.est_unit_cost_display)}</span>`;
+                }
+                if (r.total_sku_spend_display) {
+                    html += `<span class="laleen-rd-sku-spend">Spend: ${escapeHtml(r.total_sku_spend_display)}</span>`;
+                }
+                slot.innerHTML = html;
+                slot.setAttribute('title', r.tooltip || '');
+                slot.classList.remove('d-none');
+            });
+        }
+
+        function renderReceiptSlotInnerHtml(o) {
+            const r = o.receipt || {};
+            const fileInputHtml = '<input type="file" class="d-none" accept=".pdf,.png,.jpg,.jpeg,.webp" data-receipt-file-input>';
+            if (r.has_receipt && r.name && r.preview_url) {
+                const thumbHtml = r.is_image
+                    ? `<img src="${escapeHtml(r.preview_url)}" alt="" class="laleen-rd-design-thumb">`
+                    : '<span class="laleen-rd-pdf-badge">PDF</span>';
+                const ctx = `${o.scope_label} · ${o.component_label} · Receipt`;
+                return `
+                    <div class="laleen-rd-design-wrap">
+                        <button type="button"
+                                class="laleen-rd-design-chip"
+                                data-order-receipt-preview-btn
+                                data-preview-url="${escapeHtml(r.preview_url)}"
+                                data-download-url="${escapeHtml(r.download_url || r.preview_url)}"
+                                data-file-name="${escapeHtml(r.name)}"
+                                data-context-label="${escapeHtml(ctx)}"
+                                data-is-image="${r.is_image ? '1' : '0'}"
+                                title="Preview ${escapeHtml(r.name)}">
+                            ${thumbHtml}
+                            <span class="laleen-rd-design-name">${escapeHtml(r.name)}</span>
+                        </button>
+                        <span class="laleen-rd-design-actions no-print" data-receipt-actions>
+                            <button type="button" class="laleen-rd-design-icon-btn" data-receipt-trigger-upload title="Replace receipt" aria-label="Replace receipt">&uarr;</button>
+                            <button type="button" class="laleen-rd-design-icon-btn is-danger" data-receipt-ask-remove title="Remove receipt" aria-label="Remove receipt">&times;</button>
+                        </span>
+                        <span class="laleen-rd-inline-confirm d-none no-print" data-receipt-remove-confirm>
+                            <button type="button" class="laleen-rd-confirm-link" data-receipt-confirm-remove>Remove</button>
+                            <button type="button" class="laleen-rd-cancel-link" data-receipt-cancel-remove aria-label="Cancel">&times;</button>
+                        </span>
+                    </div>
+                    ${fileInputHtml}
+                `;
+            }
+            return `
+                <button type="button" class="laleen-rd-upload-btn no-print" data-receipt-trigger-upload aria-label="Upload order receipt">&uarr; Upload</button>
+                ${fileInputHtml}
+            `;
+        }
+
+        function buildOrderRowHtml(o) {
+            const subParts = [o.order_date_display, o.notes].filter(Boolean).join(' · ');
+            let paidLineHtml = '<span>Unpaid</span>';
+            if (Number(o.balance_due) <= 0 && Number(o.total_cost) > 0) {
+                paidLineHtml = '<span class="is-paid-text">Paid in full</span>';
+            } else if (Number(o.amount_paid) > 0) {
+                paidLineHtml = `<span>Paid ${escapeHtml(o.amount_paid_display)}</span> &middot; <span class="is-due-text">Due ${escapeHtml(o.balance_due_display)}</span>`;
+            }
+
+            const statusOpts = Object.entries(ORDER_STATUS_OPTIONS).map(([val, lbl]) => {
+                const sel = o.status === val ? 'selected' : '';
+                return `<option value="${escapeHtml(val)}" ${sel}>${escapeHtml(lbl)}</option>`;
+            }).join('');
+
+            return `
+                <tr data-order-row="${o.id}"
+                    data-order-id="${o.id}"
+                    data-order-scope="${escapeHtml(o.scope_key)}"
+                    data-order-currency="${escapeHtml(o.currency)}"
+                    data-update-url="${escapeHtml(o.update_url)}"
+                    data-delete-url="${escapeHtml(o.delete_url)}">
+                    <td>
+                        <div class="${o.scope_key === 'shared' ? 'laleen-rd-plain' : 'laleen-rd-strong'}">${escapeHtml(o.scope_label)}</div>
+                        ${subParts ? `<div class="laleen-rd-order-sub" title="${escapeHtml(o.notes || '')}">${escapeHtml(subParts)}</div>` : ''}
+                    </td>
+                    <td class="laleen-rd-plain">${escapeHtml(o.component_label)}</td>
+                    <td class="laleen-rd-plain">${o.supplier_name ? escapeHtml(o.supplier_name) : '—'}</td>
+                    <td class="laleen-rd-plain">${Number(o.quantity || 0).toLocaleString('en-US')}</td>
+                    <td class="laleen-rd-plain">${escapeHtml(o.unit_cost_display)}</td>
+                    <td data-order-totals-cell>
+                        <div class="laleen-rd-strong">${escapeHtml(o.total_cost_display)}</div>
+                        <div class="laleen-rd-order-sub">${paidLineHtml}</div>
+                    </td>
+                    <td>
+                        <select class="laleen-rd-flat-select" data-order-status aria-label="Order ${o.id} status">${statusOpts}</select>
+                    </td>
+                    <td>
+                        <div class="laleen-rd-receipt-slot"
+                             data-order-receipt-slot
+                             data-upload-url="${escapeHtml(o.receipt?.upload_url || '')}"
+                             data-remove-url="${escapeHtml(o.receipt?.remove_url || '')}">
+                            ${renderReceiptSlotInnerHtml(o)}
+                        </div>
+                    </td>
+                    <td class="text-end no-print" style="padding-right: 0;">
+                        <span class="laleen-rd-order-row-actions" data-order-row-actions>
+                            <button type="button" class="laleen-rd-row-del-btn" data-edit-order="${o.id}" title="Edit order" aria-label="Edit order ${o.id}">
+                                <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                    <path d="M11.5 2.5a1.8 1.8 0 0 1 2.55 2.55L5.5 13.6 2 14.5l.9-3.5L11.5 2.5Z"/>
+                                </svg>
+                            </button>
+                            <button type="button" class="laleen-rd-row-del-btn" data-ask-order-del title="Delete order" aria-label="Delete order ${o.id}">
+                                <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                    <path d="M2.5 4h11M5.5 4V2.75A.75.75 0 0 1 6.25 2h3.5a.75.75 0 0 1 .75.75V4m1.5 0v9.25a1.25 1.25 0 0 1-1.25 1.25h-5.5A1.25 1.25 0 0 1 4 13.25V4h8Z"/>
+                                </svg>
+                            </button>
+                        </span>
+                        <span class="laleen-rd-inline-confirm d-none" data-order-del-confirm-wrap>
+                            <button type="button" class="laleen-rd-confirm-link" data-confirm-order-del>Delete</button>
+                            <button type="button" class="laleen-rd-cancel-link" data-cancel-order-del aria-label="Cancel">&times;</button>
+                        </span>
+                    </td>
+                </tr>
+            `;
+        }
+
+        function renderOrdersTable() {
+            if (!ordersTbody) return;
+            if (ordersState.length === 0) {
+                ordersTbody.innerHTML = `
+                    <tr data-empty-orders>
+                        <td colspan="9" class="laleen-rd-blocked">
+                            No production orders recorded yet.
+                            <button type="button" class="laleen-rd-action-link is-primary ms-2 no-print" data-open-add-order>+ Add Order</button>
+                        </td>
+                    </tr>
+                `;
+                orderFilterBar?.classList.add('d-none');
+                return;
+            }
+
+            ordersTbody.innerHTML = ordersState.map(buildOrderRowHtml).join('');
+            orderFilterBar?.classList.remove('d-none');
+            applyOrderFilters();
+        }
+
+        orderForm?.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            if (!orderSubmitBtn) return;
+
+            if (orderFormError) {
+                orderFormError.textContent = '';
+                orderFormError.classList.add('d-none');
+            }
+
+            const existingOrder = editingOrderId ? ordersState.find((o) => Number(o.id) === Number(editingOrderId)) : null;
+            const targetUrl = existingOrder ? existingOrder.update_url : ORDER_STORE_URL;
+
+            const formData = new FormData(orderForm);
+            if (existingOrder) {
+                formData.append('_method', 'PATCH');
+            }
+
+            const origBtnText = orderSubmitBtn.textContent;
+            orderSubmitBtn.disabled = true;
+            orderSubmitBtn.textContent = 'Saving...';
+
+            try {
+                const res = await fetch(targetUrl, {
+                    method: 'POST',
+                    headers: {
+                        'Accept': 'application/json',
+                        'X-CSRF-TOKEN': CSRF_TOKEN,
+                    },
+                    body: formData,
+                });
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok || !data.ok || !data.order) {
+                    const msg = data.errors
+                        ? Object.values(data.errors).flat().join(' ')
+                        : (data.message || 'Unable to save order.');
+                    throw new Error(msg);
+                }
+
+                if (existingOrder) {
+                    const idx = ordersState.findIndex((o) => Number(o.id) === Number(data.order.id));
+                    if (idx >= 0) ordersState[idx] = data.order;
+                } else {
+                    ordersState.unshift(data.order);
+                }
+
+                renderOrdersTable();
+                renderCurrencySummaries(data.currency_summaries);
+                renderSkuCostRollups(data.sku_cost_rollups);
+                closeOrderModal();
+                flashSaved(existingOrder ? 'Updated' : 'Order added');
+            } catch (err) {
+                if (orderFormError) {
+                    orderFormError.textContent = err.message || 'Unable to save order.';
+                    orderFormError.classList.remove('d-none');
+                } else {
+                    showErrorToast(err.message || 'Unable to save order.');
+                }
+            } finally {
+                orderSubmitBtn.disabled = false;
+                orderSubmitBtn.textContent = origBtnText;
+            }
+        });
+
+        ordersTable?.addEventListener('click', async (e) => {
+            const editBtn = e.target.closest('[data-edit-order]');
+            if (editBtn) {
+                const id = Number(editBtn.getAttribute('data-edit-order'));
+                const found = ordersState.find((o) => Number(o.id) === id);
+                if (found) openOrderModal(found);
+                return;
+            }
+
+            const askDelBtn = e.target.closest('[data-ask-order-del]');
+            if (askDelBtn) {
+                const td = askDelBtn.closest('td');
+                td?.querySelector('[data-order-row-actions]')?.classList.add('d-none');
+                td?.querySelector('[data-order-del-confirm-wrap]')?.classList.remove('d-none');
+                return;
+            }
+
+            const cancelDelBtn = e.target.closest('[data-cancel-order-del]');
+            if (cancelDelBtn) {
+                const td = cancelDelBtn.closest('td');
+                td?.querySelector('[data-order-del-confirm-wrap]')?.classList.add('d-none');
+                td?.querySelector('[data-order-row-actions]')?.classList.remove('d-none');
+                return;
+            }
+
+            const confirmDelBtn = e.target.closest('[data-confirm-order-del]');
+            if (confirmDelBtn) {
+                const tr = confirmDelBtn.closest('tr[data-order-row]');
+                const deleteUrl = tr?.getAttribute('data-delete-url');
+                const orderId = Number(tr?.getAttribute('data-order-id'));
+                if (!tr || !deleteUrl) return;
+
+                confirmDelBtn.disabled = true;
+                try {
+                    const res = await fetch(deleteUrl, {
+                        method: 'DELETE',
+                        headers: {
+                            'Accept': 'application/json',
+                            'X-CSRF-TOKEN': CSRF_TOKEN,
+                        },
+                    });
+                    const data = await res.json().catch(() => ({}));
+                    if (!res.ok || !data.ok) {
+                        throw new Error(data.message || 'Unable to delete order.');
+                    }
+                    ordersState = ordersState.filter((o) => Number(o.id) !== orderId);
+                    renderOrdersTable();
+                    renderCurrencySummaries(data.currency_summaries);
+                    renderSkuCostRollups(data.sku_cost_rollups);
+                    flashSaved('Deleted');
+                } catch (err) {
+                    confirmDelBtn.disabled = false;
+                    showErrorToast(err.message || 'Unable to delete order.');
+                }
+                return;
+            }
+
+            // Receipt inline upload / replace / remove
+            const triggerReceiptBtn = e.target.closest('[data-receipt-trigger-upload]');
+            if (triggerReceiptBtn) {
+                const slot = triggerReceiptBtn.closest('[data-order-receipt-slot]');
+                const fileInput = slot?.querySelector('[data-receipt-file-input]');
+                if (fileInput) {
+                    fileInput.value = '';
+                    fileInput.click();
+                }
+                return;
+            }
+
+            const askReceiptRem = e.target.closest('[data-receipt-ask-remove]');
+            if (askReceiptRem) {
+                const slot = askReceiptRem.closest('[data-order-receipt-slot]');
+                slot?.querySelector('[data-receipt-actions]')?.classList.add('d-none');
+                slot?.querySelector('[data-receipt-remove-confirm]')?.classList.remove('d-none');
+                return;
+            }
+
+            const cancelReceiptRem = e.target.closest('[data-receipt-cancel-remove]');
+            if (cancelReceiptRem) {
+                const slot = cancelReceiptRem.closest('[data-order-receipt-slot]');
+                slot?.querySelector('[data-receipt-remove-confirm]')?.classList.add('d-none');
+                slot?.querySelector('[data-receipt-actions]')?.classList.remove('d-none');
+                return;
+            }
+
+            const confirmReceiptRem = e.target.closest('[data-receipt-confirm-remove]');
+            if (confirmReceiptRem) {
+                const slot = confirmReceiptRem.closest('[data-order-receipt-slot]');
+                const removeUrl = slot?.getAttribute('data-remove-url');
+                if (!slot || !removeUrl) return;
+
+                confirmReceiptRem.disabled = true;
+                try {
+                    const res = await fetch(removeUrl, {
+                        method: 'DELETE',
+                        headers: {
+                            'Accept': 'application/json',
+                            'X-CSRF-TOKEN': CSRF_TOKEN,
+                        },
+                    });
+                    const data = await res.json().catch(() => ({}));
+                    if (!res.ok || !data.ok || !data.order) {
+                        throw new Error(data.message || 'Unable to remove receipt.');
+                    }
+                    const idx = ordersState.findIndex((o) => Number(o.id) === Number(data.order.id));
+                    if (idx >= 0) ordersState[idx] = data.order;
+                    slot.innerHTML = renderReceiptSlotInnerHtml(data.order);
+                    flashSaved('Removed');
+                } catch (err) {
+                    confirmReceiptRem.disabled = false;
+                    showErrorToast(err.message || 'Unable to remove receipt.');
+                }
+            }
+        });
+
+        ordersTable?.addEventListener('change', async (e) => {
+            // Inline order status dropdown
+            const statusSel = e.target.closest('[data-order-status]');
+            if (statusSel) {
+                const tr = statusSel.closest('tr[data-order-row]');
+                const updateUrl = tr?.getAttribute('data-update-url');
+                if (!tr || !updateUrl) return;
+
+                try {
+                    const res = await fetch(updateUrl, {
+                        method: 'PATCH',
+                        headers: {
+                            'Content-Type': 'application/json',
+                            'Accept': 'application/json',
+                            'X-CSRF-TOKEN': CSRF_TOKEN,
+                        },
+                        body: JSON.stringify({ status: statusSel.value }),
+                    });
+                    const data = await res.json().catch(() => ({}));
+                    if (!res.ok || !data.ok || !data.order) {
+                        throw new Error(data.message || 'Unable to update order status.');
+                    }
+                    const idx = ordersState.findIndex((o) => Number(o.id) === Number(data.order.id));
+                    if (idx >= 0) ordersState[idx] = data.order;
+                    renderOrdersTable();
+                    renderCurrencySummaries(data.currency_summaries);
+                    renderSkuCostRollups(data.sku_cost_rollups);
+                    flashSaved('Saved');
+                } catch (err) {
+                    showErrorToast(err.message || 'Unable to update order status.');
+                }
+                return;
+            }
+
+            // Inline order receipt upload
+            const fileInput = e.target.closest('[data-receipt-file-input]');
+            if (!fileInput || !fileInput.files || fileInput.files.length === 0) return;
+
+            const file = fileInput.files[0];
+            const slot = fileInput.closest('[data-order-receipt-slot]');
+            const uploadUrl = slot?.getAttribute('data-upload-url');
+            if (!slot || !uploadUrl) return;
+
+            const ext = (file.name.split('.').pop() || '').toLowerCase();
+            if (!ALLOWED_RECEIPT_EXTS.includes(ext)) {
+                fileInput.value = '';
+                showErrorToast('Unsupported file type. Upload a PDF, PNG, JPG, or WEBP file.');
+                return;
+            }
+            if (file.size > MAX_DESIGN_BYTES) {
+                fileInput.value = '';
+                showErrorToast('Receipt file must not exceed 20 MB.');
+                return;
+            }
+
+            const previousHtml = slot.innerHTML;
+            slot.innerHTML = '<span class="laleen-rd-uploading-state">Uploading...</span>';
+
+            const formData = new FormData();
+            formData.append('file', file);
+
+            try {
+                const res = await fetch(uploadUrl, {
+                    method: 'POST',
+                    headers: {
+                        'Accept': 'application/json',
+                        'X-CSRF-TOKEN': CSRF_TOKEN,
+                    },
+                    body: formData,
+                });
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok || !data.ok || !data.order) {
+                    const msg = data.errors
+                        ? Object.values(data.errors).flat().join(' ')
+                        : (data.message || 'Unable to upload receipt.');
+                    throw new Error(msg);
+                }
+
+                const idx = ordersState.findIndex((o) => Number(o.id) === Number(data.order.id));
+                if (idx >= 0) ordersState[idx] = data.order;
+                slot.innerHTML = renderReceiptSlotInnerHtml(data.order);
+                flashSaved('Uploaded');
+            } catch (err) {
+                slot.innerHTML = previousHtml;
+                showErrorToast(err.message || 'Unable to upload receipt.');
+            }
         });
     });
 })();

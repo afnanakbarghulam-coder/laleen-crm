@@ -2,8 +2,10 @@
 
 namespace Tests\Feature;
 
+use App\Models\Expense;
 use App\Models\Product;
 use App\Models\ProductRdItem;
+use App\Models\ProductRdOrder;
 use App\Models\ProductRdSample;
 use App\Models\ProductRdSupplier;
 use App\Models\User;
@@ -46,6 +48,8 @@ class ProductRdTrackerTest extends TestCase
         $response->assertSee('+ Add Supplier');
         $response->assertSee('1. Regional SKU & Packaging Baseline');
         $response->assertSee('2. Supplier Sample Evaluation (Fist Industries & Glen)');
+        $response->assertSee('3. Production Orders & R&D Expenses');
+        $response->assertSee('+ Add Order');
         $response->assertSee('Outer Box');
         $response->assertSee('Thank You Card');
 
@@ -850,5 +854,407 @@ class ProductRdTrackerTest extends TestCase
         foreach ($allFourPaths as $p) {
             Storage::disk('local')->assertMissing($p);
         }
+    }
+
+    public function test_production_orders_crud_auto_math_strict_finance_isolation_and_currency_separation(): void
+    {
+        $shampoo = ProductRdItem::where('slug', 'shampoo')->firstOrFail();
+
+        $this->assertSame(0, Expense::count());
+
+        // 1. Create a Quoted order -> amount_paid defaults to 0, unit_cost = total / qty
+        $quotedRes = $this->actingAs($this->admin)->postJson(route('products.rd.orders.store'), [
+            'regional_sku'   => "{$shampoo->id}:pakistan",
+            'component_type' => 'bottle',
+            'supplier_name'  => 'Al-Noor Bottles',
+            'quantity'       => 500,
+            'currency'       => 'PKR',
+            'total_cost'     => 60000,
+            'amount_paid'    => 10000, // quoted forces 0
+            'status'         => 'quoted',
+            'order_date'     => '2026-12-01',
+            'notes'          => '200ml amber PET',
+        ]);
+
+        $quotedRes->assertCreated()
+            ->assertJsonPath('ok', true)
+            ->assertJsonPath('order.scope_key', "{$shampoo->id}_pakistan")
+            ->assertJsonPath('order.scope_label', 'Shampoo · Pakistan')
+            ->assertJsonPath('order.quantity', 500)
+            ->assertJsonPath('order.currency', 'PKR')
+            ->assertJsonPath('order.total_cost', 60000)
+            ->assertJsonPath('order.unit_cost', 120)
+            ->assertJsonPath('order.amount_paid', 0)
+            ->assertJsonPath('order.balance_due', 60000)
+            ->assertJsonPath('order.status', 'quoted');
+
+        $bottleOrder = ProductRdOrder::findOrFail($quotedRes->json('order.id'));
+
+        // 2. Create a Paid order with omitted amount_paid -> auto-sets amount_paid = total_cost, balance_due = 0
+        $paidStickerRes = $this->actingAs($this->admin)->postJson(route('products.rd.orders.store'), [
+            'regional_sku'   => "{$shampoo->id}:pakistan",
+            'component_type' => 'sticker',
+            'supplier_name'  => 'Lahore Print Lab',
+            'quantity'       => 1000,
+            'currency'       => 'PKR',
+            'total_cost'     => 15000,
+            'status'         => 'paid',
+            'order_date'     => '2026-12-03',
+        ]);
+
+        $paidStickerRes->assertCreated()
+            ->assertJsonPath('order.unit_cost', 15)
+            ->assertJsonPath('order.amount_paid', 15000)
+            ->assertJsonPath('order.balance_due', 0);
+
+        // 3. Create a QAR Deposit Paid order for Shampoo · Qatar (different currency must stay strictly separate)
+        $qatarOrderRes = $this->actingAs($this->admin)->postJson(route('products.rd.orders.store'), [
+            'regional_sku'   => "{$shampoo->id}:qatar",
+            'component_type' => 'formula',
+            'supplier_name'  => 'Fist Industries',
+            'quantity'       => 200,
+            'currency'       => 'QAR',
+            'total_cost'     => 3500,
+            'amount_paid'    => 1500,
+            'status'         => 'deposit_paid',
+            'order_date'     => '2026-12-04',
+        ]);
+
+        $qatarOrderRes->assertCreated()
+            ->assertJsonPath('order.scope_key', "{$shampoo->id}_qatar")
+            ->assertJsonPath('order.currency', 'QAR')
+            ->assertJsonPath('order.unit_cost', 17.5)
+            ->assertJsonPath('order.amount_paid', 1500)
+            ->assertJsonPath('order.balance_due', 2000);
+
+        // 4. Create a Shared / General PKR order (null sku_id)
+        $sharedRes = $this->actingAs($this->admin)->postJson(route('products.rd.orders.store'), [
+            'regional_sku'   => '',
+            'component_type' => 'design_setup',
+            'supplier_name'  => 'Studio Laleen',
+            'quantity'       => 1,
+            'currency'       => 'PKR',
+            'total_cost'     => 25000,
+            'amount_paid'    => 25000,
+            'status'         => 'paid',
+            'order_date'     => '2026-12-05',
+        ]);
+
+        $sharedRes->assertCreated()
+            ->assertJsonPath('order.product_rd_item_id', null)
+            ->assertJsonPath('order.market', null)
+            ->assertJsonPath('order.scope_key', 'shared')
+            ->assertJsonPath('order.scope_label', 'Shared / General');
+
+        // Reject amount_paid > total_cost with 422
+        $this->actingAs($this->admin)->postJson(route('products.rd.orders.store'), [
+            'component_type' => 'other',
+            'quantity'       => 10,
+            'currency'       => 'PKR',
+            'total_cost'     => 5000,
+            'amount_paid'    => 6000,
+            'status'         => 'deposit_paid',
+        ])->assertStatus(422)->assertJsonValidationErrors(['amount_paid']);
+
+        // 5. Inline status update on quoted bottle order -> Paid auto-fills full payment (60,000) & balance_due = 0
+        $inlineStatusRes = $this->actingAs($this->admin)->patchJson(
+            route('products.rd.orders.update', $bottleOrder),
+            ['status' => 'paid']
+        );
+        $inlineStatusRes->assertOk()
+            ->assertJsonPath('order.status', 'paid')
+            ->assertJsonPath('order.amount_paid', 60000)
+            ->assertJsonPath('order.balance_due', 0);
+
+        // 6. Full modal update recalculates unit_cost cleanly
+        $editRes = $this->actingAs($this->admin)->patchJson(
+            route('products.rd.orders.update', $bottleOrder),
+            [
+                'quantity'    => 400,
+                'total_cost'  => 50000,
+                'amount_paid' => 20000,
+                'status'      => 'deposit_paid',
+            ]
+        );
+        $editRes->assertOk()
+            ->assertJsonPath('order.quantity', 400)
+            ->assertJsonPath('order.total_cost', 50000)
+            ->assertJsonPath('order.unit_cost', 125)
+            ->assertJsonPath('order.amount_paid', 20000)
+            ->assertJsonPath('order.balance_due', 30000);
+
+        // 7. STRICT ISOLATION CHECK: Finance expenses table must remain completely untouched (0 rows)
+        $this->assertSame(0, Expense::count());
+        $this->assertDatabaseCount('expenses', 0);
+
+        // 8. Per-currency summary strip keeps PKR and QAR strictly separate
+        $page = $this->actingAs($this->admin)->get(route('products.rd.index'))->assertOk();
+        /** @var array<int, array<string, mixed>> $summaries */
+        $summaries = $page->viewData('currencySummaries');
+        $byCurrency = collect($summaries)->keyBy('currency');
+
+        $this->assertTrue($byCurrency->has('PKR'));
+        $this->assertTrue($byCurrency->has('QAR'));
+
+        // PKR: 50,000 (bottle) + 15,000 (sticker) + 25,000 (shared design) = 90,000 ordered; paid = 20,000 + 15,000 + 25,000 = 60,000; due = 30,000
+        $this->assertSame(90000.0, (float) $byCurrency['PKR']['total_ordered']);
+        $this->assertSame(60000.0, (float) $byCurrency['PKR']['total_paid']);
+        $this->assertSame(30000.0, (float) $byCurrency['PKR']['balance_due']);
+
+        // QAR: 3,500 ordered; 1,500 paid; 2,000 due (never combined with PKR)
+        $this->assertSame(3500.0, (float) $byCurrency['QAR']['total_ordered']);
+        $this->assertSame(1500.0, (float) $byCurrency['QAR']['total_paid']);
+        $this->assertSame(2000.0, (float) $byCurrency['QAR']['balance_due']);
+
+        // 9. Delete order updates totals cleanly and still touches zero Finance expenses
+        $this->actingAs($this->admin)->deleteJson(route('products.rd.orders.destroy', $bottleOrder))
+            ->assertOk()
+            ->assertJsonPath('ok', true);
+        $this->assertDatabaseMissing('product_rd_orders', ['id' => $bottleOrder->id]);
+        $this->assertDatabaseCount('expenses', 0);
+    }
+
+    public function test_section_1_est_unit_cost_rollup_sums_latest_component_unit_costs_across_differing_moqs(): void
+    {
+        $shampoo = ProductRdItem::where('slug', 'shampoo')->firstOrFail();
+
+        // Older bottle quote (PKR 150/u) -> should be superseded by newer bottle order below (PKR 120/u)
+        $this->actingAs($this->admin)->postJson(route('products.rd.orders.store'), [
+            'regional_sku'   => "{$shampoo->id}:pakistan",
+            'component_type' => 'bottle',
+            'quantity'       => 500,
+            'currency'       => 'PKR',
+            'total_cost'     => 75000,
+            'status'         => 'quoted',
+            'order_date'     => '2026-11-15',
+        ])->assertCreated();
+
+        // Newer bottle order: 500 bottles @ 60,000 = PKR 120 / unit
+        $this->actingAs($this->admin)->postJson(route('products.rd.orders.store'), [
+            'regional_sku'   => "{$shampoo->id}:pakistan",
+            'component_type' => 'bottle',
+            'quantity'       => 500,
+            'currency'       => 'PKR',
+            'total_cost'     => 60000,
+            'status'         => 'paid',
+            'order_date'     => '2026-12-01',
+        ])->assertCreated();
+
+        // Sticker order (different MOQ!): 1,000 stickers @ 15,000 = PKR 15 / unit
+        $this->actingAs($this->admin)->postJson(route('products.rd.orders.store'), [
+            'regional_sku'   => "{$shampoo->id}:pakistan",
+            'component_type' => 'sticker',
+            'quantity'       => 1000,
+            'currency'       => 'PKR',
+            'total_cost'     => 15000,
+            'status'         => 'paid',
+            'order_date'     => '2026-12-02',
+        ])->assertCreated();
+
+        // Outer box order (another MOQ!): 250 boxes @ 27,500 = PKR 110 / unit
+        $this->actingAs($this->admin)->postJson(route('products.rd.orders.store'), [
+            'regional_sku'   => "{$shampoo->id}:pakistan",
+            'component_type' => 'outer_box',
+            'quantity'       => 250,
+            'currency'       => 'PKR',
+            'total_cost'     => 27500,
+            'status'         => 'deposit_paid',
+            'amount_paid'    => 10000,
+            'order_date'     => '2026-12-03',
+        ])->assertCreated();
+
+        // Design setup fee (excluded from per-unit cost rollup, included in total SKU spend)
+        $this->actingAs($this->admin)->postJson(route('products.rd.orders.store'), [
+            'regional_sku'   => "{$shampoo->id}:pakistan",
+            'component_type' => 'design_setup',
+            'quantity'       => 1,
+            'currency'       => 'PKR',
+            'total_cost'     => 10000,
+            'status'         => 'paid',
+            'order_date'     => '2026-12-03',
+        ])->assertCreated();
+
+        // Qatar QAR order must NOT contaminate Pakistan PKR unit cost
+        $this->actingAs($this->admin)->postJson(route('products.rd.orders.store'), [
+            'regional_sku'   => "{$shampoo->id}:qatar",
+            'component_type' => 'bottle',
+            'quantity'       => 500,
+            'currency'       => 'QAR',
+            'total_cost'     => 4000,
+            'status'         => 'paid',
+            'order_date'     => '2026-12-04',
+        ])->assertCreated();
+
+        $page = $this->actingAs($this->admin)->get(route('products.rd.index'))->assertOk();
+        /** @var array<int, array<string, mixed>> $regionalRows */
+        $regionalRows = $page->viewData('regionalRows');
+        $byKey = collect($regionalRows)->keyBy('row_key');
+
+        $pkShampoo = $byKey["{$shampoo->id}_pakistan"];
+        // Latest bottle (120) + sticker (15) + outer_box (110) = 245 PKR / unit
+        $this->assertSame(245.0, (float) $pkShampoo['est_unit_cost']);
+        $this->assertSame('PKR 245 / unit', $pkShampoo['est_unit_cost_display']);
+        // Total SKU spend = 75,000 + 60,000 + 15,000 + 27,500 + 10,000 = 187,500
+        $this->assertSame(187500.0, (float) $pkShampoo['total_sku_spend']);
+        $this->assertSame('PKR 187,500', $pkShampoo['total_sku_spend_display']);
+
+        $qaShampoo = $byKey["{$shampoo->id}_qatar"];
+        $this->assertSame(8.0, (float) $qaShampoo['est_unit_cost']);
+        $this->assertSame('QAR 8 / unit', $qaShampoo['est_unit_cost_display']);
+        $this->assertSame(4000.0, (float) $qaShampoo['total_sku_spend']);
+
+        $page->assertSee('PKR 245 / unit')->assertSee('QAR 8 / unit');
+        $this->assertDatabaseCount('expenses', 0);
+    }
+
+    public function test_production_order_receipt_upload_replace_preview_download_permissions_and_orphan_cleanup(): void
+    {
+        Storage::fake('local');
+
+        $shampoo = ProductRdItem::where('slug', 'shampoo')->firstOrFail();
+
+        $editor = User::factory()->create([
+            'name'        => 'Orders Editor',
+            'email'       => 'orders.editor@laleen.qa',
+            'role'        => 'ops_lead',
+            'is_active'   => true,
+            'permissions' => ['products' => 'edit'],
+        ]);
+
+        $viewer = User::factory()->create([
+            'name'        => 'Orders Viewer',
+            'email'       => 'orders.viewer@laleen.qa',
+            'role'        => 'agent',
+            'is_active'   => true,
+            'permissions' => ['products' => 'view'],
+        ]);
+
+        $noAccess = User::factory()->create([
+            'name'        => 'Orders Denied',
+            'email'       => 'orders.denied@laleen.qa',
+            'role'        => 'legal_team',
+            'is_active'   => true,
+            'permissions' => ['products' => 'none', 'legal_tasks' => 'edit'],
+        ]);
+
+        // 1. Create order with attached PNG receipt
+        $receiptPng = UploadedFile::fake()->image('invoice-bottles-v1.png', 240, 320);
+        $createRes = $this->actingAs($editor)->postJson(route('products.rd.orders.store'), [
+            'regional_sku'   => "{$shampoo->id}:pakistan",
+            'component_type' => 'bottle',
+            'supplier_name'  => 'Karachi Pack',
+            'quantity'       => 500,
+            'currency'       => 'PKR',
+            'total_cost'     => 50000,
+            'status'         => 'paid',
+            'receipt'        => $receiptPng,
+        ]);
+
+        $createRes->assertCreated()
+            ->assertJsonPath('order.receipt.has_receipt', true)
+            ->assertJsonPath('order.receipt.name', 'invoice-bottles-v1.png')
+            ->assertJsonPath('order.receipt.is_image', true);
+
+        $order = ProductRdOrder::findOrFail($createRes->json('order.id'));
+        $firstPath = $order->receipt_path;
+        $this->assertNotNull($firstPath);
+        $this->assertStringStartsWith('rd-order-receipts/', $firstPath);
+        Storage::disk('local')->assertExists($firstPath);
+
+        // 2. Replace receipt with PDF via dedicated receipt upload endpoint -> old PNG deleted
+        $receiptPdf = UploadedFile::fake()->createWithContent(
+            'invoice-bottles-v2.pdf',
+            "%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF"
+        );
+        $replaceRes = $this->actingAs($editor)->postJson(
+            route('products.rd.orders.receipt.upload', $order),
+            ['file' => $receiptPdf]
+        );
+        $replaceRes->assertOk()
+            ->assertJsonPath('ok', true)
+            ->assertJsonPath('name', 'invoice-bottles-v2.pdf')
+            ->assertJsonPath('is_pdf', true);
+
+        $order->refresh();
+        $secondPath = $order->receipt_path;
+        $this->assertNotSame($firstPath, $secondPath);
+        Storage::disk('local')->assertMissing($firstPath);
+        Storage::disk('local')->assertExists($secondPath);
+
+        // 3. View-only user can preview inline & download receipt, but gets 403 on all mutations
+        $viewerPage = $this->actingAs($viewer)->get(route('products.rd.index'))->assertOk();
+        $viewerPage->assertSee('invoice-bottles-v2.pdf');
+        $viewerHtml = (string) $viewerPage->getContent();
+        $this->assertSame(1, preg_match('/<table[^>]*id="rdOrdersTable".*?<\/table>/s', $viewerHtml, $orderTableMatch));
+        $this->assertStringNotContainsString('data-receipt-trigger-upload', $orderTableMatch[0]);
+        $this->assertStringNotContainsString('data-edit-order', $orderTableMatch[0]);
+
+        $previewRes = $this->actingAs($viewer)->get(route('products.rd.orders.receipt.show', $order));
+        $previewRes->assertOk();
+        $this->assertStringContainsString('inline', (string) $previewRes->headers->get('Content-Disposition'));
+        $this->assertSame('application/pdf', $previewRes->headers->get('Content-Type'));
+
+        $downloadRes = $this->actingAs($viewer)->get(route('products.rd.orders.receipt.show', ['order' => $order->id, 'download' => 1]));
+        $downloadRes->assertOk();
+        $this->assertStringContainsString('attachment', (string) $downloadRes->headers->get('Content-Disposition'));
+        $this->assertStringContainsString('invoice-bottles-v2.pdf', (string) $downloadRes->headers->get('Content-Disposition'));
+
+        $this->actingAs($viewer)->postJson(route('products.rd.orders.store'), [
+            'component_type' => 'other',
+            'quantity'       => 1,
+            'currency'       => 'PKR',
+            'total_cost'     => 100,
+            'status'         => 'quoted',
+        ])->assertForbidden();
+        $this->actingAs($viewer)->patchJson(route('products.rd.orders.update', $order), ['status' => 'received'])->assertForbidden();
+        $this->actingAs($viewer)->postJson(route('products.rd.orders.receipt.upload', $order), ['file' => UploadedFile::fake()->image('nope.png')])->assertForbidden();
+        $this->actingAs($viewer)->deleteJson(route('products.rd.orders.receipt.destroy', $order))->assertForbidden();
+        $this->actingAs($viewer)->deleteJson(route('products.rd.orders.destroy', $order))->assertForbidden();
+
+        // 4. Unauthorized user (products=none) gets 403 on preview, download, and upload
+        $this->actingAs($noAccess)->get(route('products.rd.orders.receipt.show', $order))->assertForbidden();
+        $this->actingAs($noAccess)->get(route('products.rd.orders.receipt.show', ['order' => $order->id, 'download' => 1]))->assertForbidden();
+        $this->actingAs($noAccess)->postJson(route('products.rd.orders.receipt.upload', $order), ['file' => UploadedFile::fake()->image('nope2.png')])->assertForbidden();
+
+        // Guest redirects to login
+        auth()->logout();
+        $this->get(route('products.rd.orders.receipt.show', $order))->assertRedirect('/login');
+
+        // 5. Invalid receipt file types (.exe, .txt, .svg) rejected with 422
+        $this->actingAs($editor)->postJson(
+            route('products.rd.orders.receipt.upload', $order),
+            ['file' => UploadedFile::fake()->createWithContent('bad.exe', 'MZ')]
+        )->assertStatus(422)->assertJsonValidationErrors(['file']);
+
+        $this->actingAs($editor)->postJson(
+            route('products.rd.orders.receipt.upload', $order),
+            ['file' => UploadedFile::fake()->createWithContent('notes.txt', 'hello')]
+        )->assertStatus(422)->assertJsonValidationErrors(['file']);
+
+        // 6. Removing receipt deletes file and clears columns cleanly
+        $this->actingAs($editor)->deleteJson(route('products.rd.orders.receipt.destroy', $order))
+            ->assertOk()
+            ->assertJsonPath('receipt.has_receipt', false);
+
+        $order->refresh();
+        $this->assertNull($order->receipt_path);
+        $this->assertNull($order->receipt_name);
+        $this->assertNull($order->receipt_mime);
+        $this->assertNull($order->receipt_uploaded_at);
+        Storage::disk('local')->assertMissing($secondPath);
+
+        // 7. Deleting an order with an attached receipt removes the file with zero orphans
+        $finalReceipt = UploadedFile::fake()->image('final-invoice.jpg', 200, 200);
+        $this->actingAs($editor)->postJson(
+            route('products.rd.orders.receipt.upload', $order),
+            ['file' => $finalReceipt]
+        )->assertOk();
+        $order->refresh();
+        $finalPath = $order->receipt_path;
+        Storage::disk('local')->assertExists($finalPath);
+
+        $this->actingAs($editor)->deleteJson(route('products.rd.orders.destroy', $order))->assertOk();
+        Storage::disk('local')->assertMissing($finalPath);
+        $this->assertDatabaseCount('expenses', 0);
     }
 }

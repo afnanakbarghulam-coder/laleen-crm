@@ -21,6 +21,8 @@
                 <button type="button" class="laleen-rd-text-btn" id="rdToggleAddRowBtn">+ Add Row</button>
                 <span style="color: rgba(255,255,255,0.16);">&middot;</span>
                 <button type="button" class="laleen-rd-text-btn" id="rdToggleAddSupplierBtn">+ Add Supplier</button>
+                <span style="color: rgba(255,255,255,0.16);">&middot;</span>
+                <button type="button" class="laleen-rd-text-btn is-accent" id="rdOpenAddOrderBtn" data-open-add-order>+ Add Order</button>
             @endmoduleEdit
         </div>
     @endif
@@ -77,6 +79,14 @@
     }
 
     .laleen-rd-text-btn:hover {
+        color: #f8efe6;
+    }
+
+    .laleen-rd-text-btn.is-accent {
+        color: #e5b8a8;
+    }
+
+    .laleen-rd-text-btn.is-accent:hover {
         color: #f8efe6;
     }
 

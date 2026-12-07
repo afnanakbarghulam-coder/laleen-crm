@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\ProductRdItem;
+use App\Models\ProductRdOrder;
 use App\Models\ProductRdSample;
 use App\Models\ProductRdSupplier;
 use Illuminate\Http\Request;
@@ -21,8 +22,13 @@ class ProductRdController extends Controller
             ->orderBy('id')
             ->get();
 
-        $regionalRows = $this->buildRegionalRows($items);
+        $orders = $this->orderedProductionOrders();
+        $skuCostRollups = $this->buildSkuCostRollups($items, $orders);
+        $regionalRows = $this->buildRegionalRows($items, $skuCostRollups);
         $sampleRows = $this->buildSampleRows($items, $suppliers);
+        $orderRows = $orders->map(fn (ProductRdOrder $order) => $this->serializeOrder($order))->values()->all();
+        $currencySummaries = $this->buildCurrencySummaries($orders);
+
         $activeSupplierNames = collect($sampleRows)
             ->pluck('supplier')
             ->filter()
@@ -33,12 +39,15 @@ class ProductRdController extends Controller
             : '';
 
         return view('products.rd', [
-            'activeTab'       => 'rd',
-            'suppliers'       => $suppliers,
-            'items'           => $items,
-            'regionalRows'    => $regionalRows,
-            'sampleRows'      => $sampleRows,
-            'supplierHeading' => $supplierHeading,
+            'activeTab'         => 'rd',
+            'suppliers'         => $suppliers,
+            'items'             => $items,
+            'regionalRows'      => $regionalRows,
+            'sampleRows'        => $sampleRows,
+            'orderRows'         => $orderRows,
+            'currencySummaries' => $currencySummaries,
+            'skuCostRollups'    => $skuCostRollups,
+            'supplierHeading'   => $supplierHeading,
         ]);
     }
 
@@ -784,7 +793,7 @@ class ProductRdController extends Controller
      * 6. Hair Mask | Pakistan
      * followed by any additional custom SKU rows.
      */
-    private function buildRegionalRows($items): array
+    private function buildRegionalRows($items, array $skuCostRollups = []): array
     {
         $bySlug = $items->keyBy('slug');
         $rows = [];
@@ -808,7 +817,8 @@ class ProductRdController extends Controller
             if ($item->{$enabledField} === false) {
                 continue;
             }
-            $rows[] = $this->serializeRegionalRow($item, $pair['market']);
+            $rowKey = "{$item->id}_{$pair['market']}";
+            $rows[] = $this->serializeRegionalRow($item, $pair['market'], $skuCostRollups[$rowKey] ?? null);
             $seen["{$item->id}:{$pair['market']}"] = true;
         }
 
@@ -822,20 +832,22 @@ class ProductRdController extends Controller
                 if ($item->{$enabledField} === false) {
                     continue;
                 }
-                $rows[] = $this->serializeRegionalRow($item, $market);
+                $rowKey = "{$item->id}_{$market}";
+                $rows[] = $this->serializeRegionalRow($item, $market, $skuCostRollups[$rowKey] ?? null);
             }
         }
 
         return $rows;
     }
 
-    private function serializeRegionalRow(ProductRdItem $item, string $market): array
+    private function serializeRegionalRow(ProductRdItem $item, string $market, ?array $costRollup = null): array
     {
         $bottleStatus = $item->normalizedBottleStatus($market);
         $stickerStatus = $item->normalizedStickerStatus($market);
         $outerBoxStatus = $item->normalizedOuterBoxStatus($market);
         $thankYouCardStatus = $item->normalizedThankYouCardStatus($market);
         $sizeField = $market === 'pakistan' ? 'pakistan_bottle_size' : 'qatar_bottle_size';
+        $marketCurrency = ProductRdOrder::marketDefaultCurrency($market);
 
         $stickerDesign = $this->serializePackagingDesign($item, $market, 'sticker');
         $thankYouCardDesign = $this->serializePackagingDesign($item, $market, 'thank_you_card');
@@ -846,6 +858,7 @@ class ProductRdController extends Controller
             'product'                      => $item->name,
             'market'                       => $market,
             'market_label'                 => $market === 'pakistan' ? 'Pakistan' : 'Qatar',
+            'currency'                     => $marketCurrency,
             'volume'                       => $item->{$sizeField},
             'bottle_status'                => $bottleStatus,
             'bottle_status_label'          => ProductRdItem::BOTTLE_STATUSES[$bottleStatus] ?? 'Pending',
@@ -856,6 +869,12 @@ class ProductRdController extends Controller
             'outer_box_status_label'       => ProductRdItem::SECONDARY_PACKAGING_STATUSES[$outerBoxStatus] ?? 'Pending',
             'thank_you_card_status'        => $thankYouCardStatus,
             'thank_you_card_status_label'  => ProductRdItem::SECONDARY_PACKAGING_STATUSES[$thankYouCardStatus] ?? 'Pending',
+            'est_unit_cost'                => $costRollup['est_unit_cost'] ?? null,
+            'est_unit_cost_display'        => $costRollup['est_unit_cost_display'] ?? null,
+            'total_sku_spend'              => $costRollup['total_sku_spend'] ?? 0.0,
+            'total_sku_spend_display'      => $costRollup['total_sku_spend_display'] ?? null,
+            'unit_cost_breakdown'          => $costRollup['breakdown'] ?? [],
+            'unit_cost_tooltip'            => $costRollup['tooltip'] ?? '',
             'designs'                      => [
                 'sticker'        => $stickerDesign,
                 'thank_you_card' => $thankYouCardDesign,
@@ -1040,6 +1059,589 @@ class ProductRdController extends Controller
             'verdict_label'       => ProductRdSample::VERDICTS[$verdict] ?? 'Pending',
             'average_score'       => $sample->averageScore(),
         ];
+    }
+
+    // =========================================================================
+    // SECTION 3: PRODUCTION ORDERS & R&D EXPENSES (STRICTLY ISOLATED FROM FINANCE)
+    // =========================================================================
+
+    public function storeOrder(Request $request)
+    {
+        $this->normalizeOrderScopeInput($request);
+
+        $validated = $request->validate([
+            'product_rd_item_id' => 'nullable|integer|exists:product_rd_items,id',
+            'market'             => ['nullable', Rule::in(['qatar', 'pakistan'])],
+            'component_type'     => ['required', Rule::in(array_keys(ProductRdOrder::COMPONENT_TYPES))],
+            'supplier_name'      => 'nullable|string|max:150',
+            'quantity'           => 'required|integer|min:1|max:10000000',
+            'currency'           => ['required', Rule::in(array_keys(ProductRdOrder::CURRENCIES))],
+            'total_cost'         => 'required|numeric|min:0|max:999999999.99',
+            'amount_paid'        => 'nullable|numeric|min:0|lte:total_cost',
+            'status'             => ['required', Rule::in(array_keys(ProductRdOrder::STATUSES))],
+            'order_date'         => 'nullable|date',
+            'notes'              => 'nullable|string|max:255',
+            'receipt'            => 'nullable|file|mimes:pdf,png,jpg,jpeg,webp|max:20480',
+        ], [
+            'amount_paid.lte' => 'Amount paid cannot exceed total cost.',
+            'receipt.mimes'   => 'Unsupported file type. Upload a PDF, PNG, JPG, or WEBP receipt.',
+            'receipt.max'     => 'Receipt file must not exceed 20 MB.',
+        ]);
+
+        $itemId = $validated['product_rd_item_id'] ?? null;
+        $market = $itemId !== null ? ProductRdOrder::normalizeMarket($validated['market'] ?? null) : null;
+        $quantity = (int) $validated['quantity'];
+        $totalCost = round((float) $validated['total_cost'], 2);
+        $unitCost = ProductRdOrder::computeUnitCost($totalCost, $quantity);
+        $status = ProductRdOrder::normalizeStatus($validated['status']);
+
+        $rawPaid = $validated['amount_paid'] ?? null;
+        if ($status === 'quoted') {
+            $amountPaid = 0.0;
+        } elseif (in_array($status, ['paid', 'received'], true) && ($rawPaid === null || (float) $rawPaid <= 0)) {
+            $amountPaid = $totalCost;
+        } else {
+            $amountPaid = round(min($totalCost, max(0.0, (float) ($rawPaid ?? 0))), 2);
+        }
+
+        $order = new ProductRdOrder([
+            'product_rd_item_id' => $itemId,
+            'market'             => $market,
+            'component_type'     => ProductRdOrder::normalizeComponentType($validated['component_type']),
+            'supplier_name'      => $this->nullIfBlank($validated['supplier_name'] ?? null),
+            'quantity'           => $quantity,
+            'currency'           => ProductRdOrder::normalizeCurrency($validated['currency']),
+            'total_cost'         => $totalCost,
+            'unit_cost'          => $unitCost,
+            'amount_paid'        => $amountPaid,
+            'status'             => $status,
+            'order_date'         => $validated['order_date'] ?? null,
+            'notes'              => $this->nullIfBlank($validated['notes'] ?? null),
+        ]);
+
+        if ($request->hasFile('receipt')) {
+            /** @var UploadedFile $receiptFile */
+            $receiptFile = $request->file('receipt');
+            $this->storeUploadedOrderReceipt($order, $receiptFile);
+        }
+
+        $order->save();
+        $order->load('item');
+
+        if ($request->expectsJson()) {
+            return response()->json(array_merge([
+                'ok'      => true,
+                'message' => 'Order added.',
+                'order'   => $this->serializeOrder($order),
+            ], $this->buildOrderMutationRollups()), 201);
+        }
+
+        return redirect()->route('products.rd.index')->with('success', 'Order added.');
+    }
+
+    public function updateOrder(Request $request, ProductRdOrder $order)
+    {
+        $this->normalizeOrderScopeInput($request);
+
+        $validated = $request->validate([
+            'product_rd_item_id' => 'sometimes|nullable|integer|exists:product_rd_items,id',
+            'market'             => ['sometimes', 'nullable', Rule::in(['qatar', 'pakistan'])],
+            'component_type'     => ['sometimes', 'required', Rule::in(array_keys(ProductRdOrder::COMPONENT_TYPES))],
+            'supplier_name'      => 'sometimes|nullable|string|max:150',
+            'quantity'           => 'sometimes|required|integer|min:1|max:10000000',
+            'currency'           => ['sometimes', 'required', Rule::in(array_keys(ProductRdOrder::CURRENCIES))],
+            'total_cost'         => 'sometimes|required|numeric|min:0|max:999999999.99',
+            'amount_paid'        => 'sometimes|nullable|numeric|min:0',
+            'status'             => ['sometimes', 'required', Rule::in(array_keys(ProductRdOrder::STATUSES))],
+            'order_date'         => 'sometimes|nullable|date',
+            'notes'              => 'sometimes|nullable|string|max:255',
+            'receipt'            => 'sometimes|nullable|file|mimes:pdf,png,jpg,jpeg,webp|max:20480',
+        ], [
+            'receipt.mimes' => 'Unsupported file type. Upload a PDF, PNG, JPG, or WEBP receipt.',
+            'receipt.max'   => 'Receipt file must not exceed 20 MB.',
+        ]);
+
+        $nextTotalCost = array_key_exists('total_cost', $validated)
+            ? round((float) $validated['total_cost'], 2)
+            : round((float) $order->total_cost, 2);
+
+        $nextQuantity = array_key_exists('quantity', $validated)
+            ? (int) $validated['quantity']
+            : (int) $order->quantity;
+
+        $nextStatus = array_key_exists('status', $validated)
+            ? ProductRdOrder::normalizeStatus($validated['status'])
+            : $order->status;
+
+        $paidProvided = array_key_exists('amount_paid', $validated);
+        if ($paidProvided && $validated['amount_paid'] !== null && (float) $validated['amount_paid'] > $nextTotalCost) {
+            return response()->json([
+                'ok'      => false,
+                'message' => 'Amount paid cannot exceed total cost.',
+                'errors'  => ['amount_paid' => ['Amount paid cannot exceed total cost.']],
+            ], 422);
+        }
+
+        if (array_key_exists('product_rd_item_id', $validated)) {
+            $order->product_rd_item_id = $validated['product_rd_item_id'];
+            if ($order->product_rd_item_id === null) {
+                $order->market = null;
+            }
+        }
+        if (array_key_exists('market', $validated)) {
+            $order->market = $order->product_rd_item_id !== null
+                ? ProductRdOrder::normalizeMarket($validated['market'])
+                : null;
+        }
+        if (array_key_exists('component_type', $validated)) {
+            $order->component_type = ProductRdOrder::normalizeComponentType($validated['component_type']);
+        }
+        if (array_key_exists('supplier_name', $validated)) {
+            $order->supplier_name = $this->nullIfBlank($validated['supplier_name']);
+        }
+        if (array_key_exists('currency', $validated)) {
+            $order->currency = ProductRdOrder::normalizeCurrency($validated['currency']);
+        }
+        if (array_key_exists('order_date', $validated)) {
+            $order->order_date = $validated['order_date'];
+        }
+        if (array_key_exists('notes', $validated)) {
+            $order->notes = $this->nullIfBlank($validated['notes']);
+        }
+
+        $order->quantity = $nextQuantity;
+        $order->total_cost = $nextTotalCost;
+        $order->unit_cost = ProductRdOrder::computeUnitCost($nextTotalCost, $nextQuantity);
+        $order->status = $nextStatus;
+
+        if ($paidProvided) {
+            $rawPaid = $validated['amount_paid'];
+            if ($nextStatus === 'quoted' && ($rawPaid === null || (float) $rawPaid <= 0)) {
+                $order->amount_paid = 0.0;
+            } elseif (in_array($nextStatus, ['paid', 'received'], true) && ($rawPaid === null || (float) $rawPaid <= 0)) {
+                $order->amount_paid = $nextTotalCost;
+            } else {
+                $order->amount_paid = round(min($nextTotalCost, max(0.0, (float) ($rawPaid ?? 0))), 2);
+            }
+        } else {
+            // Inline status-only update or non-paid field edit
+            if (in_array($nextStatus, ['paid', 'received'], true) && (float) $order->amount_paid < $nextTotalCost) {
+                $order->amount_paid = $nextTotalCost;
+            } elseif ($nextStatus === 'quoted' && array_key_exists('status', $validated)) {
+                $order->amount_paid = 0.0;
+            } elseif ((float) $order->amount_paid > $nextTotalCost) {
+                $order->amount_paid = $nextTotalCost;
+            }
+        }
+
+        if ($request->hasFile('receipt')) {
+            /** @var UploadedFile $receiptFile */
+            $receiptFile = $request->file('receipt');
+            $this->storeUploadedOrderReceipt($order, $receiptFile);
+        }
+
+        $order->save();
+        $order->load('item');
+
+        if ($request->expectsJson()) {
+            return response()->json(array_merge([
+                'ok'      => true,
+                'message' => 'Saved',
+                'order'   => $this->serializeOrder($order),
+            ], $this->buildOrderMutationRollups()));
+        }
+
+        return redirect()->route('products.rd.index')->with('success', 'Order updated.');
+    }
+
+    public function destroyOrder(Request $request, ProductRdOrder $order)
+    {
+        $orderId = (int) $order->id;
+        $order->delete();
+
+        if ($request->expectsJson()) {
+            return response()->json(array_merge([
+                'ok'       => true,
+                'message'  => 'Deleted',
+                'order_id' => $orderId,
+            ], $this->buildOrderMutationRollups()));
+        }
+
+        return redirect()->route('products.rd.index')->with('success', 'Order removed.');
+    }
+
+    public function uploadOrderReceipt(Request $request, ProductRdOrder $order)
+    {
+        $fileKey = $request->hasFile('file') || !$request->hasFile('receipt') ? 'file' : 'receipt';
+        if (!$request->hasFile('file') && ($request->hasFile('receipt') || $request->exists('receipt'))) {
+            $fileKey = 'receipt';
+        }
+
+        $request->validate([
+            $fileKey => 'required|file|mimes:pdf,png,jpg,jpeg,webp|max:20480',
+        ], [
+            "{$fileKey}.required" => 'Please choose a receipt or invoice file to upload.',
+            "{$fileKey}.mimes"    => 'Unsupported file type. Upload a PDF, PNG, JPG, or WEBP file.',
+            "{$fileKey}.max"      => 'Receipt file must not exceed 20 MB.',
+        ]);
+
+        /** @var UploadedFile $file */
+        $file = $request->file($fileKey);
+        $this->storeUploadedOrderReceipt($order, $file);
+        $order->save();
+        $order->load('item');
+
+        $serialized = $this->serializeOrder($order);
+
+        if ($request->expectsJson()) {
+            return response()->json(array_merge([
+                'ok'      => true,
+                'message' => 'Receipt uploaded.',
+                'order'   => $serialized,
+            ], $serialized['receipt']));
+        }
+
+        return redirect()->route('products.rd.index')->with('success', 'Receipt uploaded.');
+    }
+
+    public function showOrderReceipt(Request $request, ProductRdOrder $order)
+    {
+        $disk = Storage::disk(ProductRdOrder::RECEIPT_STORAGE_DISK);
+        if (!$order->hasReceipt() || !$disk->exists((string) $order->receipt_path)) {
+            abort(404, 'Receipt file not found.');
+        }
+
+        $rawName = $order->receipt_name ?: basename((string) $order->receipt_path);
+        $safeName = trim((string) preg_replace('/[\r\n"\\\\\/]+/', '_', $rawName)) ?: 'receipt';
+        $mime = $order->receipt_mime ?: 'application/octet-stream';
+
+        if ($request->boolean('download')) {
+            return $disk->download((string) $order->receipt_path, $safeName, [
+                'Content-Type'           => $mime,
+                'X-Content-Type-Options' => 'nosniff',
+            ]);
+        }
+
+        return response()->file($disk->path((string) $order->receipt_path), [
+            'Content-Type'           => $mime,
+            'Content-Disposition'    => 'inline; filename="' . $safeName . '"',
+            'X-Content-Type-Options' => 'nosniff',
+            'Cache-Control'          => 'private, no-cache',
+        ]);
+    }
+
+    public function destroyOrderReceipt(Request $request, ProductRdOrder $order)
+    {
+        $order->deleteStoredReceiptFile();
+        $order->clearReceiptAttributes();
+        $order->save();
+        $order->load('item');
+
+        $serialized = $this->serializeOrder($order);
+
+        if ($request->expectsJson()) {
+            return response()->json([
+                'ok'      => true,
+                'message' => 'Receipt removed.',
+                'receipt' => $serialized['receipt'],
+                'order'   => $serialized,
+            ]);
+        }
+
+        return redirect()->route('products.rd.index')->with('success', 'Receipt removed.');
+    }
+
+    private function normalizeOrderScopeInput(Request $request): void
+    {
+        $merge = [];
+
+        if ($request->has('regional_sku')) {
+            $raw = trim((string) $request->input('regional_sku'));
+            if ($raw === '' || strtolower($raw) === 'shared') {
+                $merge['product_rd_item_id'] = null;
+                $merge['market'] = null;
+            } elseif (preg_match('/^(\d+)[:_](qatar|pakistan)$/i', $raw, $m)) {
+                $merge['product_rd_item_id'] = (int) $m[1];
+                $merge['market'] = strtolower($m[2]);
+            } elseif (ctype_digit($raw)) {
+                $merge['product_rd_item_id'] = (int) $raw;
+            }
+        } elseif ($request->has('sku_id') && !$request->has('product_rd_item_id')) {
+            $rawSku = $request->input('sku_id');
+            $merge['product_rd_item_id'] = ($rawSku === null || $rawSku === '' || strtolower((string) $rawSku) === 'shared')
+                ? null
+                : $rawSku;
+        }
+
+        if ($request->has('market') && trim((string) $request->input('market')) === '') {
+            $merge['market'] = null;
+        }
+
+        if (!empty($merge)) {
+            $request->merge($merge);
+        }
+    }
+
+    private function storeUploadedOrderReceipt(ProductRdOrder $order, UploadedFile $file): void
+    {
+        $order->deleteStoredReceiptFile();
+
+        $ext = strtolower(trim((string) ($file->getClientOriginalExtension() ?: $file->extension() ?: 'bin')));
+        $ext = preg_replace('/[^a-z0-9]/', '', $ext) ?: 'bin';
+        $filename = Str::uuid()->toString() . '.' . $ext;
+        $relativePath = ProductRdOrder::RECEIPT_STORAGE_DIR . '/' . $filename;
+
+        $disk = Storage::disk(ProductRdOrder::RECEIPT_STORAGE_DISK);
+        $disk->put($relativePath, (string) file_get_contents($file->getRealPath()));
+
+        $originalName = trim((string) $file->getClientOriginalName());
+        if ($originalName === '') {
+            $originalName = "receipt.{$ext}";
+        }
+        $originalName = Str::limit($originalName, 255, '');
+
+        $order->receipt_path = $relativePath;
+        $order->receipt_name = $originalName;
+        $order->receipt_mime = $this->resolvePackagingMime($file, $ext);
+        $order->receipt_uploaded_at = now();
+    }
+
+    private function orderedProductionOrders()
+    {
+        return ProductRdOrder::with('item')
+            ->orderByRaw('CASE WHEN order_date IS NULL THEN 1 ELSE 0 END')
+            ->orderByDesc('order_date')
+            ->orderByDesc('id')
+            ->get();
+    }
+
+    private function buildOrderMutationRollups(): array
+    {
+        $items = ProductRdItem::orderBy('id')->get();
+        $orders = $this->orderedProductionOrders();
+
+        return [
+            'currency_summaries' => $this->buildCurrencySummaries($orders),
+            'sku_cost_rollups'   => $this->buildSkuCostRollups($items, $orders),
+        ];
+    }
+
+    /**
+     * Strictly separates totals by currency (PKR and QAR are never combined).
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    private function buildCurrencySummaries($orders): array
+    {
+        $summaries = [];
+        foreach (array_keys(ProductRdOrder::CURRENCIES) as $currency) {
+            $bucket = $orders->filter(fn (ProductRdOrder $o) => strtoupper((string) $o->currency) === $currency);
+            if ($bucket->isEmpty()) {
+                continue;
+            }
+
+            $totalOrdered = round((float) $bucket->sum(fn (ProductRdOrder $o) => (float) $o->total_cost), 2);
+            $totalPaid = round((float) $bucket->sum(fn (ProductRdOrder $o) => (float) $o->amount_paid), 2);
+            $balanceDue = round((float) $bucket->sum(fn (ProductRdOrder $o) => $o->balanceDue()), 2);
+
+            $summaries[] = [
+                'currency'              => $currency,
+                'order_count'           => $bucket->count(),
+                'total_ordered'         => $totalOrdered,
+                'total_ordered_display' => $this->formatCurrencyAmount($totalOrdered, $currency),
+                'total_paid'            => $totalPaid,
+                'total_paid_display'    => $this->formatCurrencyAmount($totalPaid, $currency),
+                'balance_due'           => $balanceDue,
+                'balance_due_display'   => $this->formatCurrencyAmount($balanceDue, $currency),
+            ];
+        }
+
+        return $summaries;
+    }
+
+    /**
+     * Computes per-Regional-SKU Est. Unit Cost (sum of latest unit_cost per component type)
+     * and total SKU spend in that Regional SKU's currency (PKR for Pakistan, QAR for Qatar).
+     *
+     * @return array<string, array<string, mixed>>
+     */
+    private function buildSkuCostRollups($items, $orders): array
+    {
+        $rollups = [];
+
+        foreach ($items as $item) {
+            foreach (['qatar', 'pakistan'] as $market) {
+                $rowKey = "{$item->id}_{$market}";
+                $currency = ProductRdOrder::marketDefaultCurrency($market);
+
+                $matching = $orders->filter(function (ProductRdOrder $o) use ($item, $market, $currency) {
+                    if ((int) $o->product_rd_item_id !== (int) $item->id) {
+                        return false;
+                    }
+                    if (strtoupper((string) $o->currency) !== $currency) {
+                        return false;
+                    }
+
+                    return $o->market === null || $o->market === $market;
+                });
+
+                if ($matching->isEmpty()) {
+                    $rollups[$rowKey] = [
+                        'row_key'                 => $rowKey,
+                        'currency'                => $currency,
+                        'est_unit_cost'           => null,
+                        'est_unit_cost_display'   => null,
+                        'total_sku_spend'         => 0.0,
+                        'total_sku_spend_display' => null,
+                        'breakdown'               => [],
+                        'tooltip'                 => '',
+                    ];
+                    continue;
+                }
+
+                // Orders are already sorted newest-first (order_date DESC NULLS LAST, id DESC)
+                $latestByComponent = [];
+                foreach ($matching as $order) {
+                    $comp = (string) $order->component_type;
+                    if (!in_array($comp, ProductRdOrder::UNIT_COST_COMPONENTS, true)) {
+                        continue;
+                    }
+                    if (!isset($latestByComponent[$comp])) {
+                        $latestByComponent[$comp] = $order;
+                    }
+                }
+
+                $breakdown = [];
+                $estUnitSum = 0.0;
+                foreach (ProductRdOrder::UNIT_COST_COMPONENTS as $comp) {
+                    if (!isset($latestByComponent[$comp])) {
+                        continue;
+                    }
+                    /** @var ProductRdOrder $latest */
+                    $latest = $latestByComponent[$comp];
+                    $uCost = (float) $latest->unit_cost;
+                    $estUnitSum += $uCost;
+                    $breakdown[] = [
+                        'component'         => $comp,
+                        'label'             => ProductRdOrder::COMPONENT_TYPES[$comp] ?? $comp,
+                        'unit_cost'         => round($uCost, 4),
+                        'unit_cost_display' => $this->formatUnitCost($uCost, $currency),
+                        'quantity'          => (int) $latest->quantity,
+                        'total_cost'        => round((float) $latest->total_cost, 2),
+                    ];
+                }
+
+                $totalSpend = round((float) $matching->sum(fn (ProductRdOrder $o) => (float) $o->total_cost), 2);
+                $estUnitCost = !empty($breakdown) ? round($estUnitSum, 4) : null;
+                $estDisplay = $estUnitCost !== null ? ($this->formatUnitCost($estUnitCost, $currency) . ' / unit') : null;
+                $totalSpendDisplay = $totalSpend > 0 ? $this->formatCurrencyAmount($totalSpend, $currency) : null;
+
+                $tooltipParts = array_map(
+                    fn (array $b) => "{$b['label']}: {$b['unit_cost_display']}/u (" . number_format($b['quantity']) . ')',
+                    $breakdown
+                );
+                if ($totalSpendDisplay !== null) {
+                    $tooltipParts[] = "SKU Spend: {$totalSpendDisplay}";
+                }
+
+                $rollups[$rowKey] = [
+                    'row_key'                 => $rowKey,
+                    'currency'                => $currency,
+                    'est_unit_cost'           => $estUnitCost,
+                    'est_unit_cost_display'   => $estDisplay,
+                    'total_sku_spend'         => $totalSpend,
+                    'total_sku_spend_display' => $totalSpendDisplay,
+                    'breakdown'               => $breakdown,
+                    'tooltip'                 => implode(' · ', $tooltipParts),
+                ];
+            }
+        }
+
+        return $rollups;
+    }
+
+    private function serializeOrder(ProductRdOrder $order): array
+    {
+        $currency = ProductRdOrder::normalizeCurrency($order->currency);
+        $totalCost = round((float) $order->total_cost, 2);
+        $amountPaid = round((float) $order->amount_paid, 2);
+        $balanceDue = $order->balanceDue();
+        $unitCost = round((float) $order->unit_cost, 4);
+
+        $uploadUrl = route('products.rd.orders.receipt.upload', ['order' => $order->id]);
+        $removeUrl = route('products.rd.orders.receipt.destroy', ['order' => $order->id]);
+        $hasReceipt = $order->hasReceipt();
+        $versionParam = $order->receipt_uploaded_at ? (string) $order->receipt_uploaded_at->timestamp : (string) time();
+
+        $receipt = [
+            'has_receipt'  => $hasReceipt,
+            'name'         => $hasReceipt ? ($order->receipt_name ?: basename((string) $order->receipt_path)) : null,
+            'mime'         => $hasReceipt ? ($order->receipt_mime ?: 'application/octet-stream') : null,
+            'uploaded_at'  => $order->receipt_uploaded_at?->toIso8601String(),
+            'preview_url'  => $hasReceipt ? route('products.rd.orders.receipt.show', ['order' => $order->id, 'v' => $versionParam]) : null,
+            'download_url' => $hasReceipt ? route('products.rd.orders.receipt.show', ['order' => $order->id, 'download' => 1, 'v' => $versionParam]) : null,
+            'is_image'     => $hasReceipt && $order->isReceiptImage(),
+            'is_pdf'       => $hasReceipt && $order->isReceiptPdf(),
+            'upload_url'   => $uploadUrl,
+            'remove_url'   => $removeUrl,
+        ];
+
+        $regionalSkuValue = $order->product_rd_item_id !== null
+            ? ($order->market ? "{$order->product_rd_item_id}:{$order->market}" : (string) $order->product_rd_item_id)
+            : '';
+
+        return [
+            'id'                   => (int) $order->id,
+            'product_rd_item_id'   => $order->product_rd_item_id ? (int) $order->product_rd_item_id : null,
+            'market'               => $order->market,
+            'regional_sku'         => $regionalSkuValue,
+            'scope_key'            => $order->scopeKey(),
+            'scope_label'          => $order->scopeLabel(),
+            'component_type'       => $order->component_type,
+            'component_label'      => $order->componentLabel(),
+            'supplier_name'        => $order->supplier_name ?? '',
+            'quantity'             => (int) $order->quantity,
+            'currency'             => $currency,
+            'total_cost'           => $totalCost,
+            'total_cost_display'   => $this->formatCurrencyAmount($totalCost, $currency),
+            'unit_cost'            => $unitCost,
+            'unit_cost_display'    => $this->formatUnitCost($unitCost, $currency),
+            'amount_paid'          => $amountPaid,
+            'amount_paid_display'  => $this->formatCurrencyAmount($amountPaid, $currency),
+            'balance_due'          => $balanceDue,
+            'balance_due_display'  => $this->formatCurrencyAmount($balanceDue, $currency),
+            'status'               => $order->status,
+            'status_label'         => $order->statusLabel(),
+            'order_date'           => $order->order_date?->format('Y-m-d'),
+            'order_date_display'   => $order->order_date?->format('d M Y'),
+            'notes'                => $order->notes ?? '',
+            'receipt'              => $receipt,
+            'update_url'           => route('products.rd.orders.update', ['order' => $order->id]),
+            'delete_url'           => route('products.rd.orders.destroy', ['order' => $order->id]),
+        ];
+    }
+
+    private function formatCurrencyAmount(float $amount, string $currency): string
+    {
+        $decimals = abs($amount - round($amount)) < 0.005 ? 0 : 2;
+
+        return $currency . ' ' . number_format($amount, $decimals);
+    }
+
+    private function formatUnitCost(float $unitCost, string $currency): string
+    {
+        if (abs($unitCost - round($unitCost)) < 0.0001) {
+            return $currency . ' ' . number_format($unitCost, 0);
+        }
+
+        $twoDec = round($unitCost, 2);
+        if (abs($unitCost - $twoDec) < 0.0001 || $unitCost >= 1) {
+            return $currency . ' ' . number_format($unitCost, 2);
+        }
+
+        $formatted = rtrim(rtrim(number_format($unitCost, 4, '.', ','), '0'), '.');
+
+        return $currency . ' ' . $formatted;
     }
 
     private function nullIfBlank(mixed $val): ?string

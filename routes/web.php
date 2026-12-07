@@ -459,6 +459,8 @@ Route::middleware(['auth', 'active', 'portal-isolated'])->group(function () {
         Route::get('/products/rd-sourcing/items/{item}/regional/{market}/sticker-design', [ProductRdController::class, 'showStickerDesign'])
             ->whereIn('market', ['qatar', 'pakistan'])
             ->name('products.rd.items.sticker-design.show');
+        Route::get('/products/rd-sourcing/orders/{order}/receipt', [ProductRdController::class, 'showOrderReceipt'])
+            ->name('products.rd.orders.receipt.show');
     });
     Route::middleware('module:products,edit')->group(function () {
         Route::post('/products', [ProductController::class, 'store'])->name('products.store');
@@ -490,6 +492,12 @@ Route::middleware(['auth', 'active', 'portal-isolated'])->group(function () {
         Route::post('/products/rd-sourcing/suppliers', [ProductRdController::class, 'storeSupplier'])->name('products.rd.suppliers.store');
         Route::match(['put', 'patch'], '/products/rd-sourcing/suppliers/{supplier}', [ProductRdController::class, 'updateSupplier'])->name('products.rd.suppliers.update');
         Route::delete('/products/rd-sourcing/suppliers/{supplier}', [ProductRdController::class, 'destroySupplier'])->name('products.rd.suppliers.destroy');
+
+        Route::post('/products/rd-sourcing/orders', [ProductRdController::class, 'storeOrder'])->name('products.rd.orders.store');
+        Route::match(['put', 'patch'], '/products/rd-sourcing/orders/{order}', [ProductRdController::class, 'updateOrder'])->name('products.rd.orders.update');
+        Route::delete('/products/rd-sourcing/orders/{order}', [ProductRdController::class, 'destroyOrder'])->name('products.rd.orders.destroy');
+        Route::post('/products/rd-sourcing/orders/{order}/receipt', [ProductRdController::class, 'uploadOrderReceipt'])->name('products.rd.orders.receipt.upload');
+        Route::delete('/products/rd-sourcing/orders/{order}/receipt', [ProductRdController::class, 'destroyOrderReceipt'])->name('products.rd.orders.receipt.destroy');
     });
 
     // ---- Clients ----

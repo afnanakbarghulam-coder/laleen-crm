@@ -126,6 +126,11 @@ class ProductRdItem extends Model
         return $this->hasMany(ProductRdSample::class, 'product_rd_item_id');
     }
 
+    public function orders(): HasMany
+    {
+        return $this->hasMany(ProductRdOrder::class, 'product_rd_item_id');
+    }
+
     public static function normalizeBottleStatus(?string $status): string
     {
         return match (strtolower(trim((string) $status))) {
