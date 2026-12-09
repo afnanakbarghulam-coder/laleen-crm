@@ -45,6 +45,106 @@ class AppointmentController extends Controller
     {
         return $this->freebieLifecycleInstance ??= new ServiceFreebieLifecycleService($this->conflictValidator());
     }
+
+    /**
+     * Roles allowed to deliberately override a soft scheduling/skill warning
+     * (when explicitly opting in with `force_assign=1`), preventing reception
+     * and booking teams from ever being hard-locked out of assigning a live booking.
+     */
+    private function canOverrideBookingConflict(?User $user): bool
+    {
+        if (!$user) {
+            return false;
+        }
+
+        if ($user->isAdmin()) {
+            return true;
+        }
+
+        $role = strtolower(trim((string) ($user->role ?? '')));
+        if (!in_array($role, ['admin', 'salon_manager', 'manager', 'agent', 'sales_coordinator', 'ops_lead'], true)) {
+            return false;
+        }
+
+        return $user->canEdit('bookings') || $user->canEdit('calendar');
+    }
+
+    /**
+     * Soft operational warnings (skill mismatch, busy overlap, off-shift, outside branch hours)
+     * may only be bypassed when the request explicitly sends `force_assign=1` by an authorized user.
+     * Cross-branch locks and paid/closed locks are NEVER bypassed.
+     */
+    private function shouldBypassSoftConflict(Request $request, ?array $conflict): bool
+    {
+        if ($conflict === null || !$request->boolean('force_assign')) {
+            return false;
+        }
+
+        if (!$this->canOverrideBookingConflict($request->user())) {
+            return false;
+        }
+
+        $reason = (string) ($conflict['reason'] ?? '');
+
+        return in_array($reason, [
+            BookingConflictValidator::REASON_MISSING_SKILL,
+            BookingConflictValidator::REASON_STAFF_BUSY,
+            BookingConflictValidator::REASON_STAFF_OFF,
+            BookingConflictValidator::REASON_OUTSIDE_HOURS,
+        ], true);
+    }
+
+    /**
+     * Canonical list of staff IDs that render as columns on the branch calendar
+     * for the given date range (unfiltered by any single-staff view filter).
+     *
+     * @return array<int, int>
+     */
+    private function activeBranchCalendarStaffIds(string $branch, Carbon $rangeStart, Carbon $rangeEnd): array
+    {
+        $branchMatchValues = Customer::branchMatchValues($branch);
+
+        $bookedStaffIds = Appointment::query()
+            ->whereNotIn('status', ['cancelled', 'no_show'])
+            ->whereNotNull('start_time')
+            ->whereIn('branch', $branchMatchValues)
+            ->whereBetween('appointment_datetime', [$rangeStart, $rangeEnd])
+            ->pluck('staff_id')
+            ->merge(
+                AppointmentService::query()
+                    ->where('is_pending', false)
+                    ->whereHas('appointment', function ($q) use ($branchMatchValues, $rangeStart, $rangeEnd) {
+                        $q->whereNotIn('status', ['cancelled', 'no_show'])
+                            ->whereNotNull('start_time')
+                            ->whereIn('branch', $branchMatchValues)
+                            ->whereBetween('appointment_datetime', [$rangeStart, $rangeEnd]);
+                    })
+                    ->pluck('staff_id')
+            )
+            ->filter()
+            ->unique()
+            ->values();
+
+        return Staff::query()
+            ->where(function ($q) use ($bookedStaffIds) {
+                $q->active();
+                if ($bookedStaffIds->isNotEmpty()) {
+                    $q->orWhereIn('id', $bookedStaffIds);
+                }
+            })
+            ->where(function ($q) {
+                $q->where('is_remote', false)->orWhereNull('is_remote');
+            })
+            ->whereDoesntHave('user', function ($uq) {
+                $uq->whereRaw("LOWER(TRIM(COALESCE(role, ''))) = 'agent'");
+            })
+            ->where(function ($q) use ($branch) {
+                $q->where('branch', $branch)->orWhere('branch', 'both');
+            })
+            ->pluck('id')
+            ->map(fn ($id) => (int) $id)
+            ->all();
+    }
     const BRANCH_LABELS = [
         'old_airport' => 'Old Airport',
         'wakrah' => 'Al Wakrah',
@@ -778,7 +878,7 @@ class AppointmentController extends Controller
             null
         );
 
-        if ($conflict !== null) {
+        if ($conflict !== null && !$this->shouldBypassSoftConflict($request, $conflict)) {
             return $this->conflictValidator()->toResponse($request, $conflict);
         }
 
@@ -1349,6 +1449,11 @@ class AppointmentController extends Controller
             'branch' => 'required|in:old_airport,wakrah',
             'price' => 'nullable|numeric',
             'staff_id' => 'nullable|exists:staff,id',
+            'service_staff' => 'nullable|array',
+            'service_staff.*' => 'nullable|exists:staff,id',
+            'service_line_staff' => 'nullable|array',
+            'service_line_staff.*' => 'nullable|exists:staff,id',
+            'force_assign' => 'nullable|boolean',
             'status' => 'nullable|in:pending,arrived,in_progress,completed,no_show,cancelled',
         ];
 
@@ -1422,6 +1527,59 @@ class AppointmentController extends Controller
             : $requestedStatus;
 
         $submittedNames = $rawServiceNamesInput;
+        $hasPerServiceStaffInput = $request->exists('service_line_staff') || $request->exists('service_staff');
+        $rawServiceLineStaff = is_array($request->input('service_line_staff')) ? $request->input('service_line_staff') : [];
+        $rawServiceStaff = is_array($request->input('service_staff')) ? $request->input('service_staff') : [];
+        $serviceStaffByLowerName = [];
+        foreach ($rawServiceStaff as $sKey => $sVal) {
+            if (!is_int($sKey) && !ctype_digit((string) $sKey)) {
+                $serviceStaffByLowerName[mb_strtolower(trim((string) $sKey))] = ($sVal !== null && $sVal !== '') ? (int) $sVal : null;
+            }
+        }
+
+        $resolveLineStaff = static function (?AppointmentService $line, string $svcName, int $idx, ?int $defaultStaffId) use ($rawServiceLineStaff, $rawServiceStaff, $serviceStaffByLowerName, $oldStaffId): ?int {
+            if ($line && array_key_exists($line->id, $rawServiceLineStaff)) {
+                $val = $rawServiceLineStaff[$line->id];
+
+                return ($val !== null && $val !== '') ? (int) $val : null;
+            }
+            if ($line && array_key_exists((string) $line->id, $rawServiceLineStaff)) {
+                $val = $rawServiceLineStaff[(string) $line->id];
+
+                return ($val !== null && $val !== '') ? (int) $val : null;
+            }
+            if (array_key_exists($idx, $rawServiceStaff)) {
+                $val = $rawServiceStaff[$idx];
+
+                return ($val !== null && $val !== '') ? (int) $val : null;
+            }
+            if (array_key_exists((string) $idx, $rawServiceStaff)) {
+                $val = $rawServiceStaff[(string) $idx];
+
+                return ($val !== null && $val !== '') ? (int) $val : null;
+            }
+            $lowerName = mb_strtolower(trim($svcName));
+            if (array_key_exists($lowerName, $serviceStaffByLowerName)) {
+                return $serviceStaffByLowerName[$lowerName];
+            }
+
+            if ($line && $line->staff_id !== null && ($oldStaffId === null || (int) $line->staff_id !== (int) $oldStaffId)) {
+                return (int) $line->staff_id;
+            }
+
+            return $defaultStaffId;
+        };
+
+        $effectiveParentStaffId = $staffId;
+        if ($hasPerServiceStaffInput) {
+            $firstExplicitStaff = collect(array_merge(array_values($rawServiceLineStaff), array_values($rawServiceStaff)))
+                ->first(fn ($v) => $v !== null && $v !== '');
+            if ($firstExplicitStaff !== null) {
+                $effectiveParentStaffId = (int) $firstExplicitStaff;
+            } elseif (!$request->filled('staff_id')) {
+                $effectiveParentStaffId = null;
+            }
+        }
 
         if (in_array($effectiveStatus, ['cancelled', 'no_show'], true)) {
             $downstreamConflict = $this->downstreamPackageRedemptionConflict($appointment);
@@ -1443,29 +1601,68 @@ class AppointmentController extends Controller
             $validationSlices = [];
             $sliceCursor = $isUnscheduled ? null : $startTime->copy();
 
-            if (!empty($rawServiceNamesInput)) {
-                $standaloneCatalog = Service::whereIn('name', $rawServiceNamesInput)->get()->keyBy('name');
+            $existingActiveAll = $appointment->appointmentServices()
+                ->where('is_pending', false)
+                ->orderBy('sort_order')
+                ->orderBy('start_time')
+                ->orderBy('id')
+                ->get();
+
+            $existingSortedLower = $existingActiveAll->pluck('name')->map(fn ($n) => mb_strtolower(trim((string) $n)))->sort()->values()->all();
+            $submittedSortedLower = collect($rawServiceNamesInput)->map(fn ($n) => mb_strtolower(trim((string) $n)))->sort()->values()->all();
+            $sameLineSetAsExisting = $existingActiveAll->isNotEmpty()
+                && !empty($rawServiceNamesInput)
+                && $existingSortedLower === $submittedSortedLower
+                && !$request->filled('combo_packages');
+
+            if ($sameLineSetAsExisting) {
+                $recomputedVal = BookingConflictValidator::computeSliceTimeline(
+                    $sliceCursor,
+                    $existingActiveAll->values()->map(fn ($line, $idx) => [
+                        'line' => $line,
+                        'name' => $line->name,
+                        'duration' => (int) ($line->duration ?: $this->totalServiceDuration([$line->name])),
+                        'staff_id' => $resolveLineStaff($line, (string) $line->name, $idx, $staffId),
+                        'sort_order' => (int) ($line->sort_order ?? $idx),
+                        'is_parallel' => (bool) $line->is_parallel,
+                    ])->all()
+                );
+
+                foreach ($recomputedVal['slices'] as $cSlice) {
+                    $validationSlices[] = [
+                        'staff_id' => $cSlice['staff_id'],
+                        'start' => $cSlice['start'],
+                        'duration' => $cSlice['duration'],
+                        'is_parallel' => (bool) $cSlice['is_parallel'],
+                        'service_names' => [$cSlice['name']],
+                    ];
+                }
+                if ($sliceCursor && $recomputedVal['max_end']) {
+                    $sliceCursor = $recomputedVal['max_end']->copy();
+                }
+            } elseif (!empty($rawServiceNamesInput)) {
+                $standaloneCatalog = Service::whereIn('name', $rawServiceNamesInput)->orderBy('id')->get()->unique(fn ($s) => mb_strtolower(trim((string) $s->name)))->keyBy(fn ($s) => mb_strtolower(trim((string) $s->name)));
                 $existingStandaloneLines = $appointment->appointmentServices()
                     ->where('is_pending', false)
                     ->whereNull('client_package_id')
                     ->whereNull('combo_id')
                     ->whereNull('combo_name')
+                    ->orderBy('sort_order')
                     ->orderBy('start_time')
                     ->orderBy('id')
                     ->get()
                     ->keyBy('id');
 
-                foreach ($rawServiceNamesInput as $svcName) {
+                foreach (array_values($rawServiceNamesInput) as $idx => $svcName) {
                     $matched = $existingStandaloneLines->first(fn ($l) => strcasecmp(trim((string) $l->name), $svcName) === 0);
+                    $catRow = $standaloneCatalog->get(mb_strtolower(trim($svcName)));
                     if ($matched) {
                         $existingStandaloneLines->forget($matched->id);
-                        $lineStaffId = ($matched->staff_id === null || (int) $matched->staff_id === (int) $oldStaffId)
-                            ? $staffId
-                            : (int) $matched->staff_id;
-                        $lineDuration = (int) ($matched->duration ?: (optional($standaloneCatalog->get($svcName))->duration ?? 30));
+                        $lineStaffId = $resolveLineStaff($matched, $svcName, $idx, $staffId);
+                        $lineDuration = (int) ($matched->duration ?: (optional($catRow)->duration ?? 30));
                     } else {
-                        $lineStaffId = $staffId;
-                        $lineDuration = (int) (optional($standaloneCatalog->get($svcName))->duration ?? 30);
+                        $lineStaffId = $resolveLineStaff(null, $svcName, $idx, $staffId);
+                        $lineDuration = (int) (optional($catRow)->duration ?? 30);
                     }
 
                     $validationSlices[] = [
@@ -1501,7 +1698,7 @@ class AppointmentController extends Controller
                         (array) ($comboPkgPayload['service_sort_order'] ?? []),
                         (array) ($comboPkgPayload['service_parallel'] ?? [])
                     );
-                    if ($syncConflict !== null) {
+                    if ($syncConflict !== null && !$this->shouldBypassSoftConflict($request, $syncConflict)) {
                         return $this->conflictValidator()->toResponse($request, $syncConflict);
                     }
                     $validatedComboSyncPlans[] = $syncPlan;
@@ -1519,7 +1716,34 @@ class AppointmentController extends Controller
                         $sliceCursor = $syncPlan['max_end']->copy();
                     }
                 }
-            } elseif ($hasComboContext) {
+            } elseif (($hasComboContext || $hasFreebieContext) && empty($rawServiceNamesInput)) {
+                $existingComboOrFreebieLines = $existingActiveAll;
+
+                $existingComboTimeline = BookingConflictValidator::computeSliceTimeline(
+                    $sliceCursor,
+                    $existingComboOrFreebieLines->values()->map(fn ($cLine, $idx) => [
+                        'line_id' => $cLine->id,
+                        'name' => $cLine->name,
+                        'duration' => (int) ($cLine->duration ?: 30),
+                        'staff_id' => $resolveLineStaff($cLine, (string) $cLine->name, $idx, $staffId),
+                        'sort_order' => (int) ($cLine->sort_order ?? $idx),
+                        'is_parallel' => (bool) $cLine->is_parallel,
+                    ])->all()
+                );
+
+                foreach ($existingComboTimeline['slices'] as $cSlice) {
+                    $validationSlices[] = [
+                        'staff_id' => $cSlice['staff_id'],
+                        'start' => $cSlice['start'],
+                        'duration' => $cSlice['duration'],
+                        'is_parallel' => (bool) $cSlice['is_parallel'],
+                        'service_names' => [$cSlice['name']],
+                    ];
+                }
+                if ($sliceCursor && $existingComboTimeline['max_end']) {
+                    $sliceCursor = $existingComboTimeline['max_end']->copy();
+                }
+            } elseif ($hasComboContext && !$sameLineSetAsExisting) {
                 $existingComboLines = $appointment->appointmentServices()
                     ->where('is_pending', false)
                     ->where(function ($q) {
@@ -1532,13 +1756,11 @@ class AppointmentController extends Controller
 
                 $existingComboTimeline = BookingConflictValidator::computeSliceTimeline(
                     $sliceCursor,
-                    $existingComboLines->map(fn ($cLine, $idx) => [
+                    $existingComboLines->values()->map(fn ($cLine, $idx) => [
                         'line_id' => $cLine->id,
                         'name' => $cLine->name,
                         'duration' => (int) ($cLine->duration ?: 30),
-                        'staff_id' => ($cLine->staff_id === null || (int) $cLine->staff_id === (int) $oldStaffId)
-                            ? $staffId
-                            : (int) $cLine->staff_id,
+                        'staff_id' => $resolveLineStaff($cLine, (string) $cLine->name, $idx, $staffId),
                         'sort_order' => (int) ($cLine->sort_order ?? $idx),
                         'is_parallel' => (bool) $cLine->is_parallel,
                     ])->all()
@@ -1563,7 +1785,7 @@ class AppointmentController extends Controller
                     ? (int) ($appointment->hold_duration ?: ($appointment->combo?->effective_duration ?? 60))
                     : ($isDecideInSalon ? $appointment->effective_hold_duration : 30);
                 $validationSlices[] = [
-                    'staff_id' => $staffId,
+                    'staff_id' => $effectiveParentStaffId,
                     'start' => $isUnscheduled ? null : $startTime->copy(),
                     'duration' => $holdDuration,
                     'service_names' => [],
@@ -1580,7 +1802,7 @@ class AppointmentController extends Controller
                 null
             );
 
-            if ($conflict !== null) {
+            if ($conflict !== null && !$this->shouldBypassSoftConflict($request, $conflict)) {
                 return $this->conflictValidator()->toResponse($request, $conflict);
             }
         } elseif ($request->filled('combo_packages')) {
@@ -1601,7 +1823,7 @@ class AppointmentController extends Controller
                     $validationMode,
                     true
                 );
-                if ($syncConflict !== null) {
+                if ($syncConflict !== null && !$this->shouldBypassSoftConflict($request, $syncConflict)) {
                     return $this->conflictValidator()->toResponse($request, $syncConflict);
                 }
                 $validatedComboSyncPlans[] = $syncPlan;
@@ -1653,6 +1875,7 @@ class AppointmentController extends Controller
             $phone,
             $customerId,
             $staffId,
+            $effectiveParentStaffId,
             $oldStaffId,
             $oldStatus,
             $effectiveStatus,
@@ -1661,7 +1884,8 @@ class AppointmentController extends Controller
             $hasFreebieContext,
             $validatedComboSyncPlans,
             $isDecideInSalon,
-            $requestedRedeemTokens
+            $requestedRedeemTokens,
+            $resolveLineStaff
         ) {
             if (in_array($effectiveStatus, ['cancelled', 'no_show'], true)) {
                 $this->reverseAppointmentSale($appointment, true);
@@ -1700,12 +1924,22 @@ class AppointmentController extends Controller
             }
 
             $payload = $request->all();
-            unset($payload['booking_agent_id'], $payload['booking_agent'], $payload['booking_agent_type'], $payload['combo_packages'], $payload['redeem_service_ids'], $payload['redeem_service_staff']);
+            unset(
+                $payload['booking_agent_id'],
+                $payload['booking_agent'],
+                $payload['booking_agent_type'],
+                $payload['combo_packages'],
+                $payload['redeem_service_ids'],
+                $payload['redeem_service_staff'],
+                $payload['service_staff'],
+                $payload['service_line_staff'],
+                $payload['force_assign']
+            );
             if ($hasComboContext || $hasFreebieContext || $isDecideInSalon) {
                 unset($payload['price']);
             }
             $payload['status'] = $effectiveStatus;
-            $payload['staff_id'] = $staffId ? (int) $staffId : null;
+            $payload['staff_id'] = $effectiveParentStaffId ? (int) $effectiveParentStaffId : null;
 
             $extraFields = [
                 'booking_agent_id' => $resolvedBookingAgentId,
@@ -1741,14 +1975,12 @@ class AppointmentController extends Controller
                 $cursor = $startTime->copy();
                 $keptStandaloneIds = [];
 
-                foreach ($submittedNames as $name) {
+                foreach (array_values($submittedNames) as $idx => $name) {
                     $matchedLine = $remainingStandalone->first(fn ($l) => strcasecmp(trim((string) $l->name), $name) === 0);
                     if ($matchedLine) {
                         $remainingStandalone->forget($matchedLine->id);
                         $keptStandaloneIds[] = $matchedLine->id;
-                        $newLineStaffId = ($matchedLine->staff_id === null || (int) $matchedLine->staff_id === (int) $oldStaffId)
-                            ? ($staffId ? (int) $staffId : null)
-                            : $matchedLine->staff_id;
+                        $newLineStaffId = $resolveLineStaff($matchedLine, $name, $idx, $staffId ? (int) $staffId : null);
                         $matchedLine->update([
                             'start_time' => $cursor->copy(),
                             'staff_id' => $newLineStaffId,
@@ -1758,10 +1990,11 @@ class AppointmentController extends Controller
                         $svc = $catalog->get($name);
                         $duration = $svc->duration ?? 30;
                         $catalogPrice = (float) ($svc->price ?? 0);
+                        $newLineStaffId = $resolveLineStaff(null, $name, $idx, $staffId ? (int) $staffId : null);
                         $newLine = AppointmentService::create([
                             'appointment_id' => $appointment->id,
                             'service_id' => $svc->id ?? null,
-                            'staff_id' => $staffId ? (int) $staffId : null,
+                            'staff_id' => $newLineStaffId,
                             'name' => $name,
                             'price' => $catalogPrice,
                             'original_price' => $catalogPrice,
@@ -1791,12 +2024,10 @@ class AppointmentController extends Controller
                     ->get();
                 $recomputed = BookingConflictValidator::computeSliceTimeline(
                     $startTime->copy(),
-                    $comboActiveLines->map(fn ($line, $idx) => [
+                    $comboActiveLines->values()->map(fn ($line, $idx) => [
                         'line' => $line,
                         'duration' => (int) ($line->duration ?: 30),
-                        'staff_id' => ($line->staff_id === null || (int) $line->staff_id === (int) $oldStaffId)
-                            ? ($staffId ? (int) $staffId : null)
-                            : $line->staff_id,
+                        'staff_id' => $resolveLineStaff($line, (string) $line->name, $idx, $staffId ? (int) $staffId : null),
                         'sort_order' => (int) ($line->sort_order ?? $idx),
                         'is_parallel' => (bool) $line->is_parallel,
                     ])->all()
@@ -1817,17 +2048,16 @@ class AppointmentController extends Controller
                     ->orderBy('start_time')
                     ->orderBy('id')
                     ->get();
-                $existingNames = $existingLines->pluck('name')->map(fn ($n) => trim((string) $n))->values()->all();
+                $existingSortedNames = $existingLines->pluck('name')->map(fn ($n) => mb_strtolower(trim((string) $n)))->sort()->values()->all();
+                $submittedSortedNames = collect($submittedNames)->map(fn ($n) => mb_strtolower(trim((string) $n)))->sort()->values()->all();
 
-                if ($existingLines->isNotEmpty() && $submittedNames === $existingNames) {
+                if ($existingLines->isNotEmpty() && $submittedSortedNames === $existingSortedNames) {
                     $recomputed = BookingConflictValidator::computeSliceTimeline(
                         $startTime->copy(),
-                        $existingLines->map(fn ($line, $idx) => [
+                        $existingLines->values()->map(fn ($line, $idx) => [
                             'line' => $line,
                             'duration' => (int) ($line->duration ?: 30),
-                            'staff_id' => ($line->staff_id === null || (int) $line->staff_id === (int) $oldStaffId)
-                                ? ($staffId ? (int) $staffId : null)
-                                : $line->staff_id,
+                            'staff_id' => $resolveLineStaff($line, (string) $line->name, $idx, $staffId ? (int) $staffId : null),
                             'sort_order' => (int) ($line->sort_order ?? $idx),
                             'is_parallel' => (bool) $line->is_parallel,
                         ])->all()
@@ -1841,32 +2071,31 @@ class AppointmentController extends Controller
                         ]);
                     }
                 } else {
-                    $catalog = Service::whereIn('name', $submittedNames)->get()->keyBy('name');
+                    $catalog = Service::whereIn('name', $submittedNames)->orderBy('id')->get()->unique(fn ($s) => mb_strtolower(trim((string) $s->name)))->keyBy(fn ($s) => mb_strtolower(trim((string) $s->name)));
                     $remainingExisting = $existingLines->keyBy('id');
                     $cursor = $startTime->copy();
                     $keptIds = [];
 
-                    foreach ($submittedNames as $name) {
+                    foreach (array_values($submittedNames) as $idx => $name) {
                         $matchedLine = $remainingExisting->first(fn ($l) => strcasecmp(trim((string) $l->name), $name) === 0);
                         if ($matchedLine) {
                             $remainingExisting->forget($matchedLine->id);
                             $keptIds[] = $matchedLine->id;
-                            $newLineStaffId = ($matchedLine->staff_id === null || (int) $matchedLine->staff_id === (int) $oldStaffId)
-                                ? ($staffId ? (int) $staffId : null)
-                                : $matchedLine->staff_id;
+                            $newLineStaffId = $resolveLineStaff($matchedLine, $name, $idx, $staffId ? (int) $staffId : null);
                             $matchedLine->update([
                                 'start_time' => $cursor->copy(),
                                 'staff_id' => $newLineStaffId,
                             ]);
                             $cursor->addMinutes($matchedLine->duration ?: 30);
                         } else {
-                            $svc = $catalog->get($name);
+                            $svc = $catalog->get(mb_strtolower(trim($name)));
                             $duration = $svc->duration ?? 30;
                             $catalogPrice = (float) ($svc->price ?? (count($submittedNames) === 1 && $request->filled('price') ? $request->price : 0));
+                            $newLineStaffId = $resolveLineStaff(null, $name, $idx, $staffId ? (int) $staffId : null);
                             $newLine = AppointmentService::create([
                                 'appointment_id' => $appointment->id,
                                 'service_id' => $svc->id ?? null,
-                                'staff_id' => $staffId ? (int) $staffId : null,
+                                'staff_id' => $newLineStaffId,
                                 'name' => $name,
                                 'price' => $catalogPrice,
                                 'original_price' => $catalogPrice,
@@ -2433,13 +2662,28 @@ class AppointmentController extends Controller
     }
 
     /**
-     * Bookings where booking_date equals the current viewed date, but
-     * start_time is null (the "Unscheduled Queue" for the calendar sidebar).
+     * Unscheduled & Unassigned Queue for the Enhanced Calendar sidebar ("Unscheduled (Today)").
+     *
+     * Zero-Invisible-Bookings guarantee: every non-cancelled, non-no-show appointment on the
+     * selected branch & date that cannot be rendered on an active branch staff column MUST appear here:
+     * 1. `start_time IS NULL` (no time selected yet)
+     * 2. `staff_id IS NULL` (unassigned — even when a requested time like 17:00 is already set!)
+     * 3. Assigned `staff_id` not in the branch's active rendered staff column list (off-grid/archived/remote)
+     * 4. Individual unassigned or off-grid slices of a partially assigned multi-service booking
+     *
+     * @param  array<int, int>|null  $visibleStaffIds
      */
-    private function pendingTimeBookingsForDate(Request $request, Carbon $date): array
+    private function pendingTimeBookingsForDate(Request $request, Carbon $date, ?array $visibleStaffIds = null): array
     {
         $branch = $this->resolveBranch($request);
         $dateStr = $date->toDateString();
+
+        $visibleIds = $visibleStaffIds ?? $this->activeBranchCalendarStaffIds(
+            $branch,
+            $date->copy()->startOfDay(),
+            $date->copy()->endOfDay()
+        );
+        $visibleStaffSet = array_flip(array_map('intval', $visibleIds));
 
         $query = Appointment::query()
             ->whereNotIn('status', ['cancelled', 'no_show'])
@@ -2450,8 +2694,7 @@ class AppointmentController extends Controller
                         $sub->whereNull('booking_date')
                             ->whereDate('appointment_datetime', $dateStr);
                     });
-            })
-            ->whereNull('start_time');
+            });
 
         if ($request->filled('service_name')) {
             $query->where('service_name', 'like', '%' . $request->service_name . '%');
@@ -2460,42 +2703,182 @@ class AppointmentController extends Controller
             $query->where('booking_agent_id', $request->agent_id);
         }
 
-        return $query->with(['clientPackages', 'appointmentServices', 'combo'])
+        $items = [];
+
+        $query->with(['clientPackages', 'appointmentServices', 'combo', 'freebiePackage', 'staff'])
             ->orderBy('id', 'desc')
             ->get()
-            ->map(function (Appointment $a) {
+            ->each(function (Appointment $a) use ($visibleStaffSet, &$items) {
                 $comboName = $a->display_combo_name;
+                $activeLines = $a->appointmentServices->where('is_pending', false)->values();
                 $isComboTbd = $a->is_combo_tbd;
                 $isDecideInSalon = !$isComboTbd
                     && empty($comboName)
                     && ((bool) $a->decide_in_salon || strtolower(trim((string) $a->service_name)) === 'decide in salon')
-                    && $a->appointmentServices->where('is_pending', false)->isEmpty();
-                $duration = $isComboTbd
+                    && $activeLines->isEmpty();
+
+                $hasFreebie = (bool) $a->freebie_package_id
+                    || (bool) $a->is_freebie_redemption
+                    || $activeLines->contains(fn ($l) => (bool) $l->freebie_package_id || (bool) $l->is_freebie_redemption);
+                $offerLabel = $hasFreebie ? 'Service + Freebies' : ($comboName ?: null);
+
+                $totalDuration = $isComboTbd
                     ? (int) ($a->hold_duration ?: ($a->combo?->effective_duration ?? 60))
                     : ($isDecideInSalon
                         ? $a->effective_hold_duration
-                        : $this->totalServiceDuration(explode(',', (string) $a->service_name)));
+                        : ($activeLines->isNotEmpty()
+                            ? (int) $a->visit_span_minutes
+                            : $this->totalServiceDuration(explode(',', (string) $a->service_name))));
 
-                return [
-                    'id' => $a->id,
-                    'customer_name' => $a->customer_name ?: 'Walk-in',
-                    'phone' => $a->phone,
-                    'service_name' => $isComboTbd ? 'Services TBD in Salon' : ($isDecideInSalon ? 'Decide in Salon' : $a->service_name),
-                    'combo_id' => $a->combo_id,
-                    'combo_name' => $comboName,
-                    'is_combo_tbd' => $isComboTbd,
-                    'decide_in_salon' => $isDecideInSalon,
-                    'duration' => $duration,
-                    'price' => (float) $a->price,
-                    'status' => $a->status,
-                    'branch' => $a->branch,
-                    'booking_date' => $a->booking_date ?: optional($a->appointment_datetime)->format('Y-m-d'),
-                    'staff_id' => $a->staff_id,
-                    'notes' => $a->notes,
-                ];
-            })
-            ->values()
-            ->all();
+                $displayServiceName = $isComboTbd
+                    ? 'Services TBD in Salon'
+                    : ($isDecideInSalon ? 'Decide in Salon' : ($a->service_name ?: $activeLines->pluck('name')->implode(', ')));
+
+                $bookingDate = $a->booking_date ?: optional($a->appointment_datetime)->format('Y-m-d');
+
+                // Case 1: Classic unscheduled booking (`start_time IS NULL`)
+                if ($a->start_time === null) {
+                    $items[] = [
+                        'id' => $a->id,
+                        'appointment_service_id' => null,
+                        'customer_name' => $a->customer_name ?: 'Walk-in',
+                        'phone' => $a->phone,
+                        'service_name' => $displayServiceName,
+                        'service_count' => max(1, $activeLines->count()),
+                        'combo_id' => $a->combo_id,
+                        'combo_name' => $comboName,
+                        'offer_label' => $offerLabel,
+                        'has_freebie' => $hasFreebie,
+                        'is_combo_tbd' => $isComboTbd,
+                        'decide_in_salon' => $isDecideInSalon,
+                        'has_time' => false,
+                        'requested_time' => null,
+                        'requested_time_24' => null,
+                        'start_minutes' => null,
+                        'queue_reason' => 'no_time',
+                        'off_grid_staff_name' => null,
+                        'is_partial_slice' => false,
+                        'duration' => $totalDuration,
+                        'price' => (float) $a->price,
+                        'status' => $a->status,
+                        'branch' => $a->branch,
+                        'booking_date' => $bookingDate,
+                        'staff_id' => $a->staff_id,
+                        'notes' => $a->notes,
+                    ];
+
+                    return;
+                }
+
+                // Case 2: Timed booking — inspect every rendered slice against active branch columns
+                $slices = $this->appointmentStaffSlices($a);
+                $missingSlices = [];
+                foreach ($slices as $slice) {
+                    $sliceStaffId = !empty($slice['staff_id']) ? (int) $slice['staff_id'] : null;
+                    if ($sliceStaffId === null || !isset($visibleStaffSet[$sliceStaffId])) {
+                        $missingSlices[] = $slice;
+                    }
+                }
+
+                if (empty($missingSlices)) {
+                    return;
+                }
+
+                // If ALL slices of this timed booking are unassigned / off-grid, render one clean combined card
+                if (count($missingSlices) === count($slices)) {
+                    $startCarbon = $a->appointment_datetime
+                        ? Carbon::parse($a->appointment_datetime)
+                        : ($slices[0]['start'] ?? Carbon::parse($bookingDate . ' ' . $a->start_time));
+                    $hasAnyStaffId = !empty($a->staff_id) || collect($slices)->contains(fn ($s) => !empty($s['staff_id']));
+                    $queueReason = $hasAnyStaffId ? 'off_grid_staff' : 'unassigned';
+
+                    $items[] = [
+                        'id' => $a->id,
+                        'appointment_service_id' => null,
+                        'customer_name' => $a->customer_name ?: 'Walk-in',
+                        'phone' => $a->phone,
+                        'service_name' => $displayServiceName,
+                        'service_count' => max(1, $activeLines->count()),
+                        'combo_id' => $a->combo_id,
+                        'combo_name' => $comboName,
+                        'offer_label' => $offerLabel,
+                        'has_freebie' => $hasFreebie,
+                        'is_combo_tbd' => $isComboTbd,
+                        'decide_in_salon' => $isDecideInSalon,
+                        'has_time' => true,
+                        'requested_time' => $startCarbon->format('g:i A'),
+                        'requested_time_24' => $startCarbon->format('H:i'),
+                        'start_minutes' => $startCarbon->hour * 60 + $startCarbon->minute,
+                        'queue_reason' => $queueReason,
+                        'off_grid_staff_name' => ($queueReason === 'off_grid_staff' && $a->staff) ? $a->staff->name : null,
+                        'is_partial_slice' => false,
+                        'duration' => $totalDuration,
+                        'price' => (float) $a->price,
+                        'status' => $a->status,
+                        'branch' => $a->branch,
+                        'booking_date' => $bookingDate,
+                        'staff_id' => $a->staff_id,
+                        'notes' => $a->notes,
+                    ];
+
+                    return;
+                }
+
+                // Partially assigned multi-service booking: show only the unassigned/off-grid slice(s)
+                foreach ($missingSlices as $mSlice) {
+                    /** @var Carbon $mStart */
+                    $mStart = $mSlice['start'];
+                    $mStaffId = !empty($mSlice['staff_id']) ? (int) $mSlice['staff_id'] : null;
+
+                    $items[] = [
+                        'id' => $a->id,
+                        'appointment_service_id' => $mSlice['appointment_service_id'] ?? null,
+                        'customer_name' => $a->customer_name ?: 'Walk-in',
+                        'phone' => $a->phone,
+                        'service_name' => $mSlice['service_name'] ?: $displayServiceName,
+                        'service_count' => 1,
+                        'combo_id' => $a->combo_id,
+                        'combo_name' => $mSlice['combo_name'] ?? $comboName,
+                        'offer_label' => $offerLabel,
+                        'has_freebie' => $hasFreebie,
+                        'is_combo_tbd' => false,
+                        'decide_in_salon' => false,
+                        'has_time' => true,
+                        'requested_time' => $mStart->format('g:i A'),
+                        'requested_time_24' => $mStart->format('H:i'),
+                        'start_minutes' => $mStart->hour * 60 + $mStart->minute,
+                        'queue_reason' => $mStaffId ? 'off_grid_staff' : 'unassigned',
+                        'off_grid_staff_name' => null,
+                        'is_partial_slice' => true,
+                        'duration' => max(1, (int) $mSlice['duration']),
+                        'price' => (float) $a->price,
+                        'status' => $a->status,
+                        'branch' => $a->branch,
+                        'booking_date' => $bookingDate,
+                        'staff_id' => $mStaffId,
+                        'notes' => $a->notes,
+                    ];
+                }
+            });
+
+        // Order timed unassigned cards chronologically first, then untimed bookings newest-first
+        usort($items, static function (array $x, array $y): int {
+            $xHasTime = !empty($x['has_time']);
+            $yHasTime = !empty($y['has_time']);
+            if ($xHasTime !== $yHasTime) {
+                return $xHasTime ? -1 : 1;
+            }
+            if ($xHasTime && $yHasTime) {
+                $cmp = ((int) ($x['start_minutes'] ?? 0)) <=> ((int) ($y['start_minutes'] ?? 0));
+                if ($cmp !== 0) {
+                    return $cmp;
+                }
+            }
+
+            return ((int) $y['id']) <=> ((int) $x['id']);
+        });
+
+        return $items;
     }
 
     /**
@@ -2624,12 +3007,13 @@ class AppointmentController extends Controller
         }
 
         $sliceCount = $lines->count();
-        $distinctStaffCount = $lines->map(fn ($l) => $l->staff_id ?? $appointment->staff_id)->filter()->unique()->count();
+        $anyLineHasExplicitStaff = $lines->contains(fn ($l) => !empty($l->staff_id));
+        $distinctStaffCount = $lines->map(fn ($l) => $anyLineHasExplicitStaff ? $l->staff_id : ($l->staff_id ?? $appointment->staff_id))->filter()->unique()->count();
         $isSplitBooking = $sliceCount > 1 || $distinctStaffCount > 1;
 
         return $lines->map(fn ($line, $idx) => [
             'appointment_service_id' => $line->id,
-            'staff_id' => $line->staff_id ?? $appointment->staff_id,
+            'staff_id' => $anyLineHasExplicitStaff ? $line->staff_id : ($line->staff_id ?? $appointment->staff_id),
             'start' => $line->start_time ? Carbon::parse($line->start_time) : Carbon::parse($appointment->appointment_datetime),
             'duration' => (int) ($line->duration ?: 30),
             'sort_order' => (int) ($line->sort_order ?? $idx),
@@ -2747,7 +3131,13 @@ class AppointmentController extends Controller
             'shift_windows' => $this->conflictValidator()->staffShiftWindowsForDate($s, $anchor),
         ]);
 
-        $pendingTimeBookings = $this->pendingTimeBookingsForDate($request, $anchor);
+        $renderedStaffIds = $staffs->pluck('id')->map(fn ($id) => (int) $id)->all();
+        $renderedStaffSet = array_flip($renderedStaffIds);
+        $queueVisibleStaffIds = ($request->filled('staff_id') && !$request->boolean('all_branch_staff'))
+            ? $this->activeBranchCalendarStaffIds($branch, $anchor->copy()->startOfDay(), $anchor->copy()->endOfDay())
+            : $renderedStaffIds;
+
+        $pendingTimeBookings = $this->pendingTimeBookingsForDate($request, $anchor, $queueVisibleStaffIds);
 
         if ($view === 'month') {
             $monthStart = $anchor->copy()->startOfMonth()->startOfWeek(Carbon::SUNDAY);
@@ -2828,6 +3218,7 @@ class AppointmentController extends Controller
             // several team members shows up in each of their day cells
             // instead of only the appointment's own booked staff.
             $weekSlices = $weekAppointments->flatMap(fn($a) => collect($this->appointmentStaffSlices($a))
+                ->filter(fn($slice) => !empty($slice['staff_id']) && isset($renderedStaffSet[(int) $slice['staff_id']]))
                 ->map(fn($slice) => (object) [
                     'appointment' => $a,
                     'appointment_service_id' => $slice['appointment_service_id'] ?? null,
@@ -2938,7 +3329,7 @@ class AppointmentController extends Controller
 
         $appointments = [];
         $maxRenderedEndMinutes = $uiEndMinutes;
-        $dayAppointments->each(function ($a) use (&$appointments, &$maxRenderedEndMinutes, $upsellSummaries) {
+        $dayAppointments->each(function ($a) use (&$appointments, &$maxRenderedEndMinutes, $upsellSummaries, $renderedStaffSet) {
                 $upsell = $upsellSummaries->get($a->id);
 
                 // A combo split across several team members produces one
@@ -2946,6 +3337,11 @@ class AppointmentController extends Controller
                 // their own column instead of everything piling onto
                 // whichever staff the appointment itself was booked under.
                 foreach ($this->appointmentStaffSlices($a) as $slice) {
+                    $sliceStaffId = !empty($slice['staff_id']) ? (int) $slice['staff_id'] : null;
+                    if ($sliceStaffId === null || !isset($renderedStaffSet[$sliceStaffId])) {
+                        // Unassigned or off-grid slices are surfaced in the Unscheduled (Today) queue instead.
+                        continue;
+                    }
                     $start = $slice['start'];
                     $duration = max(1, (int) $slice['duration']);
                     $end = $start->copy()->addMinutes($duration);
@@ -2955,7 +3351,7 @@ class AppointmentController extends Controller
                         $maxRenderedEndMinutes = $endMinutes;
                     }
 
-                    $appointments[$slice['staff_id']][] = [
+                    $appointments[$sliceStaffId][] = [
                         'id'            => $a->id,
                         'appointment_service_id' => $slice['appointment_service_id'] ?? null,
                         'start'         => $start->format('H:i'),
@@ -3068,12 +3464,7 @@ class AppointmentController extends Controller
      */
     private function totalServiceDuration(array $serviceNames): int
     {
-        $names = array_filter(array_map('trim', $serviceNames));
-        if (empty($names)) {
-            return 30;
-        }
-
-        return (int) (Service::whereIn('name', $names)->sum('duration') ?: 30);
+        return $this->conflictValidator()->totalServiceDuration($serviceNames);
     }
 
     /**
@@ -3330,106 +3721,179 @@ class AppointmentController extends Controller
             // being edited/rescheduled, so it doesn't get excluded as a
             // "conflict" with its own existing booking.
             'exclude_appointment_id' => 'nullable|integer',
+            'exclude_appointment_service_id' => 'nullable|integer',
             'decide_in_salon' => 'nullable|boolean',
+            'include_all' => 'nullable|boolean',
+            'per_service' => 'nullable|boolean',
+            'duration' => 'nullable|integer|min:1',
+            'service_durations' => 'nullable|array',
+            'service_durations.*' => 'nullable|integer|min:1',
         ]);
 
         $appointmentTime = Carbon::parse($request->appointment_datetime);
-        $branch = $request->branch;
-        $excludeAppointmentId = $request->exclude_appointment_id;
-        $serviceNames = $request->services ?? [];
+        $branch = (string) $request->branch;
+        $excludeAppointmentId = $request->filled('exclude_appointment_id') ? (int) $request->exclude_appointment_id : null;
+        $excludeAppointmentServiceId = $request->filled('exclude_appointment_service_id') ? (int) $request->exclude_appointment_service_id : null;
+        $serviceNames = array_values(array_filter(array_map('trim', (array) ($request->services ?? []))));
         $decideInSalon = $request->boolean('decide_in_salon');
-        $concreteNames = $this->conflictValidator()->filterConcreteServiceNames($serviceNames);
+        $includeAll = $request->boolean('include_all');
+        $wantPerService = $request->boolean('per_service');
+        $serviceDurationsInput = is_array($request->input('service_durations')) ? $request->input('service_durations') : [];
+
+        $validator = $this->conflictValidator();
+        $concreteNames = $validator->filterConcreteServiceNames($serviceNames);
 
         // Total duration of selected services (60-minute hold for Decide in Salon)
-        $duration = ($decideInSalon && empty($concreteNames))
-            ? (int) ($request->input('duration') ?: 60)
-            : $this->totalServiceDuration($serviceNames);
+        if ($decideInSalon && empty($concreteNames)) {
+            $duration = (int) ($request->input('duration') ?: 60);
+        } elseif (!empty($serviceDurationsInput) && count($serviceDurationsInput) === count($concreteNames)) {
+            $duration = max(1, (int) array_sum(array_map('intval', $serviceDurationsInput)));
+        } elseif ($request->filled('duration')) {
+            $duration = max(1, (int) $request->input('duration'));
+        } else {
+            $duration = $this->totalServiceDuration($concreteNames);
+        }
 
         $workingHours = $this->branchWorkingHours($branch, $appointmentTime);
         $startBranch = Carbon::createFromFormat('H:i', $workingHours['start'])
             ->setDate($appointmentTime->year, $appointmentTime->month, $appointmentTime->day);
         $endBranch = Carbon::createFromFormat('H:i', $workingHours['end'])
             ->setDate($appointmentTime->year, $appointmentTime->month, $appointmentTime->day);
+        $outsideBranchHours = $appointmentTime->lt($startBranch) || $appointmentTime->gte($endBranch);
+        $branchHoursLabel = $validator->formatCompactTimeRange($startBranch, $endBranch);
 
-        // Allow overtime spillover past branch close as long as the booking STARTS within branch hours
-        if ($appointmentTime->lt($startBranch) || $appointmentTime->gte($endBranch)) {
+        if ($outsideBranchHours && !$includeAll) {
             return response()->json([]);
         }
 
-        $staffQuery = Staff::active()
-            ->where('availability_status', 'present')
+        $allBranchStaff = Staff::active()
+            ->where(function ($q) {
+                $q->where('is_remote', false)->orWhereNull('is_remote');
+            })
+            ->whereDoesntHave('user', function ($uq) {
+                $uq->whereRaw("LOWER(TRIM(COALESCE(role, ''))) = 'agent'");
+            })
+            ->where(function ($q) use ($branch) {
+                $q->where('branch', $branch)->orWhere('branch', 'both');
+            })
             ->with([
+                'services:id,name',
                 'shiftPatterns.blocks',
                 'timeOffs',
                 'leaves' => fn ($q) => $q->approved()->coveringDate($appointmentTime),
                 'attendances' => fn ($q) => $q->whereDate('attendance_date', $appointmentTime->copy()->timezone('Asia/Qatar')->toDateString()),
-            ]);
+            ])
+            ->orderBy('name')
+            ->get();
 
-        if ($decideInSalon) {
-            // No service picked yet - offer every present staff member for
-            // the branch rather than filtering by a skill match that can't
-            // be evaluated.
-        } else {
-            $mappedServiceIds = Service::whereIn('name', $serviceNames)
-                ->get()
-                ->filter(fn (Service $svc) => $this->conflictValidator()->branchHasMappedSkillForService($branch, (int) $svc->id))
-                ->pluck('id')
+        $evaluateCollection = function (Carbon $slotStart, int $slotDuration, array $slotServices, bool $skipSkills) use (
+            $allBranchStaff,
+            $validator,
+            $branch,
+            $excludeAppointmentId,
+            $excludeAppointmentServiceId,
+            $outsideBranchHours,
+            $branchHoursLabel
+        ) {
+            return $allBranchStaff->map(function (Staff $staff) use (
+                $validator,
+                $slotStart,
+                $slotDuration,
+                $branch,
+                $slotServices,
+                $excludeAppointmentId,
+                $excludeAppointmentServiceId,
+                $skipSkills,
+                $outsideBranchHours,
+                $branchHoursLabel
+            ) {
+                if ($outsideBranchHours) {
+                    return [
+                        'id' => (int) $staff->id,
+                        'name' => $staff->name,
+                        'available' => false,
+                        'is_overtime' => false,
+                        'overtime_minutes' => 0,
+                        'shift_end' => null,
+                        'reason_code' => BookingConflictValidator::REASON_OUTSIDE_HOURS,
+                        'reason_label' => 'Outside branch hours',
+                        'missing_services' => [],
+                        'warning_message' => "Outside branch operating hours ({$branchHoursLabel}).",
+                    ];
+                }
+
+                return $validator->evaluateStaffForSlot(
+                    $staff,
+                    $slotStart,
+                    $slotDuration,
+                    $branch,
+                    $slotServices,
+                    $excludeAppointmentId,
+                    $excludeAppointmentServiceId,
+                    $skipSkills
+                );
+            })
+                ->sortBy([
+                    ['available', 'desc'],
+                    ['is_overtime', 'asc'],
+                    ['overtime_minutes', 'asc'],
+                    ['name', 'asc'],
+                ])
+                ->values();
+        };
+
+        $evaluatedOverall = $evaluateCollection(
+            $appointmentTime,
+            $duration,
+            $concreteNames,
+            $decideInSalon || empty($concreteNames)
+        );
+
+        if (!$includeAll) {
+            $availableOnly = $evaluatedOverall
+                ->filter(fn (array $row) => $row['available'])
+                ->map(fn (array $row) => [
+                    'id' => $row['id'],
+                    'name' => $row['name'],
+                    'is_overtime' => (bool) $row['is_overtime'],
+                    'overtime_minutes' => (int) $row['overtime_minutes'],
+                    'shift_end' => $row['shift_end'],
+                ])
                 ->values();
 
-            if ($mappedServiceIds->isNotEmpty()) {
-                $eligibleStaffIds = \Illuminate\Support\Facades\DB::table('service_staff')
-                    ->whereIn('service_id', $mappedServiceIds)
-                    ->groupBy('staff_id')
-                    ->havingRaw('COUNT(DISTINCT service_id) = ?', [$mappedServiceIds->count()])
-                    ->pluck('staff_id');
+            return response()->json($availableOnly);
+        }
 
-                $staffQuery->whereIn('id', $eligibleStaffIds);
+        $perServicePayload = [];
+        if ($wantPerService && !empty($concreteNames)) {
+            $svcCursor = $appointmentTime->copy();
+            foreach ($concreteNames as $idx => $svcName) {
+                $svcDur = isset($serviceDurationsInput[$idx]) && (int) $serviceDurationsInput[$idx] > 0
+                    ? (int) $serviceDurationsInput[$idx]
+                    : $this->totalServiceDuration([$svcName]);
+                $svcEnd = $svcCursor->copy()->addMinutes($svcDur);
+
+                $perServicePayload[] = [
+                    'index' => $idx,
+                    'service_name' => $svcName,
+                    'duration' => $svcDur,
+                    'start_time' => $svcCursor->format('H:i'),
+                    'end_time' => $svcEnd->format('H:i'),
+                    'time_window_label' => $validator->formatCompactTimeRange($svcCursor, $svcEnd),
+                    'staff' => $evaluateCollection($svcCursor, $svcDur, [$svcName], false)->all(),
+                ];
+
+                $svcCursor = $svcEnd;
             }
         }
 
-        $validator = $this->conflictValidator();
-
-        $staffs = $staffQuery
-            ->where(function ($q) use ($branch) {
-                $q->where('branch', $branch)
-                    ->orWhere('branch', 'both');
-            })
-            ->orderBy('name')
-            ->get()
-            ->map(function ($staff) use ($validator, $appointmentTime, $duration, $branch, $excludeAppointmentId) {
-                // Tier check: allow in_shift (Tier 1) and overtime spillover (Tier 2); exclude off/day-off (Tier 4)
-                $eval = $validator->evaluateShiftWindow($staff, $appointmentTime, $duration, $branch);
-                if ($eval['status'] === 'off') {
-                    return null;
-                }
-
-                // Tier 3: exclude overlapping bookings or staff blocks
-                if ($this->staffHasTimeConflict(
-                    $staff->id,
-                    $appointmentTime,
-                    $duration,
-                    $excludeAppointmentId
-                )) {
-                    return null;
-                }
-
-                return [
-                    'id' => $staff->id,
-                    'name' => $staff->name,
-                    'is_overtime' => (bool) $eval['is_overtime'],
-                    'overtime_minutes' => (int) ($eval['overtime_minutes'] ?? 0),
-                    'shift_end' => $eval['shift_end'],
-                ];
-            })
-            ->filter()
-            ->sortBy([
-                ['is_overtime', 'asc'],
-                ['overtime_minutes', 'asc'],
-                ['name', 'asc'],
-            ])
-            ->values();
-
-        return response()->json($staffs);
+        return response()->json([
+            'outside_branch_hours' => $outsideBranchHours,
+            'branch_hours_label' => $branchHoursLabel,
+            'can_override' => $this->canOverrideBookingConflict($request->user()),
+            'staff' => $evaluatedOverall->all(),
+            'per_service' => $perServicePayload,
+        ]);
     }
 
 
@@ -4722,7 +5186,7 @@ class AppointmentController extends Controller
                 null
             );
 
-            if ($conflict !== null) {
+            if ($conflict !== null && !$this->shouldBypassSoftConflict($request, $conflict)) {
                 $txConflict = $conflict;
 
                 return;
@@ -5064,7 +5528,7 @@ class AppointmentController extends Controller
                 $targetLine->id
             );
 
-            if ($singleSliceConflict !== null) {
+            if ($singleSliceConflict !== null && !$this->shouldBypassSoftConflict($request, $singleSliceConflict)) {
                 return $this->conflictValidator()->toResponse($request, $singleSliceConflict, true);
             }
 
@@ -5253,7 +5717,7 @@ class AppointmentController extends Controller
             null
         );
 
-        if ($conflict !== null) {
+        if ($conflict !== null && !$this->shouldBypassSoftConflict($request, $conflict)) {
             return $this->conflictValidator()->toResponse($request, $conflict, true);
         }
 
@@ -6058,7 +6522,7 @@ class AppointmentController extends Controller
             null
         );
 
-        if ($conflict !== null) {
+        if ($conflict !== null && !$this->shouldBypassSoftConflict($request, $conflict)) {
             return $this->conflictValidator()->toResponse($request, $conflict, true);
         }
 

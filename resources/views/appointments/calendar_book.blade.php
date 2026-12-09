@@ -1453,12 +1453,13 @@
 
                     <div id="fbTeamMemberSection">
                         <div class="fb-section-title">Team Member</div>
+                        <input type="hidden" name="force_assign" id="bookForceAssignHidden" value="0">
                         <select id="bookStaffSelect" name="staff_id" class="form-select form-select-sm">
                             <option value="">-- Select Staff (Unassigned) --</option>
                         </select>
                         <div id="bookStaffOvertimeAlert"></div>
                         <small id="bookStaffHelp" class="d-none" style="color: #d99b93; font-size: 0.75rem;">
-                            No eligible staff free for this slot &mdash; pick another time/stylist or leave unassigned.
+                            No staff are fully available for this slot &mdash; you can assign with a warning or leave unassigned.
                         </small>
                     </div>
 
@@ -1815,14 +1816,29 @@
         }
 
         let fbLatestAvailableStaffMeta = new Map();
+        let fbLatestCanOverride = false;
 
         function fbUpdateBookStaffOvertimeAlert() {
             const alertBox = document.getElementById('bookStaffOvertimeAlert');
             const staffSelect = document.getElementById('bookStaffSelect');
+            const forceInput = document.getElementById('bookForceAssignHidden');
             if (!alertBox || !staffSelect) return;
 
             const sid = String(staffSelect.value || '');
             const meta = sid ? fbLatestAvailableStaffMeta.get(sid) : null;
+
+            if (forceInput) {
+                forceInput.value = (meta && meta.available === false && fbLatestCanOverride) ? '1' : '0';
+            }
+
+            if (meta && meta.available === false) {
+                const msg = (meta.warning_message || `${meta.name || 'Specialist'} (${meta.reason_label || 'Unavailable'}).`)
+                    + (fbLatestCanOverride ? ' Saving will override this check.' : '');
+                staffSelect.classList.add('is-overtime');
+                alertBox.innerHTML = `<div class="laleen-ot-alert" role="status"><i class="bx bx-error-circle"></i><span>${fbEscHtml(msg)}</span></div>`;
+                return;
+            }
+
             if (!meta || !meta.is_overtime || !meta.shift_end) {
                 alertBox.innerHTML = '';
                 staffSelect.classList.remove('is-overtime');
@@ -1847,7 +1863,7 @@
                 : `<div class="laleen-ot-alert" role="alert"><i class="bx bx-time-five"></i><span>${fbEscHtml(message)}</span></div>`;
         }
 
-        function fbPopulateBranchStaffOptions(branchKey, preferredId, availableMetaMap) {
+        function fbPopulateBranchStaffOptions(branchKey, preferredId, availableMetaMap, canOverride = false) {
             const staffSelect = document.getElementById('bookStaffSelect');
             if (!staffSelect) return;
             const normBranch = fbNormalizeBranch(branchKey) || 'old_airport';
@@ -1857,6 +1873,7 @@
 
             const hasAvailFilter = availableMetaMap instanceof Map;
             fbLatestAvailableStaffMeta = hasAvailFilter ? availableMetaMap : new Map();
+            fbLatestCanOverride = Boolean(canOverride);
 
             if (hasAvailFilter) {
                 const inShiftList = [];
@@ -1865,8 +1882,8 @@
 
                 branchStaff.forEach(s => {
                     const entry = availableMetaMap.get(String(s.id));
-                    if (!entry) {
-                        unavailableList.push(s);
+                    if (!entry || entry.available === false) {
+                        unavailableList.push({ staff: s, entry });
                     } else if (entry.is_overtime) {
                         overtimeList.push({ staff: s, entry });
                     } else {
@@ -1877,23 +1894,25 @@
                 overtimeList.sort((a, b) => (a.entry.overtime_minutes - b.entry.overtime_minutes) || String(a.staff.name).localeCompare(String(b.staff.name)));
 
                 inShiftList.forEach(({ staff }) => {
-                    staffSelect.insertAdjacentHTML('beforeend', `<option value="${staff.id}">${fbEscHtml(staff.name)}</option>`);
+                    staffSelect.insertAdjacentHTML('beforeend', `<option value="${staff.id}">${fbEscHtml(staff.name)} — Available</option>`);
                 });
                 overtimeList.forEach(({ staff, entry }) => {
                     const deltaLabel = window.LaleenSliceEngine
                         ? window.LaleenSliceEngine.formatOvertimeDelta(entry.overtime_minutes)
                         : `+${entry.overtime_minutes}m`;
-                    const suffix = entry.shift_end ? ` (OT ${deltaLabel} · shift ends ${entry.shift_end})` : ` (OT ${deltaLabel})`;
+                    const suffix = entry.shift_end ? ` — Available (OT ${deltaLabel} · ends ${entry.shift_end})` : ` — Available (OT ${deltaLabel})`;
                     staffSelect.insertAdjacentHTML('beforeend', `<option value="${staff.id}">${fbEscHtml(staff.name + suffix)}</option>`);
                 });
                 const daySnap = (typeof fbCurrentDaySnapshot === 'function') ? fbCurrentDaySnapshot() : null;
                 const snapOffMap = (daySnap && daySnap.off) || {};
-                unavailableList.forEach(s => {
+                unavailableList.forEach(({ staff: s, entry }) => {
                     const offReason = snapOffMap[String(s.id)] || snapOffMap[s.id] || '';
-                    const isOnLeave = /leave/i.test(String(offReason));
-                    const isPreferred = !isOnLeave && preferredId && String(s.id) === String(preferredId);
-                    const statusSuffix = isOnLeave ? ' (On Leave)' : ' (Unavailable)';
-                    staffSelect.insertAdjacentHTML('beforeend', `<option value="${s.id}" ${isPreferred ? '' : 'disabled'}>${fbEscHtml(s.name)}${statusSuffix}</option>`);
+                    const reasonLabel = (entry && entry.reason_label)
+                        ? entry.reason_label
+                        : (/leave/i.test(String(offReason)) ? 'On Leave' : (offReason || 'Off Shift'));
+                    const isPreferred = preferredId && String(s.id) === String(preferredId);
+                    const disableOpt = (!fbLatestCanOverride && !isPreferred) ? ' disabled' : '';
+                    staffSelect.insertAdjacentHTML('beforeend', `<option value="${s.id}"${disableOpt}>${fbEscHtml(s.name)} — ${fbEscHtml(reasonLabel)}</option>`);
                 });
             } else {
                 branchStaff.forEach(s => {
@@ -2285,6 +2304,8 @@
             selectedServices = [];
             decideInSalon = false;
             document.getElementById('bookDecideInSalonHidden').value = '0';
+            const fbForceReset = document.getElementById('bookForceAssignHidden');
+            if (fbForceReset) fbForceReset.value = '0';
             selectedCombos = [];
             fbActiveComboDraft = null;
             selectedFreebiePackages = [];
@@ -2427,6 +2448,8 @@
             selectedServices = [];
             decideInSalon = false;
             document.getElementById('bookDecideInSalonHidden').value = '0';
+            const fbForceReset = document.getElementById('bookForceAssignHidden');
+            if (fbForceReset) fbForceReset.value = '0';
             selectedCombos = [];
             fbActiveComboDraft = null;
             selectedFreebiePackages = [];
@@ -5683,6 +5706,7 @@
             }
             params.append('appointment_datetime', datetime);
             params.append('branch', branch);
+            params.append('include_all', '1');
             if (editingAppointmentId) {
                 params.append('exclude_appointment_id', String(editingAppointmentId));
             }
@@ -5691,12 +5715,16 @@
                 .then(res => res.json())
                 .then(data => {
                     if (requestId !== staffRequestSeq) return;
-                    const list = Array.isArray(data) ? data : [];
+                    const list = Array.isArray(data)
+                        ? data.map(s => ({ ...s, available: true, reason_label: s.is_overtime ? `Available (OT +${s.overtime_minutes}m)` : 'Available' }))
+                        : (Array.isArray(data && data.staff) ? data.staff : []);
+                    const canOverride = Boolean(!Array.isArray(data) && data && data.can_override);
                     const availMetaMap = new Map(list.map(s => [String(s.id), s]));
 
-                    fbPopulateBranchStaffOptions(branch, pendingStaffId || desiredStaffId, availMetaMap);
+                    fbPopulateBranchStaffOptions(branch, pendingStaffId || desiredStaffId, availMetaMap, canOverride);
 
-                    if (!list.length) {
+                    const anyAvail = list.some(s => s.available !== false);
+                    if (!anyAvail) {
                         staffHelp.classList.remove('d-none');
                     }
 

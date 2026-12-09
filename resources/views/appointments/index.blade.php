@@ -402,6 +402,90 @@
         background: rgba(110, 231, 183, 0.14);
     }
 
+    .bk-per-service-wrap {
+        border-top: 1px solid rgba(229, 184, 168, 0.16);
+        padding-top: 12px;
+    }
+
+    .bk-per-service-head {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 10px;
+        margin-bottom: 6px;
+    }
+
+    .bk-per-service-row {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(210px, 270px);
+        align-items: center;
+        gap: 10px 14px;
+        padding: 9px 0;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+    }
+
+    .bk-per-service-row:last-child {
+        border-bottom: none;
+        padding-bottom: 2px;
+    }
+
+    .bk-per-service-title {
+        font-size: 13px;
+        font-weight: 600;
+        color: #f8efe6;
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 6px;
+        line-height: 1.3;
+    }
+
+    .bk-per-service-freebie-tag {
+        font-size: 10px;
+        font-weight: 700;
+        letter-spacing: 0.03em;
+        text-transform: uppercase;
+        color: #e8b0a6;
+        background: rgba(217, 143, 131, 0.15);
+        border: 1px solid rgba(217, 143, 131, 0.32);
+        border-radius: 999px;
+        padding: 1px 6px;
+    }
+
+    .bk-per-service-meta {
+        font-size: 11.5px;
+        color: #9e8c86;
+        margin-top: 2px;
+    }
+
+    .bk-staff-warning-banner {
+        display: flex;
+        align-items: flex-start;
+        gap: 8px;
+        margin-top: 8px;
+        padding: 8px 11px;
+        border-radius: 9px;
+        border: 1px solid rgba(212, 163, 115, 0.36);
+        background: rgba(212, 163, 115, 0.1);
+        color: #f0cfa0;
+        font-size: 12px;
+        line-height: 1.4;
+    }
+
+    .bk-staff-warning-banner i {
+        font-size: 15px;
+        margin-top: 1px;
+        flex-shrink: 0;
+        color: #e3b778;
+    }
+
+    @media (max-width: 575.98px) {
+        .bk-per-service-row {
+            grid-template-columns: 1fr;
+            gap: 6px;
+        }
+    }
+
     .bk-edit-combo-search-wrap {
         position: relative;
         margin-bottom: 10px;
@@ -941,6 +1025,7 @@
                     <input type="hidden" name="phone" id="editPhone">
                     <input type="hidden" name="appointment_datetime" id="editDatetimeHidden">
                     <input type="hidden" name="price" id="editPriceHidden" value="0">
+                    <input type="hidden" name="force_assign" id="editForceAssignHidden" value="0">
 
                     <div class="modal-header" id="editModalMainHeader">
                         <h5 class="modal-title">
@@ -1038,12 +1123,31 @@
                                 <small class="text-muted" id="editServiceTotals">0 services selected</small>
                             </div>
 
-                            <div class="col-md-6">
-                                <label class="form-label">Team Member</label>
-                                <select name="staff_id" id="editStaffSelect" class="form-select">
-                                    <option value="">-- Select Staff (Unassigned) --</option>
-                                </select>
-                                <small class="text-danger d-none" id="editStaffHelp">No skilled &amp; available staff for this service/time.</small>
+                            <div class="col-12" id="editStaffSection">
+                                <div id="editSingleStaffWrap" class="row g-2">
+                                    <div class="col-md-7">
+                                        <label class="form-label">Team Member</label>
+                                        <select name="staff_id" id="editStaffSelect" class="form-select">
+                                            <option value="">-- Select Staff (Unassigned) --</option>
+                                        </select>
+                                        <small class="text-warning d-none" id="editStaffHelp" style="font-size: 12px;">
+                                            No staff are fully available for this slot — you can still assign with a warning or leave unassigned.
+                                        </small>
+                                    </div>
+                                </div>
+
+                                <div id="editPerServiceStaffWrap" class="bk-per-service-wrap d-none">
+                                    <div class="bk-per-service-head">
+                                        <label class="form-label mb-0">Team Members by Service</label>
+                                        <span class="text-muted" style="font-size: 11.5px;">Assign a specialist per service</span>
+                                    </div>
+                                    <div id="editPerServiceStaffRows"></div>
+                                </div>
+
+                                <div id="editStaffWarning" class="bk-staff-warning-banner d-none" role="status">
+                                    <i class="bx bx-error-circle"></i>
+                                    <span id="editStaffWarningText"></span>
+                                </div>
                             </div>
                         </div>
                     </div>
@@ -1241,6 +1345,10 @@
         let activeEditComboSubDraft = null;
         let editDecideInSalon = false;
         let editHoldDuration = 60;
+        let editExistingServiceLines = [];
+        let editPerServiceSelections = {};
+        let editLatestAvailability = null;
+        let editAvailabilityReqSeq = 0;
 
         function closeEditModalComboSubView() {
             activeEditComboSubDraft = null;
@@ -1430,28 +1538,241 @@
             return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
         }
 
-        function populateEditStaffOptions(availableIdsSet, branch, preferredId) {
+        function buildEditStaffOptionsHtml(staffEntries, branch, preferredId, canOverride = true) {
+            const entries = Array.isArray(staffEntries) && staffEntries.length
+                ? staffEntries
+                : bkStaffForBranch(branch).map(s => ({
+                    id: s.id,
+                    name: s.name,
+                    available: true,
+                    is_overtime: false,
+                    overtime_minutes: 0,
+                    reason_code: 'available',
+                    reason_label: 'Available',
+                    warning_message: null,
+                }));
+
+            const options = ['<option value="">-- Select Staff (Unassigned) --</option>'];
+            const seenIds = new Set();
+
+            entries.forEach(entry => {
+                seenIds.add(String(entry.id));
+                const suffix = entry.reason_label ? ` — ${entry.reason_label}` : '';
+                const isPreferred = preferredId !== null && preferredId !== undefined && String(entry.id) === String(preferredId);
+                const disableOpt = (!entry.available && !canOverride && !isPreferred) ? ' disabled' : '';
+                options.push(`<option value="${entry.id}"${disableOpt}>${escHtml(entry.name + suffix)}</option>`);
+            });
+
+            if (preferredId && !seenIds.has(String(preferredId))) {
+                const fallbackStaff = (bkAllActiveStaff || []).find(s => String(s.id) === String(preferredId));
+                if (fallbackStaff) {
+                    options.push(`<option value="${fallbackStaff.id}">${escHtml(fallbackStaff.name)} — Current</option>`);
+                }
+            }
+
+            return options.join('');
+        }
+
+        function syncEditStaffWarningsAndOverride() {
+            const warningBox = document.getElementById('editStaffWarning');
+            const warningText = document.getElementById('editStaffWarningText');
+            const forceInput = document.getElementById('editForceAssignHidden');
+            const perWrap = document.getElementById('editPerServiceStaffWrap');
+            const singleSelect = document.getElementById('editStaffSelect');
+
+            const warnings = [];
+            let needsSoftOverride = false;
+            const canOverride = Boolean(editLatestAvailability && editLatestAvailability.can_override);
+
+            const isPerServiceMode = perWrap && !perWrap.classList.contains('d-none');
+            if (isPerServiceMode) {
+                const perSelects = [...document.querySelectorAll('.edit-per-service-staff-select')];
+                let firstAssignedId = '';
+                perSelects.forEach(sel => {
+                    const chosenId = String(sel.value || '');
+                    const svcIdx = Number(sel.dataset.svcIndex);
+                    const selKey = sel.dataset.selKey;
+                    if (selKey) {
+                        editPerServiceSelections[selKey] = chosenId;
+                    }
+                    if (!firstAssignedId && chosenId) {
+                        firstAssignedId = chosenId;
+                    }
+                    if (!chosenId) return;
+                    const slotInfo = editLatestAvailability && Array.isArray(editLatestAvailability.per_service)
+                        ? editLatestAvailability.per_service[svcIdx]
+                        : null;
+                    const entry = slotInfo && Array.isArray(slotInfo.staff)
+                        ? slotInfo.staff.find(st => String(st.id) === chosenId)
+                        : null;
+                    if (entry && !entry.available) {
+                        needsSoftOverride = true;
+                        warnings.push(entry.warning_message || `${entry.name} (${entry.reason_label}) for ${slotInfo.service_name}.`);
+                    } else if (entry && entry.is_overtime && entry.warning_message) {
+                        warnings.push(entry.warning_message);
+                    }
+                });
+
+                if (singleSelect) {
+                    if (firstAssignedId && [...singleSelect.options].some(o => String(o.value) === firstAssignedId)) {
+                        singleSelect.value = firstAssignedId;
+                    } else if (!firstAssignedId) {
+                        singleSelect.value = '';
+                    }
+                }
+            } else if (singleSelect && singleSelect.value) {
+                const chosenId = String(singleSelect.value);
+                const entry = editLatestAvailability && Array.isArray(editLatestAvailability.staff)
+                    ? editLatestAvailability.staff.find(st => String(st.id) === chosenId)
+                    : null;
+                if (entry && !entry.available) {
+                    needsSoftOverride = true;
+                    warnings.push(entry.warning_message || `${entry.name} (${entry.reason_label}).`);
+                } else if (entry && entry.is_overtime && entry.warning_message) {
+                    warnings.push(entry.warning_message);
+                }
+            }
+
+            if (forceInput) {
+                forceInput.value = (needsSoftOverride && canOverride) ? '1' : '0';
+            }
+
+            if (warningBox && warningText) {
+                if (warnings.length) {
+                    const suffix = (needsSoftOverride && canOverride)
+                        ? ' Saving will override this check.'
+                        : '';
+                    warningText.textContent = warnings.join(' ') + suffix;
+                    warningBox.classList.remove('d-none');
+                } else {
+                    warningText.textContent = '';
+                    warningBox.classList.add('d-none');
+                }
+            }
+        }
+
+        function populateEditStaffOptions(staffEntries, branch, preferredId, canOverride = true) {
             const staffSelect = document.getElementById('editStaffSelect');
-            const branchStaff = bkStaffForBranch(branch);
-            staffSelect.innerHTML = '<option value="">-- Select Staff (Unassigned) --</option>';
-
-            const availableList = availableIdsSet
-                ? branchStaff.filter(s => availableIdsSet.has(String(s.id)))
-                : branchStaff;
-            const unavailableList = availableIdsSet
-                ? branchStaff.filter(s => !availableIdsSet.has(String(s.id)))
-                : [];
-
-            availableList.forEach(s => {
-                staffSelect.insertAdjacentHTML('beforeend', `<option value="${s.id}">${escHtml(s.name)}</option>`);
-            });
-            unavailableList.forEach(s => {
-                staffSelect.insertAdjacentHTML('beforeend', `<option value="${s.id}">${escHtml(s.name)} · Unavailable</option>`);
-            });
-
+            if (!staffSelect) return;
+            staffSelect.innerHTML = buildEditStaffOptionsHtml(staffEntries, branch, preferredId, canOverride);
             if (preferredId && [...staffSelect.options].some(o => String(o.value) === String(preferredId))) {
                 staffSelect.value = String(preferredId);
             }
+            syncEditStaffWarningsAndOverride();
+        }
+
+        function collectActiveEditServiceSpecs() {
+            const checkedCbs = [...document.querySelectorAll('.edit-service-checkbox:checked')];
+            const standaloneNames = checkedCbs.map(cb => String(cb.value || '').trim()).filter(Boolean);
+            const comboTodayServices = [];
+            editComboDrafts.forEach(d => {
+                (d.pkg.pool_services || []).forEach(svc => {
+                    if (d.todayIds.includes(Number(svc.id))) {
+                        comboTodayServices.push({
+                            name: String(svc.name || '').trim(),
+                            duration: Number(svc.duration) || 30,
+                        });
+                    }
+                });
+            });
+
+            const checkedAllLower = [
+                ...standaloneNames.map(n => n.toLowerCase()),
+                ...comboTodayServices.map(s => s.name.toLowerCase()),
+            ].sort();
+
+            const existingLower = (editExistingServiceLines || [])
+                .map(l => String(l.name || '').trim().toLowerCase())
+                .sort();
+
+            // When the selected services match the booking's existing lines (including Service + Freebies
+            // regardless of checkbox alphabetical order), preserve exact DB line order, IDs, durations & badges.
+            if (
+                editExistingServiceLines.length > 0
+                && checkedAllLower.length === existingLower.length
+                && checkedAllLower.every((val, idx) => val === existingLower[idx])
+            ) {
+                return editExistingServiceLines.map((line, idx) => ({
+                    index: idx,
+                    lineId: line.id || null,
+                    selKey: line.id ? `line:${line.id}` : `idx:${idx}:${String(line.name || '').toLowerCase()}`,
+                    name: String(line.name || '').trim(),
+                    duration: Number(line.duration) || 30,
+                    existingStaffId: line.staff_id ? String(line.staff_id) : '',
+                    isFreebie: Boolean(line.is_freebie_redemption),
+                }));
+            }
+
+            const remainingExisting = [...(editExistingServiceLines || [])];
+            const specs = [];
+            checkedCbs.forEach(cb => {
+                const name = String(cb.value || '').trim();
+                const matchIdx = remainingExisting.findIndex(l => String(l.name || '').trim().toLowerCase() === name.toLowerCase());
+                const matched = matchIdx >= 0 ? remainingExisting.splice(matchIdx, 1)[0] : null;
+                specs.push({
+                    index: specs.length,
+                    lineId: matched ? matched.id : null,
+                    selKey: matched && matched.id ? `line:${matched.id}` : `idx:${specs.length}:${name.toLowerCase()}`,
+                    name,
+                    duration: matched ? (Number(matched.duration) || 30) : (parseInt(cb.dataset.duration, 10) || 30),
+                    existingStaffId: matched && matched.staff_id ? String(matched.staff_id) : '',
+                    isFreebie: Boolean(matched && matched.is_freebie_redemption),
+                });
+            });
+            comboTodayServices.forEach(svc => {
+                const matchIdx = remainingExisting.findIndex(l => String(l.name || '').trim().toLowerCase() === svc.name.toLowerCase());
+                const matched = matchIdx >= 0 ? remainingExisting.splice(matchIdx, 1)[0] : null;
+                specs.push({
+                    index: specs.length,
+                    lineId: matched ? matched.id : null,
+                    selKey: matched && matched.id ? `line:${matched.id}` : `idx:${specs.length}:${svc.name.toLowerCase()}`,
+                    name: svc.name,
+                    duration: matched ? (Number(matched.duration) || svc.duration) : svc.duration,
+                    existingStaffId: matched && matched.staff_id ? String(matched.staff_id) : '',
+                    isFreebie: false,
+                });
+            });
+
+            return specs;
+        }
+
+        function checkEditServiceCheckboxesFromNames(serviceNames, serviceLines = []) {
+            const lineServiceIds = new Set(
+                (Array.isArray(serviceLines) ? serviceLines : [])
+                    .map(l => l.service_id ? String(l.service_id) : '')
+                    .filter(Boolean)
+            );
+            const remainingCounts = new Map();
+            (Array.isArray(serviceNames) ? serviceNames : []).forEach(n => {
+                const key = String(n || '').trim().toLowerCase();
+                if (!key) return;
+                remainingCounts.set(key, (remainingCounts.get(key) || 0) + 1);
+            });
+
+            const allCbs = [...document.querySelectorAll('.edit-service-checkbox')];
+            allCbs.forEach(cb => { cb.checked = false; });
+
+            // First pass: prefer exact catalog service_id matches when available (handles duplicate-named length tiers cleanly)
+            if (lineServiceIds.size) {
+                allCbs.forEach(cb => {
+                    const cbId = String(cb.id || '').replace(/^editSvc/, '');
+                    const key = String(cb.value || '').trim().toLowerCase();
+                    if (lineServiceIds.has(cbId) && (remainingCounts.get(key) || 0) > 0) {
+                        cb.checked = true;
+                        remainingCounts.set(key, remainingCounts.get(key) - 1);
+                    }
+                });
+            }
+
+            // Second pass: check at most ONE checkbox per remaining service name occurrence
+            allCbs.forEach(cb => {
+                if (cb.checked) return;
+                const key = String(cb.value || '').trim().toLowerCase();
+                if ((remainingCounts.get(key) || 0) > 0) {
+                    cb.checked = true;
+                    remainingCounts.set(key, remainingCounts.get(key) - 1);
+                }
+            });
         }
 
         function renderEditModalCombos() {
@@ -1537,6 +1858,9 @@
             editCurrentApptId = appt.id;
             editPendingStaffId = appt.staff_id;
             editComboDrafts = [];
+            editExistingServiceLines = [];
+            editPerServiceSelections = {};
+            editLatestAvailability = null;
             closeEditModalComboSubView();
 
             document.getElementById('bookingEditForm').action = `/appointments/${appt.id}`;
@@ -1561,12 +1885,15 @@
             document.getElementById('editDate').value = appt.date;
             document.getElementById('editTime').value = appt.time;
             document.getElementById('editPriceHidden').value = appt.price || 0;
+            const forceInput = document.getElementById('editForceAssignHidden');
+            if (forceInput) forceInput.value = '0';
             hideEditModalError();
             document.getElementById('editStaffHelp').classList.add('d-none');
+            document.getElementById('editStaffWarning')?.classList.add('d-none');
+            document.getElementById('editPerServiceStaffWrap')?.classList.add('d-none');
+            document.getElementById('editSingleStaffWrap')?.classList.remove('d-none');
 
-            document.querySelectorAll('.edit-service-checkbox').forEach(cb => {
-                cb.checked = appt.service_names.includes(cb.value);
-            });
+            checkEditServiceCheckboxesFromNames(appt.service_names || []);
             editDecideInSalon = Boolean(appt.decide_in_salon) && !appt.service_names.length && !appt.combo_name;
             editHoldDuration = Number(appt.hold_duration) || 60;
             renderEditModalCombos();
@@ -1587,6 +1914,16 @@
                 .then(r => r.json())
                 .then(detail => {
                     if (editCurrentApptId !== appt.id) return;
+                    editExistingServiceLines = Array.isArray(detail.services) ? detail.services : [];
+                    if (editExistingServiceLines.length) {
+                        const existingLineNames = editExistingServiceLines.map(l => l.name).filter(Boolean);
+                        checkEditServiceCheckboxesFromNames(existingLineNames, editExistingServiceLines);
+                        editExistingServiceLines.forEach(l => {
+                            if (l.id) {
+                                editPerServiceSelections[`line:${l.id}`] = l.staff_id ? String(l.staff_id) : '';
+                            }
+                        });
+                    }
                     const pkgs = Array.isArray(detail.combo_packages) ? detail.combo_packages : [];
                     editComboDrafts = pkgs.map(pkg => {
                         const todayIds = [];
@@ -1744,54 +2081,141 @@
             document.getElementById('editServiceNoResults').classList.toggle('d-none', anyVisible);
         });
 
+        function renderEditPerServiceRows(specs, perServiceData, branch, canOverride) {
+            const perWrap = document.getElementById('editPerServiceStaffWrap');
+            const perRows = document.getElementById('editPerServiceStaffRows');
+            const singleWrap = document.getElementById('editSingleStaffWrap');
+            if (!perWrap || !perRows || !singleWrap) return;
+
+            singleWrap.classList.add('d-none');
+            perWrap.classList.remove('d-none');
+
+            perRows.innerHTML = specs.map((spec, idx) => {
+                const slot = Array.isArray(perServiceData) ? perServiceData[idx] : null;
+                const staffEntries = slot && Array.isArray(slot.staff) ? slot.staff : null;
+                const timeWindow = slot && slot.time_window_label ? `${slot.time_window_label} · ` : '';
+                const durMin = slot && slot.duration ? slot.duration : spec.duration;
+                const savedChoice = Object.prototype.hasOwnProperty.call(editPerServiceSelections, spec.selKey)
+                    ? editPerServiceSelections[spec.selKey]
+                    : (spec.existingStaffId || (editPendingStaffId ? String(editPendingStaffId) : ''));
+                const inputName = spec.lineId
+                    ? `service_line_staff[${spec.lineId}]`
+                    : `service_staff[${idx}]`;
+
+                return `<div class="bk-per-service-row">
+                    <div class="min-w-0">
+                        <div class="bk-per-service-title">
+                            <span>${escHtml(spec.name)}</span>
+                            ${spec.isFreebie ? '<span class="bk-per-service-freebie-tag">Freebie</span>' : ''}
+                        </div>
+                        <div class="bk-per-service-meta">${escHtml(timeWindow)}${durMin} min</div>
+                    </div>
+                    <div>
+                        <select name="${inputName}" class="form-select form-select-sm edit-per-service-staff-select"
+                            data-svc-index="${idx}"
+                            data-sel-key="${escHtml(spec.selKey)}">
+                            ${buildEditStaffOptionsHtml(staffEntries, branch, savedChoice, canOverride)}
+                        </select>
+                    </div>
+                </div>`;
+            }).join('');
+
+            perRows.querySelectorAll('.edit-per-service-staff-select').forEach((sel, idx) => {
+                const spec = specs[idx];
+                const savedChoice = Object.prototype.hasOwnProperty.call(editPerServiceSelections, spec.selKey)
+                    ? editPerServiceSelections[spec.selKey]
+                    : (spec.existingStaffId || (editPendingStaffId ? String(editPendingStaffId) : ''));
+                if (savedChoice && [...sel.options].some(o => String(o.value) === String(savedChoice))) {
+                    sel.value = String(savedChoice);
+                }
+                sel.addEventListener('change', () => {
+                    hideEditModalError();
+                    syncEditStaffWarningsAndOverride();
+                });
+            });
+
+            syncEditStaffWarningsAndOverride();
+        }
+
         function loadEditAvailableStaff() {
             const staffSelect = document.getElementById('editStaffSelect');
             const staffHelp = document.getElementById('editStaffHelp');
-            const standaloneServices = [...document.querySelectorAll('.edit-service-checkbox:checked')].map(cb => cb.value);
-            const comboTodayServices = [];
-            editComboDrafts.forEach(d => {
-                (d.pkg.pool_services || []).forEach(svc => {
-                    if (d.todayIds.includes(Number(svc.id))) {
-                        comboTodayServices.push(svc.name);
-                    }
-                });
-            });
-            const services = [...new Set([...standaloneServices, ...comboTodayServices])];
+            const perWrap = document.getElementById('editPerServiceStaffWrap');
+            const singleWrap = document.getElementById('editSingleStaffWrap');
+            const specs = collectActiveEditServiceSpecs();
+            const isMultiService = specs.length > 1;
+
             const date = document.getElementById('editDate').value;
             const time = document.getElementById('editTime').value;
             const branch = document.getElementById('editBranch').value;
             const preferredId = editPendingStaffId ?? staffSelect.value;
 
             staffHelp.classList.add('d-none');
-            if ((!services.length && !editComboDrafts.length && !editDecideInSalon) || !date || !time || !branch) {
-                populateEditStaffOptions(null, branch, preferredId);
+            if ((!specs.length && !editComboDrafts.length && !editDecideInSalon) || !date || !time || !branch) {
+                editLatestAvailability = null;
+                if (isMultiService) {
+                    renderEditPerServiceRows(specs, null, branch, true);
+                } else {
+                    perWrap?.classList.add('d-none');
+                    singleWrap?.classList.remove('d-none');
+                    populateEditStaffOptions(null, branch, preferredId, true);
+                }
                 return;
             }
 
+            const reqId = ++editAvailabilityReqSeq;
             const params = new URLSearchParams();
-            if (services.length) {
-                services.forEach(s => params.append('services[]', s));
+            if (specs.length) {
+                specs.forEach(s => {
+                    params.append('services[]', s.name);
+                    params.append('service_durations[]', String(s.duration || 30));
+                });
             } else {
                 params.append('decide_in_salon', '1');
             }
             params.append('appointment_datetime', `${date}T${time}`);
             params.append('branch', branch);
+            params.append('include_all', '1');
+            if (isMultiService) {
+                params.append('per_service', '1');
+            }
             if (editCurrentApptId) params.append('exclude_appointment_id', editCurrentApptId);
 
             fetch(`{{ route('appointments.availableStaff') }}?${params.toString()}`)
                 .then(r => r.json())
-                .then(list => {
-                    const currentVal = editPendingStaffId ?? staffSelect.value;
-                    const availableIds = new Set((Array.isArray(list) ? list : []).map(s => String(s.id)));
-                    populateEditStaffOptions(availableIds, branch, currentVal);
-                    if (!availableIds.size) {
-                        staffHelp.classList.remove('d-none');
+                .then(data => {
+                    if (reqId !== editAvailabilityReqSeq) return;
+                    const normalized = Array.isArray(data)
+                        ? { can_override: true, staff: data.map(s => ({ ...s, available: true, reason_label: s.is_overtime ? `Available (OT +${s.overtime_minutes}m)` : 'Available' })), per_service: [] }
+                        : (data || { can_override: true, staff: [], per_service: [] });
+                    editLatestAvailability = normalized;
+                    const canOverride = Boolean(normalized.can_override);
+
+                    if (isMultiService) {
+                        // Also keep the hidden parent select populated with branch staff IDs so syncing firstAssignedId always works
+                        staffSelect.innerHTML = buildEditStaffOptionsHtml(normalized.staff, branch, preferredId, canOverride);
+                        renderEditPerServiceRows(specs, normalized.per_service, branch, canOverride);
+                        staffHelp.classList.add('d-none');
+                    } else {
+                        perWrap?.classList.add('d-none');
+                        singleWrap?.classList.remove('d-none');
+                        const currentVal = editPendingStaffId ?? staffSelect.value;
+                        populateEditStaffOptions(normalized.staff, branch, currentVal, canOverride);
+                        const hasAnyAvailable = Array.isArray(normalized.staff) && normalized.staff.some(s => s.available);
+                        staffHelp.classList.toggle('d-none', hasAnyAvailable);
                     }
                     editPendingStaffId = null;
                 })
                 .catch(() => {
-                    populateEditStaffOptions(null, branch, preferredId);
-                    staffHelp.classList.remove('d-none');
+                    if (reqId !== editAvailabilityReqSeq) return;
+                    editLatestAvailability = null;
+                    if (isMultiService) {
+                        renderEditPerServiceRows(specs, null, branch, true);
+                    } else {
+                        perWrap?.classList.add('d-none');
+                        singleWrap?.classList.remove('d-none');
+                        populateEditStaffOptions(null, branch, preferredId, true);
+                    }
                 });
         }
 
@@ -1807,7 +2231,10 @@
             hideEditModalError();
             loadEditAvailableStaff();
         });
-        document.getElementById('editStaffSelect').addEventListener('change', hideEditModalError);
+        document.getElementById('editStaffSelect').addEventListener('change', () => {
+            hideEditModalError();
+            syncEditStaffWarningsAndOverride();
+        });
         document.getElementById('editStatus').addEventListener('change', hideEditModalError);
 
         document.getElementById('bookingEditForm').addEventListener('submit', async function(e) {

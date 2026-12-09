@@ -2100,6 +2100,51 @@
         flex-shrink: 0;
     }
 
+    .cal-unscheduled-card .unsched-badge-row {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 5px;
+        margin-bottom: 5px;
+    }
+
+    .cal-unscheduled-card .unsched-time-badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 3px;
+        font-size: 10.5px;
+        font-weight: 700;
+        color: #f3d7a3;
+        background: rgba(201, 166, 107, 0.22);
+        border: 1px solid rgba(201, 166, 107, 0.45);
+        padding: 1px 7px;
+        border-radius: 999px;
+        letter-spacing: 0.01em;
+    }
+
+    .cal-unscheduled-card .unsched-offer-badge {
+        display: inline-flex;
+        align-items: center;
+        font-size: 10px;
+        font-weight: 600;
+        color: #e8b0a6;
+        background: rgba(217, 143, 131, 0.14);
+        border: 1px solid rgba(217, 143, 131, 0.32);
+        padding: 1px 6px;
+        border-radius: 999px;
+        max-width: 100%;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    .cal-unscheduled-card .unsched-reason-tag {
+        font-size: 10px;
+        font-weight: 600;
+        color: #b7a8a1;
+        letter-spacing: 0.01em;
+    }
+
     .cal-unscheduled-empty {
         text-align: center;
         padding: 28px 12px;
@@ -2240,19 +2285,38 @@
             </div>
             <div class="cal-unscheduled-body" id="unscheduledQueueList">
                 @forelse ($pendingTimeBookings ?? [] as $booking)
+                    @php
+                        $uStartMins = $booking['start_minutes'] ?? null;
+                        $uLineId = $booking['appointment_service_id'] ?? null;
+                        $uOfferLabel = $booking['offer_label'] ?? ($booking['combo_name'] ?? null);
+                        $uReasonLabel = ($booking['queue_reason'] ?? '') === 'off_grid_staff'
+                            ? (!empty($booking['off_grid_staff_name']) ? 'Off-grid: ' . $booking['off_grid_staff_name'] : 'Staff off-grid')
+                            : (!empty($booking['requested_time']) ? 'Unassigned' : null);
+                    @endphp
                     <div class="cal-unscheduled-card"
                         data-id="{{ $booking['id'] }}"
+                        data-service-line-id="{{ $uLineId ?? '' }}"
                         data-services="{{ $booking['service_name'] }}"
                         draggable="{{ auth()->user()->canEdit('bookings') ? 'true' : 'false' }}"
-                        ondragstart="onApptDragStart(event, {{ $booking['id'] }}, null, true)"
+                        ondragstart="onApptDragStart(event, {{ $booking['id'] }}, {{ $uStartMins !== null ? (int) $uStartMins : 'null' }}, true, {{ $uLineId !== null ? (int) $uLineId : 'null' }})"
                         ondragend="onApptDragEnd(event)"
                         onclick="openDrawer({{ $booking['id'] }})">
                         <div class="cal-unscheduled-card-top">
                             <span class="unsched-customer">{{ $booking['customer_name'] ?: 'Walk-in' }}</span>
                             <i class="bx bx-grid-vertical unsched-grip"></i>
                         </div>
-                        @if (!empty($booking['combo_name']))
-                            <div class="mb-1"><span class="cal-combo-badge">{{ $booking['combo_name'] }}</span></div>
+                        @if (!empty($booking['requested_time']) || !empty($uOfferLabel) || !empty($uReasonLabel))
+                            <div class="unsched-badge-row">
+                                @if (!empty($booking['requested_time']))
+                                    <span class="unsched-time-badge"><i class="bx bx-time-five"></i> {{ $booking['requested_time'] }}</span>
+                                @endif
+                                @if (!empty($uOfferLabel))
+                                    <span class="unsched-offer-badge">{{ $uOfferLabel }}</span>
+                                @endif
+                                @if (!empty($uReasonLabel))
+                                    <span class="unsched-reason-tag">{{ $uReasonLabel }}</span>
+                                @endif
+                            </div>
                         @endif
                         <div class="unsched-service">{{ !empty($booking['is_combo_tbd']) ? 'Services TBD in Salon' : $booking['service_name'] }}</div>
                         <div class="unsched-meta">
@@ -3721,26 +3785,43 @@
                 return;
             }
 
-            listEl.innerHTML = items.map(b => `
-                <div class="cal-unscheduled-card"
-                    data-id="${b.id}"
-                    data-services="${escapeHtml(b.service_name)}"
-                    draggable="${CAN_EDIT_BOOKINGS ? 'true' : 'false'}"
-                    ondragstart="onApptDragStart(event, ${b.id}, null, true)"
-                    ondragend="onApptDragEnd(event)"
-                    onclick="openDrawer(${b.id})">
-                    <div class="cal-unscheduled-card-top">
-                        <span class="unsched-customer">${escapeHtml(b.customer_name || 'Walk-in')}</span>
-                        <i class="bx bx-grid-vertical unsched-grip"></i>
+            listEl.innerHTML = items.map(b => {
+                const startMinsArg = (b.start_minutes !== null && b.start_minutes !== undefined) ? Number(b.start_minutes) : 'null';
+                const lineIdArg = b.appointment_service_id ? Number(b.appointment_service_id) : 'null';
+                const offerLabel = b.offer_label || b.combo_name || '';
+                const reasonLabel = b.queue_reason === 'off_grid_staff'
+                    ? (b.off_grid_staff_name ? `Off-grid: ${b.off_grid_staff_name}` : 'Staff off-grid')
+                    : (b.requested_time ? 'Unassigned' : '');
+                const badgesHtml = (b.requested_time || offerLabel || reasonLabel)
+                    ? `<div class="unsched-badge-row">
+                        ${b.requested_time ? `<span class="unsched-time-badge"><i class="bx bx-time-five"></i> ${escapeHtml(b.requested_time)}</span>` : ''}
+                        ${offerLabel ? `<span class="unsched-offer-badge">${escapeHtml(offerLabel)}</span>` : ''}
+                        ${reasonLabel ? `<span class="unsched-reason-tag">${escapeHtml(reasonLabel)}</span>` : ''}
+                    </div>`
+                    : '';
+
+                return `
+                    <div class="cal-unscheduled-card"
+                        data-id="${b.id}"
+                        data-service-line-id="${b.appointment_service_id || ''}"
+                        data-services="${escapeHtml(b.service_name)}"
+                        draggable="${CAN_EDIT_BOOKINGS ? 'true' : 'false'}"
+                        ondragstart="onApptDragStart(event, ${b.id}, ${startMinsArg}, true, ${lineIdArg})"
+                        ondragend="onApptDragEnd(event)"
+                        onclick="openDrawer(${b.id})">
+                        <div class="cal-unscheduled-card-top">
+                            <span class="unsched-customer">${escapeHtml(b.customer_name || 'Walk-in')}</span>
+                            <i class="bx bx-grid-vertical unsched-grip"></i>
+                        </div>
+                        ${badgesHtml}
+                        <div class="unsched-service">${escapeHtml(b.is_combo_tbd ? 'Services TBD in Salon' : (b.decide_in_salon ? 'Decide in Salon' : b.service_name))}</div>
+                        <div class="unsched-meta">
+                            <span class="unsched-contact"><i class="bx bx-phone"></i> ${escapeHtml(b.phone || 'No phone')}</span>
+                            <span class="unsched-duration">${b.duration || 30}m</span>
+                        </div>
                     </div>
-                    ${b.combo_name ? `<div class="mb-1"><span class="cal-combo-badge">${escapeHtml(b.combo_name)}</span></div>` : ''}
-                    <div class="unsched-service">${escapeHtml(b.is_combo_tbd ? 'Services TBD in Salon' : (b.decide_in_salon ? 'Decide in Salon' : b.service_name))}</div>
-                    <div class="unsched-meta">
-                        <span class="unsched-contact"><i class="bx bx-phone"></i> ${escapeHtml(b.phone || 'No phone')}</span>
-                        <span class="unsched-duration">${b.duration || 30}m</span>
-                    </div>
-                </div>
-            `).join('');
+                `;
+            }).join('');
         }
 
         document.getElementById('toggleUnscheduledSidebarBtn').addEventListener('click', function() {
@@ -5722,6 +5803,9 @@
             if (opts.appointmentServiceId) {
                 payload.appointment_service_id = Number(opts.appointmentServiceId);
             }
+            if (opts.forceAssign) {
+                payload.force_assign = true;
+            }
 
             fetch(`/appointments/${appointmentId}/reschedule`, {
                     method: 'PATCH',
@@ -5802,13 +5886,19 @@
             e.currentTarget.classList.remove('drag-over');
         }
 
-        function removeCardFromUnscheduledSidebar(id) {
-            const card = document.querySelector(`.cal-unscheduled-card[data-id="${id}"]`);
-            if (card) {
-                card.remove();
-            }
+        function removeCardFromUnscheduledSidebar(id, serviceLineId = null) {
+            const selector = serviceLineId
+                ? `.cal-unscheduled-card[data-id="${id}"][data-service-line-id="${serviceLineId}"]`
+                : `.cal-unscheduled-card[data-id="${id}"]`;
+            document.querySelectorAll(selector).forEach(card => card.remove());
             if (latestData && Array.isArray(latestData.pending_time_bookings)) {
-                latestData.pending_time_bookings = latestData.pending_time_bookings.filter(b => String(b.id) !== String(id));
+                latestData.pending_time_bookings = latestData.pending_time_bookings.filter(b => {
+                    if (String(b.id) !== String(id)) return true;
+                    if (serviceLineId) {
+                        return String(b.appointment_service_id || '') !== String(serviceLineId);
+                    }
+                    return false;
+                });
             }
             const listEl = document.getElementById('unscheduledQueueList');
             const badgeEl = document.getElementById('unscheduledCountBadge');
@@ -5854,7 +5944,9 @@
             draggedSourceSnapshot = null;
 
             if (fromUnscheduled) {
-                removeCardFromUnscheduledSidebar(id);
+                if (snapshot && snapshot.el) {
+                    snapshot.el.classList.add('is-previewing');
+                }
             } else if (snapshot && snapshot.el && latestData && latestData.ui_start) {
                 const targetColSlots = document.querySelector(`.cal-staff-col[data-staff-id="${staffId}"] .cal-slots`);
                 const [sh, sm] = latestData.ui_start.split(':').map(Number);
@@ -5871,9 +5963,15 @@
             }
 
             rescheduleAppointment(id, `${date}T${time}`, staffId, function(ok) {
-                if (!ok) {
+                if (ok) {
                     if (fromUnscheduled) {
-                        loadCalendar();
+                        removeCardFromUnscheduledSidebar(id, serviceLineId);
+                    }
+                } else {
+                    if (fromUnscheduled) {
+                        if (snapshot && snapshot.el) {
+                            snapshot.el.classList.remove('is-previewing', 'dragging');
+                        }
                     } else {
                         revertDraggedCardSmoothly(snapshot);
                     }
@@ -5897,7 +5995,9 @@
             draggedSourceSnapshot = null;
 
             if (fromUnscheduled) {
-                removeCardFromUnscheduledSidebar(id);
+                if (snapshot && snapshot.el) {
+                    snapshot.el.classList.add('is-previewing');
+                }
             } else if (snapshot && snapshot.el && e.currentTarget) {
                 e.currentTarget.appendChild(snapshot.el);
             }
@@ -5905,9 +6005,15 @@
             const hh = String(Math.floor(minutes / 60)).padStart(2, '0');
             const mm = String(minutes % 60).padStart(2, '0');
             rescheduleAppointment(id, `${date}T${hh}:${mm}`, staffId, function(ok) {
-                if (!ok) {
+                if (ok) {
                     if (fromUnscheduled) {
-                        loadCalendar();
+                        removeCardFromUnscheduledSidebar(id, serviceLineId);
+                    }
+                } else {
+                    if (fromUnscheduled) {
+                        if (snapshot && snapshot.el) {
+                            snapshot.el.classList.remove('is-previewing', 'dragging');
+                        }
                     } else {
                         revertDraggedCardSmoothly(snapshot);
                     }

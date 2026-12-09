@@ -173,7 +173,14 @@ class BookingConflictValidator
         }
 
         if (!empty($staff->weekly_off)) {
-            $weeklyOff = is_array($staff->weekly_off) ? $staff->weekly_off : (json_decode((string) $staff->weekly_off, true) ?: []);
+            if (is_array($staff->weekly_off)) {
+                $weeklyOff = $staff->weekly_off;
+            } else {
+                $decoded = json_decode((string) $staff->weekly_off, true);
+                $weeklyOff = is_array($decoded)
+                    ? $decoded
+                    : array_filter(array_map('trim', explode(',', (string) $staff->weekly_off)));
+            }
             $lowerWeekly = array_map(static fn ($d) => strtolower(trim((string) $d)), (array) $weeklyOff);
             if (in_array(strtolower($date->format('l')), $lowerWeekly, true) || in_array(strtolower($date->format('D')), $lowerWeekly, true)) {
                 return ['off' => true, 'kind' => 'full_day', 'reason' => 'Weekly Off'];
@@ -607,6 +614,21 @@ class BookingConflictValidator
      */
     public function branchHasMappedSkillForService(string $branch, int $serviceId): bool
     {
+        return $this->branchHasMappedSkillForServiceIds($branch, [$serviceId]);
+    }
+
+    /**
+     * Check if at least 1 active staff member in $branch holds the skill for ANY of $serviceIds.
+     *
+     * @param  array<int, int>  $serviceIds
+     */
+    public function branchHasMappedSkillForServiceIds(string $branch, array $serviceIds): bool
+    {
+        $ids = array_values(array_unique(array_filter(array_map('intval', $serviceIds))));
+        if (empty($ids)) {
+            return false;
+        }
+
         $canonicalBranch = Customer::normalizeBranch($branch) ?? 'old_airport';
         $branchVariants = array_values(array_unique(array_merge(
             Customer::branchMatchValues($canonicalBranch),
@@ -615,13 +637,50 @@ class BookingConflictValidator
 
         return Staff::active()
             ->whereIn('branch', $branchVariants)
-            ->whereHas('services', fn ($q) => $q->where('services.id', $serviceId))
+            ->whereHas('services', fn ($q) => $q->whereIn('services.id', $ids))
             ->exists();
+    }
+
+    /**
+     * Group catalog Service IDs by normalized lowercase service name so duplicate/length-variant
+     * rows sharing a name (e.g. "Protein Treatment", "Botox Treatment") are treated as one logical service.
+     *
+     * @param  array<int, string>  $serviceNames
+     * @return array<string, array<int, int>>
+     */
+    public function catalogServiceIdsByLowerName(array $serviceNames): array
+    {
+        $concrete = $this->filterConcreteServiceNames($serviceNames);
+        if (empty($concrete)) {
+            return [];
+        }
+
+        $lowerWanted = array_values(array_unique(array_map(
+            static fn (string $n) => mb_strtolower($n),
+            $concrete
+        )));
+
+        $rows = Service::query()
+            ->where(function ($q) use ($concrete, $lowerWanted) {
+                $q->whereIn('name', $concrete)
+                    ->orWhereIn(\Illuminate\Support\Facades\DB::raw('LOWER(TRIM(name))'), $lowerWanted);
+            })
+            ->orderBy('id')
+            ->get(['id', 'name']);
+
+        $grouped = [];
+        foreach ($rows as $svc) {
+            $key = mb_strtolower(trim((string) $svc->name));
+            $grouped[$key][] = (int) $svc->id;
+        }
+
+        return $grouped;
     }
 
     /**
      * Return concrete service names from $serviceNames that $staffId is NOT trained for.
      * Placeholder names ("Decide in Salon", "Choose in Salon", "Services TBD in Salon") are skipped.
+     * Duplicate/length-variant catalog rows sharing the same name are grouped so holding ANY variant ID qualifies.
      * When $branch is provided and a catalog service has 0 skilled active staff mapped in that branch,
      * the graceful unmapped-skill safety fallback permits active branch staff so reception is never dead-ended.
      */
@@ -632,29 +691,39 @@ class BookingConflictValidator
             return [];
         }
 
-        $catalogByLower = Service::whereIn('name', $concrete)
-            ->get()
-            ->keyBy(static fn (Service $s) => strtolower(trim((string) $s->name)));
+        $idsByLower = $this->catalogServiceIdsByLowerName($concrete);
+        $allCatalogIds = [];
+        foreach ($idsByLower as $ids) {
+            foreach ($ids as $id) {
+                $allCatalogIds[] = $id;
+            }
+        }
+        $allCatalogIds = array_values(array_unique($allCatalogIds));
 
-        $qualified = Service::whereIn('name', $concrete)
-            ->whereHas('staff', fn ($q) => $q->where('staff.id', $staffId))
-            ->pluck('name')
-            ->all();
-
-        $qualifiedLower = array_map(static fn ($n) => strtolower(trim((string) $n)), $qualified);
+        $staffSkillIds = empty($allCatalogIds)
+            ? []
+            : \Illuminate\Support\Facades\DB::table('service_staff')
+                ->where('staff_id', $staffId)
+                ->whereIn('service_id', $allCatalogIds)
+                ->pluck('service_id')
+                ->map(static fn ($id) => (int) $id)
+                ->all();
+        $staffSkillSet = array_flip($staffSkillIds);
 
         return array_values(array_filter(
             $concrete,
-            function ($name) use ($qualifiedLower, $branch, $catalogByLower): bool {
-                $lower = strtolower(trim((string) $name));
-                if (in_array($lower, $qualifiedLower, true)) {
-                    return false;
+            function ($name) use ($idsByLower, $staffSkillSet, $branch): bool {
+                $lower = mb_strtolower(trim((string) $name));
+                $matchingIds = $idsByLower[$lower] ?? [];
+
+                foreach ($matchingIds as $sid) {
+                    if (isset($staffSkillSet[$sid])) {
+                        return false;
+                    }
                 }
 
-                if ($branch !== null && $catalogByLower->has($lower)) {
-                    /** @var Service $svcModel */
-                    $svcModel = $catalogByLower->get($lower);
-                    if (!$this->branchHasMappedSkillForService($branch, (int) $svcModel->id)) {
+                if ($branch !== null && !empty($matchingIds)) {
+                    if (!$this->branchHasMappedSkillForServiceIds($branch, $matchingIds)) {
                         return false;
                     }
                 }
@@ -666,6 +735,7 @@ class BookingConflictValidator
 
     /**
      * Find other active staff at $branch who possess ALL of the specified $serviceNames skills.
+     * Handles duplicate/length-variant catalog rows cleanly (matching ANY variant ID per logical service name).
      */
     public function eligibleBranchStaffNames(string $branch, array $serviceNames, ?int $excludeStaffId = null): array
     {
@@ -674,9 +744,14 @@ class BookingConflictValidator
             return [];
         }
 
-        $serviceIds = Service::whereIn('name', $concrete)->pluck('id');
-        if ($serviceIds->count() !== count($concrete)) {
-            return [];
+        $idsByLower = $this->catalogServiceIdsByLowerName($concrete);
+        $requiredGroups = [];
+        foreach ($concrete as $name) {
+            $lower = mb_strtolower(trim((string) $name));
+            if (empty($idsByLower[$lower])) {
+                return [];
+            }
+            $requiredGroups[$lower] = $idsByLower[$lower];
         }
 
         $canonicalBranch = Customer::normalizeBranch($branch) ?? 'old_airport';
@@ -685,15 +760,15 @@ class BookingConflictValidator
             ['both']
         )));
 
-        return Staff::active()
+        $query = Staff::active()
             ->when($excludeStaffId, fn ($q) => $q->where('id', '!=', $excludeStaffId))
-            ->whereIn('branch', $branchVariants)
-            ->whereHas('services', function ($q) use ($serviceIds) {
-                $q->whereIn('services.id', $serviceIds);
-            }, '=', $serviceIds->count())
-            ->orderBy('name')
-            ->pluck('name')
-            ->all();
+            ->whereIn('branch', $branchVariants);
+
+        foreach ($requiredGroups as $groupIds) {
+            $query->whereHas('services', fn ($q) => $q->whereIn('services.id', $groupIds));
+        }
+
+        return $query->orderBy('name')->pluck('name')->all();
     }
 
     /**
@@ -1097,6 +1172,149 @@ class BookingConflictValidator
         return $filtered;
     }
 
+    /**
+     * Format a compact human time window such as "5:00–6:30 PM" or "11:30 AM–1:00 PM".
+     */
+    public function formatCompactTimeRange(Carbon $start, Carbon $end): string
+    {
+        if ($start->format('A') === $end->format('A')) {
+            return $start->format('g:i') . '–' . $end->format('g:i A');
+        }
+
+        return $start->format('g:i A') . '–' . $end->format('g:i A');
+    }
+
+    /**
+     * Evaluate a single active branch staff member for a specific service list and time slot,
+     * returning exact availability status and concise human-readable reason labels.
+     *
+     * @param  array<int, string>  $serviceNames
+     * @return array<string, mixed>
+     */
+    public function evaluateStaffForSlot(
+        Staff $staff,
+        Carbon $start,
+        int $duration,
+        string $branch,
+        array $serviceNames = [],
+        ?int $excludeAppointmentId = null,
+        ?int $excludeAppointmentServiceId = null,
+        bool $skipSkillCheck = false
+    ): array {
+        $canonicalBranch = Customer::normalizeBranch($branch) ?? 'old_airport';
+        $concreteNames = $skipSkillCheck ? [] : $this->filterConcreteServiceNames($serviceNames);
+
+        // 1. Shift / Leave / Absent / Weekly Off / Outside shift
+        $shiftEval = $this->evaluateShiftWindow($staff, $start, $duration, $canonicalBranch);
+        if ($shiftEval['status'] === 'off') {
+            $rawReason = trim((string) ($shiftEval['reason'] ?? 'Off Shift'));
+            $conciseReason = match (strtolower($rawReason)) {
+                'outside scheduled shift', 'outside working hours', 'off shift', 'off duty', 'day off' => 'Off Shift',
+                'weekly off' => 'Weekly Off',
+                'on leave' => 'On Leave',
+                'sick' => 'Sick',
+                'absent' => 'Absent',
+                default => $rawReason !== '' ? $rawReason : 'Off Shift',
+            };
+
+            return [
+                'id' => (int) $staff->id,
+                'name' => $staff->name,
+                'available' => false,
+                'is_overtime' => false,
+                'overtime_minutes' => 0,
+                'shift_end' => null,
+                'reason_code' => self::REASON_STAFF_OFF,
+                'reason_label' => $conciseReason,
+                'missing_services' => [],
+                'warning_message' => "{$staff->name} is marked {$conciseReason} for this slot.",
+            ];
+        }
+
+        // 2. Manual Staff Block
+        $blockOverlap = $this->findOverlappingStaffBlock((int) $staff->id, $start, $duration);
+        if ($blockOverlap !== null) {
+            $rangeLabel = $this->formatCompactTimeRange($blockOverlap['start'], $blockOverlap['end']);
+
+            return [
+                'id' => (int) $staff->id,
+                'name' => $staff->name,
+                'available' => false,
+                'is_overtime' => false,
+                'overtime_minutes' => 0,
+                'shift_end' => $shiftEval['shift_end'],
+                'reason_code' => self::REASON_STAFF_OFF,
+                'reason_label' => "Blocked {$rangeLabel}",
+                'missing_services' => [],
+                'warning_message' => "{$staff->name} is blocked {$rangeLabel}.",
+            ];
+        }
+
+        // 3. Overlapping Active Appointment (excluding current booking/slice)
+        $busyOverlap = $this->findOverlappingAppointment(
+            (int) $staff->id,
+            $start,
+            $duration,
+            $excludeAppointmentId,
+            $excludeAppointmentServiceId
+        );
+        if ($busyOverlap !== null) {
+            $rangeLabel = $this->formatCompactTimeRange($busyOverlap['start'], $busyOverlap['end']);
+
+            return [
+                'id' => (int) $staff->id,
+                'name' => $staff->name,
+                'available' => false,
+                'is_overtime' => false,
+                'overtime_minutes' => 0,
+                'shift_end' => $shiftEval['shift_end'],
+                'reason_code' => self::REASON_STAFF_BUSY,
+                'reason_label' => "Busy {$rangeLabel}",
+                'missing_services' => [],
+                'warning_message' => "{$staff->name} is busy {$rangeLabel}.",
+            ];
+        }
+
+        // 4. Skill Eligibility (gracefully skips unmapped branch services & handles duplicate catalog names)
+        if (!empty($concreteNames)) {
+            $unskilled = $this->unskilledServices((int) $staff->id, $concreteNames, $canonicalBranch);
+            if (!empty($unskilled)) {
+                $missingList = implode(', ', $unskilled);
+
+                return [
+                    'id' => (int) $staff->id,
+                    'name' => $staff->name,
+                    'available' => false,
+                    'is_overtime' => (bool) $shiftEval['is_overtime'],
+                    'overtime_minutes' => (int) ($shiftEval['overtime_minutes'] ?? 0),
+                    'shift_end' => $shiftEval['shift_end'],
+                    'reason_code' => self::REASON_MISSING_SKILL,
+                    'reason_label' => 'Skill mismatch',
+                    'missing_services' => $unskilled,
+                    'warning_message' => "{$staff->name} does not have the mapped skill for {$missingList}.",
+                ];
+            }
+        }
+
+        $isOvertime = (bool) $shiftEval['is_overtime'];
+        $otMinutes = (int) ($shiftEval['overtime_minutes'] ?? 0);
+
+        return [
+            'id' => (int) $staff->id,
+            'name' => $staff->name,
+            'available' => true,
+            'is_overtime' => $isOvertime,
+            'overtime_minutes' => $otMinutes,
+            'shift_end' => $shiftEval['shift_end'],
+            'reason_code' => $isOvertime ? 'overtime' : 'available',
+            'reason_label' => $isOvertime ? "Available (OT +{$otMinutes}m)" : 'Available',
+            'missing_services' => [],
+            'warning_message' => $isOvertime
+                ? "{$staff->name} will run +{$otMinutes}m past shift end ({$shiftEval['shift_end']})."
+                : null,
+        ];
+    }
+
     public function totalServiceDuration(array $serviceNames): int
     {
         $concrete = $this->filterConcreteServiceNames($serviceNames);
@@ -1104,6 +1322,36 @@ class BookingConflictValidator
             return 30;
         }
 
-        return (int) (Service::whereIn('name', $concrete)->sum('duration') ?: 30);
+        $lowerWanted = array_values(array_unique(array_map(
+            static fn (string $n) => mb_strtolower($n),
+            $concrete
+        )));
+
+        // Deduplicate by normalized service name so length-tiered catalog rows sharing the same
+        // name (e.g. 4 x "Botox Treatment" @ 210m = 840m) are NEVER summed together.
+        $catalogRows = Service::query()
+            ->where(function ($q) use ($concrete, $lowerWanted) {
+                $q->whereIn('name', $concrete)
+                    ->orWhereIn(\Illuminate\Support\Facades\DB::raw('LOWER(TRIM(name))'), $lowerWanted);
+            })
+            ->orderBy('id')
+            ->get(['id', 'name', 'duration']);
+
+        $durationByLower = [];
+        foreach ($catalogRows as $svc) {
+            $key = mb_strtolower(trim((string) $svc->name));
+            $dur = (int) ($svc->duration ?? 0);
+            if (!isset($durationByLower[$key]) && $dur > 0) {
+                $durationByLower[$key] = $dur;
+            }
+        }
+
+        $total = 0;
+        foreach ($concrete as $name) {
+            $key = mb_strtolower($name);
+            $total += $durationByLower[$key] ?? 0;
+        }
+
+        return $total > 0 ? $total : 30;
     }
 }
