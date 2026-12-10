@@ -14,11 +14,15 @@ class StaffComplaintController extends Controller
 {
     public function store(Request $request)
     {
-        $validated = $this->validated($request);
+        $isAdmin = (bool) $request->user()?->isAdmin();
+        $validated = $this->validated($request, $isAdmin);
         $staffIds = $validated['staff_ids'];
         unset($validated['staff_ids']);
         $validated = $this->resolveCustomer($validated);
 
+        if (!$isAdmin) {
+            unset($validated['is_staff_mistake'], $validated['resolved_at']);
+        }
         $validated['deduction_applied'] = 'N';
         $validated['deduction_amount'] = null;
         $validated['created_by'] = auth()->id();
@@ -39,6 +43,27 @@ class StaffComplaintController extends Controller
 
     public function update(Request $request, StaffComplaint $staffComplaint)
     {
+        $isAdmin = (bool) $request->user()?->isAdmin();
+        $hrAttemptFields = [
+            'is_staff_mistake',
+            'staff_mistake',
+            'resolved_at',
+            'deduction',
+            'deduction_applied',
+            'deduction_amount',
+            'notice',
+            'hr_resolution',
+            'resolutions',
+            'staff',
+        ];
+
+        if (!$isAdmin
+            && $request->hasAny($hrAttemptFields)
+            && !$request->hasAny(['staff_ids', 'what_happened', 'description', 'corrective_action', 'manager_feedback'])
+        ) {
+            abort(403, 'Only Admin users can submit or edit HR Resolutions.');
+        }
+
         if (!$request->has('staff_ids') && $request->hasAny(['what_happened', 'corrective_action', 'manager_feedback'])) {
             $data = $request->validate([
                 'what_happened' => 'required|string|max:5000',
@@ -72,14 +97,23 @@ class StaffComplaintController extends Controller
             return redirect()->route('staffs.index', ['tab' => 'complaints'])->with('success', 'Complaint details updated.');
         }
 
-        $validated = $this->validated($request);
+        $validated = $this->validated($request, $isAdmin);
         $staffIds = $validated['staff_ids'];
         unset($validated['staff_ids']);
         $validated = $this->resolveCustomer($validated);
 
+        if (!$isAdmin) {
+            unset(
+                $validated['is_staff_mistake'],
+                $validated['resolved_at'],
+                $validated['deduction_applied'],
+                $validated['deduction_amount'],
+            );
+        }
+
         $staffComplaint->update($validated);
         $staffComplaint->staffMembers()->sync($staffIds);
-        if ($request->has('deduction_applied')) {
+        if ($isAdmin && $request->has('deduction_applied')) {
             $this->syncDeduction($staffComplaint, $staffIds);
         }
 
@@ -103,6 +137,8 @@ class StaffComplaintController extends Controller
      */
     public function resolve(Request $request, StaffComplaint $staffComplaint)
     {
+        abort_unless($request->user()?->isAdmin(), 403, 'Only Admin users can submit or edit HR Resolutions.');
+
         $validated = $request->validate([
             'staff' => 'required|array|min:1',
             'staff.*.mistake' => 'nullable|in:yes,no,1,0,true,false,Y,N',
@@ -216,6 +252,8 @@ class StaffComplaintController extends Controller
      */
     public function generateNotice(Request $request, StaffComplaint $staffComplaint)
     {
+        abort_unless($request->user()?->isAdmin(), 403, 'Only Admin users can submit or edit HR Resolutions.');
+
         $validated = $request->validate([
             'staff_ids' => 'required|array|min:1',
             'staff_ids.*' => [Rule::exists('staff', 'id')],
@@ -258,8 +296,10 @@ class StaffComplaintController extends Controller
      * taken" text for the Generate Staff Notice modal. Always succeeds —
      * falls back to a plain template if Gemini isn't configured or errors.
      */
-    public function draftNoticeAi(StaffComplaint $staffComplaint, GeminiNoticeDrafter $drafter)
+    public function draftNoticeAi(Request $request, StaffComplaint $staffComplaint, GeminiNoticeDrafter $drafter)
     {
+        abort_unless($request->user()?->isAdmin(), 403, 'Only Admin users can submit or edit HR Resolutions.');
+
         $draft = $drafter->draft($staffComplaint->load(['staffMembers', 'service']));
 
         return response()->json([
@@ -348,9 +388,9 @@ class StaffComplaintController extends Controller
         }
     }
 
-    private function validated(Request $request): array
+    private function validated(Request $request, bool $allowHrFields = false): array
     {
-        $data = $request->validate([
+        $rules = [
             'staff_ids' => 'required|array|min:1',
             'staff_ids.*' => [Rule::exists('staff', 'id')],
             'complaint_date' => 'required|date',
@@ -364,10 +404,15 @@ class StaffComplaintController extends Controller
             'description' => 'nullable|string|max:5000',
             'corrective_action' => 'nullable|string|max:5000',
             'manager_feedback' => 'nullable|string|max:5000',
-            'is_staff_mistake' => 'nullable|boolean',
-            'deduction_applied' => ['nullable', Rule::in(['Y', 'N'])],
-            'deduction_amount' => 'nullable|required_if:deduction_applied,Y|numeric|min:0',
-        ]);
+        ];
+
+        if ($allowHrFields) {
+            $rules['is_staff_mistake'] = 'nullable|boolean';
+            $rules['deduction_applied'] = ['nullable', Rule::in(['Y', 'N'])];
+            $rules['deduction_amount'] = 'nullable|required_if:deduction_applied,Y|numeric|min:0';
+        }
+
+        $data = $request->validate($rules);
 
         $whatHappened = trim((string) ($data['what_happened'] ?? $data['description'] ?? ''));
         if ($whatHappened === '') {
@@ -379,8 +424,11 @@ class StaffComplaintController extends Controller
         $data['what_happened'] = $whatHappened;
         $data['description'] = $whatHappened;
 
-        if (!array_key_exists('deduction_applied', $data) || $data['deduction_applied'] === null) {
+        if (!$allowHrFields || !array_key_exists('deduction_applied', $data) || $data['deduction_applied'] === null) {
             unset($data['deduction_applied'], $data['deduction_amount']);
+        }
+        if (!$allowHrFields) {
+            unset($data['is_staff_mistake'], $data['resolved_at']);
         }
 
         return $data;

@@ -56,6 +56,7 @@ class ServiceController extends Controller
             'services:id,name,category_id,price,duration',
             'services.category:id,name',
             'creator:id,name',
+            'quotaParent:id,title,campaign_group',
         ])
             ->orderByDesc('is_active')
             ->orderBy('valid_until')

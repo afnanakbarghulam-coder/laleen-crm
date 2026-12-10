@@ -29,6 +29,7 @@
         'todayQatar' => $todayQatar,
         'canEditOffers' => $canEditOffers,
         'canManageOfferGraphics' => $canManageOfferGraphics ?? false,
+        'canManageOfferPlan' => $canManageOfferPlan ?? false,
         'combos' => $combos,
         'freebiePackages' => $freebiePackages,
         'catalogServices' => $catalogServices ?? collect(),

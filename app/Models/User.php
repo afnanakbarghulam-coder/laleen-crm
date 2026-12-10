@@ -583,6 +583,31 @@ class User extends Authenticatable
     }
 
     /**
+     * Whether this user may access the Monthly Offers Plan Board, Execution & Assets drawer tab,
+     * update inline sales-plan statuses/quotas, and upload/replace/delete offer flyers.
+     * Granted to Admin, full `services` editors, Ops Lead, Marketing Specialist, Social Media Editor,
+     * and Sales Coordinator. Strictly denied for Chat Agent, Salon Manager (read-only services),
+     * Salon Staff, and Legal Team.
+     */
+    public function canManageMonthlyOfferPlan(): bool
+    {
+        if ($this->isLegalTeam() || $this->isSalonStaff()) {
+            return false;
+        }
+
+        $role = strtolower(trim((string) $this->role));
+
+        return $this->isAdmin()
+            || $this->canEdit('services')
+            || in_array($role, [
+                'ops_lead',
+                'marketing_specialist',
+                'social_media_editor',
+                'sales_coordinator',
+            ], true);
+    }
+
+    /**
      * Whether this user may add, edit, or reorder treatment steps on catalog services
      * via PATCH /services/{service}/steps without exposing pricing or delete controls.
      */

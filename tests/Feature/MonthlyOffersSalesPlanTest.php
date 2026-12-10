@@ -1,0 +1,455 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\MonthlyOffer;
+use App\Models\Service;
+use App\Models\Staff;
+use App\Models\User;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Storage;
+use Tests\TestCase;
+
+class MonthlyOffersSalesPlanTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private User $admin;
+    private User $opsLead;
+    private User $marketing;
+    private User $socialEditor;
+    private User $salesCoordinator;
+    private User $chatAgent;
+    private User $salonManager;
+    private User $salonStaff;
+    private User $legalTeam;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        $this->admin = User::factory()->create([
+            'name' => 'Admin User',
+            'role' => 'admin',
+            'is_active' => true,
+        ]);
+
+        $this->opsLead = $this->makeRoleUser('ops_lead');
+        $this->marketing = $this->makeRoleUser('marketing_specialist');
+        $this->socialEditor = $this->makeRoleUser('social_media_editor');
+        $this->salesCoordinator = $this->makeRoleUser('sales_coordinator');
+        $this->chatAgent = $this->makeRoleUser('agent');
+        $this->salonManager = $this->makeRoleUser('salon_manager');
+        $this->salonStaff = $this->makeRoleUser('salon_staff');
+        Staff::create([
+            'name' => $this->salonStaff->name,
+            'email' => $this->salonStaff->email,
+            'branch' => 'old_airport',
+            'role' => 'Stylist',
+            'user_id' => $this->salonStaff->id,
+            'status' => 'active',
+        ]);
+        $this->legalTeam = $this->makeRoleUser('legal_team');
+    }
+
+    private function makeRoleUser(string $role): User
+    {
+        return User::factory()->create([
+            'name' => ucwords(str_replace('_', ' ', $role)),
+            'role' => $role,
+            'is_active' => true,
+            'permissions' => User::defaultPermissionsForRole($role),
+        ]);
+    }
+
+    public function test_five_column_plan_board_multi_select_channels_graphic_post_labels_and_offer_details_drawer(): void
+    {
+        $this->artisan('offers:sync-december-plan', ['--year' => 2026])->assertSuccessful();
+
+        $offers = MonthlyOffer::all();
+        $this->assertCount(20, $offers);
+
+        // Verify legacy channel strategy mapping to canonical multi-select channels
+        $this->assertSame(['Paid ads'], MonthlyOffer::mapLegacyStrategyToChannels('paid_ad_hero'));
+        $this->assertSame(['Organic'], MonthlyOffer::mapLegacyStrategyToChannels('organic_upsell'));
+        $this->assertSame(['Stories'], MonthlyOffer::mapLegacyStrategyToChannels('stories_only'));
+        $this->assertSame(['Organic', 'Paid ads'], MonthlyOffer::mapLegacyStrategyToChannels('optional_boost'));
+
+        // Verify metrics count offers including Paid ads & sum Vid/Ads uncapped across all offers
+        $metrics = MonthlyOffer::computePlanMetrics($offers);
+        $this->assertSame(20, $metrics['offers_in_plan']);
+        // 9 paid_ad_hero + 2 optional_boost (mapped to ['Organic', 'Paid ads']) = 11 offers running Paid ads
+        $expectedPaidAds = $offers->filter(fn (MonthlyOffer $o) => $o->includesPaidAds())->count();
+        $this->assertSame($expectedPaidAds, $metrics['paid_ads_count']);
+        $this->assertGreaterThanOrEqual(9, $metrics['paid_ads_count']);
+        $this->assertSame(0, $metrics['videos_done']);
+        $this->assertSame(0, $metrics['ad_creatives_done']);
+
+        // Plan Board view & 5 columns visible to all 5 authorized plan-management roles; ZERO Organic & Open or Execution & Assets
+        foreach ([$this->admin, $this->opsLead, $this->marketing, $this->socialEditor, $this->salesCoordinator] as $planner) {
+            $res = $this->actingAs($planner)
+                ->get(route('offers.index', ['view' => 'plan']))
+                ->assertOk()
+                ->assertSee('id="moChannelFilter"', false)
+                ->assertSee('Paid ads')
+                ->assertSee('Organic')
+                ->assertSee('Stories')
+                ->assertSee('Social Media Post/Reel')
+                ->assertSee('Home Service')
+                ->assertSee('id="moPlanBoardWrap"', false)
+                ->assertSee('id="moPlanMetricsStrip"', false)
+                ->assertSee('Paid Ads')
+                ->assertSee('Graphic Post')
+                ->assertSee('Graphic Posts &middot; Vid', false)
+                ->assertSee('graphic post fix needed')
+                ->assertSee('id="moChannelPopover"', false)
+                ->assertSee('Sales Playbook')
+                ->assertSee('Offer Details')
+                ->assertSee('Services Included')
+                ->assertSee('Pricing Breakdown')
+                ->assertSee('Validity, Branches &amp; Terms', false)
+                ->assertSee('Home Service Beauty Packages')
+                ->assertDontSee('Organic &amp; Open', false)
+                ->assertDontSee('Execution &amp; Assets', false)
+                ->assertDontSee('id="moExecutionForm"', false)
+                ->assertDontSee('id="moDrawerPrimaryExecution"', false)
+                ->assertDontSee('Paid Ad Heroes')
+                ->assertDontSee('Shared (Bridal &amp; Glam)', false)
+                ->assertDontSee('>Flyer<', false);
+            $res->assertSee('Wave 1 · QND (Dec 10–20)', false);
+        }
+
+        // Read-only roles see Cards + Sales Playbook + Offer Details, NEVER Plan Board
+        foreach ([$this->chatAgent, $this->salonManager, $this->salonStaff] as $viewer) {
+            $this->actingAs($viewer)
+                ->get(route('offers.index'))
+                ->assertOk()
+                ->assertSee('id="moChannelFilter"', false)
+                ->assertSee('Home Service')
+                ->assertSee('Sales Playbook')
+                ->assertSee('Offer Details')
+                ->assertSee('Services Included')
+                ->assertSee('Pricing Breakdown')
+                ->assertDontSee('id="moPlanBoardWrap"', false)
+                ->assertDontSee('Execution &amp; Assets', false);
+        }
+    }
+
+    public function test_multi_select_channels_uncapped_vid_ads_steppers_and_rbac(): void
+    {
+        $this->artisan('offers:sync-december-plan', ['--year' => 2026])->assertSuccessful();
+
+        $haircut = MonthlyOffer::where('title', 'Signature Haircut & Blowdry Setting + 1 Free Service')->firstOrFail();
+        $royalBridal = MonthlyOffer::where('title', 'Royal Bridal / Reception Complete')->firstOrFail();
+
+        // 1. Multi-select channels persist cleanly in JSON array (1 or multiple options)
+        $this->actingAs($this->marketing)
+            ->patchJson(route('offers.plan.update', $haircut), [
+                'channels' => ['Paid ads', 'Stories', 'Social Media Post/Reel'],
+            ])
+            ->assertOk()
+            ->assertJsonPath('ok', true)
+            ->assertJsonPath('offer.channels', ['Paid ads', 'Stories', 'Social Media Post/Reel'])
+            ->assertJsonPath('offer.includes_paid_ads', true);
+
+        $haircut->refresh();
+        $this->assertSame(['Paid ads', 'Stories', 'Social Media Post/Reel'], $haircut->channels);
+
+        // Empty or invalid channel array is rejected with 422
+        $this->actingAs($this->admin)
+            ->patchJson(route('offers.plan.update', $haircut), ['channels' => []])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['channels']);
+
+        $this->actingAs($this->admin)
+            ->patchJson(route('offers.plan.update', $haircut), ['channels' => ['Invalid Channel']])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['channels.0']);
+
+        // 2. Uncapped Vid & Ads increments freely past old target (2, 3, 5, 750) with no max cap
+        $this->actingAs($this->socialEditor)
+            ->patchJson(route('offers.plan.update', $haircut), [
+                'videos_done' => 5,
+                'ad_creatives_done' => 9,
+                'flyer_status' => MonthlyOffer::FLYER_READY,
+                'flyer_audit_note' => null,
+            ])
+            ->assertOk()
+            ->assertJsonPath('offer.videos_done', 5)
+            ->assertJsonPath('offer.ad_creatives_done', 9)
+            ->assertJsonPath('offer.flyer_status', 'ready')
+            ->assertJsonPath('offer.flyer_audit_note', null);
+
+        // Even very large uncapped counts (e.g., 750) and previously-shared rows persist and sum cleanly
+        $this->actingAs($this->opsLead)
+            ->patchJson(route('offers.plan.update', $royalBridal), [
+                'videos_done' => 750,
+                'ad_creatives_done' => 12,
+                'workflow_status' => MonthlyOffer::WORKFLOW_LIVE,
+            ])
+            ->assertOk()
+            ->assertJsonPath('offer.videos_done', 750)
+            ->assertJsonPath('offer.ad_creatives_done', 12)
+            ->assertJsonPath('offer.workflow_status', 'live');
+
+        $metrics = MonthlyOffer::computePlanMetrics(MonthlyOffer::all());
+        $this->assertSame(755, $metrics['videos_done']);
+        $this->assertSame(21, $metrics['ad_creatives_done']);
+
+        // Negative values rejected with 422
+        $this->actingAs($this->admin)
+            ->patchJson(route('offers.plan.update', $haircut), ['videos_done' => -1])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['videos_done']);
+
+        // Sales Coordinator can update workflow status
+        $this->actingAs($this->salesCoordinator)
+            ->patchJson(route('offers.plan.update', $haircut), [
+                'workflow_status' => MonthlyOffer::WORKFLOW_LIVE,
+            ])
+            ->assertOk()
+            ->assertJsonPath('offer.workflow_status', 'live');
+
+        // 3. Unauthorized roles get 403
+        foreach ([$this->chatAgent, $this->salonManager, $this->salonStaff, $this->legalTeam] as $blocked) {
+            $this->actingAs($blocked)
+                ->patchJson(route('offers.plan.update', $haircut), [
+                    'channels' => ['Organic'],
+                    'videos_done' => 9,
+                ])
+                ->assertForbidden();
+        }
+    }
+
+    public function test_offer_details_structured_service_items_and_catalog_pricing_comparison(): void
+    {
+        $svc1 = Service::create(['name' => 'Luxury Keratin Treatment', 'price' => 350, 'duration' => 120]);
+        $svc2 = Service::create(['name' => 'Signature Blowdry', 'price' => 120, 'duration' => 45]);
+        $today = Carbon::now('Asia/Qatar');
+
+        $payload = [
+            'title' => 'Winter Silk Hair Offer',
+            'category' => 'hair',
+            'offer_type' => 'standalone',
+            'service_ids' => [$svc1->id, $svc2->id],
+            'service_items_present' => '1',
+            'service_items' => [
+                ['name' => 'Scalp Detox Steam', 'detail' => '20 min', 'is_free' => '1'],
+                ['name' => 'Argan Gloss Mask', 'detail' => 'Included', 'is_free' => '0'],
+            ],
+            'channels' => ['Paid ads', 'Stories', 'Social Media Post/Reel'],
+            'promo_price_qar' => 299,
+            'price_label' => '299 QAR',
+            'branch_scope' => 'all',
+            'valid_from' => $today->copy()->subDay()->toDateString(),
+            'valid_until' => $today->copy()->addDays(15)->toDateString(),
+            'terms_and_conditions' => "Advance booking required\nValid all week",
+            'flyer_status' => MonthlyOffer::FLYER_FIX_NEEDED,
+            'flyer_audit_note' => 'Verify phone number on graphic post',
+            'dream_outcome' => 'Mirror-smooth hair',
+            'problem_solved' => 'Fixes frizz',
+            'core_value_additions' => 'Keratin + blowout',
+            'value_stack_bonuses' => 'Free scalp detox',
+            'conditional_guarantee' => '7-day touch-up',
+            'transparent_pricing' => 'Short 299 QAR · Long 399 QAR',
+            'capacity_scarcity' => '15 slots weekly',
+            'is_active' => '1',
+        ];
+
+        $this->actingAs($this->admin)
+            ->post(route('offers.store'), $payload)
+            ->assertRedirect(route('services.index', ['tab' => 'offers']));
+
+        $offer = MonthlyOffer::where('title', 'Winter Silk Hair Offer')->with('services')->firstOrFail();
+        $this->assertSame(['Paid ads', 'Stories', 'Social Media Post/Reel'], $offer->channels);
+        $this->assertCount(2, $offer->service_items);
+        $this->assertSame('Scalp Detox Steam', $offer->service_items[0]['name']);
+        $this->assertTrue($offer->service_items[0]['is_free']);
+        $this->assertSame('Verify phone number on graphic post', $offer->flyer_audit_note);
+
+        $playbook = $offer->toPlaybookPayload($today);
+        $this->assertCount(4, $playbook['offer_details_services']);
+        $this->assertEquals(470.0, $playbook['catalog_pricing']['regular_value_qar']);
+        $this->assertEquals(171.0, $playbook['catalog_pricing']['savings_qar']);
+        $this->assertSame(36, $playbook['catalog_pricing']['savings_pct']);
+        $this->assertArrayNotHasKey('original_value_qar', $playbook);
+    }
+
+    public function test_private_graphic_post_upload_replace_preview_download_validation_rbac_and_orphan_cleanup(): void
+    {
+        Storage::fake('local');
+        $this->artisan('offers:sync-december-plan', ['--year' => 2026])->assertSuccessful();
+
+        $offer = MonthlyOffer::where('title', 'Winter Skin & Herbal Scalp Reset Combo')->firstOrFail();
+        $this->assertSame(MonthlyOffer::FLYER_TO_DESIGN, $offer->flyer_status);
+
+        // 1. Upload PNG graphic post as Social Media Editor -> stored under local/offer-flyers, status moves to ready
+        $png = UploadedFile::fake()->image('winter-glow.png', 1080, 1350);
+        $this->actingAs($this->socialEditor)
+            ->postJson(route('offers.flyer.upload', $offer), ['file' => $png])
+            ->assertOk()
+            ->assertJsonPath('ok', true)
+            ->assertJsonPath('flyer_name', 'winter-glow.png')
+            ->assertJsonPath('flyer_is_image', true)
+            ->assertJsonPath('flyer_status', 'ready');
+
+        $offer->refresh();
+        $firstPath = $offer->flyer_path;
+        $this->assertNotNull($firstPath);
+        $this->assertStringStartsWith('offer-flyers/', $firstPath);
+        Storage::disk('local')->assertExists($firstPath);
+
+        // 2. Replace with PDF graphic post as Ops Lead -> old PNG removed cleanly
+        $pdf = UploadedFile::fake()->create('winter-glow-v2.pdf', 320, 'application/pdf');
+        $this->actingAs($this->opsLead)
+            ->postJson(route('offers.flyer.upload', $offer), ['file' => $pdf])
+            ->assertOk()
+            ->assertJsonPath('flyer_name', 'winter-glow-v2.pdf')
+            ->assertJsonPath('flyer_is_image', false);
+
+        $offer->refresh();
+        $secondPath = $offer->flyer_path;
+        $this->assertNotSame($firstPath, $secondPath);
+        Storage::disk('local')->assertMissing($firstPath);
+        Storage::disk('local')->assertExists($secondPath);
+
+        // 3. Invalid file rejected with 422
+        $badFile = UploadedFile::fake()->create('malware.txt', 10, 'text/plain');
+        $this->actingAs($this->admin)
+            ->postJson(route('offers.flyer.upload', $offer), ['file' => $badFile])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['file']);
+
+        // 4. Preview & Download: 200 for operational viewers (incl. Salon Staff), 403 for Legal Team
+        foreach ([$this->admin, $this->chatAgent, $this->salonManager, $this->salonStaff] as $viewer) {
+            $inline = $this->actingAs($viewer)
+                ->get(route('offers.flyer.show', $offer))
+                ->assertOk();
+            $this->assertStringContainsString('inline', (string) $inline->headers->get('Content-Disposition'));
+
+            $dl = $this->actingAs($viewer)
+                ->get(route('offers.flyer.show', ['monthlyOffer' => $offer->id, 'download' => 1]))
+                ->assertOk();
+            $this->assertStringContainsString('attachment', (string) $dl->headers->get('Content-Disposition'));
+        }
+
+        $this->actingAs($this->legalTeam)
+            ->get(route('offers.flyer.show', $offer))
+            ->assertForbidden();
+
+        // 5. Unauthorized upload / delete returns 403
+        foreach ([$this->chatAgent, $this->salonManager, $this->salonStaff, $this->legalTeam] as $blocked) {
+            $this->actingAs($blocked)
+                ->postJson(route('offers.flyer.upload', $offer), ['file' => UploadedFile::fake()->image('nope.png')])
+                ->assertForbidden();
+            $this->actingAs($blocked)
+                ->deleteJson(route('offers.flyer.destroy', $offer))
+                ->assertForbidden();
+        }
+        Storage::disk('local')->assertExists($secondPath);
+
+        // 6. Delete graphic post removes file & nulls columns
+        $this->actingAs($this->marketing)
+            ->deleteJson(route('offers.flyer.destroy', $offer))
+            ->assertOk()
+            ->assertJsonPath('ok', true)
+            ->assertJsonPath('offer.has_flyer', false);
+
+        $offer->refresh();
+        $this->assertNull($offer->flyer_path);
+        $this->assertNull($offer->flyer_name);
+        Storage::disk('local')->assertMissing($secondPath);
+        $this->actingAs($this->admin)->get(route('offers.flyer.show', $offer))->assertNotFound();
+
+        // 7. Deleting offer automatically deletes any stored graphic post file (zero orphans)
+        $third = UploadedFile::fake()->image('cleanup-check.webp', 600, 600);
+        $this->actingAs($this->admin)
+            ->postJson(route('offers.flyer.upload', $offer), ['file' => $third])
+            ->assertOk();
+        $thirdPath = $offer->fresh()->flyer_path;
+        Storage::disk('local')->assertExists($thirdPath);
+
+        $this->actingAs($this->admin)->delete(route('offers.destroy', $offer))->assertRedirect();
+        Storage::disk('local')->assertMissing($thirdPath);
+    }
+
+    public function test_sync_december_plan_command_is_idempotent_preserves_existing_prices_and_channels(): void
+    {
+        // Pre-seed two existing CRM offers with custom confirmed numeric prices and multi-select channels
+        $existingBridal = MonthlyOffer::create([
+            'title' => 'Complete Bridal Full Package (Prep + Wedding Day)',
+            'offer_type' => MonthlyOffer::TYPE_STANDALONE,
+            'category' => MonthlyOffer::CATEGORY_MAKEUP,
+            'promo_price_qar' => 2750,
+            'branch_scope' => 'all',
+            'channels' => ['Paid ads', 'Social Media Post/Reel'],
+            'valid_from' => '2026-12-01',
+            'valid_until' => '2026-12-31',
+            'terms_and_conditions' => 'Existing bridal T&C',
+            'dream_outcome' => 'Existing dream outcome',
+            'problem_solved' => 'Existing problem',
+            'core_value_additions' => 'Existing core',
+            'value_stack_bonuses' => 'Existing bonus',
+            'conditional_guarantee' => 'Existing guarantee',
+            'transparent_pricing' => 'Existing pricing',
+            'capacity_scarcity' => 'Existing scarcity',
+            'is_active' => true,
+        ]);
+
+        $existingWinter = MonthlyOffer::create([
+            'title' => 'Winter Skin & Herbal Scalp Reset Combo',
+            'offer_type' => MonthlyOffer::TYPE_STANDALONE,
+            'category' => MonthlyOffer::CATEGORY_SKIN,
+            'promo_price_qar' => 320,
+            'branch_scope' => 'all',
+            'valid_from' => '2026-12-01',
+            'valid_until' => '2026-12-31',
+            'terms_and_conditions' => 'Existing winter T&C',
+            'dream_outcome' => 'Existing winter dream',
+            'problem_solved' => 'Existing winter problem',
+            'core_value_additions' => 'Existing winter core',
+            'value_stack_bonuses' => 'Existing winter bonus',
+            'conditional_guarantee' => 'Existing winter guarantee',
+            'transparent_pricing' => 'Existing winter pricing',
+            'capacity_scarcity' => 'Existing winter scarcity',
+            'is_active' => true,
+        ]);
+
+        // Run command TWICE to verify strict idempotency
+        $this->artisan('offers:sync-december-plan', ['--year' => 2026])->assertSuccessful();
+        $this->artisan('offers:sync-december-plan', ['--year' => 2026])->assertSuccessful();
+
+        $this->assertSame(20, MonthlyOffer::count());
+
+        // Existing custom prices & multi-select channels were NEVER overwritten
+        $existingBridal->refresh();
+        $this->assertEquals(2750.0, $existingBridal->promo_price_qar);
+        $this->assertSame('2,750 QAR', $existingBridal->displayPriceLabel());
+        $this->assertSame(['Paid ads', 'Social Media Post/Reel'], $existingBridal->channels);
+
+        $existingWinter->refresh();
+        $this->assertEquals(320.0, $existingWinter->promo_price_qar);
+        $this->assertSame('320 QAR', $existingWinter->displayPriceLabel());
+        $this->assertSame(['Paid ads'], $existingWinter->channels);
+        $this->assertNotSame('Price TBD', $existingWinter->price_label);
+
+        // Unpriced TBD offers receive 'Price TBD'
+        foreach (['Luxury Services Offer', 'Full Body Wax', 'Hydra Facial', 'Nails Extension'] as $tbdTitle) {
+            $tbdOffer = MonthlyOffer::where('title', $tbdTitle)->firstOrFail();
+            $this->assertSame('Price TBD', $tbdOffer->price_label);
+            $this->assertSame('Price TBD', $tbdOffer->displayPriceLabel());
+        }
+
+        // Critical graphic post audit notes are populated accurately
+        $highlights = MonthlyOffer::where('title', 'Dimensional Highlights / Balayage Transformation')->firstOrFail();
+        $this->assertSame(MonthlyOffer::FLYER_FIX_NEEDED, $highlights->flyer_status);
+        $this->assertStringContainsString('7613 2353', (string) $highlights->flyer_audit_note);
+        $this->assertStringContainsString('7713 2353', (string) $highlights->flyer_audit_note);
+
+        $homeSvc = MonthlyOffer::where('title', 'Home Service Beauty Packages')->firstOrFail();
+        $this->assertSame('home_service', $homeSvc->branch_scope);
+        $this->assertSame(MonthlyOffer::FLYER_FIX_NEEDED, $homeSvc->flyer_status);
+    }
+}

@@ -8,10 +8,12 @@ use App\Models\Service;
 use App\Models\ServiceFreebiePackage;
 use App\Models\User;
 use Illuminate\Http\Request;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 
 class MonthlyOfferController extends Controller
@@ -35,6 +37,7 @@ class MonthlyOfferController extends Controller
             'services:id,name,category_id,price,duration',
             'services.category:id,name',
             'creator:id,name',
+            'quotaParent:id,title,campaign_group',
         ])
             ->orderByDesc('is_active')
             ->orderBy('valid_until')
@@ -43,6 +46,7 @@ class MonthlyOfferController extends Controller
 
         $canEditOffers = $user->canEdit('services');
         $canManageOfferGraphics = $user->canManageMonthlyOfferGraphics();
+        $canManageOfferPlan = $user->canManageMonthlyOfferPlan();
         $combos = $canEditOffers ? Combo::with('services')->orderBy('name')->get() : collect();
         $freebiePackages = $canEditOffers
             ? ServiceFreebiePackage::with(['anchorService', 'eligibleServices'])->orderBy('name')->get()
@@ -58,6 +62,7 @@ class MonthlyOfferController extends Controller
             'todayQatar',
             'canEditOffers',
             'canManageOfferGraphics',
+            'canManageOfferPlan',
             'combos',
             'freebiePackages',
             'catalogServices',
@@ -79,6 +84,15 @@ class MonthlyOfferController extends Controller
             $attributes['graphic_post_path'] = $storedGraphicPath;
         }
 
+        $storedFlyerMeta = null;
+        if ($request->hasFile('flyer_file')) {
+            $storedFlyerMeta = $this->persistFlyerUpload($request->file('flyer_file'));
+            $attributes = array_merge($attributes, $storedFlyerMeta);
+            if (($attributes['flyer_status'] ?? MonthlyOffer::FLYER_TO_DESIGN) === MonthlyOffer::FLYER_TO_DESIGN) {
+                $attributes['flyer_status'] = MonthlyOffer::FLYER_READY;
+            }
+        }
+
         try {
             DB::transaction(function () use ($attributes, $serviceIds) {
                 $offer = MonthlyOffer::create($attributes);
@@ -87,6 +101,9 @@ class MonthlyOfferController extends Controller
         } catch (\Throwable $e) {
             if ($storedGraphicPath) {
                 Storage::disk('public')->delete($storedGraphicPath);
+            }
+            if ($storedFlyerMeta && ! empty($storedFlyerMeta['flyer_path'])) {
+                Storage::disk(MonthlyOffer::FLYER_STORAGE_DISK)->delete($storedFlyerMeta['flyer_path']);
             }
             throw $e;
         }
@@ -99,7 +116,7 @@ class MonthlyOfferController extends Controller
     {
         abort_unless($request->user()?->canEdit('services'), 403, 'You do not have permission to edit monthly offers.');
 
-        [$attributes, $serviceIds] = $this->validateOffer($request);
+        [$attributes, $serviceIds] = $this->validateOffer($request, $monthlyOffer);
         $attributes['is_active'] = $request->boolean('is_active', $monthlyOffer->is_active);
 
         $oldGraphicPath = $monthlyOffer->graphic_post_path;
@@ -115,6 +132,25 @@ class MonthlyOfferController extends Controller
             $shouldDeleteOldGraphic = filled($oldGraphicPath);
         }
 
+        $oldFlyerPath = $monthlyOffer->flyer_path;
+        $newFlyerMeta = null;
+        $shouldDeleteOldFlyer = false;
+
+        if ($request->hasFile('flyer_file')) {
+            $newFlyerMeta = $this->persistFlyerUpload($request->file('flyer_file'));
+            $attributes = array_merge($attributes, $newFlyerMeta);
+            $shouldDeleteOldFlyer = filled($oldFlyerPath);
+            if (($attributes['flyer_status'] ?? $monthlyOffer->flyer_status) === MonthlyOffer::FLYER_TO_DESIGN) {
+                $attributes['flyer_status'] = MonthlyOffer::FLYER_READY;
+            }
+        } elseif ($request->boolean('remove_flyer_file')) {
+            $attributes['flyer_path'] = null;
+            $attributes['flyer_name'] = null;
+            $attributes['flyer_mime'] = null;
+            $attributes['flyer_uploaded_at'] = null;
+            $shouldDeleteOldFlyer = filled($oldFlyerPath);
+        }
+
         try {
             DB::transaction(function () use ($monthlyOffer, $attributes, $serviceIds) {
                 $monthlyOffer->update($attributes);
@@ -124,11 +160,17 @@ class MonthlyOfferController extends Controller
             if ($newGraphicPath) {
                 Storage::disk('public')->delete($newGraphicPath);
             }
+            if ($newFlyerMeta && ! empty($newFlyerMeta['flyer_path'])) {
+                Storage::disk(MonthlyOffer::FLYER_STORAGE_DISK)->delete($newFlyerMeta['flyer_path']);
+            }
             throw $e;
         }
 
         if ($shouldDeleteOldGraphic && $oldGraphicPath && $oldGraphicPath !== $newGraphicPath) {
             $monthlyOffer->deleteStoredGraphicFile($oldGraphicPath);
+        }
+        if ($shouldDeleteOldFlyer && $oldFlyerPath && $oldFlyerPath !== ($newFlyerMeta['flyer_path'] ?? null)) {
+            $monthlyOffer->deleteStoredFlyerFile($oldFlyerPath);
         }
 
         return redirect()->route('services.index', ['tab' => 'offers'])
@@ -247,6 +289,264 @@ class MonthlyOfferController extends Controller
         );
     }
 
+    /**
+     * Inline Plan Board & Execution Drawer update (channel, statuses, quotas, notes, campaign waves).
+     */
+    public function updatePlan(Request $request, MonthlyOffer $monthlyOffer)
+    {
+        abort_unless(
+            $request->user()?->canManageMonthlyOfferPlan(),
+            403,
+            'You do not have permission to update the Monthly Sales Plan.'
+        );
+
+        $validated = $request->validate([
+            'price_label' => ['sometimes', 'nullable', 'string', 'max:80'],
+            'funnel_role' => ['sometimes', 'nullable', 'string', 'max:80'],
+            'channels' => ['sometimes', 'array', 'min:1'],
+            'channels.*' => ['required', 'string', Rule::in(MonthlyOffer::CHANNELS)],
+            'channel_strategy' => ['sometimes', 'string', Rule::in(array_keys(MonthlyOffer::CHANNEL_STRATEGIES))],
+            'paid_ad_priority' => ['sometimes', 'nullable', 'string', 'max:60'],
+            'campaign_group' => ['sometimes', 'nullable', 'string', 'max:80'],
+            'workflow_status' => ['sometimes', 'string', Rule::in(array_keys(MonthlyOffer::WORKFLOW_STATUSES))],
+            'workflow_steps' => ['sometimes', 'nullable', 'string', 'max:5000'],
+            'content_plan_notes' => ['sometimes', 'nullable', 'string', 'max:5000'],
+            'stories_notes' => ['sometimes', 'nullable', 'string', 'max:5000'],
+            'wave_1_label' => ['sometimes', 'nullable', 'string', 'max:60'],
+            'wave_1_hook' => ['sometimes', 'nullable', 'string', 'max:255'],
+            'wave_2_label' => ['sometimes', 'nullable', 'string', 'max:60'],
+            'wave_2_hook' => ['sometimes', 'nullable', 'string', 'max:255'],
+            'flyer_status' => ['sometimes', 'string', Rule::in(array_keys(MonthlyOffer::FLYER_STATUSES))],
+            'flyer_audit_note' => ['sometimes', 'nullable', 'string', 'max:2000'],
+            'videos_done' => ['sometimes', 'integer', 'min:0'],
+            'ad_creatives_done' => ['sometimes', 'integer', 'min:0'],
+            'service_items' => ['sometimes', 'nullable', 'array'],
+            'service_items.*.name' => ['nullable', 'string', 'max:160'],
+            'service_items.*.detail' => ['nullable', 'string', 'max:160'],
+            'service_items.*.is_free' => ['nullable', 'boolean'],
+        ]);
+
+        if (array_key_exists('channels', $validated)) {
+            $normalizedChannels = MonthlyOffer::normalizeChannels($validated['channels']);
+            $validated['channels'] = $normalizedChannels;
+            $validated['channel_strategy'] = MonthlyOffer::deriveLegacyChannelStrategy($normalizedChannels);
+        } elseif (array_key_exists('channel_strategy', $validated)) {
+            $validated['channels'] = MonthlyOffer::mapLegacyStrategyToChannels($validated['channel_strategy']);
+        }
+
+        if (array_key_exists('service_items', $validated)) {
+            $cleanItems = MonthlyOffer::normalizeServiceItems($validated['service_items']);
+            $validated['service_items'] = ! empty($cleanItems) ? $cleanItems : null;
+        }
+
+        $nullableStrings = [
+            'price_label', 'funnel_role', 'paid_ad_priority', 'campaign_group',
+            'workflow_steps', 'content_plan_notes', 'stories_notes',
+            'wave_1_label', 'wave_1_hook', 'wave_2_label', 'wave_2_hook',
+            'flyer_audit_note',
+        ];
+        foreach ($nullableStrings as $field) {
+            if (array_key_exists($field, $validated)) {
+                $clean = trim((string) ($validated[$field] ?? ''));
+                $validated[$field] = $clean !== '' ? $clean : null;
+            }
+        }
+
+        $monthlyOffer->update($validated);
+        $monthlyOffer->refresh()->load([
+            'combo.services:id,name,price,duration',
+            'freebiePackage.anchorService:id,name,price,duration',
+            'freebiePackage.eligibleServices:id,name,price,duration',
+            'services:id,name,category_id,price,duration',
+            'services.category:id,name',
+            'quotaParent:id,title,campaign_group',
+        ]);
+
+        $payload = $monthlyOffer->toPlaybookPayload(Carbon::now('Asia/Qatar'));
+
+        return response()->json([
+            'ok' => true,
+            'id' => $monthlyOffer->id,
+            'offer' => $payload,
+        ]);
+    }
+
+    /**
+     * Upload or replace private offer graphic post (stored under local/offer-flyers).
+     */
+    public function uploadFlyer(Request $request, MonthlyOffer $monthlyOffer)
+    {
+        abort_unless(
+            $request->user()?->canManageMonthlyOfferPlan(),
+            403,
+            'You do not have permission to upload graphic posts.'
+        );
+
+        $fileKey = $request->hasFile('file') || (! $request->hasFile('flyer') && ! $request->exists('flyer'))
+            ? 'file'
+            : 'flyer';
+
+        $request->validate([
+            $fileKey => ['required', 'file', 'mimes:pdf,png,jpg,jpeg,webp,svg', 'max:20480'],
+        ], [
+            "{$fileKey}.required" => 'Please choose a graphic post file to upload.',
+            "{$fileKey}.mimes" => 'Unsupported file type. Upload a PDF, PNG, JPG, WEBP, or SVG graphic post.',
+            "{$fileKey}.max" => 'Graphic post file must not exceed 20 MB.',
+        ]);
+
+        /** @var UploadedFile $file */
+        $file = $request->file($fileKey);
+        $oldPath = $monthlyOffer->flyer_path;
+        $meta = $this->persistFlyerUpload($file);
+
+        $updates = $meta;
+        if (($monthlyOffer->flyer_status ?: MonthlyOffer::FLYER_TO_DESIGN) === MonthlyOffer::FLYER_TO_DESIGN) {
+            $updates['flyer_status'] = MonthlyOffer::FLYER_READY;
+        }
+
+        $monthlyOffer->update($updates);
+
+        if (filled($oldPath) && $oldPath !== $meta['flyer_path']) {
+            $monthlyOffer->deleteStoredFlyerFile($oldPath);
+        }
+
+        $monthlyOffer->refresh()->load([
+            'combo.services:id,name,price,duration',
+            'freebiePackage.anchorService:id,name,price,duration',
+            'freebiePackage.eligibleServices:id,name,price,duration',
+            'services:id,name,category_id,price,duration',
+            'services.category:id,name',
+            'quotaParent:id,title,campaign_group',
+        ]);
+
+        $payload = $monthlyOffer->toPlaybookPayload(Carbon::now('Asia/Qatar'));
+
+        return response()->json([
+            'ok' => true,
+            'id' => $monthlyOffer->id,
+            'flyer_name' => $payload['flyer_name'],
+            'flyer_mime' => $payload['flyer_mime'],
+            'flyer_is_image' => $payload['flyer_is_image'],
+            'flyer_status' => $payload['flyer_status'],
+            'preview_url' => $payload['flyer_preview_url'],
+            'download_url' => $payload['flyer_download_url'],
+            'offer' => $payload,
+        ]);
+    }
+
+    /**
+     * Authenticated inline preview / download for private offer flyer.
+     */
+    public function showFlyer(Request $request, MonthlyOffer $monthlyOffer)
+    {
+        abort_unless(
+            $request->user()?->canViewMonthlyOffers(),
+            403,
+            'You do not have permission to view Monthly Offers.'
+        );
+
+        $disk = Storage::disk(MonthlyOffer::FLYER_STORAGE_DISK);
+        if (! $monthlyOffer->hasFlyerFile() || ! $disk->exists((string) $monthlyOffer->flyer_path)) {
+            abort(404, 'No graphic post found for this offer.');
+        }
+
+        $rawName = $monthlyOffer->flyer_name ?: basename((string) $monthlyOffer->flyer_path);
+        $safeName = trim((string) preg_replace('/[\r\n"\\\\\/]+/', '_', $rawName)) ?: 'offer-graphic-post';
+        $mime = $monthlyOffer->flyer_mime ?: 'application/octet-stream';
+
+        if ($request->boolean('download')) {
+            return $disk->download((string) $monthlyOffer->flyer_path, $safeName, [
+                'Content-Type' => $mime,
+                'X-Content-Type-Options' => 'nosniff',
+            ]);
+        }
+
+        return response()->file($disk->path((string) $monthlyOffer->flyer_path), [
+            'Content-Type' => $mime,
+            'Content-Disposition' => 'inline; filename="' . $safeName . '"',
+            'X-Content-Type-Options' => 'nosniff',
+            'Cache-Control' => 'private, no-cache',
+        ]);
+    }
+
+    /**
+     * Delete private offer flyer and remove file from disk.
+     */
+    public function deleteFlyer(Request $request, MonthlyOffer $monthlyOffer)
+    {
+        abort_unless(
+            $request->user()?->canManageMonthlyOfferPlan(),
+            403,
+            'You do not have permission to remove graphic posts.'
+        );
+
+        $oldPath = $monthlyOffer->flyer_path;
+        $monthlyOffer->update([
+            'flyer_path' => null,
+            'flyer_name' => null,
+            'flyer_mime' => null,
+            'flyer_uploaded_at' => null,
+        ]);
+
+        if (filled($oldPath)) {
+            $monthlyOffer->deleteStoredFlyerFile($oldPath);
+        }
+
+        $monthlyOffer->refresh()->load([
+            'combo.services:id,name,price,duration',
+            'freebiePackage.anchorService:id,name,price,duration',
+            'freebiePackage.eligibleServices:id,name,price,duration',
+            'services:id,name,category_id,price,duration',
+            'services.category:id,name',
+            'quotaParent:id,title,campaign_group',
+        ]);
+
+        $payload = $monthlyOffer->toPlaybookPayload(Carbon::now('Asia/Qatar'));
+
+        return response()->json([
+            'ok' => true,
+            'id' => $monthlyOffer->id,
+            'offer' => $payload,
+        ]);
+    }
+
+    /**
+     * @return array{flyer_path: string, flyer_name: string, flyer_mime: string, flyer_uploaded_at: Carbon}
+     */
+    private function persistFlyerUpload(UploadedFile $file): array
+    {
+        $ext = strtolower(trim((string) ($file->getClientOriginalExtension() ?: $file->extension() ?: 'bin')));
+        $ext = preg_replace('/[^a-z0-9]/', '', $ext) ?: 'bin';
+        $relativePath = MonthlyOffer::FLYER_STORAGE_DIR . '/' . Str::uuid()->toString() . '.' . $ext;
+
+        Storage::disk(MonthlyOffer::FLYER_STORAGE_DISK)->put(
+            $relativePath,
+            (string) file_get_contents($file->getRealPath())
+        );
+
+        $originalName = trim((string) $file->getClientOriginalName());
+        if ($originalName === '') {
+            $originalName = "offer-flyer.{$ext}";
+        }
+        $originalName = Str::limit($originalName, 255, '');
+
+        $mime = match ($ext) {
+            'pdf' => 'application/pdf',
+            'png' => 'image/png',
+            'jpg', 'jpeg' => 'image/jpeg',
+            'webp' => 'image/webp',
+            'svg' => 'image/svg+xml',
+            default => (string) ($file->getMimeType() ?: 'application/octet-stream'),
+        };
+
+        return [
+            'flyer_path' => $relativePath,
+            'flyer_name' => $originalName,
+            'flyer_mime' => $mime,
+            'flyer_uploaded_at' => Carbon::now(),
+        ];
+    }
+
     public function destroy(Request $request, MonthlyOffer $monthlyOffer)
     {
         abort_unless($request->user()?->canEdit('services'), 403, 'You do not have permission to delete monthly offers.');
@@ -260,11 +560,18 @@ class MonthlyOfferController extends Controller
     /**
      * @return array{0: array<string, mixed>, 1: list<int>}
      */
-    private function validateOffer(Request $request): array
+    private function validateOffer(Request $request, ?MonthlyOffer $existingOffer = null): array
     {
         $rawScope = strtolower(trim((string) $request->input('branch_scope', 'all')));
         if ($rawScope === 'wakrah') {
             $request->merge(['branch_scope' => 'al_wakrah']);
+        } elseif (in_array($rawScope, ['home', 'home service', 'home-service'], true)) {
+            $request->merge(['branch_scope' => 'home_service']);
+        }
+
+        $quotaParentRules = ['nullable', 'integer', 'exists:monthly_offers,id'];
+        if ($existingOffer) {
+            $quotaParentRules[] = Rule::notIn([$existingOffer->id]);
         }
 
         $validated = $request->validate([
@@ -275,12 +582,40 @@ class MonthlyOfferController extends Controller
             'service_freebie_id' => ['nullable', 'required_if:offer_type,service_freebie', 'integer', 'exists:service_freebie_packages,id'],
             'service_ids' => ['nullable', 'array'],
             'service_ids.*' => ['required', 'integer', 'exists:services,id'],
-            'promo_price_qar' => ['nullable', 'required_if:offer_type,standalone', 'numeric', 'min:0', 'max:999999.99'],
+            'promo_price_qar' => ['nullable', 'numeric', 'min:0', 'max:999999.99'],
+            'price_label' => ['nullable', 'string', 'max:80'],
             'branch_scope' => ['required', Rule::in(array_keys(MonthlyOffer::BRANCH_SCOPES))],
             'valid_from' => ['required', 'date'],
             'valid_until' => ['required', 'date', 'after_or_equal:valid_from'],
             'terms_and_conditions' => ['required', 'string', 'max:5000'],
             'staff_notes' => ['nullable', 'string', 'max:2000'],
+            'service_items_present' => ['nullable', 'boolean'],
+            'service_items' => ['nullable', 'array'],
+            'service_items.*.name' => ['nullable', 'string', 'max:160'],
+            'service_items.*.detail' => ['nullable', 'string', 'max:160'],
+            'service_items.*.is_free' => ['nullable', 'boolean'],
+            'funnel_role' => ['nullable', 'string', 'max:80'],
+            'channels' => ['nullable', 'array'],
+            'channels.*' => ['required', 'string', Rule::in(MonthlyOffer::CHANNELS)],
+            'channel_strategy' => ['nullable', 'string', Rule::in(array_keys(MonthlyOffer::CHANNEL_STRATEGIES))],
+            'paid_ad_priority' => ['nullable', 'string', 'max:60'],
+            'campaign_group' => ['nullable', 'string', 'max:80'],
+            'organic_status' => ['nullable', 'string', Rule::in(array_keys(MonthlyOffer::ORGANIC_STATUSES))],
+            'workflow_status' => ['nullable', 'string', Rule::in(array_keys(MonthlyOffer::WORKFLOW_STATUSES))],
+            'workflow_steps' => ['nullable', 'string', 'max:5000'],
+            'content_plan_notes' => ['nullable', 'string', 'max:5000'],
+            'stories_notes' => ['nullable', 'string', 'max:5000'],
+            'wave_1_label' => ['nullable', 'string', 'max:60'],
+            'wave_1_hook' => ['nullable', 'string', 'max:255'],
+            'wave_2_label' => ['nullable', 'string', 'max:60'],
+            'wave_2_hook' => ['nullable', 'string', 'max:255'],
+            'flyer_status' => ['nullable', 'string', Rule::in(array_keys(MonthlyOffer::FLYER_STATUSES))],
+            'flyer_audit_note' => ['nullable', 'string', 'max:2000'],
+            'videos_done' => ['nullable', 'integer', 'min:0'],
+            'videos_target' => ['nullable', 'integer', 'min:0'],
+            'ad_creatives_done' => ['nullable', 'integer', 'min:0'],
+            'ad_creatives_target' => ['nullable', 'integer', 'min:0'],
+            'quota_shared_with_offer_id' => $quotaParentRules,
             'dream_outcome' => ['required', 'string', 'max:5000'],
             'problem_solved' => ['required', 'string', 'max:5000'],
             'core_value_additions' => ['required', 'string', 'max:5000'],
@@ -292,10 +627,23 @@ class MonthlyOfferController extends Controller
             'video_shooting_script' => ['nullable', 'string', 'max:30000'],
             'graphic_post' => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:10240'],
             'remove_graphic_post' => ['nullable', 'boolean'],
+            'flyer_file' => ['nullable', 'file', 'mimes:pdf,png,jpg,jpeg,webp,svg', 'max:20480'],
+            'remove_flyer_file' => ['nullable', 'boolean'],
         ]);
 
         $offerType = $validated['offer_type'];
         $blankErrors = [];
+
+        $priceLabelClean = isset($validated['price_label']) && trim((string) $validated['price_label']) !== ''
+            ? trim((string) $validated['price_label'])
+            : null;
+        if (
+            $offerType === MonthlyOffer::TYPE_STANDALONE
+            && ($validated['promo_price_qar'] === null || $validated['promo_price_qar'] === '')
+            && $priceLabelClean === null
+        ) {
+            $blankErrors['promo_price_qar'] = ['Enter a numeric Promo Price (QAR) or a Price Label (e.g. 299–399 QAR, Free, Price TBD).'];
+        }
 
         $terms = trim((string) $validated['terms_and_conditions']);
         if ($terms === '') {
@@ -316,16 +664,36 @@ class MonthlyOfferController extends Controller
             throw \Illuminate\Validation\ValidationException::withMessages($blankErrors);
         }
 
-        $waScript = isset($validated['whatsapp_script']) && trim((string) $validated['whatsapp_script']) !== ''
-            ? trim((string) $validated['whatsapp_script'])
-            : null;
-        $videoScript = isset($validated['video_shooting_script']) && trim((string) $validated['video_shooting_script']) !== ''
-            ? trim((string) $validated['video_shooting_script'])
+        $cleanOpt = static fn (string $key): ?string => isset($validated[$key]) && trim((string) $validated[$key]) !== ''
+            ? trim((string) $validated[$key])
             : null;
 
         $serviceIds = $offerType === MonthlyOffer::TYPE_STANDALONE
             ? array_values(array_unique(array_map('intval', $validated['service_ids'] ?? [])))
             : [];
+
+        $hasNumericPromo = isset($validated['promo_price_qar']) && $validated['promo_price_qar'] !== '' && $validated['promo_price_qar'] !== null;
+
+        if (! empty($validated['channels'])) {
+            $resolvedChannels = MonthlyOffer::normalizeChannels($validated['channels']);
+            $resolvedStrategy = MonthlyOffer::deriveLegacyChannelStrategy($resolvedChannels);
+        } elseif (! empty($validated['channel_strategy'])) {
+            $resolvedStrategy = $validated['channel_strategy'];
+            $resolvedChannels = MonthlyOffer::mapLegacyStrategyToChannels($resolvedStrategy);
+        } elseif ($existingOffer) {
+            $resolvedChannels = $existingOffer->resolvedChannels();
+            $resolvedStrategy = $existingOffer->channel_strategy ?: MonthlyOffer::deriveLegacyChannelStrategy($resolvedChannels);
+        } else {
+            $resolvedChannels = [MonthlyOffer::CHANNEL_ORGANIC];
+            $resolvedStrategy = MonthlyOffer::CHANNEL_ORGANIC_UPSELL;
+        }
+
+        if ($request->boolean('service_items_present') || array_key_exists('service_items', $validated)) {
+            $cleanServiceItems = MonthlyOffer::normalizeServiceItems($validated['service_items'] ?? []);
+            $resolvedServiceItems = ! empty($cleanServiceItems) ? $cleanServiceItems : null;
+        } else {
+            $resolvedServiceItems = $existingOffer?->service_items;
+        }
 
         $attributes = array_merge([
             'title' => trim((string) $validated['title']),
@@ -333,18 +701,37 @@ class MonthlyOfferController extends Controller
             'category' => $validated['category'],
             'combo_id' => $offerType === MonthlyOffer::TYPE_COMBO ? (int) $validated['combo_id'] : null,
             'service_freebie_id' => $offerType === MonthlyOffer::TYPE_SERVICE_FREEBIE ? (int) $validated['service_freebie_id'] : null,
-            'promo_price_qar' => $offerType === MonthlyOffer::TYPE_STANDALONE
-                ? round((float) $validated['promo_price_qar'], 2)
-                : (isset($validated['promo_price_qar']) && $validated['promo_price_qar'] !== '' ? round((float) $validated['promo_price_qar'], 2) : null),
+            'promo_price_qar' => $hasNumericPromo ? round((float) $validated['promo_price_qar'], 2) : null,
+            'price_label' => $priceLabelClean,
             'branch_scope' => $validated['branch_scope'],
             'valid_from' => Carbon::parse($validated['valid_from'], 'Asia/Qatar')->toDateString(),
             'valid_until' => Carbon::parse($validated['valid_until'], 'Asia/Qatar')->toDateString(),
             'terms_and_conditions' => $terms,
-            'staff_notes' => isset($validated['staff_notes']) && trim((string) $validated['staff_notes']) !== ''
-                ? trim((string) $validated['staff_notes'])
-                : null,
-            'whatsapp_script' => $waScript,
-            'video_shooting_script' => $videoScript,
+            'staff_notes' => $cleanOpt('staff_notes'),
+            'service_items' => $resolvedServiceItems,
+            'funnel_role' => $cleanOpt('funnel_role'),
+            'channels' => $resolvedChannels,
+            'channel_strategy' => $resolvedStrategy,
+            'paid_ad_priority' => $cleanOpt('paid_ad_priority'),
+            'campaign_group' => $cleanOpt('campaign_group'),
+            'organic_status' => $validated['organic_status'] ?? ($existingOffer?->organic_status ?: MonthlyOffer::ORGANIC_NEEDS_SETUP),
+            'workflow_status' => $validated['workflow_status'] ?? ($existingOffer?->workflow_status ?: MonthlyOffer::WORKFLOW_TO_SETUP),
+            'workflow_steps' => $cleanOpt('workflow_steps'),
+            'content_plan_notes' => $cleanOpt('content_plan_notes'),
+            'stories_notes' => $cleanOpt('stories_notes'),
+            'wave_1_label' => $cleanOpt('wave_1_label'),
+            'wave_1_hook' => $cleanOpt('wave_1_hook'),
+            'wave_2_label' => $cleanOpt('wave_2_label'),
+            'wave_2_hook' => $cleanOpt('wave_2_hook'),
+            'flyer_status' => $validated['flyer_status'] ?? ($existingOffer?->flyer_status ?: MonthlyOffer::FLYER_TO_DESIGN),
+            'flyer_audit_note' => array_key_exists('flyer_audit_note', $validated) ? $cleanOpt('flyer_audit_note') : $existingOffer?->flyer_audit_note,
+            'videos_done' => isset($validated['videos_done']) ? (int) $validated['videos_done'] : ($existingOffer?->videos_done ?? 0),
+            'videos_target' => isset($validated['videos_target']) ? (int) $validated['videos_target'] : ($existingOffer?->videos_target ?? 0),
+            'ad_creatives_done' => isset($validated['ad_creatives_done']) ? (int) $validated['ad_creatives_done'] : ($existingOffer?->ad_creatives_done ?? 0),
+            'ad_creatives_target' => isset($validated['ad_creatives_target']) ? (int) $validated['ad_creatives_target'] : ($existingOffer?->ad_creatives_target ?? 0),
+            'quota_shared_with_offer_id' => ! empty($validated['quota_shared_with_offer_id']) ? (int) $validated['quota_shared_with_offer_id'] : null,
+            'whatsapp_script' => $cleanOpt('whatsapp_script'),
+            'video_shooting_script' => $cleanOpt('video_shooting_script'),
         ], $cleanedPillars);
 
         return [$attributes, $serviceIds];

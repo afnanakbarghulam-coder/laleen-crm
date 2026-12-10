@@ -397,6 +397,15 @@
         background: #241e1c;
         padding: 3px;
         margin-bottom: 18px;
+        max-width: 100%;
+        overflow-x: auto;
+        scrollbar-width: none;
+        flex-wrap: nowrap;
+        -webkit-overflow-scrolling: touch;
+    }
+
+    .svc-top-tabs::-webkit-scrollbar {
+        display: none;
     }
 
     .svc-top-tab {
@@ -407,6 +416,23 @@
         font-weight: 700;
         padding: 7px 20px;
         border-radius: 999px;
+        white-space: nowrap;
+        flex-shrink: 0;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+    }
+
+    .svc-tab-action {
+        white-space: nowrap;
+        flex-shrink: 0;
+    }
+
+    @media (max-width: 575.98px) {
+        .svc-top-tab {
+            font-size: 11.5px;
+            padding: 6px 10px;
+        }
     }
 
     .svc-top-tab.active {
@@ -595,7 +621,7 @@
             ->filter(fn ($o) => $o->liveStatus($todayQatar ?? null)['key'] === 'active')
             ->count();
     @endphp
-    <div class="d-flex justify-content-between align-items-center mb-3">
+    <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
         <div>
             <h4 class="fw-bold mb-0">Service Catalog</h4>
             <p class="text-muted small mb-0">Manage salon services, multi-visit combos, Service + Freebies, and Monthly Offers.</p>
@@ -967,6 +993,7 @@
             'monthlyOffers' => $monthlyOffers ?? collect(),
             'todayQatar' => $todayQatar ?? now('Asia/Qatar'),
             'canEditOffers' => (bool) (auth()->user()?->canEdit('services')),
+            'canManageOfferPlan' => (bool) (auth()->user()?->canManageMonthlyOfferPlan()),
             'combos' => $combos ?? collect(),
             'freebiePackages' => $freebiePackages ?? collect(),
             'catalogServices' => $allServices ?? collect(),

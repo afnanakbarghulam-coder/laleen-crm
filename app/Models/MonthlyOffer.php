@@ -6,6 +6,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -21,13 +22,19 @@ class MonthlyOffer extends Model
     public const CATEGORY_HAIR = 'hair';
     public const CATEGORY_MAKEUP = 'makeup';
     public const CATEGORY_SKIN = 'skin';
+    public const CATEGORY_LASHES_NAILS = 'lashes_nails';
+    public const CATEGORY_SPA_BODY = 'spa_body';
     public const CATEGORY_COMBO = 'combo';
+    public const CATEGORY_GIVEAWAY = 'giveaway';
 
     public const CATEGORIES = [
         self::CATEGORY_HAIR => 'Hair',
         self::CATEGORY_MAKEUP => 'Makeup',
         self::CATEGORY_SKIN => 'Skin',
-        self::CATEGORY_COMBO => 'Combo',
+        self::CATEGORY_LASHES_NAILS => 'Lashes & Nails',
+        self::CATEGORY_SPA_BODY => 'Spa & Body',
+        self::CATEGORY_COMBO => 'Combo & Home',
+        self::CATEGORY_GIVEAWAY => 'Giveaway',
     ];
 
     public const OFFER_TYPES = [
@@ -46,7 +53,72 @@ class MonthlyOffer extends Model
         'all' => 'All Branches',
         'old_airport' => 'Old Airport',
         'al_wakrah' => 'Al Wakrah',
+        'home_service' => 'Home Service',
     ];
+
+    public const CHANNEL_PAID_ADS = 'Paid ads';
+    public const CHANNEL_ORGANIC = 'Organic';
+    public const CHANNEL_STORIES = 'Stories';
+    public const CHANNEL_SOCIAL_POST_REEL = 'Social Media Post/Reel';
+
+    /**
+     * Canonical multi-select channel choices in display order.
+     *
+     * @var list<string>
+     */
+    public const CHANNELS = [
+        self::CHANNEL_PAID_ADS,
+        self::CHANNEL_ORGANIC,
+        self::CHANNEL_STORIES,
+        self::CHANNEL_SOCIAL_POST_REEL,
+    ];
+
+    public const CHANNEL_PAID_AD_HERO = 'paid_ad_hero';
+    public const CHANNEL_ORGANIC_UPSELL = 'organic_upsell';
+    public const CHANNEL_STORIES_ONLY = 'stories_only';
+    public const CHANNEL_OPTIONAL_BOOST = 'optional_boost';
+
+    public const CHANNEL_STRATEGIES = [
+        self::CHANNEL_PAID_AD_HERO => 'Paid Ad Hero',
+        self::CHANNEL_ORGANIC_UPSELL => 'Organic + Upsell',
+        self::CHANNEL_STORIES_ONLY => 'Stories Only',
+        self::CHANNEL_OPTIONAL_BOOST => 'Optional Boost',
+    ];
+
+    public const ORGANIC_RUNNING = 'running';
+    public const ORGANIC_NEEDS_SETUP = 'needs_setup';
+    public const ORGANIC_PAUSED = 'paused';
+
+    public const ORGANIC_STATUSES = [
+        self::ORGANIC_RUNNING => 'Running',
+        self::ORGANIC_NEEDS_SETUP => 'Needs Setup',
+        self::ORGANIC_PAUSED => 'Paused',
+    ];
+
+    public const WORKFLOW_TO_SETUP = 'to_setup';
+    public const WORKFLOW_LIVE = 'live';
+    public const WORKFLOW_NA = 'na';
+
+    public const WORKFLOW_STATUSES = [
+        self::WORKFLOW_TO_SETUP => 'To Setup',
+        self::WORKFLOW_LIVE => 'Live',
+        self::WORKFLOW_NA => 'N/A',
+    ];
+
+    public const FLYER_READY = 'ready';
+    public const FLYER_FIX_NEEDED = 'fix_needed';
+    public const FLYER_TO_DESIGN = 'to_design';
+    public const FLYER_NA = 'na';
+
+    public const FLYER_STATUSES = [
+        self::FLYER_READY => 'Ready',
+        self::FLYER_FIX_NEEDED => 'Fix Needed',
+        self::FLYER_TO_DESIGN => 'To Design',
+        self::FLYER_NA => 'N/A',
+    ];
+
+    public const FLYER_STORAGE_DISK = 'local';
+    public const FLYER_STORAGE_DIR = 'offer-flyers';
 
     /**
      * Canonical 7-Pillar Master Offer Architecture definitions in exact strategic order.
@@ -121,11 +193,27 @@ class MonthlyOffer extends Model
         'combo_id',
         'service_freebie_id',
         'promo_price_qar',
+        'price_label',
         'branch_scope',
         'valid_from',
         'valid_until',
         'terms_and_conditions',
         'staff_notes',
+        'service_items',
+        'funnel_role',
+        'channel_strategy',
+        'channels',
+        'paid_ad_priority',
+        'campaign_group',
+        'organic_status',
+        'workflow_status',
+        'workflow_steps',
+        'content_plan_notes',
+        'stories_notes',
+        'wave_1_label',
+        'wave_1_hook',
+        'wave_2_label',
+        'wave_2_hook',
         'dream_outcome',
         'problem_solved',
         'core_value_additions',
@@ -136,6 +224,17 @@ class MonthlyOffer extends Model
         'whatsapp_script',
         'video_shooting_script',
         'graphic_post_path',
+        'flyer_status',
+        'flyer_audit_note',
+        'flyer_path',
+        'flyer_name',
+        'flyer_mime',
+        'flyer_uploaded_at',
+        'videos_done',
+        'videos_target',
+        'ad_creatives_done',
+        'ad_creatives_target',
+        'quota_shared_with_offer_id',
         'is_active',
         'created_by',
     ];
@@ -144,6 +243,7 @@ class MonthlyOffer extends Model
     {
         static::deleting(function (self $offer): void {
             $offer->deleteStoredGraphicFile();
+            $offer->deleteStoredFlyerFile();
         });
     }
 
@@ -151,8 +251,16 @@ class MonthlyOffer extends Model
         'combo_id' => 'integer',
         'service_freebie_id' => 'integer',
         'promo_price_qar' => 'float',
+        'channels' => 'array',
+        'service_items' => 'array',
         'valid_from' => 'date',
         'valid_until' => 'date',
+        'flyer_uploaded_at' => 'datetime',
+        'videos_done' => 'integer',
+        'videos_target' => 'integer',
+        'ad_creatives_done' => 'integer',
+        'ad_creatives_target' => 'integer',
+        'quota_shared_with_offer_id' => 'integer',
         'is_active' => 'boolean',
     ];
 
@@ -176,6 +284,334 @@ class MonthlyOffer extends Model
     public function creator(): BelongsTo
     {
         return $this->belongsTo(User::class, 'created_by');
+    }
+
+    public function quotaParent(): BelongsTo
+    {
+        return $this->belongsTo(self::class, 'quota_shared_with_offer_id');
+    }
+
+    public function sharedQuotaChildren(): HasMany
+    {
+        return $this->hasMany(self::class, 'quota_shared_with_offer_id');
+    }
+
+    /**
+     * Map legacy single-select `channel_strategy` values onto the canonical multi-select channel list.
+     *
+     * @return list<string>
+     */
+    public static function mapLegacyStrategyToChannels(?string $strategy): array
+    {
+        return match (strtolower(trim((string) $strategy))) {
+            self::CHANNEL_PAID_AD_HERO, 'paid ad hero' => [self::CHANNEL_PAID_ADS],
+            self::CHANNEL_STORIES_ONLY, 'stories only' => [self::CHANNEL_STORIES],
+            self::CHANNEL_OPTIONAL_BOOST, 'optional boost' => [self::CHANNEL_ORGANIC, self::CHANNEL_PAID_ADS],
+            default => [self::CHANNEL_ORGANIC],
+        };
+    }
+
+    /**
+     * Normalize, deduplicate, and canonically order a multi-select channels payload.
+     *
+     * @return list<string>
+     */
+    public static function normalizeChannels(mixed $raw, ?string $fallbackStrategy = null): array
+    {
+        $lookup = [];
+        foreach (self::CHANNELS as $canonical) {
+            $lookup[strtolower($canonical)] = $canonical;
+        }
+
+        $items = [];
+        if (is_array($raw)) {
+            foreach ($raw as $val) {
+                $clean = strtolower(trim((string) $val));
+                if ($clean === '') {
+                    continue;
+                }
+                if (isset($lookup[$clean])) {
+                    $items[$lookup[$clean]] = true;
+                }
+            }
+        }
+
+        if (empty($items)) {
+            foreach (self::mapLegacyStrategyToChannels($fallbackStrategy) as $mapped) {
+                $items[$mapped] = true;
+            }
+        }
+
+        $ordered = [];
+        foreach (self::CHANNELS as $canonical) {
+            if (isset($items[$canonical])) {
+                $ordered[] = $canonical;
+            }
+        }
+
+        return $ordered;
+    }
+
+    /**
+     * Keep legacy `channel_strategy` column synced cleanly when multi-select `channels` is updated.
+     *
+     * @param  list<string>  $channels
+     */
+    public static function deriveLegacyChannelStrategy(array $channels): string
+    {
+        $hasPaid = in_array(self::CHANNEL_PAID_ADS, $channels, true);
+        $hasOrganic = in_array(self::CHANNEL_ORGANIC, $channels, true);
+        $hasStories = in_array(self::CHANNEL_STORIES, $channels, true);
+
+        if ($hasPaid && $hasOrganic) {
+            return self::CHANNEL_OPTIONAL_BOOST;
+        }
+        if ($hasPaid) {
+            return self::CHANNEL_PAID_AD_HERO;
+        }
+        if ($hasStories && count($channels) === 1) {
+            return self::CHANNEL_STORIES_ONLY;
+        }
+
+        return self::CHANNEL_ORGANIC_UPSELL;
+    }
+
+    /**
+     * Sanitize structured custom service / add-on items stored on the offer.
+     *
+     * @return list<array{name: string, detail: ?string, is_free: bool}>
+     */
+    public static function normalizeServiceItems(mixed $raw): array
+    {
+        if (! is_array($raw)) {
+            return [];
+        }
+
+        $clean = [];
+        foreach ($raw as $entry) {
+            if (! is_array($entry)) {
+                continue;
+            }
+            $name = trim((string) ($entry['name'] ?? ''));
+            if ($name === '') {
+                continue;
+            }
+            $detail = trim((string) ($entry['detail'] ?? ($entry['meta'] ?? '')));
+            $clean[] = [
+                'name' => Str::limit($name, 160, ''),
+                'detail' => $detail !== '' ? Str::limit($detail, 160, '') : null,
+                'is_free' => filter_var($entry['is_free'] ?? false, FILTER_VALIDATE_BOOLEAN),
+            ];
+        }
+
+        return $clean;
+    }
+
+    /**
+     * Resolved multi-select channel list for this offer (safely falling back from legacy `channel_strategy`).
+     *
+     * @return list<string>
+     */
+    public function resolvedChannels(): array
+    {
+        return self::normalizeChannels($this->channels, $this->channel_strategy);
+    }
+
+    public function includesPaidAds(): bool
+    {
+        return in_array(self::CHANNEL_PAID_ADS, $this->resolvedChannels(), true);
+    }
+
+    public function channelStrategyLabel(): string
+    {
+        return implode(', ', $this->resolvedChannels());
+    }
+
+    public function organicStatusLabel(): string
+    {
+        return self::ORGANIC_STATUSES[$this->organic_status] ?? 'Needs Setup';
+    }
+
+    public function workflowStatusLabel(): string
+    {
+        return self::WORKFLOW_STATUSES[$this->workflow_status] ?? 'To Setup';
+    }
+
+    public function flyerStatusLabel(): string
+    {
+        return self::FLYER_STATUSES[$this->flyer_status] ?? 'To Design';
+    }
+
+    public function isPaidAdHero(): bool
+    {
+        return $this->includesPaidAds();
+    }
+
+    /**
+     * Compact channel badge text for Card top meta line when Paid ads is enabled.
+     */
+    public function shortHeroBadge(): ?string
+    {
+        return $this->includesPaidAds() ? self::CHANNEL_PAID_ADS : null;
+    }
+
+    /**
+     * Compact group label for shared-quota pill on the Plan Board (e.g. "Bridal & Glam").
+     */
+    public function shortSharedGroupLabel(): string
+    {
+        $group = trim((string) ($this->campaign_group ?? ''));
+        if ($group !== '') {
+            $clean = trim((string) preg_replace('/\s+umbrella$/i', '', $group));
+            $base = $clean !== '' ? $clean : $group;
+
+            return Str::limit($base, 18, '');
+        }
+
+        $parentTitle = trim((string) ($this->quotaParent?->title ?? ''));
+
+        return $parentTitle !== '' ? Str::limit($parentTitle, 16) : 'Parent';
+    }
+
+    /**
+     * Display-ready price string: respects explicit `price_label` (e.g. "299–399 QAR", "Free", "Price TBD")
+     * while preserving exact numeric QAR formatting for standard offers.
+     */
+    public function displayPriceLabel(): string
+    {
+        $custom = trim((string) ($this->price_label ?? ''));
+        if ($custom !== '') {
+            return $custom;
+        }
+
+        return number_format($this->effectivePrice(), 0) . ' QAR';
+    }
+
+    /**
+     * Split display price into main token + optional QAR unit for clean card typography.
+     *
+     * @return array{main: string, unit: ?string}
+     */
+    public function displayPriceParts(): array
+    {
+        $label = $this->displayPriceLabel();
+        if (preg_match('/^(.+?)\s+QAR$/i', $label, $m)) {
+            return ['main' => trim($m[1]), 'unit' => 'QAR'];
+        }
+
+        return ['main' => $label, 'unit' => null];
+    }
+
+    /**
+     * Split `workflow_steps` into crisp numbered lines for the Sales Playbook drawer.
+     *
+     * @return list<string>
+     */
+    public function workflowStepsLines(): array
+    {
+        $raw = preg_split('/\r\n|\r|\n/', (string) ($this->workflow_steps ?? '')) ?: [];
+        $lines = [];
+        foreach ($raw as $line) {
+            $clean = trim(preg_replace('/^\s*(?:\d+[\.\)\-:]|[•\-\*])\s*/u', '', trim($line)));
+            if ($clean !== '') {
+                $lines[] = $clean;
+            }
+        }
+
+        return $lines;
+    }
+
+    public function hasFlyerFile(): bool
+    {
+        return filled($this->flyer_path);
+    }
+
+    public function isFlyerImage(): bool
+    {
+        $mime = strtolower(trim((string) ($this->flyer_mime ?? '')));
+        if (str_starts_with($mime, 'image/')) {
+            return true;
+        }
+        $ext = strtolower((string) pathinfo((string) ($this->flyer_name ?: $this->flyer_path), PATHINFO_EXTENSION));
+
+        return in_array($ext, ['png', 'jpg', 'jpeg', 'webp', 'svg'], true);
+    }
+
+    public function deleteStoredFlyerFile(?string $path = null): void
+    {
+        $target = $path ?? $this->flyer_path;
+        if (is_string($target) && trim($target) !== '') {
+            Storage::disk(self::FLYER_STORAGE_DISK)->delete($target);
+        }
+    }
+
+    /**
+     * Compute Plan Board KPI summary metrics across the visible offer set:
+     * - `paid_ads_count`: offers whose multi-select `channels` array includes `Paid ads`
+     * - `graphic_posts_*` (and legacy `flyers_*` aliases): graphic post readiness & audit fixes
+     * - `videos_done` & `ad_creatives_done`: uncapped integer sums across all visible offers
+     * - `workflows_live` / `workflows_applicable`
+     *
+     * @param  iterable<int, self>  $offers
+     * @return array<string, int>
+     */
+    public static function computePlanMetrics(iterable $offers): array
+    {
+        $total = 0;
+        $paidAdsCount = 0;
+        $graphicPostsReady = 0;
+        $graphicPostsFixNeeded = 0;
+        $graphicPostsApplicable = 0;
+        $videosDone = 0;
+        $adsDone = 0;
+        $workflowsLive = 0;
+        $workflowsApplicable = 0;
+
+        foreach ($offers as $offer) {
+            $total++;
+
+            if ($offer->includesPaidAds()) {
+                $paidAdsCount++;
+            }
+
+            $gStatus = (string) ($offer->flyer_status ?: self::FLYER_TO_DESIGN);
+            if ($gStatus !== self::FLYER_NA) {
+                $graphicPostsApplicable++;
+                if ($gStatus === self::FLYER_READY) {
+                    $graphicPostsReady++;
+                } elseif ($gStatus === self::FLYER_FIX_NEEDED) {
+                    $graphicPostsFixNeeded++;
+                }
+            }
+
+            $videosDone += max(0, (int) ($offer->videos_done ?? 0));
+            $adsDone += max(0, (int) ($offer->ad_creatives_done ?? 0));
+
+            $wStatus = (string) ($offer->workflow_status ?: self::WORKFLOW_TO_SETUP);
+            if ($wStatus !== self::WORKFLOW_NA) {
+                $workflowsApplicable++;
+                if ($wStatus === self::WORKFLOW_LIVE) {
+                    $workflowsLive++;
+                }
+            }
+        }
+
+        return [
+            'offers_in_plan' => $total,
+            'paid_ads_count' => $paidAdsCount,
+            'paid_ad_heroes_count' => $paidAdsCount,
+            'paid_ad_hero_rows' => $paidAdsCount,
+            'graphic_posts_ready' => $graphicPostsReady,
+            'graphic_posts_fix_needed' => $graphicPostsFixNeeded,
+            'graphic_posts_applicable' => $graphicPostsApplicable,
+            'flyers_ready' => $graphicPostsReady,
+            'flyers_fix_needed' => $graphicPostsFixNeeded,
+            'flyers_applicable' => $graphicPostsApplicable,
+            'videos_done' => $videosDone,
+            'ad_creatives_done' => $adsDone,
+            'workflows_live' => $workflowsLive,
+            'workflows_applicable' => $workflowsApplicable,
+        ];
     }
 
     public function typeBadgeLabel(): string
@@ -279,6 +715,121 @@ class MonthlyOffer extends Model
         }
 
         return $items;
+    }
+
+    /**
+     * Clean itemized services & free add-ons list for the side drawer's `Offer Details` tab:
+     * merges live-linked catalog/combo/freebie services + structured `service_items`,
+     * and gracefully extracts readable items from `core_value_additions` / `value_stack_bonuses`
+     * when a standalone offer has not yet linked structured items.
+     *
+     * @return list<array{name: string, is_free: bool, meta: ?string, source: string}>
+     */
+    public function offerDetailsServices(): array
+    {
+        $items = [];
+        foreach ($this->includedServicesList() as $inc) {
+            $items[] = [
+                'name' => $inc['name'],
+                'is_free' => (bool) $inc['is_free'],
+                'meta' => $inc['meta'],
+                'source' => 'catalog',
+            ];
+        }
+
+        foreach (self::normalizeServiceItems($this->service_items) as $custom) {
+            $items[] = [
+                'name' => $custom['name'],
+                'is_free' => (bool) $custom['is_free'],
+                'meta' => $custom['detail'],
+                'source' => 'custom',
+            ];
+        }
+
+        if (! empty($items)) {
+            return $items;
+        }
+
+        // Graceful fallback for standalone offers without attached catalog/custom rows yet
+        $parseClauses = static function (?string $text): array {
+            $raw = trim((string) $text);
+            if ($raw === '') {
+                return [];
+            }
+            $lines = preg_split('/\r\n|\r|\n|•|\s+[·+]\s+/u', $raw) ?: [];
+            $out = [];
+            foreach ($lines as $line) {
+                $clean = trim(ltrim(trim($line), "•-* "));
+                $clean = rtrim($clean, '.');
+                if ($clean !== '') {
+                    $out[] = $clean;
+                }
+            }
+
+            return $out;
+        };
+
+        foreach ($parseClauses($this->core_value_additions) as $clause) {
+            $items[] = [
+                'name' => $clause,
+                'is_free' => false,
+                'meta' => 'Included',
+                'source' => 'summary',
+            ];
+        }
+
+        foreach ($parseClauses($this->value_stack_bonuses) as $bonus) {
+            $items[] = [
+                'name' => $bonus,
+                'is_free' => true,
+                'meta' => 'Free Add-On',
+                'source' => 'bonus',
+            ];
+        }
+
+        return $items;
+    }
+
+    /**
+     * Live catalog value comparison for Pricing Breakdown when linked catalog services carry prices.
+     * Never reads the deprecated `original_value_qar` column.
+     *
+     * @return array{regular_value_qar: ?float, savings_qar: ?float, savings_pct: ?int}
+     */
+    public function catalogComparisonPricing(): array
+    {
+        $regularSum = 0.0;
+        if ($this->offer_type === self::TYPE_COMBO && $this->combo) {
+            $regularSum = (float) $this->combo->services->sum('price');
+        } elseif ($this->offer_type === self::TYPE_SERVICE_FREEBIE && $this->freebiePackage) {
+            $anchorPrice = (float) ($this->freebiePackage->anchorService?->price ?? 0);
+            $freeChoiceCount = max(1, (int) ($this->freebiePackage->effective_choices_count ?? 1));
+            $topFreebieSum = (float) $this->freebiePackage->eligibleServices
+                ->sortByDesc('price')
+                ->take($freeChoiceCount)
+                ->sum('price');
+            $regularSum = $anchorPrice + $topFreebieSum;
+        } elseif ($this->services->isNotEmpty()) {
+            $regularSum = (float) $this->services->sum('price');
+        }
+
+        $effective = $this->effectivePrice();
+        if ($regularSum > 0 && $effective > 0 && $regularSum > $effective + 0.01) {
+            $savings = round($regularSum - $effective, 2);
+            $pct = (int) round(($savings / $regularSum) * 100);
+
+            return [
+                'regular_value_qar' => round($regularSum, 2),
+                'savings_qar' => $savings,
+                'savings_pct' => max(1, $pct),
+            ];
+        }
+
+        return [
+            'regular_value_qar' => null,
+            'savings_qar' => null,
+            'savings_pct' => null,
+        ];
     }
 
     /**
@@ -412,10 +963,10 @@ class MonthlyOffer extends Model
 
     public function autoGeneratedWhatsappPitch(): string
     {
-        $price = number_format($this->effectivePrice(), 0);
+        $priceDisplay = $this->displayPriceLabel();
         $lines = [
             "✨ *{$this->title}* — Laleen Beauty Salon",
-            "💰 Price: *{$price} QAR*",
+            "💰 Price: *{$priceDisplay}*",
             "📍 Branch: {$this->branchScopeLabel()}",
             '📅 Valid Until: ' . ($this->valid_until ? $this->valid_until->format('d M Y') : ''),
         ];
@@ -502,9 +1053,48 @@ class MonthlyOffer extends Model
             'service_freebie_id' => $this->service_freebie_id,
             'service_ids' => $this->services->pluck('id')->map(fn ($id) => (int) $id)->values()->all(),
             'promo_price_qar' => $this->promo_price_qar,
+            'price_label' => $this->price_label,
+            'display_price_label' => $this->displayPriceLabel(),
+            'display_price_parts' => $this->displayPriceParts(),
             'effective_price_qar' => $this->effectivePrice(),
             'branch_scope' => $this->branch_scope,
             'branch_label' => $this->branchScopeLabel(),
+            'funnel_role' => $this->funnel_role,
+            'channels' => $this->resolvedChannels(),
+            'includes_paid_ads' => $this->includesPaidAds(),
+            'channel_strategy' => $this->channel_strategy ?: self::CHANNEL_ORGANIC_UPSELL,
+            'channel_strategy_label' => $this->channelStrategyLabel(),
+            'is_paid_ad_hero' => $this->includesPaidAds(),
+            'paid_ad_priority' => $this->paid_ad_priority,
+            'short_hero_badge' => $this->shortHeroBadge(),
+            'campaign_group' => $this->campaign_group,
+            'workflow_status' => $this->workflow_status ?: self::WORKFLOW_TO_SETUP,
+            'workflow_status_label' => $this->workflowStatusLabel(),
+            'workflow_steps' => $this->workflow_steps,
+            'workflow_steps_lines' => $this->workflowStepsLines(),
+            'content_plan_notes' => $this->content_plan_notes,
+            'stories_notes' => $this->stories_notes,
+            'wave_1_label' => $this->wave_1_label,
+            'wave_1_hook' => $this->wave_1_hook,
+            'wave_2_label' => $this->wave_2_label,
+            'wave_2_hook' => $this->wave_2_hook,
+            'flyer_status' => $this->flyer_status ?: self::FLYER_TO_DESIGN,
+            'flyer_status_label' => $this->flyerStatusLabel(),
+            'flyer_audit_note' => $this->flyer_audit_note,
+            'graphic_post_status' => $this->flyer_status ?: self::FLYER_TO_DESIGN,
+            'graphic_post_status_label' => $this->flyerStatusLabel(),
+            'graphic_post_audit_note' => $this->flyer_audit_note,
+            'has_flyer' => $this->hasFlyerFile(),
+            'flyer_name' => $this->flyer_name,
+            'flyer_mime' => $this->flyer_mime,
+            'flyer_is_image' => $this->hasFlyerFile() ? $this->isFlyerImage() : false,
+            'flyer_preview_url' => $this->hasFlyerFile() ? route('offers.flyer.show', $this) : null,
+            'flyer_download_url' => $this->hasFlyerFile() ? route('offers.flyer.show', ['monthlyOffer' => $this->id, 'download' => 1]) : null,
+            'flyer_upload_url' => route('offers.flyer.upload', $this),
+            'flyer_delete_url' => route('offers.flyer.destroy', $this),
+            'videos_done' => (int) ($this->videos_done ?? 0),
+            'ad_creatives_done' => (int) ($this->ad_creatives_done ?? 0),
+            'plan_update_url' => route('offers.plan.update', $this),
             'valid_from' => $this->valid_from?->toDateString(),
             'valid_until' => $this->valid_until?->toDateString(),
             'valid_range_label' => ($this->valid_from?->format('d M Y') ?? '') . ' – ' . ($this->valid_until?->format('d M Y') ?? ''),
@@ -513,6 +1103,9 @@ class MonthlyOffer extends Model
             'date_short_cue' => $dateShortCue,
             'is_active' => (bool) $this->is_active,
             'included_services' => $this->includedServicesList(),
+            'service_items' => self::normalizeServiceItems($this->service_items),
+            'offer_details_services' => $this->offerDetailsServices(),
+            'catalog_pricing' => $this->catalogComparisonPricing(),
             'terms_and_conditions' => $this->terms_and_conditions,
             'terms_lines' => $this->termsLines(),
             'staff_notes' => $this->staff_notes,

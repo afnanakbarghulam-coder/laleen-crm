@@ -35,6 +35,7 @@ class RestrictSalonStaffToPortal
             || str_starts_with($path, 'my-contract/')
             || ($request->isMethod('GET') && ($path === 'monthly-offers' || $path === 'offers'))
             || ($request->isMethod('GET') && preg_match('#^monthly-offers/\d+/graphic/download$#', $path) === 1)
+            || ($request->isMethod('GET') && preg_match('#^monthly-offers/\d+/flyer$#', $path) === 1)
             || ($request->isMethod('GET') && (
                 $path === 'kpis/social-media-kpis'
                 || str_starts_with($path, 'kpis/social-media-kpis/')

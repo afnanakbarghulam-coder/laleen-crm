@@ -4,6 +4,9 @@
     $canManageOfferGraphics = isset($canManageOfferGraphics)
         ? (bool) $canManageOfferGraphics
         : (bool) (auth()->user()?->canManageMonthlyOfferGraphics());
+    $canManageOfferPlan = isset($canManageOfferPlan)
+        ? (bool) $canManageOfferPlan
+        : (bool) (auth()->user()?->canManageMonthlyOfferPlan());
     $isStandaloneOffersPage = (bool) ($isStandaloneOffersPage ?? false);
     $offersCollection = collect($monthlyOffers ?? []);
     $combosList = collect($combos ?? []);
@@ -13,14 +16,21 @@
     $pillarDefs = \App\Models\MonthlyOffer::PILLAR_DEFINITIONS;
 
     $offerCategories = \App\Models\MonthlyOffer::CATEGORIES;
+    $alwaysVisibleCatKeys = ['hair', 'makeup', 'skin', 'combo'];
     $categorySectionDefs = array_merge($offerCategories, ['uncategorized' => 'Uncategorized']);
     $resolveOfferCatKey = static fn ($offer): string => array_key_exists((string) ($offer->category ?? ''), $offerCategories)
         ? (string) $offer->category
         : 'uncategorized';
 
+    $channelOptions = \App\Models\MonthlyOffer::CHANNELS;
+    $workflowStatuses = \App\Models\MonthlyOffer::WORKFLOW_STATUSES;
+    $graphicPostStatuses = \App\Models\MonthlyOffer::FLYER_STATUSES;
+    $branchScopes = \App\Models\MonthlyOffer::BRANCH_SCOPES;
+
     $offerStatusCounts = ['active' => 0, 'upcoming' => 0, 'expired' => 0, 'all' => $offersCollection->count()];
     $offerCategoryActiveCounts = array_fill_keys(array_keys($categorySectionDefs), 0);
     $offersByCategory = array_fill_keys(array_keys($categorySectionDefs), []);
+    $activeOffersForMetrics = [];
     foreach ($offersCollection as $o) {
         $st = $o->liveStatus($todayQatar)['key'];
         if (isset($offerStatusCounts[$st])) {
@@ -30,8 +40,18 @@
         $offersByCategory[$catKey][] = $o;
         if ($st === 'active') {
             $offerCategoryActiveCounts[$catKey]++;
+            $activeOffersForMetrics[] = $o;
         }
     }
+    $initialPlanMetrics = \App\Models\MonthlyOffer::computePlanMetrics($activeOffersForMetrics);
+    $initialOffersView = ($canManageOfferPlan && request('view') === 'plan') ? 'plan' : 'cards';
+    $planOffersCollection = $offersCollection->sortBy(function ($o) {
+        $hasPaid = $o->includesPaidAds() ? 0 : 1;
+        $prio = (string) ($o->paid_ad_priority ?? '');
+        $heroNum = preg_match('/hero\s*(\d+)/i', $prio, $m) ? (int) $m[1] : 99;
+
+        return sprintf('%d-%02d-%06d', $hasPaid, $heroNum, (int) $o->id);
+    })->values();
 
     $offerToneMap = [
         'emerald' => ['bg' => 'rgba(52, 211, 153, 0.14)', 'border' => 'rgba(52, 211, 153, 0.34)', 'color' => '#6ee7b7'],
@@ -556,14 +576,46 @@
     }
 
     .mo-select {
-        -webkit-appearance: none !important;
-        -moz-appearance: none !important;
-        appearance: none !important;
-        background-image: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3e%3cpath fill='none' stroke='%23e5b8a8' stroke-linecap='round' stroke-linejoin='round' stroke-width='2' d='m2 5 6 6 6-6'/%3e%3c/svg%3e") !important;
-        background-repeat: no-repeat !important;
-        background-position: right 0.75rem center !important;
-        background-size: 12px 10px !important;
-        padding-right: 2.2rem !important;
+        -webkit-appearance: menulist !important;
+        -moz-appearance: menulist !important;
+        appearance: auto !important;
+        background-image: none !important;
+        padding: 5px 10px !important;
+        white-space: nowrap;
+        line-height: 1.35;
+    }
+
+    .mo-toolbar .mo-input {
+        height: 34px;
+    }
+
+    .mo-toolbar-select {
+        background-color: #130d0f;
+        border: 1px solid rgba(217, 143, 131, 0.26);
+        color: #f8efe6;
+        border-radius: 10px;
+        height: 34px;
+        padding: 0 10px;
+        font-size: 12.5px;
+        font-weight: 500;
+        cursor: pointer;
+        appearance: auto;
+        -webkit-appearance: menulist;
+        background-image: none;
+        color-scheme: dark;
+        white-space: nowrap;
+        line-height: 1.35;
+    }
+
+    .mo-toolbar-select:focus {
+        outline: none;
+        border-color: #d98f83;
+        box-shadow: 0 0 0 2px rgba(217, 143, 131, 0.18);
+    }
+
+    .mo-toolbar-select option {
+        background-color: #130d0f;
+        color: #f8efe6;
     }
 
     .mo-select option {
@@ -1212,7 +1264,7 @@
 
     .mo-toast {
         position: fixed;
-        bottom: 24px;
+        top: 22px;
         right: 24px;
         z-index: 1110;
         background: #1b1315;
@@ -1428,6 +1480,830 @@
         background: #0f0a0c;
         flex-shrink: 0;
     }
+
+    /* Minimalist View Toggle (Cards | Plan Board) */
+    .mo-view-toggle {
+        display: inline-flex;
+        align-items: center;
+        padding: 2px;
+        border-radius: 999px;
+        background: rgba(16, 10, 12, 0.78);
+        border: 1px solid rgba(229, 184, 168, 0.18);
+        gap: 2px;
+    }
+
+    .mo-view-btn {
+        border: none;
+        background: transparent;
+        color: #b8a29a;
+        border-radius: 999px;
+        padding: 4px 12px;
+        font-size: 12px;
+        font-weight: 600;
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        cursor: pointer;
+        transition: all 0.14s ease;
+        white-space: nowrap;
+    }
+
+    .mo-view-btn:hover {
+        color: #f8efe6;
+    }
+
+    .mo-view-btn.active {
+        background: rgba(217, 143, 131, 0.20);
+        color: #f8efe6;
+        box-shadow: inset 0 0 0 1px rgba(217, 143, 131, 0.36);
+    }
+
+    /* Subtle High-Signal Card Cues */
+    .mo-hero-tag {
+        display: inline-flex;
+        align-items: center;
+        padding: 1px 7px;
+        border-radius: 999px;
+        font-size: 10.5px;
+        font-weight: 600;
+        color: #e8b0a6;
+        background: rgba(217, 143, 131, 0.14);
+        border: 1px solid rgba(217, 143, 131, 0.30);
+        white-space: nowrap;
+    }
+
+    .mo-flyer-fix-cue {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        font-size: 10.5px;
+        font-weight: 600;
+        color: #f5c36c;
+        white-space: nowrap;
+    }
+
+    .mo-flyer-fix-cue::before {
+        content: '';
+        width: 5px;
+        height: 5px;
+        border-radius: 50%;
+        background: #fbbf24;
+        display: inline-block;
+    }
+
+    /* Plan Board — Calm 4-Metric KPI Strip & Minimalist 5-Column Hairline Table */
+    .mo-plan-metrics {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        background: linear-gradient(180deg, rgba(31, 21, 24, 0.88) 0%, rgba(20, 14, 16, 0.94) 100%);
+        border: 1px solid rgba(229, 184, 168, 0.13);
+        border-radius: 16px;
+        margin-bottom: 22px;
+        overflow: hidden;
+    }
+
+    .mo-plan-metric-cell {
+        padding: 18px 22px;
+        border-right: 1px solid rgba(255, 255, 255, 0.055);
+        min-width: 0;
+    }
+
+    .mo-plan-metric-cell:last-child {
+        border-right: none;
+    }
+
+    .mo-plan-metric-label {
+        font-size: 10.5px;
+        font-weight: 600;
+        text-transform: uppercase;
+        letter-spacing: 0.12em;
+        color: rgba(255, 255, 255, 0.42);
+        margin-bottom: 6px;
+    }
+
+    .mo-plan-metric-value {
+        font-size: 22px;
+        font-weight: 600;
+        color: #f8efe6;
+        line-height: 1.15;
+        letter-spacing: -0.02em;
+    }
+
+    .mo-plan-metric-sub {
+        font-size: 11.5px;
+        color: #a8938b;
+        margin-top: 5px;
+        line-height: 1.35;
+    }
+
+    @media (max-width: 991.98px) {
+        .mo-plan-metrics {
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+        .mo-plan-metric-cell {
+            padding: 14px 16px;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.055);
+        }
+        .mo-plan-metric-sub {
+            font-size: 11px;
+            word-break: break-word;
+        }
+        .mo-plan-metric-cell:nth-child(2n) {
+            border-right: none;
+        }
+        .mo-plan-metric-cell:nth-last-child(-n+2) {
+            border-bottom: none;
+        }
+    }
+
+    .mo-plan-table-wrap {
+        background: rgba(21, 15, 17, 0.86);
+        border: 1px solid rgba(229, 184, 168, 0.12);
+        border-radius: 16px;
+        overflow-x: auto;
+    }
+
+    .mo-plan-table {
+        width: 100%;
+        border-collapse: collapse;
+        min-width: 860px;
+    }
+
+    .mo-plan-table thead th {
+        padding: 14px 18px;
+        font-size: 10px;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.13em;
+        color: rgba(255, 255, 255, 0.38);
+        border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+        white-space: nowrap;
+        text-align: left;
+    }
+
+    .mo-plan-table tbody tr {
+        border-bottom: 1px solid rgba(255, 255, 255, 0.055);
+        transition: background 0.14s ease;
+    }
+
+    .mo-plan-table tbody tr:last-child {
+        border-bottom: none;
+    }
+
+    .mo-plan-table tbody tr:hover {
+        background: rgba(229, 184, 168, 0.032);
+    }
+
+    .mo-plan-table tbody td {
+        padding: 17px 18px;
+        vertical-align: middle;
+        color: #f8efe6;
+        font-size: 12.5px;
+    }
+
+    .mo-plan-offer-title {
+        font-size: 13.5px;
+        font-weight: 600;
+        color: #f8efe6;
+        background: transparent;
+        border: none;
+        padding: 0;
+        text-align: left;
+        cursor: pointer;
+        line-height: 1.35;
+        transition: color 0.14s ease;
+    }
+
+    .mo-plan-offer-title:hover {
+        color: #e5b8a8;
+    }
+
+    .mo-plan-price-tag {
+        font-size: 12.5px;
+        font-weight: 600;
+        color: #f3d9a4;
+        white-space: nowrap;
+        flex-shrink: 0;
+    }
+
+    .mo-plan-role-sub {
+        font-size: 11.5px;
+        color: #99837b;
+        margin-top: 4px;
+        line-height: 1.35;
+    }
+
+    /* Multi-Select Channel Chips & Floating Popover */
+    .mo-ch-trigger {
+        display: inline-flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 5px;
+        padding: 4px 8px 4px 4px;
+        margin: -4px 0 -4px -4px;
+        border-radius: 11px;
+        border: 1px solid transparent;
+        background: transparent;
+        cursor: pointer;
+        text-align: left;
+        max-width: 100%;
+        transition: background 0.14s ease, border-color 0.14s ease;
+    }
+
+    .mo-ch-trigger:hover,
+    .mo-ch-trigger.is-open {
+        background: rgba(255, 255, 255, 0.04);
+        border-color: rgba(229, 184, 168, 0.22);
+    }
+
+    .mo-ch-pill {
+        display: inline-flex;
+        align-items: center;
+        padding: 2px 9px;
+        border-radius: 999px;
+        font-size: 11px;
+        font-weight: 600;
+        line-height: 1.45;
+        white-space: nowrap;
+        border: 1px solid rgba(255, 255, 255, 0.10);
+        background: rgba(255, 255, 255, 0.045);
+        color: #d8c8c2;
+    }
+
+    .mo-ch-pill.is-paid {
+        color: #f2b7ad;
+        background: rgba(217, 143, 131, 0.14);
+        border-color: rgba(217, 143, 131, 0.30);
+    }
+
+    .mo-ch-pill.is-organic {
+        color: #86e8be;
+        background: rgba(52, 211, 153, 0.10);
+        border-color: rgba(52, 211, 153, 0.24);
+    }
+
+    .mo-ch-pill.is-stories {
+        color: #f3d9a4;
+        background: rgba(212, 163, 115, 0.12);
+        border-color: rgba(212, 163, 115, 0.26);
+    }
+
+    .mo-ch-pill.is-social {
+        color: #d6b8e0;
+        background: rgba(185, 142, 163, 0.14);
+        border-color: rgba(185, 142, 163, 0.28);
+    }
+
+    .mo-ch-caret {
+        font-size: 13px;
+        color: rgba(255, 255, 255, 0.35);
+        margin-left: 2px;
+        transition: color 0.14s ease;
+    }
+
+    .mo-ch-trigger:hover .mo-ch-caret,
+    .mo-ch-trigger.is-open .mo-ch-caret {
+        color: #e5b8a8;
+    }
+
+    .mo-ch-popover {
+        position: fixed;
+        z-index: 1090;
+        min-width: 224px;
+        padding: 8px;
+        border-radius: 13px;
+        background: #1b1215;
+        border: 1px solid rgba(229, 184, 168, 0.24);
+        box-shadow: 0 20px 48px rgba(0, 0, 0, 0.68);
+    }
+
+    .mo-ch-popover-title {
+        font-size: 10px;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.11em;
+        color: rgba(255, 255, 255, 0.42);
+        padding: 3px 8px 6px;
+    }
+
+    .mo-ch-option {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        padding: 7px 9px;
+        border-radius: 8px;
+        cursor: pointer;
+        font-size: 12.5px;
+        font-weight: 500;
+        color: #f2e6e1;
+        margin: 0;
+        user-select: none;
+        transition: background 0.12s ease;
+    }
+
+    .mo-ch-option:hover {
+        background: rgba(229, 184, 168, 0.09);
+    }
+
+    .mo-ch-option input[type="checkbox"] {
+        accent-color: #d98f83;
+        width: 14px;
+        height: 14px;
+        cursor: pointer;
+        flex-shrink: 0;
+    }
+
+    /* Quiet Low-Contrast Inline Pill Selects */
+    .mo-plan-inline-select {
+        background-color: rgba(255, 255, 255, 0.035);
+        border: 1px solid rgba(255, 255, 255, 0.085);
+        color: #e6d7d1;
+        border-radius: 999px;
+        padding: 3px 10px;
+        font-size: 11.5px;
+        font-weight: 600;
+        cursor: pointer;
+        appearance: auto;
+        -webkit-appearance: menulist;
+        background-image: none;
+        color-scheme: dark;
+        white-space: nowrap;
+        line-height: 1.4;
+        transition: background-color 0.14s ease, border-color 0.14s ease;
+    }
+
+    .mo-plan-inline-select:hover {
+        background-color: rgba(255, 255, 255, 0.065);
+        border-color: rgba(229, 184, 168, 0.28);
+    }
+
+    .mo-plan-inline-select:focus {
+        outline: none;
+        border-color: #d98f83;
+    }
+
+    .mo-plan-inline-select option {
+        background-color: #161012;
+        color: #f8efe6;
+    }
+
+    .mo-plan-inline-select.is-emerald {
+        background-color: rgba(52, 211, 153, 0.08);
+        border-color: rgba(52, 211, 153, 0.24);
+        color: #7ee8be;
+    }
+
+    .mo-plan-inline-select.is-amber {
+        background-color: rgba(245, 158, 11, 0.08);
+        border-color: rgba(245, 158, 11, 0.26);
+        color: #f5c36c;
+    }
+
+    .mo-plan-inline-select.is-rose {
+        background-color: rgba(217, 143, 131, 0.10);
+        border-color: rgba(217, 143, 131, 0.30);
+        color: #f3b8ae;
+    }
+
+    .mo-plan-inline-select.is-muted {
+        color: #99837b;
+    }
+
+    .mo-plan-pillar-pill {
+        display: inline-flex;
+        align-items: center;
+        padding: 3px 8px;
+        border-radius: 999px;
+        font-size: 11px;
+        font-weight: 600;
+        color: #7ee8be;
+        background: rgba(52, 211, 153, 0.09);
+        border: 1px solid rgba(52, 211, 153, 0.20);
+        white-space: nowrap;
+    }
+
+    .mo-plan-playbook-link {
+        border: none;
+        background: transparent;
+        padding: 0;
+        margin-top: 6px;
+        color: #c9a79d;
+        font-size: 11.5px;
+        font-weight: 600;
+        display: inline-flex;
+        align-items: center;
+        gap: 3px;
+        cursor: pointer;
+        transition: color 0.14s ease;
+    }
+
+    .mo-plan-playbook-link:hover {
+        color: #f8efe6;
+    }
+
+    /* Sleek Uncapped Inline Pill Steppers */
+    .mo-plan-stepper-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        margin-bottom: 6px;
+    }
+
+    .mo-plan-stepper-row:last-child {
+        margin-bottom: 0;
+    }
+
+    .mo-plan-stepper-label {
+        font-size: 10.5px;
+        font-weight: 600;
+        color: #8f7a73;
+        width: 24px;
+        flex-shrink: 0;
+    }
+
+    .mo-stepper-group {
+        display: inline-flex;
+        align-items: center;
+        border: 1px solid rgba(255, 255, 255, 0.085);
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.03);
+        overflow: hidden;
+        transition: border-color 0.14s ease, background 0.14s ease;
+    }
+
+    .mo-stepper-group:hover {
+        border-color: rgba(229, 184, 168, 0.24);
+        background: rgba(255, 255, 255, 0.05);
+    }
+
+    .mo-stepper-btn {
+        width: 24px;
+        height: 22px;
+        border: none;
+        background: transparent;
+        color: #d9a79f;
+        font-size: 13px;
+        font-weight: 600;
+        line-height: 1;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+        transition: background 0.12s ease, color 0.12s ease;
+    }
+
+    .mo-stepper-btn:hover:not(:disabled) {
+        background: rgba(217, 143, 131, 0.18);
+        color: #ffffff;
+    }
+
+    .mo-stepper-btn:disabled {
+        opacity: 0.26;
+        cursor: default;
+    }
+
+    .mo-stepper-val {
+        min-width: 24px;
+        text-align: center;
+        font-size: 12px;
+        font-weight: 600;
+        color: #f8efe6;
+        padding: 0 3px;
+    }
+
+    /* Soft Graphic Post Cell Controls & Discreet Audit Indicator */
+    .mo-gp-status-row {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex-wrap: nowrap;
+    }
+
+    .mo-gp-note-indicator {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 20px;
+        height: 20px;
+        border-radius: 999px;
+        border: 1px solid rgba(245, 158, 11, 0.30);
+        background: rgba(245, 158, 11, 0.10);
+        color: #f5c36c;
+        font-size: 12px;
+        cursor: help;
+        flex-shrink: 0;
+        transition: background 0.14s ease, border-color 0.14s ease;
+    }
+
+    .mo-gp-note-indicator:hover {
+        background: rgba(245, 158, 11, 0.20);
+        border-color: rgba(245, 158, 11, 0.55);
+    }
+
+    .mo-flyer-chip-row {
+        display: flex;
+        align-items: center;
+        gap: 5px;
+        margin-top: 7px;
+        flex-wrap: nowrap;
+    }
+
+    .mo-flyer-upload-btn {
+        border: 1px solid rgba(255, 255, 255, 0.08);
+        background: rgba(255, 255, 255, 0.03);
+        color: #cbb2a9;
+        border-radius: 999px;
+        padding: 3px 10px;
+        font-size: 11px;
+        font-weight: 600;
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        cursor: pointer;
+        white-space: nowrap;
+        transition: all 0.14s ease;
+    }
+
+    .mo-flyer-upload-btn:hover {
+        border-color: rgba(229, 184, 168, 0.36);
+        background: rgba(217, 143, 131, 0.10);
+        color: #f8efe6;
+    }
+
+    .mo-flyer-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 2px 9px 2px 4px;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.04);
+        border: 1px solid rgba(229, 184, 168, 0.18);
+        color: #f8efe6;
+        font-size: 11px;
+        font-weight: 500;
+        max-width: 142px;
+        cursor: pointer;
+        transition: border-color 0.14s ease, background 0.14s ease;
+    }
+
+    .mo-flyer-chip:hover {
+        border-color: rgba(217, 143, 131, 0.45);
+        background: rgba(255, 255, 255, 0.065);
+    }
+
+    .mo-flyer-chip-thumb {
+        width: 18px;
+        height: 18px;
+        border-radius: 999px;
+        object-fit: cover;
+        flex-shrink: 0;
+    }
+
+    .mo-flyer-chip-pdf {
+        font-size: 9px;
+        font-weight: 700;
+        padding: 1px 5px;
+        border-radius: 999px;
+        background: rgba(217, 143, 131, 0.18);
+        color: #f3c4bd;
+        flex-shrink: 0;
+    }
+
+    .mo-flyer-chip-name {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    .mo-flyer-mini-action {
+        width: 22px;
+        height: 22px;
+        border-radius: 999px;
+        border: 1px solid transparent;
+        background: rgba(255, 255, 255, 0.03);
+        color: #a8938b;
+        font-size: 12px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+        flex-shrink: 0;
+        transition: all 0.14s ease;
+    }
+
+    .mo-flyer-mini-action:hover {
+        color: #ffffff;
+        background: rgba(255, 255, 255, 0.08);
+        border-color: rgba(229, 184, 168, 0.30);
+    }
+
+    .mo-flyer-mini-action.is-danger:hover {
+        color: #fda4af;
+        border-color: rgba(251, 113, 133, 0.36);
+    }
+
+    /* 2-Tab Underline Primary Switcher & Offer Details Tab in Side Drawer */
+    .mo-drawer-primary-tabs {
+        display: flex;
+        align-items: center;
+        gap: 22px;
+        padding: 0 20px;
+        background: #171012;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+        flex-shrink: 0;
+    }
+
+    .mo-drawer-primary-tab {
+        position: relative;
+        background: transparent;
+        border: none;
+        padding: 12px 2px;
+        color: rgba(255, 255, 255, 0.54);
+        font-size: 13px;
+        font-weight: 600;
+        cursor: pointer;
+        transition: color 0.14s ease;
+    }
+
+    .mo-drawer-primary-tab:hover {
+        color: #f8efe6;
+    }
+
+    .mo-drawer-primary-tab.active {
+        color: #f8efe6;
+    }
+
+    .mo-drawer-primary-tab.active::after {
+        content: '';
+        position: absolute;
+        left: 0;
+        right: 0;
+        bottom: -1px;
+        height: 2px;
+        background: #d98f83;
+        border-radius: 2px;
+    }
+
+    .mo-drawer-section-divider {
+        margin-top: 18px;
+        padding-top: 16px;
+        border-top: 1px solid rgba(255, 255, 255, 0.065);
+    }
+
+    .mo-drawer-eyebrow {
+        font-size: 10.5px;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.11em;
+        color: rgba(255, 255, 255, 0.44);
+        margin-bottom: 10px;
+    }
+
+    .mo-details-service-row {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 9px 0;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+        font-size: 13px;
+        color: rgba(255, 255, 255, 0.86);
+    }
+
+    .mo-details-service-row:last-child {
+        border-bottom: none;
+        padding-bottom: 2px;
+    }
+
+    .mo-details-price-hero {
+        padding: 14px 16px;
+        border-radius: 12px;
+        background: rgba(255, 255, 255, 0.025);
+        border: 1px solid rgba(229, 184, 168, 0.14);
+    }
+
+    .mo-details-price-main {
+        font-size: 22px;
+        font-weight: 600;
+        color: #f3d9a4;
+        line-height: 1.2;
+    }
+
+    .mo-details-meta-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 12px 16px;
+        padding-bottom: 14px;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+        margin-bottom: 14px;
+    }
+
+    .mo-details-meta-label {
+        font-size: 10px;
+        font-weight: 600;
+        text-transform: uppercase;
+        letter-spacing: 0.09em;
+        color: rgba(255, 255, 255, 0.42);
+        margin-bottom: 3px;
+    }
+
+    .mo-details-meta-val {
+        font-size: 13px;
+        font-weight: 500;
+        color: #f8efe6;
+        line-height: 1.35;
+    }
+
+    /* Modal Multi-Select Channels & Custom Services Builder */
+    .mo-modal-ch-grid {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+    }
+
+    .mo-modal-ch-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        padding: 6px 12px;
+        border-radius: 999px;
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        background: rgba(255, 255, 255, 0.03);
+        color: #d8c8c2;
+        font-size: 12px;
+        font-weight: 600;
+        cursor: pointer;
+        user-select: none;
+        margin: 0;
+        transition: all 0.14s ease;
+    }
+
+    .mo-modal-ch-pill:has(input:checked) {
+        background: rgba(217, 143, 131, 0.16);
+        border-color: rgba(217, 143, 131, 0.45);
+        color: #f8efe6;
+    }
+
+    .mo-modal-ch-pill input {
+        accent-color: #d98f83;
+        width: 14px;
+        height: 14px;
+        cursor: pointer;
+    }
+
+    .mo-item-builder-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        margin-bottom: 8px;
+    }
+
+    .mo-item-builder-row:last-child {
+        margin-bottom: 0;
+    }
+
+    .mo-workflow-step-item {
+        display: flex;
+        align-items: flex-start;
+        gap: 9px;
+        padding: 6px 0;
+        font-size: 12.5px;
+        line-height: 1.45;
+        color: rgba(255, 255, 255, 0.80);
+    }
+
+    .mo-wave-row {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        padding: 7px 0;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+    }
+
+    .mo-wave-row:last-child {
+        border-bottom: none;
+        padding-bottom: 0;
+    }
+
+    .mo-wave-label {
+        font-size: 11px;
+        font-weight: 700;
+        color: #e5b8a8;
+    }
+
+    .mo-wave-hook {
+        font-size: 12.5px;
+        color: rgba(255, 255, 255, 0.80);
+        line-height: 1.45;
+    }
+
+    .mo-flyer-pdf-frame {
+        width: 100%;
+        height: 70vh;
+        border: 1px solid rgba(255, 255, 255, 0.10);
+        border-radius: 10px;
+        background: #140e10;
+    }
 </style>
 
 @if (session('success') && $isStandaloneOffersPage)
@@ -1466,12 +2342,31 @@
     </div>
 
     <div class="d-flex align-items-center flex-wrap gap-2">
-        <select id="moBranchFilter" class="form-select form-select-sm mo-select" style="width:auto; min-width:136px;" aria-label="Filter by branch">
+        <select id="moBranchFilter" class="mo-toolbar-select" aria-label="Filter by branch">
             <option value="all">All Branches</option>
             <option value="old_airport">Old Airport</option>
             <option value="al_wakrah">Al Wakrah</option>
+            <option value="home_service">Home Service</option>
         </select>
-        <input type="text" id="moSearchInput" class="form-control form-control-sm mo-input" style="width:190px;" placeholder="Search offers...">
+        <select id="moChannelFilter" class="mo-toolbar-select" aria-label="Filter by channel">
+            <option value="all">All Channels</option>
+            @foreach ($channelOptions as $chOpt)
+                <option value="{{ $chOpt }}">{{ $chOpt }}</option>
+            @endforeach
+        </select>
+        <input type="text" id="moSearchInput" class="form-control form-control-sm mo-input" style="width:176px;" placeholder="Search offers...">
+        @if ($canManageOfferPlan)
+            <div class="mo-view-toggle" id="moViewToggle" role="tablist" aria-label="Offers view mode">
+                <button type="button" class="mo-view-btn {{ $initialOffersView === 'cards' ? 'active' : '' }}" data-mo-view="cards" role="tab" aria-selected="{{ $initialOffersView === 'cards' ? 'true' : 'false' }}">
+                    <i class="bx bx-grid-alt"></i>
+                    <span>Cards</span>
+                </button>
+                <button type="button" class="mo-view-btn {{ $initialOffersView === 'plan' ? 'active' : '' }}" data-mo-view="plan" role="tab" aria-selected="{{ $initialOffersView === 'plan' ? 'true' : 'false' }}">
+                    <i class="bx bx-list-check"></i>
+                    <span>Plan Board</span>
+                </button>
+            </div>
+        @endif
         @if ($canEditOffers && $isStandaloneOffersPage)
             <button type="button" class="btn btn-sm fw-bold px-3 py-2" id="addOfferStandaloneBtn"
                 style="background:linear-gradient(135deg,#d98f83,#c48479); color:#1b1315; border:none; border-radius:999px;">
@@ -1488,14 +2383,24 @@
         <span class="mo-cat-pill-count js-mo-cat-count" data-cat-count="all">{{ $offerStatusCounts['active'] }}</span>
     </button>
     @foreach ($offerCategories as $catKey => $catLabel)
-        <button type="button" class="mo-cat-pill" data-mo-cat="{{ $catKey }}" role="tab" aria-selected="false">
+        @php
+            $isAlwaysShownCat = in_array($catKey, $alwaysVisibleCatKeys, true);
+            $catActiveCount = $offerCategoryActiveCounts[$catKey] ?? 0;
+        @endphp
+        <button type="button"
+                class="mo-cat-pill {{ (!$isAlwaysShownCat && $catActiveCount === 0) ? 'd-none' : '' }}"
+                data-mo-cat="{{ $catKey }}"
+                data-mo-cat-always="{{ $isAlwaysShownCat ? '1' : '0' }}"
+                role="tab"
+                aria-selected="false">
             <span>{{ $catLabel }}</span>
-            <span class="mo-cat-pill-count js-mo-cat-count" data-cat-count="{{ $catKey }}">{{ $offerCategoryActiveCounts[$catKey] }}</span>
+            <span class="mo-cat-pill-count js-mo-cat-count" data-cat-count="{{ $catKey }}">{{ $catActiveCount }}</span>
         </button>
     @endforeach
     <button type="button"
             class="mo-cat-pill {{ $offerCategoryActiveCounts['uncategorized'] > 0 ? '' : 'd-none' }}"
             data-mo-cat="uncategorized"
+            data-mo-cat-always="0"
             role="tab"
             aria-selected="false">
         <span>Uncategorized</span>
@@ -1503,8 +2408,8 @@
     </button>
 </div>
 
-{{-- MINIMALISTIC CATEGORY-GROUPED OFFER SECTIONS --}}
-<div class="mo-sections-wrap" id="moSectionsWrap">
+{{-- VIEW 1: MINIMALISTIC CATEGORY-GROUPED OFFER CARDS --}}
+<div class="mo-sections-wrap {{ $initialOffersView === 'plan' ? 'd-none' : '' }}" id="moSectionsWrap">
     @foreach ($categorySectionDefs as $sectionCatKey => $sectionCatLabel)
         @php
             $sectionOffers = $offersByCategory[$sectionCatKey] ?? [];
@@ -1523,7 +2428,9 @@
                 @foreach ($sectionOffers as $offer)
                     @php
                         $st = $offer->liveStatus($todayQatar);
-                        $effPrice = $offer->effectivePrice();
+                        $priceParts = $offer->displayPriceParts();
+                        $heroBadge = $offer->shortHeroBadge();
+                        $isFlyerFixNeeded = ($offer->flyer_status === \App\Models\MonthlyOffer::FLYER_FIX_NEEDED);
                         $includedList = $offer->includedServicesList();
                         $serviceNamesOnly = array_values(array_filter(array_map(
                             fn ($inc) => ($inc['meta'] ?? null) === 'Combo Pool' ? null : trim((string) ($inc['name'] ?? '')),
@@ -1550,8 +2457,11 @@
                             default => $offer->valid_until ? ('Ends ' . $offer->valid_until->format('d M')) : null,
                         };
                         $playbookPayload = $offer->toPlaybookPayload($todayQatar);
+                        $offerChannels = $offer->resolvedChannels();
                         $searchHaystack = strtolower(
                             $offer->title . ' ' . ($offer->categoryLabel() ?? 'uncategorized') . ' ' . $offer->typeBadgeLabel() . ' ' . $offer->branchScopeLabel() . ' '
+                            . ($offer->funnel_role ?? '') . ' ' . implode(' ', $offerChannels) . ' '
+                            . ($offer->flyer_audit_note ?? '') . ' ' . ($offer->wave_1_hook ?? '') . ' ' . ($offer->wave_2_hook ?? '') . ' '
                             . implode(' ', array_column($includedList, 'name')) . ' '
                             . $offer->terms_and_conditions . ' '
                             . ($offer->dream_outcome ?? '') . ' '
@@ -1566,6 +2476,7 @@
                          data-mo-card-status="{{ $st['key'] }}"
                          data-mo-card-branch="{{ $offer->branch_scope }}"
                          data-mo-card-category="{{ $sectionCatKey }}"
+                         data-mo-card-channels='@json($offerChannels)'
                          data-mo-card-search="{{ $searchHaystack }}"
                          style="{{ $st['key'] !== 'active' ? 'display:none;' : '' }}">
                         <article class="mo-card js-mo-card-open" data-offer-id="{{ $offer->id }}" tabindex="0" role="button" aria-label="Open Playbook for {{ $offer->title }}">
@@ -1573,8 +2484,8 @@
                                 {{-- TIER 1: HEADER (Title + Price + 1 Quiet Meta Line) --}}
                                 <div class="d-flex align-items-start justify-content-between gap-3">
                                     <h5 class="mo-title mo-clamp-2 min-w-0 flex-grow-1">{{ $offer->title }}</h5>
-                                    <div class="mo-price mo-num">
-                                        {{ number_format($effPrice, 0) }}<span class="mo-price-unit">QAR</span>
+                                    <div class="mo-price mo-num js-mo-card-price">
+                                        {{ $priceParts['main'] }}@if ($priceParts['unit'])<span class="mo-price-unit">{{ $priceParts['unit'] }}</span>@endif
                                     </div>
                                 </div>
 
@@ -1588,6 +2499,11 @@
                                     @if ($dateShortCue)
                                         <span>&middot;</span>
                                         <span>{{ $dateShortCue }}</span>
+                                    @endif
+                                    <span class="mo-hero-tag js-mo-card-hero {{ $heroBadge ? '' : 'd-none' }}">{{ $heroBadge }}</span>
+                                    @if ($canManageOfferPlan)
+                                        <span class="mo-flyer-fix-cue js-mo-card-flyer-fix {{ $isFlyerFixNeeded ? '' : 'd-none' }}"
+                                              title="{{ $offer->flyer_audit_note ?: 'Graphic post needs revision' }}">Graphic Post Fix</span>
                                     @endif
                                 </div>
 
@@ -1697,7 +2613,7 @@
                             </div>
 
                             {{-- Embedded JSON Playbook payload (powers both Drawer & Edit Modal cleanly) --}}
-                            <script type="application/json" id="moOfferData-{{ $offer->id }}">@json($playbookPayload)</script>
+                            <script type="application/json" id="moOfferData-{{ $offer->id }}">@json($playbookPayload, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE)</script>
                         </article>
                     </div>
                 @endforeach
@@ -1705,6 +2621,210 @@
         </section>
     @endforeach
 </div>
+
+{{-- VIEW 2: MINIMALISTIC 5-COLUMN PLAN BOARD (ADMIN, OPS LEAD, MARKETING, EDITOR, SALES COORDINATOR) --}}
+@if ($canManageOfferPlan)
+<div id="moPlanBoardWrap" class="{{ $initialOffersView === 'plan' ? '' : 'd-none' }}">
+    {{-- Calm 4-Card KPI Summary Strip --}}
+    <div class="mo-plan-metrics mo-num" id="moPlanMetricsStrip">
+        <div class="mo-plan-metric-cell">
+            <div class="mo-plan-metric-label">Offers in Plan</div>
+            <div class="mo-plan-metric-value" id="moMetricOffersCount">{{ $initialPlanMetrics['offers_in_plan'] }}</div>
+            <div class="mo-plan-metric-sub">Matching current filters</div>
+        </div>
+        <div class="mo-plan-metric-cell">
+            <div class="mo-plan-metric-label">Paid Ads</div>
+            <div class="mo-plan-metric-value" id="moMetricPaidAdsCount">{{ $initialPlanMetrics['paid_ads_count'] }}</div>
+            <div class="mo-plan-metric-sub" id="moMetricPaidAdsSub">Offers running Paid ads</div>
+        </div>
+        <div class="mo-plan-metric-cell">
+            <div class="mo-plan-metric-label">Assets Ready</div>
+            <div class="mo-plan-metric-value" id="moMetricFlyersReady">{{ $initialPlanMetrics['graphic_posts_ready'] }}/{{ $initialPlanMetrics['graphic_posts_applicable'] }}</div>
+            <div class="mo-plan-metric-sub" id="moMetricQuotasSub">
+                Graphic Posts &middot; Vid&nbsp;{{ $initialPlanMetrics['videos_done'] }} &middot; Ads&nbsp;{{ $initialPlanMetrics['ad_creatives_done'] }}
+            </div>
+        </div>
+        <div class="mo-plan-metric-cell">
+            <div class="mo-plan-metric-label">Workflows Live</div>
+            <div class="mo-plan-metric-value" id="moMetricWorkflowsLive">{{ $initialPlanMetrics['workflows_live'] }} / {{ $initialPlanMetrics['workflows_applicable'] }}</div>
+            <div class="mo-plan-metric-sub" id="moMetricFlyersFixSub">
+                {{ $initialPlanMetrics['graphic_posts_fix_needed'] > 0 ? ($initialPlanMetrics['graphic_posts_fix_needed'] . ' graphic post fix needed') : 'Zero graphic post issues' }}
+            </div>
+        </div>
+    </div>
+
+    {{-- Clean 5-Column Interactive Table --}}
+    <div class="mo-plan-table-wrap">
+        <table class="mo-plan-table" id="moPlanTable">
+            <thead>
+                <tr>
+                    <th style="width:33%;">Offer &amp; Role</th>
+                    <th style="width:21%;">Channel</th>
+                    <th style="width:17%;">Playbook &amp; Workflow</th>
+                    <th style="width:17%;">Graphic Post</th>
+                    <th style="width:12%;">Videos &amp; Ads</th>
+                </tr>
+            </thead>
+            <tbody id="moPlanTableBody">
+                @foreach ($planOffersCollection as $offer)
+                    @php
+                        $st = $offer->liveStatus($todayQatar);
+                        $catKey = $resolveOfferCatKey($offer);
+                        $rowChannels = $offer->resolvedChannels();
+                        $wfKey = $offer->workflow_status ?: 'to_setup';
+                        $gpKey = $offer->flyer_status ?: 'to_design';
+                        $planSearchHaystack = strtolower(
+                            $offer->title . ' ' . ($offer->categoryLabel() ?? 'uncategorized') . ' ' . $offer->branchScopeLabel() . ' '
+                            . ($offer->funnel_role ?? '') . ' ' . implode(' ', $rowChannels) . ' '
+                            . ($offer->flyer_audit_note ?? '') . ' ' . ($offer->wave_1_hook ?? '') . ' ' . ($offer->wave_2_hook ?? '')
+                        );
+                        $wfTone = $wfKey === 'live' ? 'is-emerald' : ($wfKey === 'na' ? 'is-muted' : 'is-amber');
+                        $gpTone = $gpKey === 'ready' ? 'is-emerald' : ($gpKey === 'fix_needed' ? 'is-amber' : ($gpKey === 'na' ? 'is-muted' : ''));
+                        $hasGpNote = filled($offer->flyer_audit_note);
+                        $channelPillClass = static fn (string $ch): string => match ($ch) {
+                            \App\Models\MonthlyOffer::CHANNEL_PAID_ADS => 'is-paid',
+                            \App\Models\MonthlyOffer::CHANNEL_ORGANIC => 'is-organic',
+                            \App\Models\MonthlyOffer::CHANNEL_STORIES => 'is-stories',
+                            default => 'is-social',
+                        };
+                    @endphp
+                    <tr class="mo-plan-row"
+                        data-mo-plan-row-id="{{ $offer->id }}"
+                        data-mo-plan-status="{{ $st['key'] }}"
+                        data-mo-plan-branch="{{ $offer->branch_scope }}"
+                        data-mo-plan-category="{{ $catKey }}"
+                        data-mo-plan-channels='@json($rowChannels)'
+                        data-mo-plan-search="{{ $planSearchHaystack }}"
+                        style="{{ $st['key'] !== 'active' ? 'display:none;' : '' }}">
+                        {{-- 1. Offer & Role --}}
+                        <td>
+                            <div class="d-flex align-items-baseline justify-content-between gap-3">
+                                <button type="button" class="mo-plan-offer-title js-mo-open-playbook" data-offer-id="{{ $offer->id }}">
+                                    {{ $offer->title }}
+                                </button>
+                                <span class="mo-plan-price-tag mo-num js-mo-plan-price">{{ $offer->displayPriceLabel() }}</span>
+                            </div>
+                            <div class="mo-plan-role-sub js-mo-plan-role">
+                                {{ $offer->funnel_role ?: ($offer->categoryLabel() ?? 'Monthly Offer') }} &middot; {{ $offer->branchScopeLabel() }}
+                            </div>
+                        </td>
+
+                        {{-- 2. Channel (Multi-Select Chips + Instant-Save Popover) --}}
+                        <td>
+                            <button type="button"
+                                    class="mo-ch-trigger js-mo-ch-trigger"
+                                    data-offer-id="{{ $offer->id }}"
+                                    aria-haspopup="true"
+                                    aria-expanded="false"
+                                    aria-label="Select channels for {{ $offer->title }}">
+                                @foreach ($rowChannels as $chName)
+                                    <span class="mo-ch-pill {{ $channelPillClass($chName) }}">{{ $chName }}</span>
+                                @endforeach
+                                <i class="bx bx-chevron-down mo-ch-caret" aria-hidden="true"></i>
+                            </button>
+                        </td>
+
+                        {{-- 3. Playbook & Workflow --}}
+                        <td>
+                            <div class="d-flex align-items-center gap-2 flex-wrap">
+                                <span class="mo-plan-pillar-pill mo-num">{{ $offer->filledPillarsCount() }}/7</span>
+                                <select class="mo-plan-inline-select {{ $wfTone }} js-mo-plan-select"
+                                        data-offer-id="{{ $offer->id }}"
+                                        data-field="workflow_status"
+                                        aria-label="Workflow status for {{ $offer->title }}">
+                                    @foreach ($workflowStatuses as $k => $lbl)
+                                        <option value="{{ $k }}" {{ $wfKey === $k ? 'selected' : '' }}>{{ $lbl }}</option>
+                                    @endforeach
+                                </select>
+                            </div>
+                            <div>
+                                <button type="button" class="mo-plan-playbook-link js-mo-open-playbook" data-offer-id="{{ $offer->id }}">
+                                    <span>Playbook &rarr;</span>
+                                </button>
+                            </div>
+                        </td>
+
+                        {{-- 4. Graphic Post (Status + Discreet Audit Tooltip + Upload/Preview Chip) --}}
+                        <td>
+                            <div class="mo-gp-status-row">
+                                <select class="mo-plan-inline-select {{ $gpTone }} js-mo-plan-select"
+                                        data-offer-id="{{ $offer->id }}"
+                                        data-field="flyer_status"
+                                        aria-label="Graphic Post status for {{ $offer->title }}">
+                                    @foreach ($graphicPostStatuses as $k => $lbl)
+                                        <option value="{{ $k }}" {{ $gpKey === $k ? 'selected' : '' }}>{{ $lbl }}</option>
+                                    @endforeach
+                                </select>
+                                <span class="mo-gp-note-indicator js-mo-plan-gp-note {{ $hasGpNote ? '' : 'd-none' }}"
+                                      data-tooltip="{{ $offer->flyer_audit_note }}"
+                                      title="{{ $offer->flyer_audit_note }}"
+                                      aria-label="Graphic Post note">
+                                    <i class="bx bx-info-circle"></i>
+                                </span>
+                            </div>
+                            <div class="mo-flyer-chip-row js-mo-plan-flyer-cell" data-offer-id="{{ $offer->id }}">
+                                @if ($offer->hasFlyerFile())
+                                    <button type="button" class="mo-flyer-chip js-mo-open-flyer-preview" data-offer-id="{{ $offer->id }}" title="Preview {{ $offer->flyer_name }}">
+                                        @if ($offer->isFlyerImage())
+                                            <img src="{{ route('offers.flyer.show', $offer) }}" class="mo-flyer-chip-thumb" alt="Graphic Post">
+                                        @else
+                                            <span class="mo-flyer-chip-pdf">PDF</span>
+                                        @endif
+                                        <span class="mo-flyer-chip-name">{{ $offer->flyer_name }}</span>
+                                    </button>
+                                    <button type="button" class="mo-flyer-mini-action js-mo-trigger-flyer-upload" data-offer-id="{{ $offer->id }}" title="Replace Graphic Post">&uarr;</button>
+                                    <button type="button" class="mo-flyer-mini-action is-danger js-mo-remove-flyer" data-offer-id="{{ $offer->id }}" title="Remove Graphic Post">&times;</button>
+                                @else
+                                    <button type="button" class="mo-flyer-upload-btn js-mo-trigger-flyer-upload" data-offer-id="{{ $offer->id }}">
+                                        <span>&uarr; Upload</span>
+                                    </button>
+                                @endif
+                            </div>
+                        </td>
+
+                        {{-- 5. Videos & Ads (Uncapped +1 Steppers) --}}
+                        <td class="mo-num js-mo-plan-quotas-cell" data-offer-id="{{ $offer->id }}">
+                            @php
+                                $vDone = max(0, (int) ($offer->videos_done ?? 0));
+                                $aDone = max(0, (int) ($offer->ad_creatives_done ?? 0));
+                            @endphp
+                            <div class="mo-plan-stepper-row">
+                                <span class="mo-plan-stepper-label">Vid</span>
+                                <span class="mo-stepper-group">
+                                    <button type="button" class="mo-stepper-btn js-mo-quota-step" data-offer-id="{{ $offer->id }}" data-field="videos_done" data-delta="-1" {{ $vDone <= 0 ? 'disabled' : '' }} aria-label="Decrease videos count">&minus;</button>
+                                    <span class="mo-stepper-val js-mo-stepper-val" data-field="videos_done">{{ $vDone }}</span>
+                                    <button type="button" class="mo-stepper-btn js-mo-quota-step" data-offer-id="{{ $offer->id }}" data-field="videos_done" data-delta="1" aria-label="Increase videos count">+</button>
+                                </span>
+                            </div>
+                            <div class="mo-plan-stepper-row">
+                                <span class="mo-plan-stepper-label">Ads</span>
+                                <span class="mo-stepper-group">
+                                    <button type="button" class="mo-stepper-btn js-mo-quota-step" data-offer-id="{{ $offer->id }}" data-field="ad_creatives_done" data-delta="-1" {{ $aDone <= 0 ? 'disabled' : '' }} aria-label="Decrease ads count">&minus;</button>
+                                    <span class="mo-stepper-val js-mo-stepper-val" data-field="ad_creatives_done">{{ $aDone }}</span>
+                                    <button type="button" class="mo-stepper-btn js-mo-quota-step" data-offer-id="{{ $offer->id }}" data-field="ad_creatives_done" data-delta="1" aria-label="Increase ads count">+</button>
+                                </span>
+                            </div>
+                        </td>
+                    </tr>
+                @endforeach
+            </tbody>
+        </table>
+    </div>
+
+    {{-- Floating Multi-Select Channel Popover (portaled to body on open so zero clipping) --}}
+    <div id="moChannelPopover" class="mo-ch-popover d-none" role="dialog" aria-label="Select channels">
+        <div class="mo-ch-popover-title">Select Channels</div>
+        <div id="moChannelPopoverOptions" class="d-flex flex-column gap-1">
+            @foreach ($channelOptions as $chOpt)
+                <label class="mo-ch-option">
+                    <input type="checkbox" class="js-mo-ch-checkbox" value="{{ $chOpt }}">
+                    <span>{{ $chOpt }}</span>
+                </label>
+            @endforeach
+        </div>
+    </div>
+</div>
+@endif
 
 <div id="moEmptyState" class="text-center py-5 {{ $offerStatusCounts['active'] > 0 ? 'd-none' : '' }}" style="color:#9e8780;">
     <i class="bx bx-purchase-tag-alt fs-2 d-block mb-2" style="color:#d98f83;"></i>
@@ -1733,7 +2853,18 @@
         <div class="mo-drawer-meta mo-num" id="moDrawerMeta"></div>
     </div>
 
-    <div class="mo-drawer-tabs" role="tablist" aria-label="Offer Playbook Sections">
+    {{-- 2 Clean Underline Primary Tabs: Sales Playbook | Offer Details --}}
+    <div class="mo-drawer-primary-tabs" role="tablist" aria-label="Playbook Mode">
+        <button type="button" class="mo-drawer-primary-tab active" data-drawer-primary-tab="sales" role="tab" aria-selected="true">
+            Sales Playbook
+        </button>
+        <button type="button" class="mo-drawer-primary-tab" data-drawer-primary-tab="details" role="tab" aria-selected="false">
+            Offer Details
+        </button>
+    </div>
+
+    {{-- Quiet Sub-Section Strip inside Sales Playbook --}}
+    <div class="mo-drawer-tabs" id="moDrawerSalesSubTabs" role="tablist" aria-label="Offer Playbook Sections">
         <button type="button" class="mo-drawer-tab active" data-drawer-tab="pillars" role="tab" aria-label="7-Pillar Architecture" title="7-Pillar Architecture">
             <span>7 Pillars</span>
             <span id="moDrawerTabPillarsCount" class="mo-drawer-tab-meta mo-num">7/7</span>
@@ -1756,14 +2887,27 @@
     </div>
 
     <div class="mo-drawer-body">
-        {{-- Drawer Tab 1: 7 Pillars --}}
-        <div class="mo-drawer-pane" data-drawer-pane="pillars">
-            <div id="moDrawerPillarsList"></div>
-            <div id="moDrawerIncludedWrap" class="mt-3 pt-3 d-none" style="border-top:1px solid rgba(255,255,255,0.07);">
-                <div class="text-uppercase fw-semibold mb-2" style="font-size:10.5px; letter-spacing:0.06em; color:rgba(255,255,255,0.48);">Included Services</div>
-                <div id="moDrawerIncludedList" class="d-flex flex-column gap-1"></div>
+        {{-- PRIMARY TAB 1: SALES PLAYBOOK --}}
+        <div id="moDrawerPrimarySales">
+            {{-- Sub-pane 1: 7 Pillars + Booking Workflow + Campaign Waves --}}
+            <div class="mo-drawer-pane" data-drawer-pane="pillars">
+                <div id="moDrawerPillarsList"></div>
+
+                <div id="moDrawerIncludedWrap" class="mo-drawer-section-divider d-none">
+                    <div class="mo-drawer-eyebrow">Included Services</div>
+                    <div id="moDrawerIncludedList" class="d-flex flex-column gap-1"></div>
+                </div>
+
+                <div id="moDrawerWorkflowWrap" class="mo-drawer-section-divider d-none">
+                    <div class="mo-drawer-eyebrow">Booking &amp; Upsell Workflow</div>
+                    <div id="moDrawerWorkflowList"></div>
+                </div>
+
+                <div id="moDrawerWavesWrap" class="mo-drawer-section-divider d-none">
+                    <div class="mo-drawer-eyebrow">Active Campaign Hooks</div>
+                    <div id="moDrawerWavesList"></div>
+                </div>
             </div>
-        </div>
 
         {{-- Drawer Tab 2: T&Cs --}}
         <div class="mo-drawer-pane d-none" data-drawer-pane="terms">
@@ -1877,7 +3021,7 @@
                 <i class="bx bx-image-alt fs-2 d-block mb-2" style="color:#8f7a73;"></i>
                 <div class="fw-semibold mb-1" style="color:#cbb8b0; font-size:13.5px;">No graphic post uploaded yet</div>
                 @if ($canManageOfferGraphics)
-                    <div class="mb-3" style="color:#8f7a73; font-size:12px;">Upload the promotional flyer so the team can view, copy, or download it in 1 click.</div>
+                    <div class="mb-3" style="color:#8f7a73; font-size:12px;">Upload the promotional graphic post so the team can view, copy, or download it in 1 click.</div>
                     <div id="moDrawerGraphicDropzone" class="mo-graphic-dropzone mx-auto" style="max-width:380px;">
                         <div class="d-inline-flex align-items-center gap-2 fw-semibold mb-1" style="color:#f3d9a4; font-size:12.5px;">
                             <i class="bx bx-upload fs-5"></i>
@@ -1890,8 +3034,143 @@
                 @endif
             </div>
         </div>
+        </div>{{-- /#moDrawerPrimarySales --}}
+
+        {{-- PRIMARY TAB 2: OFFER DETAILS (SERVICES INCLUDED, PRICING BREAKDOWN, VALIDITY & TERMS) --}}
+        <div id="moDrawerPrimaryDetails" class="d-none">
+            {{-- 1. Services Included --}}
+            <div>
+                <div class="d-flex align-items-center justify-content-between gap-2 mb-2">
+                    <div class="mo-drawer-eyebrow mb-0">Services Included</div>
+                    @if ($canEditOffers)
+                        <button type="button" id="moDetailsEditServicesBtn" class="btn btn-link p-0" style="font-size:11.5px; color:#e5b8a8; text-decoration:none; font-weight:600;">
+                            Edit Items &rarr;
+                        </button>
+                    @endif
+                </div>
+                <div id="moDetailsServicesList"></div>
+                <div id="moDetailsServicesEmpty" class="small py-2 d-none" style="color:#8f7a73;">
+                    No itemized services added yet.
+                </div>
+            </div>
+
+            {{-- 2. Pricing Breakdown --}}
+            <div class="mo-drawer-section-divider">
+                <div class="mo-drawer-eyebrow">Pricing Breakdown</div>
+                <div class="mo-details-price-hero">
+                    <div class="d-flex align-items-baseline justify-content-between flex-wrap gap-2">
+                        <div>
+                            <div style="font-size:11px; color:rgba(255,255,255,0.48); margin-bottom:2px;">Offer Price</div>
+                            <div id="moDetailsPriceMain" class="mo-details-price-main mo-num"></div>
+                        </div>
+                        <div id="moDetailsSavingsWrap" class="text-end d-none">
+                            <div class="mo-num" style="font-size:12px; color:#9e8780;">
+                                Regular Value <span id="moDetailsRegularVal" style="text-decoration:line-through;"></span>
+                            </div>
+                            <span id="moDetailsSavingsBadge" class="mo-badge mt-1" style="background:rgba(52,211,153,0.14); border:1px solid rgba(52,211,153,0.32); color:#6ee7b7; font-size:10.5px; padding:2px 8px;"></span>
+                        </div>
+                    </div>
+                    <div id="moDetailsPricingNotesWrap" class="mt-3 pt-2.5 d-none" style="border-top:1px solid rgba(255,255,255,0.06);">
+                        <div style="font-size:10.5px; font-weight:600; text-transform:uppercase; letter-spacing:0.08em; color:rgba(255,255,255,0.42); margin-bottom:4px;">Tier &amp; Pricing Notes</div>
+                        <div id="moDetailsPricingNotes" style="font-size:12.5px; line-height:1.5; color:rgba(255,255,255,0.78); white-space:pre-line;"></div>
+                    </div>
+                </div>
+            </div>
+
+            {{-- 3. Validity, Branches & Terms --}}
+            <div class="mo-drawer-section-divider">
+                <div class="mo-drawer-eyebrow">Validity, Branches &amp; Terms</div>
+                <div class="mo-details-meta-grid">
+                    <div>
+                        <div class="mo-details-meta-label">Branches</div>
+                        <div id="moDetailsBranches" class="mo-details-meta-val"></div>
+                    </div>
+                    <div>
+                        <div class="mo-details-meta-label">Offer Type</div>
+                        <div id="moDetailsOfferType" class="mo-details-meta-val"></div>
+                    </div>
+                    <div>
+                        <div class="mo-details-meta-label">Validity Window</div>
+                        <div id="moDetailsValidity" class="mo-details-meta-val mo-num"></div>
+                    </div>
+                    <div>
+                        <div class="mo-details-meta-label">Status</div>
+                        <div id="moDetailsStatus" class="mo-details-meta-val"></div>
+                    </div>
+                </div>
+
+                <div style="font-size:10.5px; font-weight:600; text-transform:uppercase; letter-spacing:0.08em; color:rgba(255,255,255,0.44); margin-bottom:6px;">Terms &amp; Conditions</div>
+                <ul id="moDetailsTermsList" class="mb-0" style="padding-left:16px; color:rgba(255,255,255,0.76); line-height:1.55; font-size:12.5px;"></ul>
+
+                <div id="moDetailsStaffNotesWrap" class="mt-3 pt-3 d-none" style="border-top:1px solid rgba(255,255,255,0.06);">
+                    <div style="font-size:10.5px; font-weight:600; text-transform:uppercase; letter-spacing:0.08em; color:#d4a373; margin-bottom:4px;">Internal Staff Notes</div>
+                    <div id="moDetailsStaffNotes" style="font-size:12.5px; line-height:1.5; color:#e8cfa9; white-space:pre-line;"></div>
+                </div>
+
+                @if ($canManageOfferPlan)
+                <div id="moDetailsGpNoteWrap" class="mt-3 pt-3 d-none" style="border-top:1px solid rgba(255,255,255,0.06);">
+                    <div class="d-flex align-items-center justify-content-between gap-2 mb-1">
+                        <div style="font-size:10.5px; font-weight:600; text-transform:uppercase; letter-spacing:0.08em; color:#f5c36c;">
+                            <i class="bx bx-info-circle me-1"></i>Graphic Post Note
+                        </div>
+                        @if ($canEditOffers)
+                            <button type="button" id="moDetailsEditGpNoteBtn" class="btn btn-link p-0" style="font-size:11px; color:#e5b8a8; text-decoration:none; font-weight:600;">
+                                Edit Note &rarr;
+                            </button>
+                        @endif
+                    </div>
+                    <div id="moDetailsGpNoteText" style="font-size:12.5px; line-height:1.5; color:#f3d9a4; white-space:pre-line;"></div>
+                </div>
+                @endif
+            </div>
+        </div>
     </div>
 </aside>
+
+{{-- SHARED DARK-LUXURY GRAPHIC POST PREVIEW MODAL (IMAGES + EMBEDDED PDF) --}}
+<div id="moFlyerPreviewModal" class="mo-lightbox" role="dialog" aria-modal="true" aria-labelledby="moFlyerPreviewTitle" aria-hidden="true">
+    <div class="mo-lightbox-panel">
+        <div class="mo-lightbox-head">
+            <div class="min-w-0">
+                <h5 id="moFlyerPreviewTitle" class="fw-semibold mb-1 text-truncate" style="color:#f8efe6; font-size:17px;">Graphic Post</h5>
+                <div id="moFlyerPreviewMeta" class="small mo-num" style="color:#a8938b;"></div>
+            </div>
+            <button type="button" id="moFlyerPreviewCloseBtn" class="btn-close btn-close-white" aria-label="Close Graphic Post Viewer"></button>
+        </div>
+        <div class="mo-lightbox-body">
+            <img id="moFlyerPreviewImg" class="mo-lightbox-img d-none" src="" alt="Graphic Post Preview">
+            <iframe id="moFlyerPreviewPdf" class="mo-flyer-pdf-frame d-none" src="" title="Graphic Post PDF"></iframe>
+        </div>
+        <div class="mo-lightbox-foot">
+            <div class="d-flex align-items-center flex-wrap gap-2">
+                <a href="#" id="moFlyerPreviewNewTabLink" target="_blank" rel="noopener" class="mo-graphic-btn is-primary">
+                    <i class="bx bx-link-external"></i>
+                    <span>Open in New Tab</span>
+                </a>
+                <a href="#" id="moFlyerPreviewDownloadLink" class="mo-graphic-btn" download>
+                    <i class="bx bx-download"></i>
+                    <span>Download</span>
+                </a>
+            </div>
+            @if ($canManageOfferPlan)
+                <div class="d-flex align-items-center flex-wrap gap-2">
+                    <button type="button" id="moFlyerPreviewReplaceBtn" class="mo-graphic-btn">
+                        <i class="bx bx-refresh"></i>
+                        <span>Replace</span>
+                    </button>
+                    <button type="button" id="moFlyerPreviewRemoveBtn" class="mo-graphic-btn is-danger">
+                        <i class="bi bi-trash"></i>
+                        <span>Remove</span>
+                    </button>
+                </div>
+            @endif
+        </div>
+    </div>
+</div>
+
+@if ($canManageOfferPlan)
+    <input type="file" id="moQuickFlyerFileInput" class="d-none" accept=".pdf,.png,.jpg,.jpeg,.webp,.svg,application/pdf,image/png,image/jpeg,image/webp,image/svg+xml">
+@endif
 
 {{-- SLEEK DARK GRAPHIC POST LIGHTBOX MODAL (ALL OPERATIONAL ROLES) --}}
 <div id="moGraphicLightbox" class="mo-lightbox" role="dialog" aria-modal="true" aria-labelledby="moLightboxTitle" aria-hidden="true">
@@ -2094,17 +3373,49 @@
                                 </div>
                             </div>
 
-                            <div class="col-md-6" id="moPromoPriceWrap">
+                            <div class="col-md-4" id="moPromoPriceWrap">
                                 <label class="form-label small text-muted" for="moPromoPrice">Promo Price (QAR) <span class="d-none" id="moPriceReqStar" style="color:#fda4af;">*</span></label>
                                 <input type="number" step="0.01" min="0" name="promo_price_qar" id="moPromoPrice" class="form-control mo-input mo-num" data-mo-label="Promo Price (QAR)" placeholder="Auto-synced" value="{{ old('promo_price_qar') }}">
                             </div>
-                            <div class="col-md-6">
+                            <div class="col-md-4">
+                                <label class="form-label small text-muted" for="moPriceLabel">Price Label (optional)</label>
+                                <input type="text" name="price_label" id="moPriceLabel" class="form-control mo-input" maxlength="80" placeholder="e.g. 299–399 QAR, Free, Price TBD" value="{{ old('price_label') }}">
+                            </div>
+                            <div class="col-md-4">
                                 <label class="form-label small text-muted" for="moBranchScope">Branch Scope <span style="color:#fda4af;">*</span></label>
                                 <select name="branch_scope" id="moBranchScope" class="form-select mo-select" data-mo-required="1" data-mo-label="Branch Scope">
-                                    <option value="all" {{ old('branch_scope', 'all') === 'all' ? 'selected' : '' }}>All Branches</option>
-                                    <option value="old_airport" {{ old('branch_scope') === 'old_airport' ? 'selected' : '' }}>Old Airport</option>
-                                    <option value="al_wakrah" {{ old('branch_scope') === 'al_wakrah' ? 'selected' : '' }}>Al Wakrah</option>
+                                    @foreach ($branchScopes as $bKey => $bLabel)
+                                        <option value="{{ $bKey }}" {{ old('branch_scope', 'all') === $bKey ? 'selected' : '' }}>{{ $bLabel }}</option>
+                                    @endforeach
                                 </select>
+                            </div>
+
+                            <div class="col-12" id="moCustomItemsWrap">
+                                <div class="d-flex align-items-center justify-content-between gap-2 mb-1">
+                                    <label class="form-label small text-muted mb-0">Included Services &amp; Free Add-Ons (structured list)</label>
+                                    <button type="button" id="moAddServiceItemBtn" class="btn btn-link p-0" style="font-size:11.5px; color:#e5b8a8; text-decoration:none; font-weight:600;">
+                                        + Add Item
+                                    </button>
+                                </div>
+                                <input type="hidden" name="service_items_present" value="1">
+                                <div id="moServiceItemsContainer"></div>
+                                <div class="small" style="font-size:11px; color:#8f7a73; margin-top:4px;">Shown in the drawer&rsquo;s Offer Details tab alongside any linked catalog services.</div>
+                            </div>
+
+                            <div class="col-md-5">
+                                <label class="form-label small text-muted" for="moFunnelRole">Funnel Role (optional)</label>
+                                <input type="text" name="funnel_role" id="moFunnelRole" class="form-control mo-input" maxlength="80" placeholder="e.g. Front-end lead magnet, High-margin core" value="{{ old('funnel_role') }}">
+                            </div>
+                            <div class="col-md-7">
+                                <label class="form-label small text-muted">Channels (select one or more)</label>
+                                <div class="mo-modal-ch-grid" id="moModalChannelsGrid">
+                                    @foreach ($channelOptions as $chOpt)
+                                        <label class="mo-modal-ch-pill">
+                                            <input type="checkbox" name="channels[]" value="{{ $chOpt }}" class="js-mo-modal-ch-check" {{ $chOpt === 'Organic' ? 'checked' : '' }}>
+                                            <span>{{ $chOpt }}</span>
+                                        </label>
+                                    @endforeach
+                                </div>
                             </div>
 
                             <div class="col-md-6">
@@ -2191,9 +3502,9 @@
                         <div class="d-flex flex-column gap-3">
                             <div>
                                 <label class="form-label small fw-bold mb-0" for="moGraphicFileInput" style="color:#f8efe6;">
-                                    Offer Graphic Post <span class="fw-normal" style="color:#9e8780;">(optional — flyer / social post for quick WhatsApp sharing)</span>
+                                    Offer Graphic Post <span class="fw-normal" style="color:#9e8780;">(optional — graphic post for quick WhatsApp sharing)</span>
                                 </label>
-                                <div class="mo-pillar-hint">Upload the promotional flyer (JPG, PNG, or WEBP up to 10 MB). Team members can view, copy, or download it in 1 click.</div>
+                                <div class="mo-pillar-hint">Upload the promotional graphic post (JPG, PNG, or WEBP up to 10 MB). Team members can view, copy, or download it in 1 click.</div>
                                 <input type="file" name="graphic_post" id="moGraphicFileInput" class="d-none" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp">
                                 <input type="hidden" name="remove_graphic_post" id="moRemoveGraphicInput" value="0">
 
@@ -2216,6 +3527,26 @@
                                     <div class="d-flex align-items-center gap-2 flex-shrink-0">
                                         <button type="button" id="moModalGraphicChangeBtn" class="mo-graphic-btn" style="padding:5px 11px; font-size:12px;">Change</button>
                                         <button type="button" id="moModalGraphicRemoveBtn" class="mo-graphic-btn is-danger" style="padding:5px 11px; font-size:12px;">Remove</button>
+                                    </div>
+                                </div>
+
+                                <div class="row g-2 mt-2">
+                                    <div class="col-md-4">
+                                        <label class="form-label small text-muted mb-1" for="moModalGpStatus">Graphic Post Status</label>
+                                        <select name="flyer_status" id="moModalGpStatus" class="form-select mo-select">
+                                            @foreach ($graphicPostStatuses as $gpKey => $gpLabel)
+                                                <option value="{{ $gpKey }}">{{ $gpLabel }}</option>
+                                            @endforeach
+                                        </select>
+                                    </div>
+                                    <div class="col-md-8">
+                                        <div class="d-flex align-items-center justify-content-between gap-2 mb-1">
+                                            <label class="form-label small text-muted mb-0" for="moModalGpAuditNote">Graphic Post Audit Note (optional)</label>
+                                            <button type="button" id="moModalClearGpNoteBtn" class="btn btn-link p-0 d-none" style="font-size:11px; color:#6ee7b7; text-decoration:none; font-weight:600;">
+                                                Mark Ready &amp; Clear Note
+                                            </button>
+                                        </div>
+                                        <textarea name="flyer_audit_note" id="moModalGpAuditNote" rows="2" class="form-control mo-input" placeholder="e.g. Update phone number or pricing before publishing graphic post">{{ old('flyer_audit_note') }}</textarea>
                                     </div>
                                 </div>
                             </div>
@@ -2314,16 +3645,23 @@
             }
         }
 
-        // ---------------- FILTERING (Status + Category + Branch + Search) ----------------
+        // ---------------- FILTERING (Status + Category + Branch + Channel + Search + View) ----------------
         let activeStatus = 'active';
         let activeCategory = 'all';
+        let activeView = '{{ $initialOffersView }}';
         const statusBtns = document.querySelectorAll('[data-mo-status]');
         const catBtns = Array.from(document.querySelectorAll('[data-mo-cat]'));
         const catSections = Array.from(document.querySelectorAll('[data-mo-section]'));
         const branchSelect = document.getElementById('moBranchFilter');
+        const channelSelect = document.getElementById('moChannelFilter');
         const searchInput = document.getElementById('moSearchInput');
         const cards = Array.from(document.querySelectorAll('.mo-card-col'));
+        const planRows = Array.from(document.querySelectorAll('.mo-plan-row'));
+        const sectionsWrap = document.getElementById('moSectionsWrap');
+        const planBoardWrap = document.getElementById('moPlanBoardWrap');
+        const viewToggleBtns = Array.from(document.querySelectorAll('[data-mo-view]'));
         const emptyState = document.getElementById('moEmptyState');
+        const allCategoryKeys = @json(array_keys($categorySectionDefs));
         const csrfToken = document.querySelector('meta[name="csrf-token"]')?.content
             || document.querySelector('#monthlyOfferForm input[name="_token"]')?.value
             || '{{ csrf_token() }}';
@@ -2337,21 +3675,135 @@
             });
         }
 
+        function setOffersView(viewKey, updateUrl = true) {
+            if (!planBoardWrap) {
+                activeView = 'cards';
+                return;
+            }
+            activeView = viewKey === 'plan' ? 'plan' : 'cards';
+            viewToggleBtns.forEach(btn => {
+                const isSelected = btn.dataset.moView === activeView;
+                btn.classList.toggle('active', isSelected);
+                btn.setAttribute('aria-selected', isSelected ? 'true' : 'false');
+            });
+            sectionsWrap?.classList.toggle('d-none', activeView === 'plan');
+            planBoardWrap.classList.toggle('d-none', activeView !== 'plan');
+            if (updateUrl && window.history && typeof window.history.replaceState === 'function') {
+                const url = new URL(window.location.href);
+                if (activeView === 'plan') {
+                    url.searchParams.set('view', 'plan');
+                } else {
+                    url.searchParams.delete('view');
+                }
+                window.history.replaceState({}, '', url.toString());
+            }
+            applyOfferFilters();
+        }
+
+        viewToggleBtns.forEach(btn => {
+            btn.addEventListener('click', () => setOffersView(btn.dataset.moView, true));
+        });
+
+        function parseOfferChannelsAttr(raw) {
+            try {
+                const parsed = JSON.parse(raw || '[]');
+                return Array.isArray(parsed) && parsed.length > 0 ? parsed : ['Organic'];
+            } catch (e) {
+                return ['Organic'];
+            }
+        }
+
+        function channelPillClassFor(chName) {
+            if (chName === 'Paid ads') return 'is-paid';
+            if (chName === 'Organic') return 'is-organic';
+            if (chName === 'Stories') return 'is-stories';
+            return 'is-social';
+        }
+
+        function matchesChannelFilter(offerChannels, selectedChannel) {
+            if (!selectedChannel || selectedChannel === 'all') return true;
+            return Array.isArray(offerChannels) && offerChannels.includes(selectedChannel);
+        }
+
+        function matchesBranchFilter(offerBranch, selectedBranch) {
+            if (!selectedBranch || selectedBranch === 'all') return true;
+            if (selectedBranch === 'home_service') return offerBranch === 'home_service';
+            return offerBranch === 'all' || offerBranch === selectedBranch;
+        }
+
+        function recomputePlanMetrics(visibleOfferIds) {
+            if (!planBoardWrap) return;
+            let total = 0;
+            let paidAdsCount = 0;
+            let gpReady = 0;
+            let gpApplicable = 0;
+            let gpFix = 0;
+            let vidDone = 0;
+            let adsDone = 0;
+            let wfLive = 0;
+            let wfApplicable = 0;
+
+            visibleOfferIds.forEach(id => {
+                const o = getOfferPayloadById(id);
+                if (!o) return;
+                total++;
+
+                const channels = Array.isArray(o.channels) ? o.channels : [];
+                if (channels.includes('Paid ads')) {
+                    paidAdsCount++;
+                }
+
+                const gp = o.flyer_status || 'to_design';
+                if (gp !== 'na') {
+                    gpApplicable++;
+                    if (gp === 'ready') gpReady++;
+                    else if (gp === 'fix_needed') gpFix++;
+                }
+
+                vidDone += Math.max(0, Number(o.videos_done) || 0);
+                adsDone += Math.max(0, Number(o.ad_creatives_done) || 0);
+
+                const wf = o.workflow_status || 'to_setup';
+                if (wf !== 'na') {
+                    wfApplicable++;
+                    if (wf === 'live') wfLive++;
+                }
+            });
+
+            const setText = (elId, txt) => {
+                const el = document.getElementById(elId);
+                if (el) el.textContent = txt;
+            };
+            setText('moMetricOffersCount', String(total));
+            setText('moMetricPaidAdsCount', String(paidAdsCount));
+            setText('moMetricFlyersReady', `${gpReady}/${gpApplicable}`);
+            const quotasSubEl = document.getElementById('moMetricQuotasSub');
+            if (quotasSubEl) {
+                quotasSubEl.textContent = `Graphic Posts · Vid\u00A0${vidDone} · Ads\u00A0${adsDone}`;
+            }
+            setText('moMetricWorkflowsLive', `${wfLive} / ${wfApplicable}`);
+            setText('moMetricFlyersFixSub', gpFix > 0 ? `${gpFix} graphic post fix needed` : 'Zero graphic post issues');
+        }
+
         function applyOfferFilters() {
             const br = branchSelect ? branchSelect.value : 'all';
+            const ch = channelSelect ? channelSelect.value : 'all';
             const q = searchInput ? searchInput.value.trim().toLowerCase() : '';
-            const baseCountsByCat = { all: 0, hair: 0, makeup: 0, skin: 0, combo: 0, uncategorized: 0 };
+            const baseCountsByCat = { all: 0 };
+            allCategoryKeys.forEach(k => { baseCountsByCat[k] = 0; });
 
-            // Pass 1: evaluate status + branch + search to compute live category strip counts
+            // Pass 1: evaluate status + branch + channel + search to compute live category strip counts
             const baseMatchMap = new Map();
             cards.forEach(card => {
                 const cStatus = card.dataset.moCardStatus;
                 const cBranch = card.dataset.moCardBranch;
+                const cChannels = parseOfferChannelsAttr(card.dataset.moCardChannels);
                 const cCat = card.dataset.moCardCategory || 'uncategorized';
                 const cSearch = card.dataset.moCardSearch || '';
 
                 const matchBase = (activeStatus === 'all' || cStatus === activeStatus)
-                    && (br === 'all' || cBranch === 'all' || cBranch === br)
+                    && matchesBranchFilter(cBranch, br)
+                    && matchesChannelFilter(cChannels, ch)
                     && (!q || cSearch.includes(q));
 
                 baseMatchMap.set(card, matchBase);
@@ -2365,14 +3817,19 @@
                 }
             });
 
-            // Hide Uncategorized pill whenever 0 uncategorized offers match; fall back cleanly to All if it was selected
-            const uncatBtn = catBtns.find(b => b.dataset.moCat === 'uncategorized');
-            if (uncatBtn) {
-                uncatBtn.classList.toggle('d-none', baseCountsByCat.uncategorized === 0);
-                if (activeCategory === 'uncategorized' && baseCountsByCat.uncategorized === 0) {
-                    setActiveCategory('all');
+            // Hide optional / zero-count extra category pills dynamically
+            catBtns.forEach(btn => {
+                const key = btn.dataset.moCat;
+                if (key === 'all') return;
+                const alwaysShow = btn.dataset.moCatAlways === '1';
+                const cnt = baseCountsByCat[key] || 0;
+                if (!alwaysShow) {
+                    btn.classList.toggle('d-none', cnt === 0);
+                    if (activeCategory === key && cnt === 0) {
+                        setActiveCategory('all');
+                    }
                 }
-            }
+            });
 
             // Update pill counts
             document.querySelectorAll('.js-mo-cat-count').forEach(el => {
@@ -2382,9 +3839,11 @@
                 }
             });
 
-            // Pass 2: show/hide cards & category sections
+            // Pass 2: show/hide cards & category sections + Plan Board rows
             let visibleCount = 0;
-            const visibleBySection = { hair: 0, makeup: 0, skin: 0, combo: 0, uncategorized: 0 };
+            const visibleIds = [];
+            const visibleBySection = {};
+            allCategoryKeys.forEach(k => { visibleBySection[k] = 0; });
 
             cards.forEach(card => {
                 const cCat = card.dataset.moCardCategory || 'uncategorized';
@@ -2392,11 +3851,20 @@
                 card.style.display = show ? '' : 'none';
                 if (show) {
                     visibleCount++;
+                    visibleIds.push(card.dataset.moCardId);
                     if (Object.prototype.hasOwnProperty.call(visibleBySection, cCat)) {
                         visibleBySection[cCat]++;
                     }
                 }
             });
+
+            const visibleIdSet = new Set(visibleIds.map(String));
+            planRows.forEach(row => {
+                const show = visibleIdSet.has(String(row.dataset.moPlanRowId));
+                row.style.display = show ? '' : 'none';
+            });
+
+            recomputePlanMetrics(visibleIds);
 
             const showSectionHeadings = activeCategory === 'all';
             catSections.forEach(section => {
@@ -2413,6 +3881,10 @@
                     countEl.textContent = String(secCount);
                 }
             });
+
+            if (planBoardWrap) {
+                planBoardWrap.querySelector('.mo-plan-table-wrap')?.classList.toggle('d-none', visibleCount === 0);
+            }
 
             if (emptyState) {
                 emptyState.classList.toggle('d-none', visibleCount > 0);
@@ -2433,6 +3905,7 @@
             });
         });
         branchSelect?.addEventListener('change', applyOfferFilters);
+        channelSelect?.addEventListener('change', applyOfferFilters);
         searchInput?.addEventListener('input', applyOfferFilters);
 
         // 1-Click Move to Category inside card overflow menu (Admin / full editors only)
@@ -2584,7 +4057,7 @@
             el.addEventListener('click', (e) => e.stopPropagation());
         });
 
-        // ---------------- 4-TAB EXECUTIVE OFFER PLAYBOOK DRAWER ----------------
+        // ---------------- 2-TAB EXECUTIVE OFFER PLAYBOOK DRAWER ----------------
         const drawerBackdrop = document.getElementById('moPlaybookBackdrop');
         const drawerEl = document.getElementById('moPlaybookDrawer');
         if (drawerBackdrop && drawerBackdrop.parentElement !== document.body) {
@@ -2594,9 +4067,29 @@
             document.body.appendChild(drawerEl);
         }
 
+        const drawerPrimaryTabs = Array.from(document.querySelectorAll('[data-drawer-primary-tab]'));
+        const drawerPrimarySales = document.getElementById('moDrawerPrimarySales');
+        const drawerPrimaryDetails = document.getElementById('moDrawerPrimaryDetails');
+        const drawerSalesSubTabs = document.getElementById('moDrawerSalesSubTabs');
         const drawerTabs = Array.from(document.querySelectorAll('[data-drawer-tab]'));
         const drawerPanes = Array.from(document.querySelectorAll('[data-drawer-pane]'));
         let activeDrawerOffer = null;
+
+        function setDrawerPrimaryTab(primaryKey) {
+            const target = (primaryKey === 'details' && drawerPrimaryDetails) ? 'details' : 'sales';
+            drawerPrimaryTabs.forEach(t => {
+                const isSel = t.dataset.drawerPrimaryTab === target;
+                t.classList.toggle('active', isSel);
+                t.setAttribute('aria-selected', isSel ? 'true' : 'false');
+            });
+            drawerSalesSubTabs?.classList.toggle('d-none', target !== 'sales');
+            drawerPrimarySales?.classList.toggle('d-none', target !== 'sales');
+            drawerPrimaryDetails?.classList.toggle('d-none', target !== 'details');
+        }
+
+        drawerPrimaryTabs.forEach(tab => {
+            tab.addEventListener('click', () => setDrawerPrimaryTab(tab.dataset.drawerPrimaryTab));
+        });
 
         function setDrawerTab(tabKey) {
             drawerTabs.forEach(t => t.classList.toggle('active', t.dataset.drawerTab === tabKey));
@@ -2623,12 +4116,106 @@
                 .replace(/"/g, '&quot;');
         }
 
-        function openPlaybookDrawer(offer, initialTab = 'pillars') {
+        function renderDrawerOfferDetails(offer) {
+            if (!drawerPrimaryDetails || !offer) return;
+
+            // 1. Services Included
+            const svcListEl = document.getElementById('moDetailsServicesList');
+            const svcEmptyEl = document.getElementById('moDetailsServicesEmpty');
+            const detailsServices = Array.isArray(offer.offer_details_services) ? offer.offer_details_services : [];
+            if (svcListEl && svcEmptyEl) {
+                if (detailsServices.length > 0) {
+                    svcEmptyEl.classList.add('d-none');
+                    svcListEl.innerHTML = detailsServices.map(item => `
+                        <div class="mo-details-service-row">
+                            <span class="d-flex align-items-start gap-2 min-w-0">
+                                <i class="bx ${item.is_free ? 'bx-gift' : 'bx-check'}" style="color:${item.is_free ? '#6ee7b7' : '#d98f83'}; margin-top:2px; flex-shrink:0;"></i>
+                                <span style="line-height:1.45;">${escapeHtml(item.name)}</span>
+                            </span>
+                            ${item.is_free
+                                ? '<span class="mo-badge flex-shrink-0" style="background:rgba(52,211,153,0.14); border:1px solid rgba(52,211,153,0.30); color:#6ee7b7; font-size:10px; padding:1px 7px;">FREE</span>'
+                                : (item.meta ? `<span class="mo-num flex-shrink-0" style="color:rgba(255,255,255,0.45); font-size:11.5px;">${escapeHtml(item.meta)}</span>` : '')}
+                        </div>
+                    `).join('');
+                } else {
+                    svcListEl.innerHTML = '';
+                    svcEmptyEl.classList.remove('d-none');
+                }
+            }
+
+            // 2. Pricing Breakdown
+            const priceMain = document.getElementById('moDetailsPriceMain');
+            if (priceMain) {
+                priceMain.textContent = offer.display_price_label || `${Number(offer.effective_price_qar || 0).toLocaleString('en-US', { maximumFractionDigits: 0 })} QAR`;
+            }
+
+            const savingsWrap = document.getElementById('moDetailsSavingsWrap');
+            const regularEl = document.getElementById('moDetailsRegularVal');
+            const savingsBadge = document.getElementById('moDetailsSavingsBadge');
+            const cp = offer.catalog_pricing || {};
+            if (savingsWrap && regularEl && savingsBadge) {
+                if (cp.regular_value_qar && cp.savings_qar) {
+                    savingsWrap.classList.remove('d-none');
+                    regularEl.textContent = `${Number(cp.regular_value_qar).toLocaleString('en-US', { maximumFractionDigits: 0 })} QAR`;
+                    savingsBadge.textContent = `Save ${Number(cp.savings_qar).toLocaleString('en-US', { maximumFractionDigits: 0 })} QAR (${cp.savings_pct || 0}%)`;
+                } else {
+                    savingsWrap.classList.add('d-none');
+                }
+            }
+
+            const notesWrap = document.getElementById('moDetailsPricingNotesWrap');
+            const notesEl = document.getElementById('moDetailsPricingNotes');
+            if (notesWrap && notesEl) {
+                const pricingText = String(offer.transparent_pricing || '').trim();
+                if (pricingText) {
+                    notesWrap.classList.remove('d-none');
+                    notesEl.textContent = pricingText;
+                } else {
+                    notesWrap.classList.add('d-none');
+                }
+            }
+
+            // 3. Validity, Branches & Terms
+            const setText = (id, txt) => {
+                const el = document.getElementById(id);
+                if (el) el.textContent = txt || '—';
+            };
+            setText('moDetailsBranches', offer.branch_label || 'All Branches');
+            setText('moDetailsOfferType', offer.type_label || 'Monthly Promo');
+            setText('moDetailsValidity', offer.valid_range_label || '');
+            setText('moDetailsStatus', offer.status?.label || offer.status_word || 'Active');
+
+            const termsList = document.getElementById('moDetailsTermsList');
+            if (termsList) {
+                const lines = Array.isArray(offer.terms_lines) ? offer.terms_lines : [];
+                termsList.innerHTML = lines.length > 0
+                    ? lines.map(t => `<li class="mb-1">${escapeHtml(t)}</li>`).join('')
+                    : '<li class="text-muted">No terms specified.</li>';
+            }
+
+            const staffWrap = document.getElementById('moDetailsStaffNotesWrap');
+            const staffEl = document.getElementById('moDetailsStaffNotes');
+            if (staffWrap && staffEl) {
+                const sNotes = String(offer.staff_notes || '').trim();
+                staffWrap.classList.toggle('d-none', !sNotes);
+                staffEl.textContent = sNotes;
+            }
+
+            const gpNoteWrap = document.getElementById('moDetailsGpNoteWrap');
+            const gpNoteEl = document.getElementById('moDetailsGpNoteText');
+            if (gpNoteWrap && gpNoteEl) {
+                const gpNote = String(offer.flyer_audit_note || '').trim();
+                gpNoteWrap.classList.toggle('d-none', !gpNote);
+                gpNoteEl.textContent = gpNote;
+            }
+        }
+
+        function openPlaybookDrawer(offer, initialTab = 'pillars', initialPrimary = 'sales') {
             if (!offer || !drawerEl) return;
             activeDrawerOffer = offer;
 
             document.getElementById('moDrawerTitle').textContent = offer.title || 'Offer Playbook';
-            document.getElementById('moDrawerPrice').textContent = `${Number(offer.effective_price_qar || 0).toLocaleString('en-US', { maximumFractionDigits: 0 })} QAR`;
+            document.getElementById('moDrawerPrice').textContent = offer.display_price_label || `${Number(offer.effective_price_qar || 0).toLocaleString('en-US', { maximumFractionDigits: 0 })} QAR`;
 
             const metaEl = document.getElementById('moDrawerMeta');
             if (metaEl) {
@@ -2638,7 +4225,7 @@
                     offer.category_label || '',
                     offer.branch_label || '',
                     offer.date_short_cue || (offer.valid_range_label ? `Valid ${offer.valid_range_label}` : ''),
-                    offer.type_label || '',
+                    offer.short_hero_badge || offer.type_label || '',
                 ].filter(Boolean);
 
                 metaEl.innerHTML = `<span class="d-inline-flex align-items-center gap-1"><span class="mo-status-dot is-${statusTone}"></span><span>${escapeHtml(statusWord)}</span></span>`
@@ -2673,6 +4260,50 @@
                     </div>
                 `).join('');
             }
+
+            // Booking & Upsell Workflow inside Sales Playbook
+            const wfWrap = document.getElementById('moDrawerWorkflowWrap');
+            const wfList = document.getElementById('moDrawerWorkflowList');
+            if (wfWrap && wfList) {
+                const steps = Array.isArray(offer.workflow_steps_lines) ? offer.workflow_steps_lines : [];
+                if (steps.length > 0) {
+                    wfWrap.classList.remove('d-none');
+                    wfList.innerHTML = steps.map((step, i) => `
+                        <div class="mo-workflow-step-item">
+                            <span class="mo-pillar-circle mo-num" style="width:18px; height:18px; font-size:10px; margin-top:1px;">${i + 1}</span>
+                            <span>${escapeHtml(step)}</span>
+                        </div>
+                    `).join('');
+                } else {
+                    wfWrap.classList.add('d-none');
+                }
+            }
+
+            // Active Campaign Hooks (Wave 1 & Wave 2) inside Sales Playbook
+            const wavesWrap = document.getElementById('moDrawerWavesWrap');
+            const wavesList = document.getElementById('moDrawerWavesList');
+            if (wavesWrap && wavesList) {
+                const waveRows = [];
+                if (offer.wave_1_label || offer.wave_1_hook) {
+                    waveRows.push({ label: offer.wave_1_label || 'Wave 1', hook: offer.wave_1_hook || '' });
+                }
+                if (offer.wave_2_label || offer.wave_2_hook) {
+                    waveRows.push({ label: offer.wave_2_label || 'Wave 2', hook: offer.wave_2_hook || '' });
+                }
+                if (waveRows.length > 0) {
+                    wavesWrap.classList.remove('d-none');
+                    wavesList.innerHTML = waveRows.map(w => `
+                        <div class="mo-wave-row">
+                            <div class="mo-wave-label">${escapeHtml(w.label)}</div>
+                            ${w.hook ? `<div class="mo-wave-hook">${escapeHtml(w.hook)}</div>` : ''}
+                        </div>
+                    `).join('');
+                } else {
+                    wavesWrap.classList.add('d-none');
+                }
+            }
+
+            renderDrawerOfferDetails(offer);
 
             // Linked inclusions
             const incWrap = document.getElementById('moDrawerIncludedWrap');
@@ -2740,6 +4371,7 @@
                 vidEmpty?.classList.remove('d-none');
             }
 
+            setDrawerPrimaryTab(initialPrimary);
             setDrawerTab(initialTab);
             drawerBackdrop?.classList.add('is-open');
             drawerEl.classList.add('is-open');
@@ -2748,20 +4380,20 @@
             document.body.style.overflow = 'hidden';
         }
 
-        // Full card click + Playbook -> link both open the 4-tab Offer Playbook drawer
+        // Full card click + Playbook -> link both open the Offer Playbook drawer
         document.querySelectorAll('.js-mo-card-open').forEach(cardEl => {
             cardEl.addEventListener('click', (e) => {
                 if (e.target.closest('button, a, form, input, select, .js-mo-card-menu')) return;
                 closeAllCardMenus();
                 const payload = getOfferPayloadById(cardEl.dataset.offerId);
-                if (payload) openPlaybookDrawer(payload, 'pillars');
+                if (payload) openPlaybookDrawer(payload, 'pillars', 'sales');
             });
             cardEl.addEventListener('keydown', (e) => {
                 if ((e.key === 'Enter' || e.key === ' ') && e.target === cardEl) {
                     e.preventDefault();
                     closeAllCardMenus();
                     const payload = getOfferPayloadById(cardEl.dataset.offerId);
-                    if (payload) openPlaybookDrawer(payload, 'pillars');
+                    if (payload) openPlaybookDrawer(payload, 'pillars', 'sales');
                 }
             });
         });
@@ -2771,7 +4403,8 @@
                 e.stopPropagation();
                 closeAllCardMenus();
                 const payload = getOfferPayloadById(btn.dataset.offerId);
-                if (payload) openPlaybookDrawer(payload, 'pillars');
+                const primary = btn.dataset.drawerPrimary || 'sales';
+                if (payload) openPlaybookDrawer(payload, 'pillars', primary);
             });
         });
 
@@ -3141,9 +4774,490 @@
             });
         }
 
-        // Layered Escape key handling: Lightbox first, then Playbook Drawer
+        // ---------------- PLAN BOARD INLINE MUTATIONS, MULTI-SELECT CHANNELS & GRAPHIC POST PREVIEW ----------------
+        const flyerPreviewModal = document.getElementById('moFlyerPreviewModal');
+        if (flyerPreviewModal && flyerPreviewModal.parentElement !== document.body) {
+            document.body.appendChild(flyerPreviewModal);
+        }
+        const channelPopover = document.getElementById('moChannelPopover');
+        if (channelPopover && channelPopover.parentElement !== document.body) {
+            document.body.appendChild(channelPopover);
+        }
+        const quickFlyerInput = document.getElementById('moQuickFlyerFileInput');
+        let activeFlyerPreviewOffer = null;
+        let pendingFlyerUploadOfferId = null;
+        let activeChannelPopoverOfferId = null;
+        let activeChannelTriggerBtn = null;
+
+        function closeChannelPopover() {
+            if (!channelPopover) return;
+            channelPopover.classList.add('d-none');
+            if (activeChannelTriggerBtn) {
+                activeChannelTriggerBtn.classList.remove('is-open');
+                activeChannelTriggerBtn.setAttribute('aria-expanded', 'false');
+            }
+            activeChannelPopoverOfferId = null;
+            activeChannelTriggerBtn = null;
+        }
+
+        function openChannelPopover(triggerBtn) {
+            if (!channelPopover || !triggerBtn) return;
+            const offerId = String(triggerBtn.dataset.offerId || '');
+            if (activeChannelPopoverOfferId === offerId && !channelPopover.classList.contains('d-none')) {
+                closeChannelPopover();
+                return;
+            }
+            closeChannelPopover();
+            const offer = getOfferPayloadById(offerId);
+            if (!offer) return;
+
+            const currentChannels = Array.isArray(offer.channels) && offer.channels.length > 0 ? offer.channels : ['Organic'];
+            channelPopover.querySelectorAll('.js-mo-ch-checkbox').forEach(cb => {
+                cb.checked = currentChannels.includes(cb.value);
+                cb.disabled = false;
+            });
+
+            activeChannelPopoverOfferId = offerId;
+            activeChannelTriggerBtn = triggerBtn;
+            triggerBtn.classList.add('is-open');
+            triggerBtn.setAttribute('aria-expanded', 'true');
+
+            channelPopover.classList.remove('d-none');
+            const rect = triggerBtn.getBoundingClientRect();
+            const popRect = channelPopover.getBoundingClientRect();
+            let top = rect.bottom + 6;
+            if (top + popRect.height > window.innerHeight - 12) {
+                top = Math.max(12, rect.top - popRect.height - 6);
+            }
+            let left = rect.left;
+            if (left + popRect.width > window.innerWidth - 12) {
+                left = Math.max(12, window.innerWidth - popRect.width - 12);
+            }
+            channelPopover.style.top = `${Math.round(top)}px`;
+            channelPopover.style.left = `${Math.round(left)}px`;
+        }
+
+        channelPopover?.addEventListener('change', async (e) => {
+            const cb = e.target.closest('.js-mo-ch-checkbox');
+            if (!cb || !activeChannelPopoverOfferId) return;
+            const offerId = activeChannelPopoverOfferId;
+            const boxes = Array.from(channelPopover.querySelectorAll('.js-mo-ch-checkbox'));
+            const selected = boxes.filter(b => b.checked).map(b => b.value);
+
+            if (selected.length === 0) {
+                cb.checked = true;
+                showMoToast('Select at least 1 channel.');
+                return;
+            }
+
+            boxes.forEach(b => { b.disabled = true; });
+            try {
+                await patchOfferPlan(offerId, { channels: selected }, 'Channels saved');
+            } catch (err) {
+                const orig = getOfferPayloadById(offerId);
+                const fallback = Array.isArray(orig?.channels) ? orig.channels : ['Organic'];
+                boxes.forEach(b => { b.checked = fallback.includes(b.value); });
+                showMoToast(err?.message || 'Unable to update channels.');
+            } finally {
+                boxes.forEach(b => { b.disabled = false; });
+            }
+        });
+
+        document.addEventListener('click', (e) => {
+            const trigger = e.target.closest('.js-mo-ch-trigger');
+            if (trigger) {
+                e.stopPropagation();
+                openChannelPopover(trigger);
+                return;
+            }
+            if (channelPopover && !channelPopover.classList.contains('d-none') && !channelPopover.contains(e.target)) {
+                closeChannelPopover();
+            }
+        });
+
+        window.addEventListener('resize', closeChannelPopover);
+        document.querySelector('.mo-plan-table-wrap')?.addEventListener('scroll', closeChannelPopover);
+
+        function toneClassForPlanField(field, value) {
+            if (field === 'workflow_status') {
+                return value === 'live' ? 'is-emerald' : (value === 'na' ? 'is-muted' : 'is-amber');
+            }
+            if (field === 'flyer_status') {
+                return value === 'ready' ? 'is-emerald' : (value === 'fix_needed' ? 'is-amber' : (value === 'na' ? 'is-muted' : ''));
+            }
+            return '';
+        }
+
+        function renderPlanRowChannelsCell(row, offer) {
+            const trigger = row?.querySelector('.js-mo-ch-trigger');
+            if (!trigger || !offer) return;
+            const channels = Array.isArray(offer.channels) && offer.channels.length > 0 ? offer.channels : ['Organic'];
+            const pillsHtml = channels.map(ch =>
+                `<span class="mo-ch-pill ${channelPillClassFor(ch)}">${escapeHtml(ch)}</span>`
+            ).join('');
+            trigger.innerHTML = `${pillsHtml}<i class="bx bx-chevron-down mo-ch-caret" aria-hidden="true"></i>`;
+        }
+
+        function renderPlanRowFlyerCell(row, offer) {
+            const cell = row?.querySelector('.js-mo-plan-flyer-cell');
+            if (!cell || !offer) return;
+            if (offer.has_flyer && offer.flyer_preview_url) {
+                const thumbHtml = offer.flyer_is_image
+                    ? `<img src="${escapeHtml(offer.flyer_preview_url)}" class="mo-flyer-chip-thumb" alt="Graphic Post">`
+                    : `<span class="mo-flyer-chip-pdf">PDF</span>`;
+                cell.innerHTML = `
+                    <button type="button" class="mo-flyer-chip js-mo-open-flyer-preview" data-offer-id="${offer.id}" title="Preview ${escapeHtml(offer.flyer_name || 'Graphic Post')}">
+                        ${thumbHtml}
+                        <span class="mo-flyer-chip-name">${escapeHtml(offer.flyer_name || 'graphic-post')}</span>
+                    </button>
+                    <button type="button" class="mo-flyer-mini-action js-mo-trigger-flyer-upload" data-offer-id="${offer.id}" title="Replace Graphic Post">&uarr;</button>
+                    <button type="button" class="mo-flyer-mini-action is-danger js-mo-remove-flyer" data-offer-id="${offer.id}" title="Remove Graphic Post">&times;</button>
+                `;
+            } else {
+                cell.innerHTML = `
+                    <button type="button" class="mo-flyer-upload-btn js-mo-trigger-flyer-upload" data-offer-id="${offer.id}">
+                        <span>&uarr; Upload</span>
+                    </button>
+                `;
+            }
+        }
+
+        function renderPlanRowQuotasCell(row, offer) {
+            const cell = row?.querySelector('.js-mo-plan-quotas-cell');
+            if (!cell || !offer) return;
+            const vDone = Math.max(0, Number(offer.videos_done || 0));
+            const aDone = Math.max(0, Number(offer.ad_creatives_done || 0));
+
+            cell.innerHTML = `
+                <div class="mo-plan-stepper-row">
+                    <span class="mo-plan-stepper-label">Vid</span>
+                    <span class="mo-stepper-group">
+                        <button type="button" class="mo-stepper-btn js-mo-quota-step" data-offer-id="${offer.id}" data-field="videos_done" data-delta="-1" ${vDone <= 0 ? 'disabled' : ''} aria-label="Decrease videos count">&minus;</button>
+                        <span class="mo-stepper-val js-mo-stepper-val" data-field="videos_done">${vDone}</span>
+                        <button type="button" class="mo-stepper-btn js-mo-quota-step" data-offer-id="${offer.id}" data-field="videos_done" data-delta="1" aria-label="Increase videos count">+</button>
+                    </span>
+                </div>
+                <div class="mo-plan-stepper-row">
+                    <span class="mo-plan-stepper-label">Ads</span>
+                    <span class="mo-stepper-group">
+                        <button type="button" class="mo-stepper-btn js-mo-quota-step" data-offer-id="${offer.id}" data-field="ad_creatives_done" data-delta="-1" ${aDone <= 0 ? 'disabled' : ''} aria-label="Decrease ads count">&minus;</button>
+                        <span class="mo-stepper-val js-mo-stepper-val" data-field="ad_creatives_done">${aDone}</span>
+                        <button type="button" class="mo-stepper-btn js-mo-quota-step" data-offer-id="${offer.id}" data-field="ad_creatives_done" data-delta="1" aria-label="Increase ads count">+</button>
+                    </span>
+                </div>
+            `;
+        }
+
+        function applyOfferPayloadUpdate(updatedOffer) {
+            if (!updatedOffer || !updatedOffer.id) return;
+            const id = String(updatedOffer.id);
+            const scriptEl = document.getElementById(`moOfferData-${id}`);
+            if (scriptEl) {
+                scriptEl.textContent = JSON.stringify(updatedOffer);
+            }
+
+            const channelsArr = Array.isArray(updatedOffer.channels) && updatedOffer.channels.length > 0
+                ? updatedOffer.channels
+                : ['Organic'];
+
+            // Sync Card View cues
+            const cardCol = document.querySelector(`.mo-card-col[data-mo-card-id="${id}"]`);
+            if (cardCol) {
+                cardCol.dataset.moCardChannels = JSON.stringify(channelsArr);
+                const priceEl = cardCol.querySelector('.js-mo-card-price');
+                if (priceEl && updatedOffer.display_price_parts) {
+                    const main = escapeHtml(updatedOffer.display_price_parts.main || '');
+                    const unit = updatedOffer.display_price_parts.unit
+                        ? `<span class="mo-price-unit">${escapeHtml(updatedOffer.display_price_parts.unit)}</span>`
+                        : '';
+                    priceEl.innerHTML = main + unit;
+                }
+                const heroEl = cardCol.querySelector('.js-mo-card-hero');
+                if (heroEl) {
+                    heroEl.textContent = updatedOffer.short_hero_badge || '';
+                    heroEl.classList.toggle('d-none', !updatedOffer.short_hero_badge);
+                }
+                const fixEl = cardCol.querySelector('.js-mo-card-flyer-fix');
+                if (fixEl) {
+                    fixEl.classList.toggle('d-none', updatedOffer.flyer_status !== 'fix_needed');
+                    fixEl.title = updatedOffer.flyer_audit_note || 'Graphic post needs revision';
+                }
+            }
+
+            // Sync Plan Board Row
+            const row = document.querySelector(`.mo-plan-row[data-mo-plan-row-id="${id}"]`);
+            if (row) {
+                row.dataset.moPlanChannels = JSON.stringify(channelsArr);
+                const priceSpan = row.querySelector('.js-mo-plan-price');
+                if (priceSpan) priceSpan.textContent = updatedOffer.display_price_label || '';
+                const roleSpan = row.querySelector('.js-mo-plan-role');
+                if (roleSpan) roleSpan.textContent = `${updatedOffer.funnel_role || updatedOffer.category_label || 'Monthly Offer'} · ${updatedOffer.branch_label || ''}`;
+                renderPlanRowChannelsCell(row, updatedOffer);
+                ['workflow_status', 'flyer_status'].forEach(field => {
+                    const sel = row.querySelector(`.js-mo-plan-select[data-field="${field}"]`);
+                    if (sel && updatedOffer[field]) {
+                        sel.value = updatedOffer[field];
+                        sel.classList.remove('is-emerald', 'is-amber', 'is-rose', 'is-muted');
+                        const tone = toneClassForPlanField(field, updatedOffer[field]);
+                        if (tone) sel.classList.add(tone);
+                    }
+                });
+                const gpNoteDot = row.querySelector('.js-mo-plan-gp-note');
+                if (gpNoteDot) {
+                    const note = String(updatedOffer.flyer_audit_note || '').trim();
+                    gpNoteDot.classList.toggle('d-none', !note);
+                    gpNoteDot.title = note;
+                    gpNoteDot.setAttribute('data-tooltip', note);
+                }
+                renderPlanRowFlyerCell(row, updatedOffer);
+                renderPlanRowQuotasCell(row, updatedOffer);
+            }
+
+            // Sync Open Playbook Drawer if matching
+            if (activeDrawerOffer && String(activeDrawerOffer.id) === id) {
+                activeDrawerOffer = updatedOffer;
+                document.getElementById('moDrawerPrice').textContent = updatedOffer.display_price_label || '';
+                renderDrawerOfferDetails(updatedOffer);
+            }
+
+            if (activeFlyerPreviewOffer && String(activeFlyerPreviewOffer.id) === id) {
+                if (updatedOffer.has_flyer && updatedOffer.flyer_preview_url) {
+                    openFlyerPreviewModal(updatedOffer);
+                } else {
+                    closeFlyerPreviewModal();
+                }
+            }
+
+            applyOfferFilters();
+        }
+
+        async function patchOfferPlan(offerId, bodyObj, toastMsg = null) {
+            const offer = getOfferPayloadById(offerId);
+            if (!offer || !offer.plan_update_url) return null;
+            const res = await fetch(offer.plan_update_url, {
+                method: 'PATCH',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Accept': 'application/json',
+                    'X-CSRF-TOKEN': csrfToken,
+                    'X-Requested-With': 'XMLHttpRequest',
+                },
+                body: JSON.stringify(bodyObj),
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok || !data.ok) {
+                const firstErr = data?.errors ? Object.values(data.errors).flat()[0] : null;
+                throw new Error(firstErr || data?.message || 'Unable to save change.');
+            }
+            if (data.offer) {
+                applyOfferPayloadUpdate(data.offer);
+            }
+            if (toastMsg) {
+                showMoToast(toastMsg);
+            }
+            return data.offer || null;
+        }
+
+        // Delegate inline dropdowns & uncapped +1 steppers on Plan Board
+        document.getElementById('moPlanTableBody')?.addEventListener('change', async (e) => {
+            const sel = e.target.closest('.js-mo-plan-select');
+            if (!sel) return;
+            const offerId = sel.dataset.offerId;
+            const field = sel.dataset.field;
+            const value = sel.value;
+            sel.disabled = true;
+            try {
+                await patchOfferPlan(offerId, { [field]: value }, 'Saved');
+            } catch (err) {
+                const orig = getOfferPayloadById(offerId);
+                if (orig && orig[field]) sel.value = orig[field];
+                showMoToast(err?.message || 'Unable to update offer.');
+            } finally {
+                sel.disabled = false;
+            }
+        });
+
+        document.getElementById('moPlanTableBody')?.addEventListener('click', async (e) => {
+            const stepBtn = e.target.closest('.js-mo-quota-step');
+            if (!stepBtn || stepBtn.disabled) return;
+            const offerId = stepBtn.dataset.offerId;
+            const field = stepBtn.dataset.field;
+            const delta = Number(stepBtn.dataset.delta || 0);
+            const offer = getOfferPayloadById(offerId);
+            if (!offer || !field || !delta) return;
+            const nextVal = Math.max(0, (Number(offer[field]) || 0) + delta);
+            stepBtn.disabled = true;
+            try {
+                await patchOfferPlan(offerId, { [field]: nextVal });
+            } catch (err) {
+                showMoToast(err?.message || 'Unable to update count.');
+            } finally {
+                stepBtn.disabled = false;
+            }
+        });
+
+        // Shared Graphic Post Preview Modal + Upload/Replace/Remove
+        function openFlyerPreviewModal(offer) {
+            if (!offer || !offer.has_flyer || !offer.flyer_preview_url || !flyerPreviewModal) return;
+            activeFlyerPreviewOffer = offer;
+            document.getElementById('moFlyerPreviewTitle').textContent = offer.title || 'Graphic Post';
+            document.getElementById('moFlyerPreviewMeta').textContent = `${offer.flyer_name || 'Graphic Post'} · ${offer.flyer_status_label || ''}`;
+            const imgEl = document.getElementById('moFlyerPreviewImg');
+            const pdfEl = document.getElementById('moFlyerPreviewPdf');
+            if (offer.flyer_is_image) {
+                imgEl?.classList.remove('d-none');
+                pdfEl?.classList.add('d-none');
+                if (imgEl) imgEl.src = offer.flyer_preview_url;
+                if (pdfEl) pdfEl.removeAttribute('src');
+            } else {
+                imgEl?.classList.add('d-none');
+                pdfEl?.classList.remove('d-none');
+                if (imgEl) imgEl.removeAttribute('src');
+                if (pdfEl) pdfEl.src = offer.flyer_preview_url;
+            }
+            const newTab = document.getElementById('moFlyerPreviewNewTabLink');
+            if (newTab) newTab.href = offer.flyer_preview_url;
+            const dl = document.getElementById('moFlyerPreviewDownloadLink');
+            if (dl) {
+                dl.href = offer.flyer_download_url || offer.flyer_preview_url;
+                if (offer.flyer_name) dl.setAttribute('download', offer.flyer_name);
+            }
+            flyerPreviewModal.classList.add('is-open');
+            flyerPreviewModal.setAttribute('aria-hidden', 'false');
+            document.body.style.overflow = 'hidden';
+        }
+
+        function closeFlyerPreviewModal() {
+            if (!flyerPreviewModal) return;
+            flyerPreviewModal.classList.remove('is-open');
+            flyerPreviewModal.setAttribute('aria-hidden', 'true');
+            const pdfEl = document.getElementById('moFlyerPreviewPdf');
+            if (pdfEl) pdfEl.removeAttribute('src');
+            activeFlyerPreviewOffer = null;
+            if (!drawerEl?.classList.contains('is-open')) {
+                document.body.style.overflow = '';
+            }
+        }
+
+        function triggerQuickFlyerPicker(offerId) {
+            if (!quickFlyerInput || !offerId) return;
+            pendingFlyerUploadOfferId = String(offerId);
+            quickFlyerInput.value = '';
+            quickFlyerInput.click();
+        }
+
+        async function uploadOfferFlyerFile(offerId, file) {
+            const ext = (file.name.split('.').pop() || '').toLowerCase();
+            if (!['pdf', 'png', 'jpg', 'jpeg', 'webp', 'svg'].includes(ext)) {
+                showMoToast('Unsupported file type. Upload a PDF, PNG, JPG, WEBP, or SVG graphic post.');
+                return;
+            }
+            if (file.size > 20 * 1024 * 1024) {
+                showMoToast('Graphic post file exceeds the 20 MB limit.');
+                return;
+            }
+            const offer = getOfferPayloadById(offerId);
+            if (!offer || !offer.flyer_upload_url) return;
+
+            const fd = new FormData();
+            fd.append('file', file);
+            try {
+                const res = await fetch(offer.flyer_upload_url, {
+                    method: 'POST',
+                    headers: {
+                        'Accept': 'application/json',
+                        'X-CSRF-TOKEN': csrfToken,
+                        'X-Requested-With': 'XMLHttpRequest',
+                    },
+                    body: fd,
+                });
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok || !data.ok) {
+                    const firstErr = data?.errors ? Object.values(data.errors).flat()[0] : null;
+                    throw new Error(firstErr || data?.message || 'Unable to upload graphic post.');
+                }
+                if (data.offer) applyOfferPayloadUpdate(data.offer);
+                showMoToast('Graphic post uploaded');
+            } catch (err) {
+                showMoToast(err?.message || 'Unable to upload graphic post.');
+            }
+        }
+
+        async function removeOfferFlyer(offerId) {
+            const offer = getOfferPayloadById(offerId);
+            if (!offer || !offer.flyer_delete_url) return;
+            if (!window.confirm('Remove the uploaded graphic post from this offer?')) return;
+            try {
+                const res = await fetch(offer.flyer_delete_url, {
+                    method: 'DELETE',
+                    headers: {
+                        'Accept': 'application/json',
+                        'X-CSRF-TOKEN': csrfToken,
+                        'X-Requested-With': 'XMLHttpRequest',
+                    },
+                });
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok || !data.ok) {
+                    throw new Error(data?.message || 'Unable to remove graphic post.');
+                }
+                if (data.offer) applyOfferPayloadUpdate(data.offer);
+                showMoToast('Graphic post removed');
+            } catch (err) {
+                showMoToast(err?.message || 'Unable to remove graphic post.');
+            }
+        }
+
+        quickFlyerInput?.addEventListener('change', async () => {
+            const file = quickFlyerInput.files?.[0];
+            const targetId = pendingFlyerUploadOfferId;
+            pendingFlyerUploadOfferId = null;
+            if (!file || !targetId) return;
+            await uploadOfferFlyerFile(targetId, file);
+        });
+
+        document.addEventListener('click', (e) => {
+            const previewBtn = e.target.closest('.js-mo-open-flyer-preview');
+            if (previewBtn) {
+                e.stopPropagation();
+                const offer = getOfferPayloadById(previewBtn.dataset.offerId);
+                if (offer && offer.has_flyer) openFlyerPreviewModal(offer);
+                return;
+            }
+            const upBtn = e.target.closest('.js-mo-trigger-flyer-upload');
+            if (upBtn) {
+                e.stopPropagation();
+                triggerQuickFlyerPicker(upBtn.dataset.offerId);
+                return;
+            }
+            const rmBtn = e.target.closest('.js-mo-remove-flyer');
+            if (rmBtn) {
+                e.stopPropagation();
+                removeOfferFlyer(rmBtn.dataset.offerId);
+            }
+        });
+
+        document.getElementById('moFlyerPreviewCloseBtn')?.addEventListener('click', closeFlyerPreviewModal);
+        flyerPreviewModal?.addEventListener('click', (e) => {
+            if (e.target === flyerPreviewModal) closeFlyerPreviewModal();
+        });
+        document.getElementById('moFlyerPreviewReplaceBtn')?.addEventListener('click', () => {
+            if (activeFlyerPreviewOffer) triggerQuickFlyerPicker(activeFlyerPreviewOffer.id);
+        });
+        document.getElementById('moFlyerPreviewRemoveBtn')?.addEventListener('click', () => {
+            if (activeFlyerPreviewOffer) removeOfferFlyer(activeFlyerPreviewOffer.id);
+        });
+
+        // Layered Escape key handling: Channel Popover, Graphic Post Preview, Lightbox, then Playbook Drawer
         document.addEventListener('keydown', (e) => {
             if (e.key !== 'Escape') return;
+            if (channelPopover && !channelPopover.classList.contains('d-none')) {
+                closeChannelPopover();
+                return;
+            }
+            if (flyerPreviewModal?.classList.contains('is-open')) {
+                closeFlyerPreviewModal();
+                return;
+            }
             if (lightboxEl?.classList.contains('is-open')) {
                 closeGraphicLightbox();
                 return;
@@ -3494,8 +5608,8 @@
                 markInvalid(1, comboSelect, 'Linked Combo');
             } else if (t === 'service_freebie' && (!freebieSelect || !freebieSelect.value)) {
                 markInvalid(1, freebieSelect, 'Linked Service + Freebies');
-            } else if (t === 'standalone' && (!promoPriceInput || String(promoPriceInput.value).trim() === '')) {
-                markInvalid(1, promoPriceInput, 'Promo Price (QAR)');
+            } else if (t === 'standalone' && (!promoPriceInput || String(promoPriceInput.value).trim() === '') && (!document.getElementById('moPriceLabel') || String(document.getElementById('moPriceLabel').value).trim() === '')) {
+                markInvalid(1, promoPriceInput, 'Promo Price (QAR) or Price Label');
             }
 
             // Step 2 checks (all 7 pillars required)
@@ -3625,6 +5739,78 @@
             renderModalGraphicState({});
         });
 
+        // Structured Service Items Builder & Multi-Select Channels inside Add/Edit Modal
+        const serviceItemsContainer = document.getElementById('moServiceItemsContainer');
+        const addServiceItemBtn = document.getElementById('moAddServiceItemBtn');
+        const modalClearGpNoteBtn = document.getElementById('moModalClearGpNoteBtn');
+
+        function setModalChannels(channels) {
+            const list = Array.isArray(channels) && channels.length > 0 ? channels : ['Organic'];
+            document.querySelectorAll('.js-mo-modal-ch-check').forEach(cb => {
+                cb.checked = list.includes(cb.value);
+            });
+        }
+
+        function reindexServiceItemRows() {
+            if (!serviceItemsContainer) return;
+            Array.from(serviceItemsContainer.querySelectorAll('.mo-item-builder-row')).forEach((row, idx) => {
+                const nameInp = row.querySelector('.js-mo-item-name');
+                const detailInp = row.querySelector('.js-mo-item-detail');
+                const freeHidden = row.querySelector('.js-mo-item-free-hidden');
+                const freeChk = row.querySelector('.js-mo-item-free');
+                if (nameInp) nameInp.name = `service_items[${idx}][name]`;
+                if (detailInp) detailInp.name = `service_items[${idx}][detail]`;
+                if (freeHidden) freeHidden.name = `service_items[${idx}][is_free]`;
+                if (freeChk) freeChk.name = `service_items[${idx}][is_free]`;
+            });
+        }
+
+        function appendServiceItemRow(item = { name: '', detail: '', is_free: false }) {
+            if (!serviceItemsContainer) return;
+            const row = document.createElement('div');
+            row.className = 'mo-item-builder-row';
+            row.innerHTML = `
+                <input type="text" class="form-control form-control-sm mo-input js-mo-item-name" maxlength="160" placeholder="Service or add-on name" value="${escapeHtml(item.name || '')}" style="flex:1.5;">
+                <input type="text" class="form-control form-control-sm mo-input js-mo-item-detail" maxlength="160" placeholder="Duration / note (e.g. 45 min)" value="${escapeHtml(item.detail || '')}" style="flex:1;">
+                <label class="d-inline-flex align-items-center gap-1 small mb-0 flex-shrink-0" style="color:#86e8be; font-size:11.5px; cursor:pointer; user-select:none;">
+                    <input type="hidden" class="js-mo-item-free-hidden" value="0">
+                    <input type="checkbox" class="js-mo-item-free" value="1" ${item.is_free ? 'checked' : ''} style="accent-color:#34d399;">
+                    <span>Free</span>
+                </label>
+                <button type="button" class="mo-flyer-mini-action is-danger js-mo-remove-service-item" title="Remove item">&times;</button>
+            `;
+            serviceItemsContainer.appendChild(row);
+            reindexServiceItemRows();
+        }
+
+        function renderModalServiceItems(items) {
+            if (!serviceItemsContainer) return;
+            serviceItemsContainer.innerHTML = '';
+            if (Array.isArray(items) && items.length > 0) {
+                items.forEach(item => appendServiceItemRow(item));
+            }
+        }
+
+        addServiceItemBtn?.addEventListener('click', () => {
+            appendServiceItemRow({ name: '', detail: '', is_free: false });
+            serviceItemsContainer?.lastElementChild?.querySelector('.js-mo-item-name')?.focus();
+        });
+
+        serviceItemsContainer?.addEventListener('click', (e) => {
+            const rm = e.target.closest('.js-mo-remove-service-item');
+            if (!rm) return;
+            rm.closest('.mo-item-builder-row')?.remove();
+            reindexServiceItemRows();
+        });
+
+        modalClearGpNoteBtn?.addEventListener('click', () => {
+            const stSel = document.getElementById('moModalGpStatus');
+            const noteTa = document.getElementById('moModalGpAuditNote');
+            if (stSel) stSel.value = 'ready';
+            if (noteTa) noteTa.value = '';
+            modalClearGpNoteBtn.classList.add('d-none');
+        });
+
         window.openMonthlyOfferCreateModal = function () {
             if (!modalEl || !formEl) return;
             clearModalErrors();
@@ -3643,7 +5829,14 @@
             if (comboSelect) comboSelect.value = '';
             if (freebieSelect) freebieSelect.value = '';
             setSelectedServiceIds([]);
+            renderModalServiceItems([]);
             promoPriceInput.value = '';
+            if (document.getElementById('moPriceLabel')) document.getElementById('moPriceLabel').value = '';
+            if (document.getElementById('moFunnelRole')) document.getElementById('moFunnelRole').value = '';
+            setModalChannels(['Organic']);
+            if (document.getElementById('moModalGpStatus')) document.getElementById('moModalGpStatus').value = 'to_design';
+            if (document.getElementById('moModalGpAuditNote')) document.getElementById('moModalGpAuditNote').value = '';
+            modalClearGpNoteBtn?.classList.add('d-none');
             document.getElementById('moBranchScope').value = 'all';
             document.getElementById('moValidFrom').value = '{{ $todayQatar->copy()->startOfMonth()->toDateString() }}';
             document.getElementById('moValidUntil').value = '{{ $todayQatar->copy()->endOfMonth()->toDateString() }}';
@@ -3688,7 +5881,19 @@
             if (comboSelect) comboSelect.value = offer.combo_id || '';
             if (freebieSelect) freebieSelect.value = offer.service_freebie_id || '';
             setSelectedServiceIds(offer.service_ids || []);
+            renderModalServiceItems(offer.service_items || []);
             promoPriceInput.value = offer.promo_price_qar ?? '';
+            if (document.getElementById('moPriceLabel')) document.getElementById('moPriceLabel').value = offer.price_label || '';
+            if (document.getElementById('moFunnelRole')) document.getElementById('moFunnelRole').value = offer.funnel_role || '';
+            setModalChannels(offer.channels || ['Organic']);
+            const gpStatusEl = document.getElementById('moModalGpStatus');
+            const gpNoteEl = document.getElementById('moModalGpAuditNote');
+            if (gpStatusEl) gpStatusEl.value = offer.flyer_status || 'to_design';
+            if (gpNoteEl) gpNoteEl.value = offer.flyer_audit_note || '';
+            if (modalClearGpNoteBtn) {
+                const showClear = offer.flyer_status === 'fix_needed' || Boolean(offer.flyer_audit_note);
+                modalClearGpNoteBtn.classList.toggle('d-none', !showClear);
+            }
             document.getElementById('moBranchScope').value = offer.branch_scope || 'all';
             document.getElementById('moValidFrom').value = offer.valid_from || '';
             document.getElementById('moValidUntil').value = offer.valid_until || '';
@@ -3722,12 +5927,24 @@
             });
         });
 
-        // Drawer quick-edit shortcuts (Admin only)
+        // Drawer quick-edit shortcuts (Admin / full services editors)
         document.getElementById('moDrawerEditBtn')?.addEventListener('click', () => {
             if (!activeDrawerOffer) return;
             const target = activeDrawerOffer;
             closePlaybookDrawer();
             openMonthlyOfferEditModal(target, 1);
+        });
+        document.getElementById('moDetailsEditServicesBtn')?.addEventListener('click', () => {
+            if (!activeDrawerOffer) return;
+            const target = activeDrawerOffer;
+            closePlaybookDrawer();
+            openMonthlyOfferEditModal(target, 1, 'moAddServiceItemBtn');
+        });
+        document.getElementById('moDetailsEditGpNoteBtn')?.addEventListener('click', () => {
+            if (!activeDrawerOffer) return;
+            const target = activeDrawerOffer;
+            closePlaybookDrawer();
+            openMonthlyOfferEditModal(target, 3, 'moModalGpAuditNote');
         });
         document.getElementById('moDrawerAddWaBtn')?.addEventListener('click', () => {
             if (!activeDrawerOffer) return;

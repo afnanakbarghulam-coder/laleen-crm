@@ -145,6 +145,18 @@ Route::middleware(['auth', 'active'])->group(function () {
     Route::delete('/monthly-offers/{monthlyOffer}/graphic', [MonthlyOfferController::class, 'deleteGraphic'])
         ->whereNumber('monthlyOffer')
         ->name('offers.graphic.destroy');
+    Route::patch('/monthly-offers/{monthlyOffer}/plan', [MonthlyOfferController::class, 'updatePlan'])
+        ->whereNumber('monthlyOffer')
+        ->name('offers.plan.update');
+    Route::get('/monthly-offers/{monthlyOffer}/flyer', [MonthlyOfferController::class, 'showFlyer'])
+        ->whereNumber('monthlyOffer')
+        ->name('offers.flyer.show');
+    Route::post('/monthly-offers/{monthlyOffer}/flyer', [MonthlyOfferController::class, 'uploadFlyer'])
+        ->whereNumber('monthlyOffer')
+        ->name('offers.flyer.upload');
+    Route::delete('/monthly-offers/{monthlyOffer}/flyer', [MonthlyOfferController::class, 'deleteFlyer'])
+        ->whereNumber('monthlyOffer')
+        ->name('offers.flyer.destroy');
 });
 
 Route::middleware(['auth', 'active', 'portal-isolated'])->group(function () {
@@ -353,10 +365,12 @@ Route::middleware(['auth', 'active', 'portal-isolated'])->group(function () {
         Route::post('/staff-complaints', [StaffComplaintController::class, 'store'])->name('staff-complaints.store');
         Route::put('/staff-complaints/{staffComplaint}', [StaffComplaintController::class, 'update'])->name('staff-complaints.update');
         Route::delete('/staff-complaints/{staffComplaint}', [StaffComplaintController::class, 'destroy'])->name('staff-complaints.destroy');
-        Route::post('/staff-complaints/{staffComplaint}/resolve', [StaffComplaintController::class, 'resolve'])->name('staff-complaints.resolve');
-        Route::post('/complaints/{staffComplaint}/resolve', [StaffComplaintController::class, 'resolve'])->name('complaints.resolve');
-        Route::post('/staff-complaints/{staffComplaint}/generate-notice', [StaffComplaintController::class, 'generateNotice'])->name('staff-complaints.generate-notice');
-        Route::post('/staff-complaints/{staffComplaint}/draft-notice-ai', [StaffComplaintController::class, 'draftNoticeAi'])->middleware('throttle:20,1')->name('staff-complaints.draft-notice-ai');
+        Route::middleware('role:admin')->group(function () {
+            Route::post('/staff-complaints/{staffComplaint}/resolve', [StaffComplaintController::class, 'resolve'])->name('staff-complaints.resolve');
+            Route::post('/complaints/{staffComplaint}/resolve', [StaffComplaintController::class, 'resolve'])->name('complaints.resolve');
+            Route::post('/staff-complaints/{staffComplaint}/generate-notice', [StaffComplaintController::class, 'generateNotice'])->name('staff-complaints.generate-notice');
+            Route::post('/staff-complaints/{staffComplaint}/draft-notice-ai', [StaffComplaintController::class, 'draftNoticeAi'])->middleware('throttle:20,1')->name('staff-complaints.draft-notice-ai');
+        });
 
         Route::post('/staff-deductions', [StaffDeductionController::class, 'store'])->name('staff-deductions.store');
         Route::match(['put', 'patch'], '/staff-deductions/{staffDeduction}', [StaffDeductionController::class, 'update'])->name('staff-deductions.update');

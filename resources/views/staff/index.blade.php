@@ -259,6 +259,28 @@
     .severity-badge.high { background: rgba(168, 82, 74, 0.16); color: #d4948c; }
     .status-badge.open { background: rgba(168, 82, 74, 0.16); color: #d4948c; }
     .status-badge.resolved { background: rgba(142, 168, 138, 0.16); color: #b7cdb3; }
+    .status-badge.pending-review { background: rgba(217, 172, 89, 0.14); color: #d9b677; }
+    .hr-admin-only-badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        font-size: 10px;
+        font-weight: 600;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+        padding: 2px 8px;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.04);
+        border: 1px solid rgba(255, 255, 255, 0.09);
+        color: #9e8c84;
+        white-space: nowrap;
+    }
+    .hr-readonly-empty {
+        padding: 12px 14px;
+        border-radius: 8px;
+        border: 1px solid rgba(255, 255, 255, 0.07);
+        background: rgba(20, 16, 14, 0.32);
+    }
     .ack-badge.y { background: rgba(142, 168, 138, 0.16); color: #b7cdb3; }
     .ack-badge.n { background: var(--luxe-surface-2); color: var(--luxe-muted); }
 
@@ -2323,87 +2345,90 @@
                                         </div>
 
                                         <!-- Section 3 (Right): HR Resolution (Per-Staff Grid) -->
+                                        @php
+                                            $canManageHrResolution = (bool) auth()->user()?->isAdmin();
+                                        @endphp
                                         <div class="col-lg-5">
-                                            <div class="payroll-subcard" x-data="{ editMode: {{ $complaint->is_resolved ? 'false' : 'true' }} }">
-                                                <div class="d-flex justify-content-between align-items-center mb-3">
-                                                    <span class="fw-bold small text-uppercase text-muted">
-                                                        <i class="bx bx-gavel me-1"></i> HR Resolution
-                                                    </span>
-                                                    <div class="d-flex align-items-center gap-2">
-                                                        @if ($complaint->is_resolved)
-                                                            <span class="status-badge resolved">Resolved</span>
-                                                        @else
-                                                            <span class="status-badge open">Action Required</span>
-                                                        @endif
-                                                        @moduleEdit('staff_management')
+                                            @if ($canManageHrResolution)
+                                                <div class="payroll-subcard" x-data="{ editMode: {{ $complaint->is_resolved ? 'false' : 'true' }} }">
+                                                    <div class="d-flex justify-content-between align-items-center mb-3">
+                                                        <span class="fw-bold small text-uppercase text-muted">
+                                                            <i class="bx bx-gavel me-1"></i> HR Resolution
+                                                        </span>
+                                                        <div class="d-flex align-items-center gap-2">
+                                                            @if ($complaint->is_resolved)
+                                                                <span class="status-badge resolved">Resolved</span>
+                                                            @else
+                                                                <span class="status-badge open">Action Required</span>
+                                                            @endif
                                                             <button type="button" class="btn btn-sm btn-link text-warning p-0"
                                                                 x-show="!editMode" x-cloak
                                                                 @click="editMode = true; $nextTick(() => window.refreshHrCorrectiveTextareas && window.refreshHrCorrectiveTextareas())"
                                                                 title="Edit HR Resolution">
                                                                 <i class="bi bi-pencil-square"></i>
                                                             </button>
-                                                        @endmoduleEdit
+                                                        </div>
                                                     </div>
-                                                </div>
 
-                                                @php
-                                                    $initialStaffState = [];
-                                                    foreach ($complaint->staff as $staffMember) {
-                                                        $staffDed = $incidentDeductions->firstWhere('staff_id', $staffMember->id);
-                                                        $staffNotice = $incidentNotices->firstWhere('staff_id', $staffMember->id);
-                                                        $hasDed = $staffDed && $staffDed->amount > 0;
-                                                        $hasNotice = (bool) $staffNotice;
-                                                        $initialStaffState[$staffMember->id] = [
-                                                            'mistake' => ($hasDed || $hasNotice || $complaint->is_staff_mistake) ? 'yes' : 'no',
-                                                            'deduction' => $hasDed ? 'yes' : 'no',
-                                                            'deduction_amount' => $hasDed ? (float) $staffDed->amount : '',
-                                                            'notice' => $hasNotice,
-                                                            'corrective_action' => $staffNotice ? ($staffNotice->corrective_actions ?? '') : '',
-                                                        ];
-                                                    }
-                                                @endphp
-
-                                                <!-- Read-Only Saved State -->
-                                                <div x-show="!editMode" x-cloak class="small d-flex flex-column gap-2">
-                                                    @forelse ($complaint->staff as $staff)
-                                                        @php
-                                                            $staffDed = $incidentDeductions->firstWhere('staff_id', $staff->id);
-                                                            $staffNotice = $incidentNotices->firstWhere('staff_id', $staff->id);
+                                                    @php
+                                                        $initialStaffState = [];
+                                                        foreach ($complaint->staff as $staffMember) {
+                                                            $staffDed = $incidentDeductions->firstWhere('staff_id', $staffMember->id);
+                                                            $staffNotice = $incidentNotices->firstWhere('staff_id', $staffMember->id);
                                                             $hasDed = $staffDed && $staffDed->amount > 0;
                                                             $hasNotice = (bool) $staffNotice;
-                                                            $staffMistake = ($hasDed || $hasNotice || $complaint->is_staff_mistake);
-                                                        @endphp
-                                                        <div class="p-2 rounded border border-secondary border-opacity-25" style="background: rgba(20, 16, 14, 0.35);">
-                                                            <div class="fw-semibold mb-1">{{ $staff->name }}</div>
-                                                            <div class="text-muted">
-                                                                Mistake: <span class="fw-semibold {{ $staffMistake ? 'text-warning' : 'text-body' }}">{{ $staffMistake ? 'Yes' : 'No' }}</span>
-                                                                | Deduction: <span class="fw-semibold {{ $hasDed ? 'text-danger' : 'text-body' }}">{{ $hasDed ? 'QAR ' . number_format($staffDed->amount, 2) : 'None' }}</span>
-                                                                | Notice: <span class="fw-semibold {{ $hasNotice ? 'text-info' : 'text-body' }}">{{ $hasNotice ? 'Issued' : 'None' }}</span>
-                                                            </div>
-                                                            @if ($hasNotice && !empty($staffNotice->corrective_actions))
-                                                                <div class="text-muted mt-1">
-                                                                    <span class="d-block mb-1">Corrective Action:</span>
-                                                                    <div class="text-body" style="line-height: 1.5; word-break: break-word;">{!! nl2br(e($staffNotice->corrective_actions)) !!}</div>
+                                                            $initialStaffState[$staffMember->id] = [
+                                                                'mistake' => ($hasDed || $hasNotice || $complaint->is_staff_mistake) ? 'yes' : 'no',
+                                                                'deduction' => $hasDed ? 'yes' : 'no',
+                                                                'deduction_amount' => $hasDed ? (float) $staffDed->amount : '',
+                                                                'notice' => $hasNotice,
+                                                                'corrective_action' => $staffNotice ? ($staffNotice->corrective_actions ?? '') : '',
+                                                            ];
+                                                        }
+                                                    @endphp
+
+                                                    <!-- Read-Only Saved State -->
+                                                    <div x-show="!editMode" x-cloak>
+                                                        <div class="small d-flex flex-column gap-2">
+                                                        @forelse ($complaint->staff as $staff)
+                                                            @php
+                                                                $staffDed = $incidentDeductions->firstWhere('staff_id', $staff->id);
+                                                                $staffNotice = $incidentNotices->firstWhere('staff_id', $staff->id);
+                                                                $hasDed = $staffDed && $staffDed->amount > 0;
+                                                                $hasNotice = (bool) $staffNotice;
+                                                                $staffMistake = ($hasDed || $hasNotice || $complaint->is_staff_mistake);
+                                                            @endphp
+                                                            <div class="p-2 rounded border border-secondary border-opacity-25" style="background: rgba(20, 16, 14, 0.35);">
+                                                                <div class="fw-semibold mb-1">{{ $staff->name }}</div>
+                                                                <div class="text-muted">
+                                                                    Mistake: <span class="fw-semibold {{ $staffMistake ? 'text-warning' : 'text-body' }}">{{ $staffMistake ? 'Yes' : 'No' }}</span>
+                                                                    | Deduction: <span class="fw-semibold {{ $hasDed ? 'text-danger' : 'text-body' }}">{{ $hasDed ? 'QAR ' . number_format($staffDed->amount, 2) : 'None' }}</span>
+                                                                    | Notice: <span class="fw-semibold {{ $hasNotice ? 'text-info' : 'text-body' }}">{{ $hasNotice ? 'Issued' : 'None' }}</span>
                                                                 </div>
-                                                            @endif
-                                                        </div>
-                                                    @empty
-                                                        <p class="text-muted small mb-0">No staff members attached to this complaint.</p>
-                                                    @endforelse
+                                                                @if ($hasNotice && !empty($staffNotice->corrective_actions))
+                                                                    <div class="text-muted mt-1">
+                                                                        <span class="d-block mb-1">Corrective Action:</span>
+                                                                        <div class="text-body" style="line-height: 1.5; word-break: break-word;">{!! nl2br(e($staffNotice->corrective_actions)) !!}</div>
+                                                                    </div>
+                                                                @endif
+                                                            </div>
+                                                        @empty
+                                                            <p class="text-muted small mb-0">No staff members attached to this complaint.</p>
+                                                        @endforelse
 
-                                                    @if ($incidentNotices->count())
-                                                        <div class="mt-1">
-                                                            <a href="javascript:void(0)" class="btn btn-sm btn-outline-info w-100"
-                                                                onclick='openViewNoticeModal(@json($complaint->reference_number), @json($noticePayloads))'>
-                                                                <i class="bi bi-file-earmark-text me-1"></i> View Generated Staff Notice{{ $incidentNotices->count() > 1 ? 's (' . $incidentNotices->count() . ')' : '' }}
-                                                            </a>
+                                                        @if ($incidentNotices->count())
+                                                            <div class="mt-1">
+                                                                <a href="javascript:void(0)" class="btn btn-sm btn-outline-info w-100"
+                                                                    onclick='openViewNoticeModal(@json($complaint->reference_number), @json($noticePayloads))'>
+                                                                    <i class="bi bi-file-earmark-text me-1"></i> View Generated Staff Notice{{ $incidentNotices->count() > 1 ? 's (' . $incidentNotices->count() . ')' : '' }}
+                                                                </a>
+                                                            </div>
+                                                        @endif
                                                         </div>
-                                                    @endif
-                                                </div>
+                                                    </div>
 
-                                                <!-- Interactive Edit Form -->
-                                                <div x-show="editMode" x-cloak>
-                                                    @moduleEdit('staff_management')
+                                                    <!-- Interactive Edit Form (Admin Only) -->
+                                                    <div x-show="editMode" x-cloak>
                                                         <form action="{{ route('complaints.resolve', $complaint->id) }}" method="POST" x-data="hrResolution(@js($initialStaffState))">
                                                             @csrf
                                                             <div class="d-flex flex-column gap-2 mb-3">
@@ -2533,11 +2558,73 @@
                                                                 </div>
                                                             </div>
                                                         </form>
-                                                    @else
-                                                        <p class="text-muted small mb-0">Pending HR resolution.</p>
-                                                    @endmoduleEdit
+                                                    </div>
                                                 </div>
-                                            </div>
+                                            @else
+                                                <div class="payroll-subcard">
+                                                    <div class="d-flex justify-content-between align-items-center gap-2 flex-wrap mb-3">
+                                                        <div class="d-flex align-items-center gap-2 flex-wrap">
+                                                            <span class="fw-bold small text-uppercase text-muted">
+                                                                <i class="bx bx-gavel me-1"></i> HR Resolution
+                                                            </span>
+                                                            <span class="hr-admin-only-badge">
+                                                                <i class="bi bi-lock" aria-hidden="true"></i> Admin Only
+                                                            </span>
+                                                        </div>
+                                                        @if ($complaint->is_resolved)
+                                                            <span class="status-badge resolved">Resolved</span>
+                                                        @else
+                                                            <span class="status-badge pending-review">Pending</span>
+                                                        @endif
+                                                    </div>
+
+                                                    @if ($complaint->is_resolved)
+                                                        <div class="small d-flex flex-column gap-2">
+                                                            @forelse ($complaint->staff as $staff)
+                                                                @php
+                                                                    $staffDed = $incidentDeductions->firstWhere('staff_id', $staff->id);
+                                                                    $staffNotice = $incidentNotices->firstWhere('staff_id', $staff->id);
+                                                                    $hasDed = $staffDed && $staffDed->amount > 0;
+                                                                    $hasNotice = (bool) $staffNotice;
+                                                                    $staffMistake = ($hasDed || $hasNotice || $complaint->is_staff_mistake);
+                                                                @endphp
+                                                                <div class="p-2 rounded border border-secondary border-opacity-25" style="background: rgba(20, 16, 14, 0.35);">
+                                                                    <div class="fw-semibold mb-1">{{ $staff->name }}</div>
+                                                                    <div class="text-muted">
+                                                                        Mistake: <span class="fw-semibold {{ $staffMistake ? 'text-warning' : 'text-body' }}">{{ $staffMistake ? 'Yes' : 'No' }}</span>
+                                                                        | Deduction: <span class="fw-semibold {{ $hasDed ? 'text-danger' : 'text-body' }}">{{ $hasDed ? 'QAR ' . number_format($staffDed->amount, 2) : 'None' }}</span>
+                                                                        | Notice: <span class="fw-semibold {{ $hasNotice ? 'text-info' : 'text-body' }}">{{ $hasNotice ? 'Issued' : 'None' }}</span>
+                                                                    </div>
+                                                                    @if ($hasNotice && !empty($staffNotice->corrective_actions))
+                                                                        <div class="text-muted mt-1">
+                                                                            <span class="d-block mb-1">Corrective Action:</span>
+                                                                            <div class="text-body" style="line-height: 1.5; word-break: break-word;">{!! nl2br(e($staffNotice->corrective_actions)) !!}</div>
+                                                                        </div>
+                                                                    @endif
+                                                                </div>
+                                                            @empty
+                                                                <p class="text-muted small mb-0">No staff members attached to this complaint.</p>
+                                                            @endforelse
+
+                                                            @if ($incidentNotices->count())
+                                                                <div class="mt-1">
+                                                                    <a href="javascript:void(0)" class="btn btn-sm btn-outline-info w-100"
+                                                                        onclick='openViewNoticeModal(@json($complaint->reference_number), @json($noticePayloads))'>
+                                                                        <i class="bi bi-file-earmark-text me-1"></i> View Generated Staff Notice{{ $incidentNotices->count() > 1 ? 's (' . $incidentNotices->count() . ')' : '' }}
+                                                                    </a>
+                                                                </div>
+                                                            @endif
+                                                        </div>
+                                                    @else
+                                                        <div class="hr-readonly-empty small">
+                                                            <div class="fw-semibold" style="color: #e5d8d1;">Pending Admin Review</div>
+                                                            <div class="text-muted mt-1" style="font-size: 0.78rem; line-height: 1.45;">
+                                                                Staff mistake, deduction, and notice decisions are submitted by Admin.
+                                                            </div>
+                                                        </div>
+                                                    @endif
+                                                </div>
+                                            @endif
                                         </div>
                                     </div>
                                 </td>
@@ -2952,6 +3039,7 @@
             </div>
         </div>
 
+        @if ($isAdminViewer)
         <div class="modal fade" id="generateNoticeModal" tabindex="-1">
             <div class="modal-dialog modal-dialog-centered modal-lg">
                 <div class="modal-content">
@@ -3001,6 +3089,7 @@
                 </div>
             </div>
         </div>
+        @endif
 
         @if ($isAdminViewer)
             @php
@@ -3398,6 +3487,7 @@
         };
 
         const CAN_EDIT_STAFF = @json(auth()->check() && auth()->user()->canEdit('staff_management'));
+        const CAN_MANAGE_HR_RESOLUTION = @json(auth()->check() && auth()->user()->isAdmin());
         const CSRF_TOKEN = '{{ csrf_token() }}';
         const ALL_STAFF = @json($allStaffOptions);
         const ALL_SERVICES = @json($serviceOptions);
@@ -3848,8 +3938,11 @@
                     <button type="button" class="btn btn-sm btn-outline-secondary" onclick="event.stopPropagation(); cancelEditCo(${id})" title="Cancel"><i class="bi bi-x-lg"></i></button>
                 </div>`;
             }
+            const noticeBtn = CAN_MANAGE_HR_RESOLUTION
+                ? `<button type="button" class="btn btn-sm btn-outline-info" onclick="event.stopPropagation(); openGenerateNoticeModal(${id})" title="Generate staff notice"><i class="bi bi-file-earmark-text"></i></button>`
+                : '';
             return `<div class="d-flex gap-1 justify-content-end" onclick="event.stopPropagation();">
-                <button type="button" class="btn btn-sm btn-outline-info" onclick="event.stopPropagation(); openGenerateNoticeModal(${id})" title="Generate staff notice"><i class="bi bi-file-earmark-text"></i></button>
+                ${noticeBtn}
                 <button type="button" class="btn btn-sm btn-outline-warning" onclick="event.stopPropagation(); openEditComplaintModal(${id})" title="Edit What Happened & Corrective Action"><i class="bi bi-pencil-square"></i></button>
                 <button type="button" class="btn btn-sm btn-outline-danger" onclick="event.stopPropagation(); deleteCo(${id})" title="Delete"><i class="bi bi-trash"></i></button>
             </div>`;
@@ -3897,13 +3990,13 @@
                 <td><select class="form-select form-select-sm" data-field="service_id">${serviceOptionsHtml(e.service_id)}</select></td>
                 <td><select class="form-select form-select-sm" data-field="category">${plainOptionsHtml(COMPLAINT_CATEGORIES, e.category)}</select></td>
                 <td>${staffTagSelectHtml(prefix, e.staff_ids)}</td>
-                <td>
+                <td>${CAN_MANAGE_HR_RESOLUTION ? `
                     <select class="form-select form-select-sm" data-field="deduction_applied" onchange="toggleDeductionAmount('${prefix}', this.value)">
                         <option value="N" ${e.deduction_applied === 'N' ? 'selected' : ''}>No</option>
                         <option value="Y" ${e.deduction_applied === 'Y' ? 'selected' : ''}>Yes</option>
                     </select>
                     <input type="number" min="0" step="0.01" class="form-control form-control-sm mt-1 ${e.deduction_applied === 'Y' ? '' : 'd-none'}" data-field="deduction_amount" id="${prefix}DeductionAmount" placeholder="QAR" value="${e.deduction_amount || ''}">
-                </td>
+                ` : coDeductionCellHtml(e)}</td>
                 <td><input type="text" class="form-control form-control-sm" data-field="description" value="${escapeHtml(e.description)}"></td>
                 <td class="text-end" onclick="event.stopPropagation();">${coActionsHtml(e.id, 'edit')}</td>
             `;
@@ -3963,6 +4056,7 @@
         let activeNoticeComplaintId = null;
 
         window.openGenerateNoticeModal = function (id) {
+            if (!CAN_MANAGE_HR_RESOLUTION) return;
             const e = coEntries[id];
             if (!e) return;
             activeNoticeComplaintId = id;
