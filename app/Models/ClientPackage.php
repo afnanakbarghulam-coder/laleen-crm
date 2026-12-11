@@ -11,6 +11,9 @@ class ClientPackage extends Model
         'combo_id',
         'sale_id',
         'appointment_id',
+        'hold_staff_id',
+        'hold_start_time',
+        'hold_duration',
         'combo_name',
         'is_custom_combo',
         'price_paid',
@@ -26,6 +29,9 @@ class ClientPackage extends Model
     protected $casts = [
         'purchased_at' => 'datetime',
         'expires_at' => 'datetime',
+        'hold_staff_id' => 'integer',
+        'hold_start_time' => 'datetime',
+        'hold_duration' => 'integer',
         'is_custom_combo' => 'boolean',
         'price_paid' => 'float',
         'original_combo_price' => 'float',
@@ -54,6 +60,11 @@ class ClientPackage extends Model
     public function appointment()
     {
         return $this->belongsTo(Appointment::class);
+    }
+
+    public function holdStaff()
+    {
+        return $this->belongsTo(Staff::class, 'hold_staff_id');
     }
 
     public function services()

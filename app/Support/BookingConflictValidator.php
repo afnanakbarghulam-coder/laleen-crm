@@ -4,6 +4,7 @@ namespace App\Support;
 
 use App\Models\Appointment;
 use App\Models\AppointmentService;
+use App\Models\ClientPackage;
 use App\Models\Customer;
 use App\Models\Service;
 use App\Models\Staff;
@@ -782,7 +783,8 @@ class BookingConflictValidator
         Carbon $newStart,
         int $newDuration,
         ?int $ignoreAppointmentId = null,
-        ?int $ignoreAppointmentServiceId = null
+        ?int $ignoreAppointmentServiceId = null,
+        ?int $ignoreClientPackageId = null
     ): ?array {
         $newEnd = $newStart->copy()->addMinutes(max($newDuration, 1));
         $windowStart = $newStart->copy()->subDay()->startOfDay();
@@ -861,6 +863,44 @@ class BookingConflictValidator
             }
         }
 
+        // 3. Undecided ("Decide in Salon") Combo holds on mixed or multi-combo bookings
+        if (Schema::hasColumn('client_packages', 'hold_staff_id')) {
+            $pkgQuery = ClientPackage::query()
+                ->where('hold_staff_id', $staffId)
+                ->whereNotNull('hold_start_time')
+                ->where('status', '!=', 'cancelled')
+                ->whereBetween('hold_start_time', [$windowStart, $windowEnd])
+                ->whereDoesntHave('services')
+                ->whereHas('appointment', function ($q) {
+                    $q->whereNotIn('status', ['cancelled', 'no_show'])
+                        ->whereNotNull('start_time');
+                })
+                ->with('combo')
+                ->orderBy('hold_start_time');
+
+            if ($ignoreAppointmentId) {
+                $pkgQuery->where('appointment_id', '!=', $ignoreAppointmentId);
+            }
+
+            if ($ignoreClientPackageId) {
+                $pkgQuery->where('id', '!=', $ignoreClientPackageId);
+            }
+
+            foreach ($pkgQuery->get() as $pkg) {
+                $existingStart = Carbon::parse($pkg->hold_start_time);
+                $existingDuration = (int) ($pkg->hold_duration ?: ($pkg->combo?->effective_duration ?? 60));
+                $existingEnd = $existingStart->copy()->addMinutes(max(1, $existingDuration));
+
+                if ($newStart->lt($existingEnd) && $newEnd->gt($existingStart)) {
+                    return [
+                        'appointment_id' => (int) $pkg->appointment_id,
+                        'start' => $existingStart,
+                        'end' => $existingEnd,
+                    ];
+                }
+            }
+        }
+
         return null;
     }
 
@@ -911,7 +951,8 @@ class BookingConflictValidator
         string $mode = 'book',
         bool $isUnscheduled = false,
         ?int $ignoreAppointmentId = null,
-        ?int $ignoreAppointmentServiceId = null
+        ?int $ignoreAppointmentServiceId = null,
+        ?int $ignoreClientPackageId = null
     ): ?array {
         $canonicalBranch = Customer::normalizeBranch($branch) ?? 'old_airport';
         $prefix = $mode === 'reschedule' ? 'Cannot reschedule' : 'Cannot book';
@@ -1109,7 +1150,8 @@ class BookingConflictValidator
                     $sliceStart,
                     $duration,
                     $ignoreAppointmentId,
-                    $ignoreAppointmentServiceId
+                    $ignoreAppointmentServiceId,
+                    $ignoreClientPackageId
                 );
 
                 if ($busyOverlap !== null) {

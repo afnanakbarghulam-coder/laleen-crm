@@ -299,7 +299,15 @@ class AppointmentController extends Controller
             ? $normalizedFilterBranch
             : null;
 
-        $query = Appointment::query()->with(['agent', 'staff', 'sale', 'clientPackages', 'appointmentServices']);
+        $query = Appointment::query()->with([
+            'agent',
+            'staff',
+            'sale',
+            'clientPackages.combo',
+            'clientPackages.services',
+            'clientPackages.holdStaff',
+            'appointmentServices.staff',
+        ]);
         if ($to !== null) {
             $query->whereBetween('appointment_datetime', [$from, $to]);
         } else {
@@ -1527,9 +1535,12 @@ class AppointmentController extends Controller
             : $requestedStatus;
 
         $submittedNames = $rawServiceNamesInput;
-        $hasPerServiceStaffInput = $request->exists('service_line_staff') || $request->exists('service_staff');
+        $hasPerServiceStaffInput = $request->exists('service_line_staff')
+            || $request->exists('service_staff')
+            || $request->exists('combo_package_staff');
         $rawServiceLineStaff = is_array($request->input('service_line_staff')) ? $request->input('service_line_staff') : [];
         $rawServiceStaff = is_array($request->input('service_staff')) ? $request->input('service_staff') : [];
+        $rawComboPackageStaff = is_array($request->input('combo_package_staff')) ? $request->input('combo_package_staff') : [];
         $serviceStaffByLowerName = [];
         foreach ($rawServiceStaff as $sKey => $sVal) {
             if (!is_int($sKey) && !ctype_digit((string) $sKey)) {
@@ -1572,7 +1583,11 @@ class AppointmentController extends Controller
 
         $effectiveParentStaffId = $staffId;
         if ($hasPerServiceStaffInput) {
-            $firstExplicitStaff = collect(array_merge(array_values($rawServiceLineStaff), array_values($rawServiceStaff)))
+            $firstExplicitStaff = collect(array_merge(
+                array_values($rawServiceLineStaff),
+                array_values($rawServiceStaff),
+                array_values($rawComboPackageStaff)
+            ))
                 ->first(fn ($v) => $v !== null && $v !== '');
             if ($firstExplicitStaff !== null) {
                 $effectiveParentStaffId = (int) $firstExplicitStaff;
@@ -1714,6 +1729,30 @@ class AppointmentController extends Controller
                     }
                     if ($sliceCursor && !empty($syncPlan['max_end'])) {
                         $sliceCursor = $syncPlan['max_end']->copy();
+                    } elseif (empty($syncPlan['today_ids']) && empty($syncPlan['pending_ids'])) {
+                        $pkgHoldStaffId = null;
+                        if (array_key_exists($pkgModel->id, $rawComboPackageStaff)) {
+                            $v = $rawComboPackageStaff[$pkgModel->id];
+                            $pkgHoldStaffId = ($v !== null && $v !== '') ? (int) $v : null;
+                        } elseif (array_key_exists((string) $pkgModel->id, $rawComboPackageStaff)) {
+                            $v = $rawComboPackageStaff[(string) $pkgModel->id];
+                            $pkgHoldStaffId = ($v !== null && $v !== '') ? (int) $v : null;
+                        } elseif ($pkgModel->hold_staff_id) {
+                            $pkgHoldStaffId = (int) $pkgModel->hold_staff_id;
+                        } else {
+                            $pkgHoldStaffId = $staffId;
+                        }
+                        $pkgHoldDur = max(1, (int) ($pkgModel->hold_duration ?: ($pkgModel->combo?->effective_duration ?? 60)));
+                        $validationSlices[] = [
+                            'staff_id' => $pkgHoldStaffId,
+                            'start' => $sliceCursor ? $sliceCursor->copy() : null,
+                            'duration' => $pkgHoldDur,
+                            'is_parallel' => false,
+                            'service_names' => [],
+                        ];
+                        if ($sliceCursor) {
+                            $sliceCursor->addMinutes($pkgHoldDur);
+                        }
                     }
                 }
             } elseif (($hasComboContext || $hasFreebieContext) && empty($rawServiceNamesInput)) {
@@ -1885,7 +1924,8 @@ class AppointmentController extends Controller
             $validatedComboSyncPlans,
             $isDecideInSalon,
             $requestedRedeemTokens,
-            $resolveLineStaff
+            $resolveLineStaff,
+            $rawComboPackageStaff
         ) {
             if (in_array($effectiveStatus, ['cancelled', 'no_show'], true)) {
                 $this->reverseAppointmentSale($appointment, true);
@@ -1933,6 +1973,7 @@ class AppointmentController extends Controller
                 $payload['redeem_service_staff'],
                 $payload['service_staff'],
                 $payload['service_line_staff'],
+                $payload['combo_package_staff'],
                 $payload['force_assign']
             );
             if ($hasComboContext || $hasFreebieContext || $isDecideInSalon) {
@@ -1958,6 +1999,7 @@ class AppointmentController extends Controller
                 $extraFields['price'] = 0;
             }
 
+            $oldAppointmentStart = $appointment->appointment_datetime ? Carbon::parse($appointment->appointment_datetime) : null;
             $appointment->update(array_merge($payload, $extraFields));
 
             if (!empty($validatedComboSyncPlans)) {
@@ -2013,6 +2055,36 @@ class AppointmentController extends Controller
 
                 foreach ($validatedComboSyncPlans as $syncPlan) {
                     $this->persistComboPackageSelection($appointment, $syncPlan, $cursor);
+                    if (empty($syncPlan['today_ids']) && empty($syncPlan['pending_ids'])) {
+                        /** @var ClientPackage $pkgModel */
+                        $pkgModel = $syncPlan['client_package'];
+                        $resolvedHoldStaff = $pkgModel->hold_staff_id;
+                        if (array_key_exists($pkgModel->id, $rawComboPackageStaff)) {
+                            $v = $rawComboPackageStaff[$pkgModel->id];
+                            $resolvedHoldStaff = ($v !== null && $v !== '') ? (int) $v : null;
+                        } elseif (array_key_exists((string) $pkgModel->id, $rawComboPackageStaff)) {
+                            $v = $rawComboPackageStaff[(string) $pkgModel->id];
+                            $resolvedHoldStaff = ($v !== null && $v !== '') ? (int) $v : null;
+                        } elseif (empty($keptStandaloneIds)) {
+                            $resolvedHoldStaff = $effectiveParentStaffId ? (int) $effectiveParentStaffId : null;
+                        }
+                        $holdDur = max(1, (int) ($pkgModel->hold_duration ?: ($pkgModel->combo?->effective_duration ?? 60)));
+                        $resolvedHoldStart = $pkgModel->hold_start_time ? Carbon::parse($pkgModel->hold_start_time) : null;
+                        if ($resolvedHoldStart && $oldAppointmentStart && !$startTime->equalTo($oldAppointmentStart)) {
+                            $deltaMins = (int) $oldAppointmentStart->diffInMinutes($startTime, false);
+                            $resolvedHoldStart = $resolvedHoldStart->copy()->addMinutes($deltaMins);
+                        } elseif (!$resolvedHoldStart) {
+                            $resolvedHoldStart = $cursor ? $cursor->copy() : $startTime->copy();
+                        }
+                        $pkgModel->update([
+                            'hold_staff_id' => $resolvedHoldStaff,
+                            'hold_start_time' => $resolvedHoldStart,
+                            'hold_duration' => $holdDur,
+                        ]);
+                        if ($cursor && $resolvedHoldStart->copy()->addMinutes($holdDur)->gt($cursor)) {
+                            $cursor = $resolvedHoldStart->copy()->addMinutes($holdDur);
+                        }
+                    }
                 }
             } elseif (($hasComboContext || $hasFreebieContext) && empty($submittedNames)) {
                 // Rescheduling/updating metadata on a Combo or Service + Freebies appointment without altering its services
@@ -2705,33 +2777,38 @@ class AppointmentController extends Controller
 
         $items = [];
 
-        $query->with(['clientPackages', 'appointmentServices', 'combo', 'freebiePackage', 'staff'])
+        $query->with(['clientPackages.combo', 'clientPackages.services', 'clientPackages.holdStaff', 'appointmentServices', 'combo', 'freebiePackage', 'staff'])
             ->orderBy('id', 'desc')
             ->get()
             ->each(function (Appointment $a) use ($visibleStaffSet, &$items) {
                 $comboName = $a->display_combo_name;
                 $activeLines = $a->appointmentServices->where('is_pending', false)->values();
+                $undecidedCombos = $a->undecidedComboPackages();
                 $isComboTbd = $a->is_combo_tbd;
                 $isDecideInSalon = !$isComboTbd
                     && empty($comboName)
                     && ((bool) $a->decide_in_salon || strtolower(trim((string) $a->service_name)) === 'decide in salon')
                     && $activeLines->isEmpty();
+                $hasDecideInSalon = $a->hasDecideInSalon();
+                $singleUndecidedPkgId = ($activeLines->isEmpty() && $undecidedCombos->count() === 1)
+                    ? (int) $undecidedCombos->first()->id
+                    : null;
 
                 $hasFreebie = (bool) $a->freebie_package_id
                     || (bool) $a->is_freebie_redemption
                     || $activeLines->contains(fn ($l) => (bool) $l->freebie_package_id || (bool) $l->is_freebie_redemption);
                 $offerLabel = $hasFreebie ? 'Service + Freebies' : ($comboName ?: null);
 
-                $totalDuration = $isComboTbd
+                $totalDuration = ($isComboTbd && $activeLines->isEmpty())
                     ? (int) ($a->hold_duration ?: ($a->combo?->effective_duration ?? 60))
                     : ($isDecideInSalon
                         ? $a->effective_hold_duration
                         : ($activeLines->isNotEmpty()
-                            ? (int) $a->visit_span_minutes
+                            ? (int) $a->visit_span_minutes + (int) $undecidedCombos->sum(fn ($p) => (int) ($p->hold_duration ?: ($p->combo?->effective_duration ?? 60)))
                             : $this->totalServiceDuration(explode(',', (string) $a->service_name))));
 
-                $displayServiceName = $isComboTbd
-                    ? 'Services TBD in Salon'
+                $displayServiceName = ($isComboTbd && $activeLines->isEmpty())
+                    ? 'Decide in Salon'
                     : ($isDecideInSalon ? 'Decide in Salon' : ($a->service_name ?: $activeLines->pluck('name')->implode(', ')));
 
                 $bookingDate = $a->booking_date ?: optional($a->appointment_datetime)->format('Y-m-d');
@@ -2741,16 +2818,18 @@ class AppointmentController extends Controller
                     $items[] = [
                         'id' => $a->id,
                         'appointment_service_id' => null,
+                        'client_package_id' => $singleUndecidedPkgId,
                         'customer_name' => $a->customer_name ?: 'Walk-in',
                         'phone' => $a->phone,
                         'service_name' => $displayServiceName,
-                        'service_count' => max(1, $activeLines->count()),
+                        'service_count' => max(1, $activeLines->count() + $undecidedCombos->count()),
                         'combo_id' => $a->combo_id,
                         'combo_name' => $comboName,
                         'offer_label' => $offerLabel,
                         'has_freebie' => $hasFreebie,
                         'is_combo_tbd' => $isComboTbd,
                         'decide_in_salon' => $isDecideInSalon,
+                        'is_decide_in_salon' => $hasDecideInSalon,
                         'has_time' => false,
                         'requested_time' => null,
                         'requested_time_24' => null,
@@ -2795,16 +2874,18 @@ class AppointmentController extends Controller
                     $items[] = [
                         'id' => $a->id,
                         'appointment_service_id' => null,
+                        'client_package_id' => $singleUndecidedPkgId,
                         'customer_name' => $a->customer_name ?: 'Walk-in',
                         'phone' => $a->phone,
                         'service_name' => $displayServiceName,
-                        'service_count' => max(1, $activeLines->count()),
+                        'service_count' => max(1, $activeLines->count() + $undecidedCombos->count()),
                         'combo_id' => $a->combo_id,
                         'combo_name' => $comboName,
                         'offer_label' => $offerLabel,
                         'has_freebie' => $hasFreebie,
                         'is_combo_tbd' => $isComboTbd,
                         'decide_in_salon' => $isDecideInSalon,
+                        'is_decide_in_salon' => $hasDecideInSalon,
                         'has_time' => true,
                         'requested_time' => $startCarbon->format('g:i A'),
                         'requested_time_24' => $startCarbon->format('H:i'),
@@ -2829,20 +2910,23 @@ class AppointmentController extends Controller
                     /** @var Carbon $mStart */
                     $mStart = $mSlice['start'];
                     $mStaffId = !empty($mSlice['staff_id']) ? (int) $mSlice['staff_id'] : null;
+                    $mIsDecide = (bool) ($mSlice['is_decide_in_salon'] ?? ($mSlice['is_combo_tbd'] ?? false) || ($mSlice['decide_in_salon'] ?? false));
 
                     $items[] = [
                         'id' => $a->id,
                         'appointment_service_id' => $mSlice['appointment_service_id'] ?? null,
+                        'client_package_id' => $mSlice['client_package_id'] ?? null,
                         'customer_name' => $a->customer_name ?: 'Walk-in',
                         'phone' => $a->phone,
                         'service_name' => $mSlice['service_name'] ?: $displayServiceName,
                         'service_count' => 1,
                         'combo_id' => $a->combo_id,
-                        'combo_name' => $mSlice['combo_name'] ?? $comboName,
-                        'offer_label' => $offerLabel,
+                        'combo_name' => $mSlice['combo_name'] ?? null,
+                        'offer_label' => !empty($mSlice['combo_name']) ? $mSlice['combo_name'] : ($hasFreebie ? 'Service + Freebies' : null),
                         'has_freebie' => $hasFreebie,
-                        'is_combo_tbd' => false,
-                        'decide_in_salon' => false,
+                        'is_combo_tbd' => (bool) ($mSlice['is_combo_tbd'] ?? false),
+                        'decide_in_salon' => (bool) ($mSlice['decide_in_salon'] ?? false),
+                        'is_decide_in_salon' => $mIsDecide,
                         'has_time' => true,
                         'requested_time' => $mStart->format('g:i A'),
                         'requested_time_24' => $mStart->format('H:i'),
@@ -2974,65 +3058,145 @@ class AppointmentController extends Controller
             ))
             ->values();
         $parentComboName = $appointment->display_combo_name;
+        $undecidedCombos = $appointment->undecidedComboPackages();
 
-        if ($lines->isEmpty()) {
-            $isCombo = !empty($parentComboName);
+        if ($lines->isEmpty() && $undecidedCombos->count() <= 1) {
+            $singlePkg = $undecidedCombos->first();
+            $isCombo = $singlePkg !== null || !empty($parentComboName);
             $rawSvc = trim((string) $appointment->service_name);
-            $isTbd = $isCombo && in_array(strtolower($rawSvc), ['', 'decide in salon', 'choose in salon', 'services tbd in salon'], true);
+            $isTbd = $singlePkg !== null
+                || ($isCombo && in_array(strtolower($rawSvc), BookingConflictValidator::PLACEHOLDER_SERVICE_NAMES, true));
             $isDecide = !$isCombo && ((bool) $appointment->decide_in_salon || strtolower($rawSvc) === 'decide in salon');
 
-            return [[
-                'appointment_service_id' => null,
-                'staff_id' => $appointment->staff_id,
-                'start' => Carbon::parse($appointment->appointment_datetime),
-                'duration' => $isTbd
+            $resolvedStart = ($singlePkg && $singlePkg->hold_start_time)
+                ? Carbon::parse($singlePkg->hold_start_time)
+                : Carbon::parse($appointment->appointment_datetime);
+            $resolvedDuration = $singlePkg
+                ? (int) ($singlePkg->hold_duration ?: ($appointment->hold_duration ?: ($singlePkg->combo?->effective_duration ?? 60)))
+                : ($isTbd
                     ? (int) ($appointment->hold_duration ?: ($appointment->combo?->effective_duration ?? 60))
                     : ($isDecide
                         ? $appointment->effective_hold_duration
-                        : $this->totalServiceDuration(explode(',', (string) $appointment->service_name))),
+                        : $this->totalServiceDuration(explode(',', (string) $appointment->service_name))));
+            $resolvedStaffId = ($singlePkg && $singlePkg->hold_staff_id)
+                ? (int) $singlePkg->hold_staff_id
+                : ($appointment->staff_id ? (int) $appointment->staff_id : null);
+
+            return [[
+                'appointment_service_id' => null,
+                'client_package_id' => $singlePkg ? (int) $singlePkg->id : null,
+                'staff_id' => $resolvedStaffId,
+                'start' => $resolvedStart,
+                'duration' => max(1, $resolvedDuration),
                 'sort_order' => 0,
                 'is_parallel' => false,
                 'slice_index' => 0,
                 'slice_count' => 1,
                 'is_split_booking' => false,
                 'show_price_badge' => true,
-                'service_name' => $isTbd ? 'Services TBD in Salon' : ($isDecide ? 'Decide in Salon' : $appointment->service_name),
-                'combo_name' => $parentComboName,
-                'is_custom_combo' => (bool) $appointment->is_custom_combo,
+                'service_name' => ($isTbd || $isDecide) ? 'Decide in Salon' : $appointment->service_name,
+                'combo_name' => $singlePkg ? $singlePkg->combo_name : $parentComboName,
+                'is_custom_combo' => $singlePkg ? (bool) $singlePkg->is_custom_combo : (bool) $appointment->is_custom_combo,
                 'is_combo_tbd' => $isTbd,
                 'decide_in_salon' => $isDecide,
+                'is_decide_in_salon' => ($isTbd || $isDecide),
                 'is_overtime' => (bool) $appointment->is_overtime,
                 'overtime_minutes' => (int) ($appointment->overtime_minutes ?? 0),
             ]];
         }
 
-        $sliceCount = $lines->count();
         $anyLineHasExplicitStaff = $lines->contains(fn ($l) => !empty($l->staff_id));
-        $distinctStaffCount = $lines->map(fn ($l) => $anyLineHasExplicitStaff ? $l->staff_id : ($l->staff_id ?? $appointment->staff_id))->filter()->unique()->count();
+        $hasClientPackages = $appointment->relationLoaded('clientPackages')
+            ? $appointment->clientPackages->isNotEmpty()
+            : $appointment->clientPackages()->exists();
+
+        $slices = [];
+        $fallbackCursor = Carbon::parse($appointment->appointment_datetime);
+
+        foreach ($lines as $idx => $line) {
+            $lineStart = $line->start_time ? Carbon::parse($line->start_time) : Carbon::parse($appointment->appointment_datetime);
+            $lineDuration = max(1, (int) ($line->duration ?: 30));
+            $lineEnd = $lineStart->copy()->addMinutes($lineDuration);
+            if ($lineEnd->gt($fallbackCursor)) {
+                $fallbackCursor = $lineEnd->copy();
+            }
+
+            $lineIsPlaceholder = in_array(
+                strtolower(trim((string) $line->name)),
+                BookingConflictValidator::PLACEHOLDER_SERVICE_NAMES,
+                true
+            );
+            $lineBelongsToCombo = !empty($line->combo_name) || !empty($line->combo_id) || !empty($line->client_package_id);
+            $resolvedComboName = $lineBelongsToCombo
+                ? ($line->combo_name ?: $parentComboName)
+                : ($hasClientPackages ? null : $parentComboName);
+
+            $slices[] = [
+                'appointment_service_id' => (int) $line->id,
+                'client_package_id' => $line->client_package_id ? (int) $line->client_package_id : null,
+                'staff_id' => $anyLineHasExplicitStaff ? ($line->staff_id ? (int) $line->staff_id : null) : ($line->staff_id ? (int) $line->staff_id : ($appointment->staff_id ? (int) $appointment->staff_id : null)),
+                'start' => $lineStart,
+                'duration' => $lineDuration,
+                'sort_order' => (int) ($line->sort_order ?? $idx),
+                'is_parallel' => (bool) $line->is_parallel,
+                'service_name' => $lineIsPlaceholder ? 'Decide in Salon' : $line->name,
+                'combo_name' => $resolvedComboName,
+                'is_custom_combo' => (bool) $appointment->is_custom_combo,
+                'is_combo_extra' => (bool) $line->is_combo_extra,
+                'is_freebie_redemption' => (bool) $line->is_freebie_redemption,
+                'freebie_package_id' => $line->freebie_package_id,
+                'is_combo_tbd' => $lineIsPlaceholder && $lineBelongsToCombo,
+                'decide_in_salon' => $lineIsPlaceholder && !$lineBelongsToCombo,
+                'is_decide_in_salon' => $lineIsPlaceholder,
+                'is_overtime' => (bool) $line->is_overtime,
+                'overtime_minutes' => (int) ($line->overtime_minutes ?? 0),
+            ];
+        }
+
+        // Emit one independently draggable slice per undecided ("Decide in Salon") Combo package
+        foreach ($undecidedCombos as $pkgIdx => $pkg) {
+            $pkgStart = $pkg->hold_start_time ? Carbon::parse($pkg->hold_start_time) : $fallbackCursor->copy();
+            $pkgDuration = max(1, (int) ($pkg->hold_duration ?: ($pkg->combo?->effective_duration ?? 60)));
+            $pkgStaffId = $pkg->hold_staff_id
+                ? (int) $pkg->hold_staff_id
+                : ($appointment->staff_id ? (int) $appointment->staff_id : null);
+            $fallbackCursor = $pkgStart->copy()->addMinutes($pkgDuration);
+
+            $slices[] = [
+                'appointment_service_id' => null,
+                'client_package_id' => (int) $pkg->id,
+                'staff_id' => $pkgStaffId,
+                'start' => $pkgStart,
+                'duration' => $pkgDuration,
+                'sort_order' => $lines->count() + $pkgIdx,
+                'is_parallel' => false,
+                'service_name' => 'Decide in Salon',
+                'combo_name' => $pkg->combo_name,
+                'is_custom_combo' => (bool) $pkg->is_custom_combo,
+                'is_combo_extra' => false,
+                'is_freebie_redemption' => false,
+                'freebie_package_id' => null,
+                'is_combo_tbd' => true,
+                'decide_in_salon' => false,
+                'is_decide_in_salon' => true,
+                'is_overtime' => false,
+                'overtime_minutes' => 0,
+            ];
+        }
+
+        $sliceCount = count($slices);
+        $distinctStaffCount = collect($slices)->pluck('staff_id')->filter()->unique()->count();
         $isSplitBooking = $sliceCount > 1 || $distinctStaffCount > 1;
 
-        return $lines->map(fn ($line, $idx) => [
-            'appointment_service_id' => $line->id,
-            'staff_id' => $anyLineHasExplicitStaff ? $line->staff_id : ($line->staff_id ?? $appointment->staff_id),
-            'start' => $line->start_time ? Carbon::parse($line->start_time) : Carbon::parse($appointment->appointment_datetime),
-            'duration' => (int) ($line->duration ?: 30),
-            'sort_order' => (int) ($line->sort_order ?? $idx),
-            'is_parallel' => (bool) $line->is_parallel,
-            'slice_index' => $idx,
-            'slice_count' => $sliceCount,
-            'is_split_booking' => $isSplitBooking,
-            'show_price_badge' => ($idx === 0),
-            'service_name' => $line->name,
-            'combo_name' => $line->combo_name ?: $parentComboName,
-            'is_custom_combo' => (bool) $appointment->is_custom_combo,
-            'is_combo_extra' => (bool) $line->is_combo_extra,
-            'is_freebie_redemption' => (bool) $line->is_freebie_redemption,
-            'freebie_package_id' => $line->freebie_package_id,
-            'is_combo_tbd' => false,
-            'decide_in_salon' => false,
-            'is_overtime' => (bool) $line->is_overtime,
-            'overtime_minutes' => (int) ($line->overtime_minutes ?? 0),
-        ])->all();
+        foreach ($slices as $i => &$slice) {
+            $slice['slice_index'] = $i;
+            $slice['slice_count'] = $sliceCount;
+            $slice['is_split_booking'] = $isSplitBooking;
+            $slice['show_price_badge'] = ($i === 0);
+        }
+        unset($slice);
+
+        return $slices;
     }
 
     public function calendarData(Request $request)
@@ -3073,6 +3237,20 @@ class AppointmentController extends Controller
                             ->whereBetween('appointment_datetime', [$rangeStart, $rangeEnd]);
                     })
                     ->pluck('staff_id')
+            )
+            ->merge(
+                \Illuminate\Support\Facades\Schema::hasColumn('client_packages', 'hold_staff_id')
+                    ? ClientPackage::query()
+                        ->whereNotNull('hold_staff_id')
+                        ->where('status', '!=', 'cancelled')
+                        ->whereHas('appointment', function ($q) use ($branchMatchValues, $rangeStart, $rangeEnd) {
+                            $q->whereNotIn('status', ['cancelled', 'no_show'])
+                                ->whereNotNull('start_time')
+                                ->whereIn('branch', $branchMatchValues)
+                                ->whereBetween('appointment_datetime', [$rangeStart, $rangeEnd]);
+                        })
+                        ->pluck('hold_staff_id')
+                    : collect()
             )
             ->filter()
             ->unique()
@@ -3158,7 +3336,7 @@ class AppointmentController extends Controller
 
             $appointments = $this->filteredAppointmentQuery($request)
                 ->whereBetween('appointment_datetime', [$monthStart, $monthEnd->copy()->endOfDay()])
-                ->with(['clientPackages', 'appointmentServices', 'combo'])
+                ->with(['clientPackages.combo', 'clientPackages.services', 'appointmentServices', 'combo'])
                 ->orderBy('appointment_datetime')
                 ->get()
                 ->groupBy(fn($a) => Carbon::parse($a->appointment_datetime)->format('Y-m-d'))
@@ -3166,11 +3344,12 @@ class AppointmentController extends Controller
                     'id' => $a->id,
                     'time' => Carbon::parse($a->appointment_datetime)->format('g:i A'),
                     'customer_name' => $a->customer_name,
-                    'service_name' => $a->is_combo_tbd ? 'Services TBD in Salon' : ($a->decide_in_salon ? 'Decide in Salon' : $a->service_name),
+                    'service_name' => ($a->is_combo_tbd && $a->appointmentServices->where('is_pending', false)->isEmpty()) ? 'Decide in Salon' : ($a->decide_in_salon ? 'Decide in Salon' : $a->service_name),
                     'combo_id' => $a->combo_id,
                     'combo_name' => $a->display_combo_name,
                     'is_combo_tbd' => $a->is_combo_tbd,
                     'decide_in_salon' => (bool) $a->decide_in_salon,
+                    'is_decide_in_salon' => $a->hasDecideInSalon(),
                     'status' => $a->status,
                     'staff_id' => $a->staff_id,
                     'is_overtime' => (bool) $a->is_overtime,
@@ -3209,9 +3388,15 @@ class AppointmentController extends Controller
             }
 
             $weekAppointments = $this->filteredAppointmentQuery($request)
-                ->whereBetween('appointment_datetime', [$weekStart, $weekEnd->copy()->endOfDay()])
+                ->where(function ($q) use ($weekStart, $weekEnd) {
+                    $q->whereBetween('appointment_datetime', [$weekStart, $weekEnd->copy()->endOfDay()])
+                        ->orWhereHas('clientPackages', function ($pq) use ($weekStart, $weekEnd) {
+                            $pq->where('status', '!=', 'cancelled')
+                                ->whereBetween('hold_start_time', [$weekStart, $weekEnd->copy()->endOfDay()]);
+                        });
+                })
                 ->orderBy('appointment_datetime')
-                ->with(['appointmentServices', 'clientPackages', 'combo'])
+                ->with(['appointmentServices', 'clientPackages.combo', 'clientPackages.services', 'combo'])
                 ->get();
             $weekUpsellSummaries = $this->upsellSummaries($weekAppointments->pluck('id'));
 
@@ -3224,6 +3409,7 @@ class AppointmentController extends Controller
                 ->map(fn($slice) => (object) [
                     'appointment' => $a,
                     'appointment_service_id' => $slice['appointment_service_id'] ?? null,
+                    'client_package_id' => $slice['client_package_id'] ?? null,
                     'staff_id' => $slice['staff_id'],
                     'start' => $slice['start'],
                     'duration' => $slice['duration'],
@@ -3234,11 +3420,12 @@ class AppointmentController extends Controller
                     'is_split_booking' => (bool) ($slice['is_split_booking'] ?? false),
                     'show_price_badge' => (bool) ($slice['show_price_badge'] ?? true),
                     'service_name' => $slice['service_name'],
-                    'combo_name' => $slice['combo_name'] ?? $a->display_combo_name,
+                    'combo_name' => array_key_exists('combo_name', $slice) ? $slice['combo_name'] : $a->display_combo_name,
                     'is_custom_combo' => (bool) ($slice['is_custom_combo'] ?? $a->is_custom_combo),
                     'is_combo_extra' => (bool) ($slice['is_combo_extra'] ?? false),
-                    'is_combo_tbd' => $slice['is_combo_tbd'] ?? $a->is_combo_tbd,
-                    'decide_in_salon' => $slice['decide_in_salon'] ?? (bool) $a->decide_in_salon,
+                    'is_combo_tbd' => (bool) ($slice['is_combo_tbd'] ?? false),
+                    'decide_in_salon' => (bool) ($slice['decide_in_salon'] ?? false),
+                    'is_decide_in_salon' => (bool) ($slice['is_decide_in_salon'] ?? (($slice['is_combo_tbd'] ?? false) || ($slice['decide_in_salon'] ?? false))),
                     'is_overtime' => (bool) ($slice['is_overtime'] ?? $a->is_overtime),
                     'overtime_minutes' => (int) ($slice['overtime_minutes'] ?? $a->overtime_minutes ?? 0),
                 ]));
@@ -3252,6 +3439,7 @@ class AppointmentController extends Controller
                     return [
                         'id'            => $a->id,
                         'appointment_service_id' => $s->appointment_service_id,
+                        'client_package_id' => $s->client_package_id,
                         'time'          => $s->start->format('g:i A'),
                         'duration'      => $s->duration,
                         'start_minutes' => $s->start->hour * 60 + $s->start->minute,
@@ -3269,6 +3457,7 @@ class AppointmentController extends Controller
                         'is_combo_extra'  => (bool) $s->is_combo_extra,
                         'is_combo_tbd'  => $s->is_combo_tbd,
                         'decide_in_salon' => (bool) $s->decide_in_salon,
+                        'is_decide_in_salon' => (bool) $s->is_decide_in_salon,
                         'status'        => $a->status,
                         'price'         => $s->show_price_badge ? $a->price : null,
                         'booking_total' => (float) $a->price,
@@ -3324,14 +3513,20 @@ class AppointmentController extends Controller
         $uiEndMinutes = max(22 * 60, $branchEndH * 60 + $branchEndM);
 
         $dayAppointments = $this->filteredAppointmentQuery($request)
-            ->whereDate('appointment_datetime', $anchor->toDateString())
-            ->with(['appointmentServices', 'clientPackages', 'combo'])
+            ->where(function ($q) use ($anchor) {
+                $q->whereDate('appointment_datetime', $anchor->toDateString())
+                    ->orWhereHas('clientPackages', function ($pq) use ($anchor) {
+                        $pq->where('status', '!=', 'cancelled')
+                            ->whereDate('hold_start_time', $anchor->toDateString());
+                    });
+            })
+            ->with(['appointmentServices', 'clientPackages.combo', 'clientPackages.services', 'combo'])
             ->get();
         $upsellSummaries = $this->upsellSummaries($dayAppointments->pluck('id'));
 
         $appointments = [];
         $maxRenderedEndMinutes = $uiEndMinutes;
-        $dayAppointments->each(function ($a) use (&$appointments, &$maxRenderedEndMinutes, $upsellSummaries, $renderedStaffSet) {
+        $dayAppointments->each(function ($a) use (&$appointments, &$maxRenderedEndMinutes, $upsellSummaries, $renderedStaffSet, $anchor) {
                 $upsell = $upsellSummaries->get($a->id);
 
                 // A combo split across several team members produces one
@@ -3345,6 +3540,9 @@ class AppointmentController extends Controller
                         continue;
                     }
                     $start = $slice['start'];
+                    if (!$start->isSameDay($anchor)) {
+                        continue;
+                    }
                     $duration = max(1, (int) $slice['duration']);
                     $end = $start->copy()->addMinutes($duration);
                     $startMinutes = $start->hour * 60 + $start->minute;
@@ -3356,6 +3554,7 @@ class AppointmentController extends Controller
                     $appointments[$sliceStaffId][] = [
                         'id'            => $a->id,
                         'appointment_service_id' => $slice['appointment_service_id'] ?? null,
+                        'client_package_id' => $slice['client_package_id'] ?? null,
                         'start'         => $start->format('H:i'),
                         'end'           => $end->format('H:i'),
                         'duration'      => $duration,
@@ -3369,11 +3568,12 @@ class AppointmentController extends Controller
                         'show_price_badge' => (bool) ($slice['show_price_badge'] ?? true),
                         'service_name'  => $slice['service_name'],
                         'combo_id'      => $a->combo_id,
-                        'combo_name'    => $slice['combo_name'] ?? $a->display_combo_name,
+                        'combo_name'    => array_key_exists('combo_name', $slice) ? $slice['combo_name'] : $a->display_combo_name,
                         'is_custom_combo' => (bool) ($slice['is_custom_combo'] ?? $a->is_custom_combo),
                         'is_combo_extra'  => (bool) ($slice['is_combo_extra'] ?? false),
-                        'is_combo_tbd'  => $slice['is_combo_tbd'] ?? $a->is_combo_tbd,
-                        'decide_in_salon' => (bool) ($slice['decide_in_salon'] ?? $a->decide_in_salon),
+                        'is_combo_tbd'  => (bool) ($slice['is_combo_tbd'] ?? false),
+                        'decide_in_salon' => (bool) ($slice['decide_in_salon'] ?? false),
+                        'is_decide_in_salon' => (bool) ($slice['is_decide_in_salon'] ?? (($slice['is_combo_tbd'] ?? false) || ($slice['decide_in_salon'] ?? false))),
                         'status'        => $a->status,
                         'customer_name' => $a->customer_name,
                         'phone'         => $a->phone,
@@ -3748,7 +3948,7 @@ class AppointmentController extends Controller
         // Total duration of selected services (60-minute hold for Decide in Salon)
         if ($decideInSalon && empty($concreteNames)) {
             $duration = (int) ($request->input('duration') ?: 60);
-        } elseif (!empty($serviceDurationsInput) && count($serviceDurationsInput) === count($concreteNames)) {
+        } elseif (!empty($serviceDurationsInput) && (count($serviceDurationsInput) === count($serviceNames) || count($serviceDurationsInput) === count($concreteNames))) {
             $duration = max(1, (int) array_sum(array_map('intval', $serviceDurationsInput)));
         } elseif ($request->filled('duration')) {
             $duration = max(1, (int) $request->input('duration'));
@@ -3867,12 +4067,17 @@ class AppointmentController extends Controller
         }
 
         $perServicePayload = [];
-        if ($wantPerService && !empty($concreteNames)) {
+        if ($wantPerService && !empty($serviceNames)) {
             $svcCursor = $appointmentTime->copy();
-            foreach ($concreteNames as $idx => $svcName) {
+            foreach ($serviceNames as $idx => $svcName) {
+                $isPlaceholder = in_array(
+                    strtolower(trim((string) $svcName)),
+                    BookingConflictValidator::PLACEHOLDER_SERVICE_NAMES,
+                    true
+                );
                 $svcDur = isset($serviceDurationsInput[$idx]) && (int) $serviceDurationsInput[$idx] > 0
                     ? (int) $serviceDurationsInput[$idx]
-                    : $this->totalServiceDuration([$svcName]);
+                    : ($isPlaceholder ? 60 : $this->totalServiceDuration([$svcName]));
                 $svcEnd = $svcCursor->copy()->addMinutes($svcDur);
 
                 $perServicePayload[] = [
@@ -3882,7 +4087,7 @@ class AppointmentController extends Controller
                     'start_time' => $svcCursor->format('H:i'),
                     'end_time' => $svcEnd->format('H:i'),
                     'time_window_label' => $validator->formatCompactTimeRange($svcCursor, $svcEnd),
-                    'staff' => $evaluateCollection($svcCursor, $svcDur, [$svcName], false)->all(),
+                    'staff' => $evaluateCollection($svcCursor, $svcDur, $isPlaceholder ? [] : [$svcName], $isPlaceholder)->all(),
                 ];
 
                 $svcCursor = $svcEnd;
@@ -4345,7 +4550,7 @@ class AppointmentController extends Controller
      */
     public function show(Appointment $appointment)
     {
-        $appointment->load('customer', 'staff', 'agent', 'combo', 'clientPackages.combo.services', 'clientPackages.services', 'appointmentServices.staff', 'upsells.staff');
+        $appointment->load('customer', 'staff', 'agent', 'combo', 'clientPackages.combo.services', 'clientPackages.services', 'clientPackages.holdStaff', 'appointmentServices.staff', 'upsells.staff');
         $activeLines = $appointment->appointmentServices->where('is_pending', false)->values();
         $pendingLines = $appointment->appointmentServices->where('is_pending', true)->values();
         $serviceLines = $activeLines->map(fn ($s) => $this->formatServiceLine($s))->values()->all();
@@ -4429,6 +4634,7 @@ class AppointmentController extends Controller
             'combo_override_reason' => $appointment->combo_override_reason,
             'is_combo_tbd' => $appointment->is_combo_tbd,
             'decide_in_salon' => (bool) $appointment->decide_in_salon,
+            'is_decide_in_salon' => $appointment->hasDecideInSalon(),
             'hold_duration' => $appointment->effective_hold_duration,
             'visit_span_minutes' => $appointment->visit_span_minutes,
             'combo_packages' => $comboPackages,
@@ -5466,6 +5672,7 @@ class AppointmentController extends Controller
             'branch' => 'nullable|in:old_airport,wakrah',
             'duration' => 'nullable|integer|min:5|max:720',
             'appointment_service_id' => 'nullable|integer|exists:appointment_services,id',
+            'client_package_id' => 'nullable|integer|exists:client_packages,id',
         ]);
 
         $wasUnscheduled = $appointment->start_time === null;
@@ -5488,6 +5695,9 @@ class AppointmentController extends Controller
         $targetServiceLineId = $request->filled('appointment_service_id')
             ? (int) $request->input('appointment_service_id')
             : null;
+        $targetClientPackageId = $request->filled('client_package_id')
+            ? (int) $request->input('client_package_id')
+            : null;
 
         $serviceLines = $appointment->appointmentServices()
             ->where('is_pending', false)
@@ -5495,10 +5705,123 @@ class AppointmentController extends Controller
             ->orderBy('start_time')
             ->orderBy('id')
             ->get();
+        $undecidedCombos = $appointment->undecidedComboPackages();
+        $totalBookingSlices = $serviceLines->count() + $undecidedCombos->count();
 
-        // Single-slice drag / resize on a multi-slice booking: update ONLY that slice
-        // without corrupting sibling slices or resetting the locked package price.
-        if ($targetServiceLineId !== null && $serviceLines->count() > 1) {
+        // Single undecided ("Decide in Salon") Combo slice drag / resize:
+        // Reassign ONLY that combo hold slice, skip skill-mismatch checks, and exclude sibling slices / parent appointment.
+        if ($targetClientPackageId !== null) {
+            /** @var ?ClientPackage $targetPkg */
+            $targetPkg = $undecidedCombos->firstWhere('id', $targetClientPackageId);
+            if (!$targetPkg) {
+                return response()->json([
+                    'success' => false,
+                    'reason' => 'validation',
+                    'message' => 'Selected Decide in Salon combo slice was not found on this booking.',
+                ], 422);
+            }
+
+            $targetDuration = $requestedDuration ?? (int) ($targetPkg->hold_duration ?: ($targetPkg->combo?->effective_duration ?? 60));
+            $targetStaffId = $request->exists('staff_id')
+                ? $staffId
+                : ($targetPkg->hold_staff_id ? (int) $targetPkg->hold_staff_id : $staffId);
+
+            $comboSliceConflict = $this->conflictValidator()->validateBookingOperation(
+                $branch,
+                $newStart->copy()->startOfDay(),
+                [[
+                    'staff_id' => $targetStaffId,
+                    'start' => $newStart->copy(),
+                    'duration' => $targetDuration,
+                    'is_parallel' => false,
+                    'service_names' => [], // Undecided ("Decide in Salon") combo has no concrete services yet — skip skill validation
+                ]],
+                'reschedule',
+                false,
+                $appointment->id,
+                null,
+                $targetPkg->id
+            );
+
+            if ($comboSliceConflict !== null && !$this->shouldBypassSoftConflict($request, $comboSliceConflict)) {
+                return $this->conflictValidator()->toResponse($request, $comboSliceConflict, true);
+            }
+
+            $wasCancelledOrNoShow = in_array(strtolower((string) ($appointment->status ?? '')), ['cancelled', 'no_show'], true);
+            $isStandaloneSingleComboHold = $serviceLines->isEmpty() && $undecidedCombos->count() === 1;
+
+            DB::transaction(function () use (
+                $appointment,
+                $targetPkg,
+                $newStart,
+                $targetDuration,
+                $targetStaffId,
+                $branch,
+                $oldStart,
+                $wasUnscheduled,
+                $wasCancelledOrNoShow,
+                $isStandaloneSingleComboHold
+            ) {
+                $targetPkg->update([
+                    'hold_staff_id' => $targetStaffId,
+                    'hold_start_time' => $newStart->copy(),
+                    'hold_duration' => $targetDuration,
+                ]);
+
+                if ($isStandaloneSingleComboHold) {
+                    $parentUpdates = [
+                        'appointment_datetime' => $newStart->copy(),
+                        'booking_date' => $newStart->toDateString(),
+                        'start_time' => $newStart->format('H:i:s'),
+                        'staff_id' => $targetStaffId,
+                        'branch' => $branch,
+                        'hold_duration' => $targetDuration,
+                    ];
+                    if ($wasCancelledOrNoShow) {
+                        $parentUpdates['status'] = 'pending';
+                    }
+                    $appointment->update($parentUpdates);
+                    if ($wasCancelledOrNoShow) {
+                        $this->restoreCancelledOriginatingPackages($appointment);
+                    }
+                } else {
+                    $parentUpdates = [];
+                    if ($wasUnscheduled) {
+                        $parentUpdates['appointment_datetime'] = $newStart->copy();
+                        $parentUpdates['booking_date'] = $newStart->toDateString();
+                        $parentUpdates['start_time'] = $newStart->format('H:i:s');
+                    }
+                    if ($appointment->branch !== $branch) {
+                        $parentUpdates['branch'] = $branch;
+                    }
+                    if ($wasCancelledOrNoShow) {
+                        $parentUpdates['status'] = 'pending';
+                    }
+                    if (!empty($parentUpdates)) {
+                        $appointment->update($parentUpdates);
+                    }
+                    if ($wasCancelledOrNoShow) {
+                        $this->restoreCancelledOriginatingPackages($appointment);
+                    }
+                }
+
+                $this->conflictValidator()->syncAppointmentOvertime($appointment);
+                $this->freebieService()->syncAnchorExpiryOnReschedule($appointment);
+                $this->markAppointmentLeadsAsBooked($appointment);
+                $this->syncAdLeadAttributionForAppointment($appointment, $oldStart);
+            });
+
+            return response()->json([
+                'success' => true,
+                'message' => $isStandaloneSingleComboHold
+                    ? ($wasUnscheduled ? 'Booking scheduled onto calendar' : 'Appointment rescheduled')
+                    : 'Combo slice rescheduled',
+            ]);
+        }
+
+        // Single-slice drag / resize on a multi-slice booking (including mixed concrete + Decide in Salon combo):
+        // update ONLY that slice without corrupting sibling slices or resetting the locked package price.
+        if ($targetServiceLineId !== null && $totalBookingSlices > 1) {
             /** @var ?AppointmentService $targetLine */
             $targetLine = $serviceLines->firstWhere('id', $targetServiceLineId);
             if (!$targetLine) {
@@ -5513,6 +5836,14 @@ class AppointmentController extends Controller
             $targetStaffId = $request->exists('staff_id')
                 ? $staffId
                 : ($targetLine->staff_id ? (int) $targetLine->staff_id : $staffId);
+            $lineIsPlaceholder = in_array(
+                strtolower(trim((string) $targetLine->name)),
+                BookingConflictValidator::PLACEHOLDER_SERVICE_NAMES,
+                true
+            );
+            $siblingSharesTargetStaff = $targetStaffId !== null && $serviceLines
+                ->where('id', '!=', $targetLine->id)
+                ->contains(fn (AppointmentService $l) => (int) $l->staff_id === (int) $targetStaffId);
 
             $singleSliceConflict = $this->conflictValidator()->validateBookingOperation(
                 $branch,
@@ -5522,11 +5853,11 @@ class AppointmentController extends Controller
                     'start' => $newStart->copy(),
                     'duration' => $targetDuration,
                     'is_parallel' => false,
-                    'service_names' => $targetLine->name ? [$targetLine->name] : [],
+                    'service_names' => (!$lineIsPlaceholder && $targetLine->name) ? [$targetLine->name] : [],
                 ]],
                 'reschedule',
                 false,
-                null,
+                $siblingSharesTargetStaff ? null : $appointment->id,
                 $targetLine->id
             );
 
@@ -5723,7 +6054,7 @@ class AppointmentController extends Controller
             return $this->conflictValidator()->toResponse($request, $conflict, true);
         }
 
-        DB::transaction(function () use ($appointment, $newStart, $staffId, $branch, $plannedLineUpdates, $oldStart, $requestedDuration) {
+        DB::transaction(function () use ($appointment, $newStart, $staffId, $branch, $plannedLineUpdates, $undecidedCombos, $wasUnscheduled, $previousStaffId, $minuteDelta, $oldStart, $requestedDuration) {
             $updatePayload = [
                 'appointment_datetime' => $newStart,
                 'booking_date' => $newStart->toDateString(),
@@ -5743,6 +6074,7 @@ class AppointmentController extends Controller
 
             $appointment->update($updatePayload);
 
+            $afterConcreteEnd = $newStart->copy();
             foreach ($plannedLineUpdates as $item) {
                 /** @var AppointmentService $line */
                 $line = $item['line'];
@@ -5754,6 +6086,34 @@ class AppointmentController extends Controller
                     $linePayload['duration'] = $item['duration'];
                 }
                 $line->update($linePayload);
+
+                $lineEnd = $item['start_time']->copy()->addMinutes(max(1, (int) $item['duration']));
+                if ($lineEnd->gt($afterConcreteEnd)) {
+                    $afterConcreteEnd = $lineEnd;
+                }
+            }
+
+            // Keep any undecided ("Decide in Salon") Combo holds synced when the whole booking is rescheduled
+            foreach ($undecidedCombos as $pkg) {
+                $pkgDuration = ($requestedDuration !== null && empty($plannedLineUpdates) && $undecidedCombos->count() === 1)
+                    ? $requestedDuration
+                    : (int) ($pkg->hold_duration ?: ($pkg->combo?->effective_duration ?? 60));
+
+                $preserveSecondary = !empty($plannedLineUpdates)
+                    && $pkg->hold_staff_id !== null
+                    && ($previousStaffId === null || (int) $pkg->hold_staff_id !== (int) $previousStaffId);
+                $pkgStaffId = $preserveSecondary ? (int) $pkg->hold_staff_id : $staffId;
+
+                $pkgStart = (!$wasUnscheduled && $pkg->hold_start_time)
+                    ? Carbon::parse($pkg->hold_start_time)->addMinutes($minuteDelta)
+                    : $afterConcreteEnd->copy();
+
+                $pkg->update([
+                    'hold_staff_id' => $pkgStaffId,
+                    'hold_start_time' => $pkgStart,
+                    'hold_duration' => $pkgDuration,
+                ]);
+                $afterConcreteEnd = $pkgStart->copy()->addMinutes(max(1, $pkgDuration));
             }
 
             if ($wasCancelledOrNoShow) {
@@ -6868,7 +7228,7 @@ class AppointmentController extends Controller
      */
     private function buildAppointmentComboPackagesPayload(Appointment $appointment): array
     {
-        $appointment->loadMissing('clientPackages.combo.services', 'clientPackages.services', 'appointmentServices.staff');
+        $appointment->loadMissing('clientPackages.combo.services', 'clientPackages.services', 'clientPackages.holdStaff', 'appointmentServices.staff');
 
         $packagesById = $appointment->clientPackages->keyBy('id');
 
@@ -7021,12 +7381,25 @@ class AppointmentController extends Controller
             })->values()->all();
 
             $pendingNamedCount = count(array_filter($poolRows, static fn (array $r) => $r['state'] === 'pending'));
+            $isUndecidedCombo = ($activeCount === 0 && $redeemedTotal === 0 && $pendingLinesBySvc->isEmpty() && $pendingNamedCount === 0);
+            $resolvedHoldStaff = $pkg->holdStaff ?: $appointment->staff;
+            $resolvedHoldStart = $pkg->hold_start_time ? Carbon::parse($pkg->hold_start_time) : null;
+            $resolvedHoldDuration = (int) ($pkg->hold_duration ?: ($pkg->combo?->effective_duration ?? 60));
+            $resolvedHoldEnd = $resolvedHoldStart ? $resolvedHoldStart->copy()->addMinutes(max(1, $resolvedHoldDuration)) : null;
 
             $result[] = [
                 'client_package_id' => $pkg->id,
                 'combo_id' => $pkg->combo_id,
                 'combo_name' => $pkg->combo_name,
                 'is_custom_combo' => (bool) $pkg->is_custom_combo,
+                'is_decide_in_salon' => $isUndecidedCombo,
+                'hold_staff_id' => $pkg->hold_staff_id ? (int) $pkg->hold_staff_id : ($appointment->staff_id ? (int) $appointment->staff_id : null),
+                'hold_staff_name' => $resolvedHoldStaff?->name,
+                'hold_start_time' => $resolvedHoldStart ? $resolvedHoldStart->format('H:i') : '',
+                'hold_time_range_label' => ($resolvedHoldStart && $resolvedHoldEnd)
+                    ? $resolvedHoldStart->format('g:i A') . ' – ' . $resolvedHoldEnd->format('g:i A')
+                    : '',
+                'hold_duration' => $resolvedHoldDuration,
                 'price_paid' => (float) $pkg->price_paid,
                 'original_combo_price' => (float) ($pkg->original_combo_price ?? $pkg->combo?->price ?? $pkg->price_paid),
                 'combo_override_reason' => $pkg->combo_override_reason,
@@ -8365,10 +8738,17 @@ class AppointmentController extends Controller
             $isCustomCombo = (bool) ($plan['is_custom_combo'] ?? false);
             $overrideReason = $plan['combo_override_reason'] ?? null;
 
+            $isUndecidedAtPurchase = empty($plan['immediate_ids']) && empty($plan['pending_ids']);
+            $holdDuration = (int) ($combo->effective_duration ?: 60);
+            $holdStart = ($isUndecidedAtPurchase && $cursor !== null) ? $cursor->copy() : null;
+
             $clientPackage = ClientPackage::create([
                 'customer_id' => $customer->id,
                 'combo_id' => $combo->id,
                 'appointment_id' => $appointment->id,
+                'hold_staff_id' => $isUndecidedAtPurchase ? ($appointment->staff_id ? (int) $appointment->staff_id : null) : null,
+                'hold_start_time' => $holdStart,
+                'hold_duration' => $isUndecidedAtPurchase ? $holdDuration : null,
                 'combo_name' => $combo->name,
                 'is_custom_combo' => $isCustomCombo,
                 'price_paid' => $agreedPrice,
@@ -8380,6 +8760,10 @@ class AppointmentController extends Controller
                 'expires_at' => null,
                 'status' => 'active',
             ]);
+
+            if ($isUndecidedAtPurchase && $cursor !== null) {
+                $cursor = $cursor->copy()->addMinutes(max(1, $holdDuration));
+            }
 
             foreach ($plan['immediate_ids'] as $seqIdx => $sid) {
                 $service = $plan['pool']->get($sid);

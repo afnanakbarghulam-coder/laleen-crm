@@ -443,10 +443,58 @@ class Appointment extends Model
         return max(5, (int) ($timeline['span_minutes'] ?? 30));
     }
 
+    /**
+     * Originating ClientPackage rows on this appointment that have 0 services chosen yet
+     * (neither redeemed today nor marked pending for a future visit — i.e. "Decide in Salon" combos).
+     *
+     * @return \Illuminate\Support\Collection<int, ClientPackage>
+     */
+    public function undecidedComboPackages(): \Illuminate\Support\Collection
+    {
+        $packages = $this->relationLoaded('clientPackages')
+            ? $this->clientPackages
+            : $this->clientPackages()->with(['combo', 'services', 'holdStaff'])->get();
+
+        if ($packages->isEmpty()) {
+            return collect();
+        }
+
+        $apptLines = $this->relationLoaded('appointmentServices')
+            ? $this->appointmentServices
+            : $this->appointmentServices()->get();
+
+        return $packages
+            ->filter(function (ClientPackage $pkg) use ($apptLines): bool {
+                if (strtolower((string) $pkg->status) === 'cancelled') {
+                    return false;
+                }
+
+                $hasLinkedApptLines = $apptLines->contains(
+                    fn (AppointmentService $line) => $line->client_package_id !== null
+                        && (int) $line->client_package_id === (int) $pkg->id
+                );
+                if ($hasLinkedApptLines) {
+                    return false;
+                }
+
+                $pkgServices = $pkg->relationLoaded('services')
+                    ? $pkg->services
+                    : $pkg->services()->get();
+
+                return $pkgServices->isEmpty();
+            })
+            ->sortBy('id')
+            ->values();
+    }
+
     public function getIsComboTbdAttribute(): bool
     {
         if (!$this->display_combo_name) {
             return false;
+        }
+
+        if ($this->relationLoaded('clientPackages') && $this->clientPackages->isNotEmpty()) {
+            return $this->undecidedComboPackages()->isNotEmpty();
         }
 
         if ($this->relationLoaded('appointmentServices')) {
@@ -456,6 +504,32 @@ class Appointment extends Model
         $svcName = strtolower(trim((string) ($this->attributes['service_name'] ?? '')));
 
         return in_array($svcName, ['', 'decide in salon', 'choose in salon', 'services tbd in salon'], true);
+    }
+
+    /**
+     * True when any part of this appointment is still "Decide in Salon" —
+     * standalone Decide in Salon, a combo-only undecided hold, a mixed booking with
+     * an undecided combo, or a placeholder "Decide in Salon" service line.
+     */
+    public function hasDecideInSalon(): bool
+    {
+        if ((bool) $this->decide_in_salon || $this->is_combo_tbd) {
+            return true;
+        }
+
+        $placeholders = ['', 'decide in salon', 'choose in salon', 'services tbd in salon'];
+        $rawSvc = strtolower(trim((string) ($this->attributes['service_name'] ?? '')));
+        if ($rawSvc !== '' && in_array($rawSvc, $placeholders, true)) {
+            return true;
+        }
+
+        $activeLines = $this->relationLoaded('appointmentServices')
+            ? $this->appointmentServices->where('is_pending', false)
+            : $this->appointmentServices()->where('is_pending', false)->get();
+
+        return $activeLines->contains(
+            fn (AppointmentService $l) => in_array(strtolower(trim((string) $l->name)), $placeholders, true)
+        );
     }
 
     public function upsells()

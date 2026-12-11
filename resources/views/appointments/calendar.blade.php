@@ -739,6 +739,36 @@
         border-color: rgba(229, 184, 168, 0.42);
     }
 
+    .cal-badge-row {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 3px;
+        margin: 1px 0 2px;
+    }
+
+    .cal-badge-row .cal-combo-badge {
+        margin: 0;
+    }
+
+    .cal-decide-badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 3px;
+        max-width: 100%;
+        font-size: 9.5px;
+        font-weight: 700;
+        letter-spacing: 0.02em;
+        color: #f6c978;
+        background: rgba(245, 180, 97, 0.14);
+        border: 1px solid rgba(245, 180, 97, 0.42);
+        border-radius: 999px;
+        padding: 1px 6px;
+        line-height: 1.35;
+        white-space: nowrap;
+        flex-shrink: 0;
+    }
+
     .cal-ot-badge {
         display: inline-flex;
         align-items: center;
@@ -1613,12 +1643,46 @@
     .cal-month-chip {
         font-size: 10px;
         border-radius: 4px;
-        padding: 1px 5px;
-        margin-bottom: 2px;
+        padding: 2px 5px;
+        margin-bottom: 3px;
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
         border-left: 2px solid transparent;
+    }
+
+    .cal-month-chip.is-decide {
+        display: flex;
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 2px;
+        white-space: normal;
+        padding: 3px 5px;
+    }
+
+    .cal-month-chip-line {
+        display: block;
+        width: 100%;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        line-height: 1.25;
+    }
+
+    .cal-month-decide-pill {
+        display: inline-flex;
+        align-items: center;
+        font-size: 8.5px;
+        font-weight: 700;
+        letter-spacing: 0.02em;
+        color: #f6c978;
+        background: rgba(245, 180, 97, 0.16);
+        border: 1px solid rgba(245, 180, 97, 0.42);
+        border-radius: 999px;
+        padding: 0 5px;
+        line-height: 1.35;
+        white-space: nowrap;
+        flex-shrink: 0;
     }
 
     .cal-month-more {
@@ -2549,6 +2613,8 @@
                     @php
                         $uStartMins = $booking['start_minutes'] ?? null;
                         $uLineId = $booking['appointment_service_id'] ?? null;
+                        $uPkgId = $booking['client_package_id'] ?? null;
+                        $uIsDecide = !empty($booking['is_decide_in_salon']) || !empty($booking['is_combo_tbd']) || !empty($booking['decide_in_salon']);
                         $uOfferLabel = $booking['offer_label'] ?? ($booking['combo_name'] ?? null);
                         $uReasonLabel = ($booking['queue_reason'] ?? '') === 'off_grid_staff'
                             ? (!empty($booking['off_grid_staff_name']) ? 'Off-grid: ' . $booking['off_grid_staff_name'] : 'Staff off-grid')
@@ -2557,16 +2623,18 @@
                     <div class="cal-unscheduled-card"
                         data-id="{{ $booking['id'] }}"
                         data-service-line-id="{{ $uLineId ?? '' }}"
+                        data-client-package-id="{{ $uPkgId ?? '' }}"
+                        data-decide-in-salon="{{ $uIsDecide ? '1' : '0' }}"
                         data-services="{{ $booking['service_name'] }}"
                         draggable="{{ auth()->user()->canEdit('bookings') ? 'true' : 'false' }}"
-                        ondragstart="onApptDragStart(event, {{ $booking['id'] }}, {{ $uStartMins !== null ? (int) $uStartMins : 'null' }}, true, {{ $uLineId !== null ? (int) $uLineId : 'null' }})"
+                        ondragstart="onApptDragStart(event, {{ $booking['id'] }}, {{ $uStartMins !== null ? (int) $uStartMins : 'null' }}, true, {{ $uLineId !== null ? (int) $uLineId : 'null' }}, {{ $uPkgId !== null ? (int) $uPkgId : 'null' }})"
                         ondragend="onApptDragEnd(event)"
                         onclick="openDrawer({{ $booking['id'] }})">
                         <div class="cal-unscheduled-card-top">
                             <span class="unsched-customer">{{ $booking['customer_name'] ?: 'Walk-in' }}</span>
                             <i class="bx bx-grid-vertical unsched-grip"></i>
                         </div>
-                        @if (!empty($booking['requested_time']) || !empty($uOfferLabel) || !empty($uReasonLabel))
+                        @if (!empty($booking['requested_time']) || !empty($uOfferLabel) || $uIsDecide || !empty($uReasonLabel))
                             <div class="unsched-badge-row">
                                 @if (!empty($booking['requested_time']))
                                     <span class="unsched-time-badge"><i class="bx bx-time-five"></i> {{ $booking['requested_time'] }}</span>
@@ -2574,12 +2642,19 @@
                                 @if (!empty($uOfferLabel))
                                     <span class="unsched-offer-badge">{{ $uOfferLabel }}</span>
                                 @endif
+                                @if ($uIsDecide)
+                                    <span class="cal-decide-badge">Decide in Salon</span>
+                                @endif
                                 @if (!empty($uReasonLabel))
                                     <span class="unsched-reason-tag">{{ $uReasonLabel }}</span>
                                 @endif
                             </div>
                         @endif
-                        <div class="unsched-service">{{ !empty($booking['is_combo_tbd']) ? 'Services TBD in Salon' : $booking['service_name'] }}</div>
+                        @php
+                            $uRawSvc = trim((string) ($booking['service_name'] ?? ''));
+                            $uIsPlaceholderSvc = $uRawSvc === '' || in_array(strtolower($uRawSvc), ['decide in salon', 'choose in salon', 'services tbd in salon'], true);
+                        @endphp
+                        <div class="unsched-service">{{ ($uIsDecide && $uIsPlaceholderSvc) ? 'Services chosen on arrival' : $uRawSvc }}</div>
                         <div class="unsched-meta">
                             <span class="unsched-contact"><i class="bx bx-phone"></i> {{ $booking['phone'] ?: 'No phone' }}</span>
                             <span class="unsched-duration">{{ $booking['duration'] ?? 30 }}m</span>
@@ -3773,13 +3848,17 @@
                     const top = diffMinutes * PPM;
                     const gridTotalHeight = (data.time_slots.length * SLOT_H);
                     const needsReassign = isAbsent && !['completed', 'cancelled', 'no_show'].includes(String(a.status || '').toLowerCase());
-                    const rawHeight = Math.max(a.duration * PPM, (a.combo_name || needsReassign) ? 62 : 46);
+                    const isDecide = Boolean(a.is_decide_in_salon || a.is_combo_tbd || a.decide_in_salon);
+                    const rawHeight = Math.max(a.duration * PPM, (a.combo_name || isDecide || needsReassign) ? 62 : 46);
                     const height = Math.max(Math.min(rawHeight, Math.max(46, gridTotalHeight - top)), 46);
-                    const displaySvcLabel = a.is_combo_tbd ? 'Services TBD in Salon' : (a.decide_in_salon ? 'Decide in Salon' : a.service_name);
                     const canDragOrResize = CAN_EDIT_BOOKINGS && a.status !== 'completed' && a.status !== 'cancelled';
                     const sliceServiceLineId = (a.is_split_booking && a.appointment_service_id) ? Number(a.appointment_service_id) : 'null';
+                    const sliceClientPackageId = a.client_package_id ? Number(a.client_package_id) : 'null';
                     const comboBadgeLabel = a.combo_name
                         ? `${a.is_split_booking ? '🔗 ' : ''}${escapeHtml(a.combo_name)}${a.is_custom_combo ? ' · Custom' : ''}${(Number(a.slice_count) || 1) > 1 ? ` · ${(Number(a.slice_index) || 0) + 1}/${a.slice_count}` : ''}`
+                        : '';
+                    const badgeRowHtml = (a.combo_name || isDecide)
+                        ? `<div class="cal-badge-row">${a.combo_name ? `<span class="cal-combo-badge ${a.is_split_booking ? 'is-split-slice' : ''}">${comboBadgeLabel}</span>` : ''}${isDecide ? `<span class="cal-decide-badge">Decide in Salon</span>` : ''}</div>`
                         : '';
                     const otDelta = (a.is_overtime && Number(a.overtime_minutes) > 0 && window.LaleenSliceEngine)
                         ? window.LaleenSliceEngine.formatOvertimeDelta(a.overtime_minutes)
@@ -3788,20 +3867,20 @@
                         ? ` <span class="cal-ot-badge" title="${escapeHtml(otDelta ? `Overtime (${otDelta} past shift end)` : 'Overtime booking')}">OT</span>`
                         : '';
 
-                    html += `<div class="cal-appt status-${a.status}${a.is_overtime ? ' is-overtime' : ''}${needsReassign ? ' is-needs-reassignment' : ''}" data-id="${a.id}" data-service-line-id="${a.appointment_service_id || ''}" data-is-split="${a.is_split_booking ? '1' : '0'}" data-staff-id="${staff.id}" data-start="${a.start}" data-duration="${a.duration}"
+                    html += `<div class="cal-appt status-${a.status}${a.is_overtime ? ' is-overtime' : ''}${needsReassign ? ' is-needs-reassignment' : ''}" data-id="${a.id}" data-service-line-id="${a.appointment_service_id || ''}" data-client-package-id="${a.client_package_id || ''}" data-decide-in-salon="${isDecide ? '1' : '0'}" data-is-split="${a.is_split_booking ? '1' : '0'}" data-staff-id="${staff.id}" data-start="${a.start}" data-duration="${a.duration}"
                             draggable="${canDragOrResize ? 'true' : 'false'}"
-                            ondragstart="onApptDragStart(event, ${a.id}, ${a.start_minutes}, false, ${sliceServiceLineId})" ondragend="onApptDragEnd(event)"
+                            ondragstart="onApptDragStart(event, ${a.id}, ${a.start_minutes}, false, ${sliceServiceLineId}, ${sliceClientPackageId})" ondragend="onApptDragEnd(event)"
                             ondragover="onDropTargetDragOver(event)" ondragleave="onDropTargetDragLeave(event)"
                             ondrop="onSlotDrop(event, ${staff.id}, '${data.date}', '${a.start}')"
                             onclick="event.stopPropagation(); openDrawer(${a.id})"
                             style="top:${top}px;height:${height}px;background:${tint(color, .14)};border-left-color:${color};color:${color};">
                             <span class="cust">${escapeHtml(a.customer_name || 'Walk-in')}${otBadgeHtml}</span>
                             ${needsReassign ? `<span class="cal-reassign-badge">Needs Reassignment</span>` : ''}
-                            ${a.combo_name ? `<span class="cal-combo-badge ${a.is_split_booking ? 'is-split-slice' : ''}">${comboBadgeLabel}</span>` : ''}
-                            <span class="svc">${escapeHtml(displaySvcLabel)}</span>
+                            ${badgeRowHtml}
+                            ${!isDecide ? `<span class="svc">${escapeHtml(a.service_name)}</span>` : ''}
                             <span class="svc cal-appt-time-label">${to12Hour(a.start)} - ${to12Hour(a.end)}</span>
                             ${a.has_upsell ? `<span class="upsell-flag" title="Upsell by ${escapeHtml(a.upsell_staff_names)}">⬆ Upsell${a.upsell_staff_names ? ' · ' + escapeHtml(a.upsell_staff_names) : ''}</span>` : ''}
-                            ${canDragOrResize ? `<div class="cal-appt-resize-handle" title="Drag to resize duration" onmousedown="onApptResizeStart(event, ${a.id}, ${staff.id}, '${data.date}', '${a.start}', ${a.duration}, ${PPM}, ${sliceServiceLineId})"></div>` : ''}
+                            ${canDragOrResize ? `<div class="cal-appt-resize-handle" title="Drag to resize duration" onmousedown="onApptResizeStart(event, ${a.id}, ${staff.id}, '${data.date}', '${a.start}', ${a.duration}, ${PPM}, ${sliceServiceLineId}, ${sliceClientPackageId})"></div>` : ''}
                         </div>`;
                 });
 
@@ -3941,10 +4020,14 @@
                     dayAppts.forEach(a => {
                         const color = data.status_colors[a.status] || '#c9a39a';
                         const needsReassign = isAbsentDay && !['completed', 'cancelled', 'no_show'].includes(String(a.status || '').toLowerCase());
-                        const displaySvcLabel = a.is_combo_tbd ? 'Services TBD in Salon' : (a.decide_in_salon ? 'Decide in Salon' : a.service_name);
+                        const isDecide = Boolean(a.is_decide_in_salon || a.is_combo_tbd || a.decide_in_salon);
                         const sliceServiceLineId = (a.is_split_booking && a.appointment_service_id) ? Number(a.appointment_service_id) : 'null';
+                        const sliceClientPackageId = a.client_package_id ? Number(a.client_package_id) : 'null';
                         const comboBadgeLabel = a.combo_name
                             ? `${a.is_split_booking ? '🔗 ' : ''}${escapeHtml(a.combo_name)}${a.is_custom_combo ? ' · Custom' : ''}${(Number(a.slice_count) || 1) > 1 ? ` · ${(Number(a.slice_index) || 0) + 1}/${a.slice_count}` : ''}`
+                            : '';
+                        const badgeRowHtml = (a.combo_name || isDecide)
+                            ? `<div class="cal-badge-row">${a.combo_name ? `<span class="cal-combo-badge ${a.is_split_booking ? 'is-split-slice' : ''}">${comboBadgeLabel}</span>` : ''}${isDecide ? `<span class="cal-decide-badge">Decide in Salon</span>` : ''}</div>`
                             : '';
                         const otDelta = (a.is_overtime && Number(a.overtime_minutes) > 0 && window.LaleenSliceEngine)
                             ? window.LaleenSliceEngine.formatOvertimeDelta(a.overtime_minutes)
@@ -3952,16 +4035,16 @@
                         const otBadgeHtml = a.is_overtime
                             ? ` <span class="cal-ot-badge" title="${escapeHtml(otDelta ? `Overtime (${otDelta} past shift end)` : 'Overtime booking')}">OT</span>`
                             : '';
-                        html += `<div class="cal-chip status-${a.status}${a.is_overtime ? ' is-overtime' : ''}${needsReassign ? ' is-needs-reassignment' : ''}" data-id="${a.id}" data-service-line-id="${a.appointment_service_id || ''}"
+                        html += `<div class="cal-chip status-${a.status}${a.is_overtime ? ' is-overtime' : ''}${needsReassign ? ' is-needs-reassignment' : ''}" data-id="${a.id}" data-service-line-id="${a.appointment_service_id || ''}" data-client-package-id="${a.client_package_id || ''}" data-decide-in-salon="${isDecide ? '1' : '0'}"
                             draggable="${(!CAN_EDIT_BOOKINGS || a.status === 'completed' || a.status === 'cancelled') ? 'false' : 'true'}"
-                            ondragstart="event.stopPropagation(); onApptDragStart(event, ${a.id}, ${a.start_minutes}, false, ${sliceServiceLineId})"
+                            ondragstart="event.stopPropagation(); onApptDragStart(event, ${a.id}, ${a.start_minutes}, false, ${sliceServiceLineId}, ${sliceClientPackageId})"
                             ondragend="onApptDragEnd(event)"
                             onclick="event.stopPropagation(); openDrawer(${a.id})"
                             style="background:${tint(color, .14)};border-left-color:${color};color:${color};">
                             <strong>${a.time} · ${escapeHtml(a.customer_name || 'Walk-in')}${otBadgeHtml}</strong>
                             ${needsReassign ? `<div><span class="cal-reassign-badge">Needs Reassignment</span></div>` : ''}
-                            ${a.combo_name ? `<div><span class="cal-combo-badge ${a.is_split_booking ? 'is-split-slice' : ''}">${comboBadgeLabel}</span></div>` : ''}
-                            ${escapeHtml(displaySvcLabel)}
+                            ${badgeRowHtml}
+                            ${!isDecide ? escapeHtml(a.service_name) : ''}
                             ${a.has_upsell ? `<span class="upsell-flag">⬆ Upsell</span>` : ''}
                         </div>`;
                     });
@@ -4007,11 +4090,17 @@
 
                 appts.slice(0, 3).forEach(a => {
                     const color = data.status_colors[a.status] || '#c9a39a';
+                    const isDecide = Boolean(a.is_decide_in_salon || a.is_combo_tbd || a.decide_in_salon);
                     const otBadge = a.is_overtime ? ` <span class="cal-ot-badge" title="Overtime booking">OT</span>` : '';
-                    html += `<div class="cal-month-chip status-${a.status}" data-id="${a.id}"
+                    const comboSuffix = a.combo_name ? ` · ${escapeHtml(a.combo_name)}` : '';
+                    const titleLine = `${a.time} ${escapeHtml(a.customer_name || 'Walk-in')}${otBadge}${comboSuffix}`;
+                    html += `<div class="cal-month-chip status-${a.status}${isDecide ? ' is-decide' : ''}" data-id="${a.id}" data-decide-in-salon="${isDecide ? '1' : '0'}"
+                        title="${escapeHtml(`${a.time} ${a.customer_name || 'Walk-in'}${a.combo_name ? ' · ' + a.combo_name : ''}${isDecide ? ' · Decide in Salon' : ''}`)}"
                         onclick="event.stopPropagation(); openDrawer(${a.id})"
                         style="background:${tint(color, .14)};border-left-color:${color};color:${color};">
-                        ${a.time} ${escapeHtml(a.customer_name || 'Walk-in')}${otBadge}${a.combo_name ? ` · ${escapeHtml(a.combo_name)}` : (a.decide_in_salon ? ' · Decide in Salon' : '')}
+                        ${isDecide
+                            ? `<span class="cal-month-chip-line">${titleLine}</span><span class="cal-month-decide-pill">Decide in Salon</span>`
+                            : titleLine}
                     </div>`;
                 });
 
@@ -4073,25 +4162,34 @@
             listEl.innerHTML = items.map(b => {
                 const startMinsArg = (b.start_minutes !== null && b.start_minutes !== undefined) ? Number(b.start_minutes) : 'null';
                 const lineIdArg = b.appointment_service_id ? Number(b.appointment_service_id) : 'null';
+                const pkgIdArg = b.client_package_id ? Number(b.client_package_id) : 'null';
+                const isDecide = Boolean(b.is_decide_in_salon || b.is_combo_tbd || b.decide_in_salon);
                 const offerLabel = b.offer_label || b.combo_name || '';
                 const reasonLabel = b.queue_reason === 'off_grid_staff'
                     ? (b.off_grid_staff_name ? `Off-grid: ${b.off_grid_staff_name}` : 'Staff off-grid')
                     : (b.requested_time ? 'Unassigned' : '');
-                const badgesHtml = (b.requested_time || offerLabel || reasonLabel)
+                const badgesHtml = (b.requested_time || offerLabel || isDecide || reasonLabel)
                     ? `<div class="unsched-badge-row">
                         ${b.requested_time ? `<span class="unsched-time-badge"><i class="bx bx-time-five"></i> ${escapeHtml(b.requested_time)}</span>` : ''}
                         ${offerLabel ? `<span class="unsched-offer-badge">${escapeHtml(offerLabel)}</span>` : ''}
+                        ${isDecide ? `<span class="cal-decide-badge">Decide in Salon</span>` : ''}
                         ${reasonLabel ? `<span class="unsched-reason-tag">${escapeHtml(reasonLabel)}</span>` : ''}
                     </div>`
                     : '';
+
+                const rawSvc = String(b.service_name || '').trim();
+                const isPlaceholderSvc = !rawSvc || ['decide in salon', 'choose in salon', 'services tbd in salon'].includes(rawSvc.toLowerCase());
+                const unschedSvcLabel = (isDecide && isPlaceholderSvc) ? 'Services chosen on arrival' : rawSvc;
 
                 return `
                     <div class="cal-unscheduled-card"
                         data-id="${b.id}"
                         data-service-line-id="${b.appointment_service_id || ''}"
+                        data-client-package-id="${b.client_package_id || ''}"
+                        data-decide-in-salon="${isDecide ? '1' : '0'}"
                         data-services="${escapeHtml(b.service_name)}"
                         draggable="${CAN_EDIT_BOOKINGS ? 'true' : 'false'}"
-                        ondragstart="onApptDragStart(event, ${b.id}, ${startMinsArg}, true, ${lineIdArg})"
+                        ondragstart="onApptDragStart(event, ${b.id}, ${startMinsArg}, true, ${lineIdArg}, ${pkgIdArg})"
                         ondragend="onApptDragEnd(event)"
                         onclick="openDrawer(${b.id})">
                         <div class="cal-unscheduled-card-top">
@@ -4099,7 +4197,7 @@
                             <i class="bx bx-grid-vertical unsched-grip"></i>
                         </div>
                         ${badgesHtml}
-                        <div class="unsched-service">${escapeHtml(b.is_combo_tbd ? 'Services TBD in Salon' : (b.decide_in_salon ? 'Decide in Salon' : b.service_name))}</div>
+                        <div class="unsched-service">${escapeHtml(unschedSvcLabel)}</div>
                         <div class="unsched-meta">
                             <span class="unsched-contact"><i class="bx bx-phone"></i> ${escapeHtml(b.phone || 'No phone')}</span>
                             <span class="unsched-duration">${b.duration || 30}m</span>
@@ -5265,22 +5363,30 @@
                     </span>`;
 
                 if (totalSelected === 0) {
+                    const holdScheduleMeta = (pkg.hold_staff_name || pkg.hold_time_range_label)
+                        ? `<div class="d-flex align-items-center flex-wrap gap-2 mt-2" style="font-size:11.5px; color:#b9a8a0;">
+                                ${pkg.hold_staff_name ? `<span class="d-inline-flex align-items-center gap-1"><i class="bx bx-user" style="font-size:12px;"></i> ${escapeHtml(pkg.hold_staff_name)}</span>` : ''}
+                                ${pkg.hold_time_range_label ? `<span class="laleen-time-pill">${escapeHtml(pkg.hold_time_range_label)}</span>` : ''}
+                           </div>`
+                        : '';
                     return `
                         <div class="drawer-combo-card ${canEditCombo ? 'is-clickable' : ''}"
                             data-pkg-id="${pkg.client_package_id}"
                             ${canEditCombo ? `data-open-combo-pkg="${pkg.client_package_id}" role="button" tabindex="0"` : ''}>
                             <div class="d-flex align-items-center justify-content-between gap-2">
-                                <div class="d-flex align-items-center gap-2 min-w-0">
+                                <div class="d-flex align-items-center gap-2 min-w-0 flex-wrap">
                                     <span class="drawer-combo-eyebrow">COMBO</span>
                                     <span class="drawer-combo-title text-truncate">${escapeHtml(pkg.combo_name)}</span>
+                                    <span class="cal-decide-badge">Decide in Salon</span>
                                     ${customComboBadgeHtml}
                                 </div>
                                 ${comboPriceHtml}
                             </div>
                             ${overrideReasonHtml}
+                            ${holdScheduleMeta}
                             <div class="drawer-combo-trigger">
                                 <span class="drawer-combo-empty-hint">
-                                    0 / ${qtyIncluded} Selected &middot; Decide in Salon${canEditCombo ? ' &mdash; Click to choose services' : ''}
+                                    0 / ${qtyIncluded} Selected${canEditCombo ? ' &mdash; Click to choose services' : ''}
                                 </span>
                                 ${canEditCombo ? `<span class="drawer-combo-chevron" aria-hidden="true">&rsaquo;</span>` : ''}
                             </div>
@@ -5495,7 +5601,7 @@
                 el.innerHTML = `
                     <div class="svc-item" id="drawerDecideInSalonRow">
                         <div>
-                            <div class="name">Decide in Salon</div>
+                            <div class="name d-flex align-items-center gap-2"><span class="cal-decide-badge">Decide in Salon</span></div>
                             <div class="meta">Client will choose services on arrival &middot; ${holdMin} min hold</div>
                         </div>
                         <div class="d-flex align-items-center gap-1">
@@ -6340,6 +6446,9 @@
             if (opts.appointmentServiceId) {
                 payload.appointment_service_id = Number(opts.appointmentServiceId);
             }
+            if (opts.clientPackageId) {
+                payload.client_package_id = Number(opts.clientPackageId);
+            }
             if (opts.forceAssign) {
                 payload.force_assign = true;
             }
@@ -6397,18 +6506,20 @@
         /* ---------------- DRAG-AND-DROP & DURATION RESIZE ---------------- */
         let draggedAppointmentId = null;
         let draggedServiceLineId = null;
+        let draggedClientPackageId = null;
         let draggedApptMinutes = null;
         let draggedFromUnscheduled = false;
         let draggedSourceSnapshot = null;
         let isResizingAppt = false;
 
-        function onApptDragStart(e, id, startMinutes, isUnscheduled = false, serviceLineId = null) {
+        function onApptDragStart(e, id, startMinutes, isUnscheduled = false, serviceLineId = null, clientPackageId = null) {
             if (isResizingAppt) {
                 e.preventDefault();
                 return;
             }
             draggedAppointmentId = id;
             draggedServiceLineId = serviceLineId ? Number(serviceLineId) : null;
+            draggedClientPackageId = clientPackageId ? Number(clientPackageId) : null;
             draggedApptMinutes = startMinutes;
             draggedFromUnscheduled = !!isUnscheduled;
             const cardEl = e.currentTarget;
@@ -6436,16 +6547,21 @@
             e.currentTarget.classList.remove('drag-over');
         }
 
-        function removeCardFromUnscheduledSidebar(id, serviceLineId = null) {
+        function removeCardFromUnscheduledSidebar(id, serviceLineId = null, clientPackageId = null) {
             const selector = serviceLineId
                 ? `.cal-unscheduled-card[data-id="${id}"][data-service-line-id="${serviceLineId}"]`
-                : `.cal-unscheduled-card[data-id="${id}"]`;
+                : (clientPackageId
+                    ? `.cal-unscheduled-card[data-id="${id}"][data-client-package-id="${clientPackageId}"]`
+                    : `.cal-unscheduled-card[data-id="${id}"]`);
             document.querySelectorAll(selector).forEach(card => card.remove());
             if (latestData && Array.isArray(latestData.pending_time_bookings)) {
                 latestData.pending_time_bookings = latestData.pending_time_bookings.filter(b => {
                     if (String(b.id) !== String(id)) return true;
                     if (serviceLineId) {
                         return String(b.appointment_service_id || '') !== String(serviceLineId);
+                    }
+                    if (clientPackageId) {
+                        return String(b.client_package_id || '') !== String(clientPackageId);
                     }
                     return false;
                 });
@@ -6486,10 +6602,12 @@
 
             const id = draggedAppointmentId;
             const serviceLineId = draggedServiceLineId;
+            const clientPackageId = draggedClientPackageId;
             const fromUnscheduled = draggedFromUnscheduled;
             const snapshot = draggedSourceSnapshot;
             draggedAppointmentId = null;
             draggedServiceLineId = null;
+            draggedClientPackageId = null;
             draggedFromUnscheduled = false;
             draggedSourceSnapshot = null;
 
@@ -6515,7 +6633,7 @@
             rescheduleAppointment(id, `${date}T${time}`, staffId, function(ok) {
                 if (ok) {
                     if (fromUnscheduled) {
-                        removeCardFromUnscheduledSidebar(id, serviceLineId);
+                        removeCardFromUnscheduledSidebar(id, serviceLineId, clientPackageId);
                     }
                 } else {
                     if (fromUnscheduled) {
@@ -6526,7 +6644,7 @@
                         revertDraggedCardSmoothly(snapshot);
                     }
                 }
-            }, state.branch, { source: 'drag', appointmentServiceId: serviceLineId });
+            }, state.branch, { source: 'drag', appointmentServiceId: serviceLineId, clientPackageId });
         }
 
         function onWeekCellDrop(e, staffId, date) {
@@ -6536,11 +6654,13 @@
 
             const id = draggedAppointmentId;
             const serviceLineId = draggedServiceLineId;
+            const clientPackageId = draggedClientPackageId;
             const fromUnscheduled = draggedFromUnscheduled;
             const snapshot = draggedSourceSnapshot;
             const minutes = draggedApptMinutes ?? 600;
             draggedAppointmentId = null;
             draggedServiceLineId = null;
+            draggedClientPackageId = null;
             draggedFromUnscheduled = false;
             draggedSourceSnapshot = null;
 
@@ -6557,7 +6677,7 @@
             rescheduleAppointment(id, `${date}T${hh}:${mm}`, staffId, function(ok) {
                 if (ok) {
                     if (fromUnscheduled) {
-                        removeCardFromUnscheduledSidebar(id, serviceLineId);
+                        removeCardFromUnscheduledSidebar(id, serviceLineId, clientPackageId);
                     }
                 } else {
                     if (fromUnscheduled) {
@@ -6568,10 +6688,10 @@
                         revertDraggedCardSmoothly(snapshot);
                     }
                 }
-            }, state.branch, { source: 'drag', appointmentServiceId: serviceLineId });
+            }, state.branch, { source: 'drag', appointmentServiceId: serviceLineId, clientPackageId });
         }
 
-        function onApptResizeStart(e, appointmentId, staffId, date, startStr, origDuration, ppm, serviceLineId = null) {
+        function onApptResizeStart(e, appointmentId, staffId, date, startStr, origDuration, ppm, serviceLineId = null, clientPackageId = null) {
             if (!CAN_EDIT_BOOKINGS) return;
             e.preventDefault();
             e.stopPropagation();
@@ -6585,7 +6705,7 @@
 
             const startY = e.clientY;
             const origHeight = parseFloat(cardEl.style.height) || Math.max(origDuration * ppm, 46);
-            const minHeight = cardEl.querySelector('.cal-combo-badge') ? 58 : 46;
+            const minHeight = cardEl.querySelector('.cal-combo-badge, .cal-decide-badge') ? 58 : 46;
             const timeLabelEl = cardEl.querySelector('.cal-appt-time-label');
             const origTimeText = timeLabelEl ? timeLabelEl.textContent : '';
             const [sh, sm] = startStr.split(':').map(Number);
@@ -6627,7 +6747,7 @@
                         if (timeLabelEl) timeLabelEl.textContent = origTimeText;
                         setTimeout(() => cardEl.classList.remove('is-reverting'), 240);
                     }
-                }, state.branch, { duration: candidateDuration, source: 'drag', appointmentServiceId: serviceLineId });
+                }, state.branch, { duration: candidateDuration, source: 'drag', appointmentServiceId: serviceLineId, clientPackageId });
             }
 
             document.addEventListener('mousemove', onMouseMove);

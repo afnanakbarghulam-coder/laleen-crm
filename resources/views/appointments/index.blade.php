@@ -877,7 +877,25 @@
                             <td>
                                 @php
                                     $rowComboName = $appointment->display_combo_name;
+                                    $rowConcreteLines = $appointment->appointmentServices->where('is_pending', false);
                                     $rowPendingNames = $appointment->appointmentServices->where('is_pending', true)->pluck('name')->values()->all();
+                                    $rowIsComboTbd = $appointment->is_combo_tbd;
+                                    $rowHasUndecided = $appointment->hasDecideInSalon();
+                                    $rowStaffNames = collect();
+                                    foreach ($rowConcreteLines as $rLine) {
+                                        if ($rLine->staff?->name) {
+                                            $rowStaffNames->push($rLine->staff->name);
+                                        }
+                                    }
+                                    foreach ($appointment->clientPackages as $rPkg) {
+                                        if ($rPkg->holdStaff?->name) {
+                                            $rowStaffNames->push($rPkg->holdStaff->name);
+                                        }
+                                    }
+                                    if ($rowStaffNames->isEmpty() && $appointment->staff?->name) {
+                                        $rowStaffNames->push($appointment->staff->name);
+                                    }
+                                    $rowStaffLabel = $rowStaffNames->filter()->unique()->implode(', ') ?: 'N/A';
                                 @endphp
                                 <div class="d-flex align-items-center gap-2 flex-wrap">
                                     @if ($rowComboName)
@@ -888,10 +906,15 @@
                                     @elseif ($appointment->freebie_package_id)
                                         <span class="bk-combo-badge">Service + Freebies</span>
                                     @endif
-                                    @if ($appointment->decide_in_salon && !$rowComboName)
+                                    @if ($rowHasUndecided)
                                         <span class="bk-decide-badge">Decide in Salon</span>
+                                    @endif
+                                    @if ($appointment->decide_in_salon && !$rowComboName && $rowConcreteLines->isEmpty())
+                                        {{-- Standalone Decide in Salon badge already rendered above --}}
+                                    @elseif ($rowIsComboTbd && $rowConcreteLines->isEmpty())
+                                        <span>Choose in Salon</span>
                                     @else
-                                        <span>{{ $appointment->is_combo_tbd ? 'Choose in Salon' : $appointment->service_name }}</span>
+                                        <span>{{ $appointment->service_name }}</span>
                                     @endif
                                     @if (!empty($rowPendingNames))
                                         <span class="bk-pending-chip">Pending: {{ implode(', ', $rowPendingNames) }}</span>
@@ -901,7 +924,7 @@
                             <td>{{ $appointment->branch_label ?? ucwords(str_replace('_', ' ', $appointment->branch)) }}</td>
                             <td>{{ $appointment->appointment_datetime->format('d M Y, h:i A') }}</td>
                             <td>{{ number_format($appointment->price, 2) }}</td>
-                            <td>{{ $appointment->staff?->name ?? 'N/A' }}</td>
+                            <td>{{ $rowStaffLabel }}</td>
                             <td>
                                 @php $sc = $statusColors[$appointment->status] ?? ['bg' => 'rgba(138,125,118,.15)', 'fg' => '#8a7d76']; @endphp
                                 <span class="bk-status-chip" style="background:{{ $sc['bg'] }}; color:{{ $sc['fg'] }};">
@@ -1687,50 +1710,78 @@
 
             // When the selected services match the booking's existing lines (including Service + Freebies
             // regardless of checkbox alphabetical order), preserve exact DB line order, IDs, durations & badges.
+            let specs = [];
             if (
                 editExistingServiceLines.length > 0
                 && checkedAllLower.length === existingLower.length
                 && checkedAllLower.every((val, idx) => val === existingLower[idx])
             ) {
-                return editExistingServiceLines.map((line, idx) => ({
+                specs = editExistingServiceLines.map((line, idx) => ({
                     index: idx,
                     lineId: line.id || null,
+                    pkgId: null,
                     selKey: line.id ? `line:${line.id}` : `idx:${idx}:${String(line.name || '').toLowerCase()}`,
                     name: String(line.name || '').trim(),
+                    availabilityName: String(line.name || '').trim(),
                     duration: Number(line.duration) || 30,
                     existingStaffId: line.staff_id ? String(line.staff_id) : '',
                     isFreebie: Boolean(line.is_freebie_redemption),
+                    isDecideInSalon: false,
                 }));
+            } else {
+                const remainingExisting = [...(editExistingServiceLines || [])];
+                checkedCbs.forEach(cb => {
+                    const name = String(cb.value || '').trim();
+                    const matchIdx = remainingExisting.findIndex(l => String(l.name || '').trim().toLowerCase() === name.toLowerCase());
+                    const matched = matchIdx >= 0 ? remainingExisting.splice(matchIdx, 1)[0] : null;
+                    specs.push({
+                        index: specs.length,
+                        lineId: matched ? matched.id : null,
+                        pkgId: null,
+                        selKey: matched && matched.id ? `line:${matched.id}` : `idx:${specs.length}:${name.toLowerCase()}`,
+                        name,
+                        availabilityName: name,
+                        duration: matched ? (Number(matched.duration) || 30) : (parseInt(cb.dataset.duration, 10) || 30),
+                        existingStaffId: matched && matched.staff_id ? String(matched.staff_id) : '',
+                        isFreebie: Boolean(matched && matched.is_freebie_redemption),
+                        isDecideInSalon: false,
+                    });
+                });
+                comboTodayServices.forEach(svc => {
+                    const matchIdx = remainingExisting.findIndex(l => String(l.name || '').trim().toLowerCase() === svc.name.toLowerCase());
+                    const matched = matchIdx >= 0 ? remainingExisting.splice(matchIdx, 1)[0] : null;
+                    specs.push({
+                        index: specs.length,
+                        lineId: matched ? matched.id : null,
+                        pkgId: null,
+                        selKey: matched && matched.id ? `line:${matched.id}` : `idx:${specs.length}:${svc.name.toLowerCase()}`,
+                        name: svc.name,
+                        availabilityName: svc.name,
+                        duration: matched ? (Number(matched.duration) || svc.duration) : svc.duration,
+                        existingStaffId: matched && matched.staff_id ? String(matched.staff_id) : '',
+                        isFreebie: false,
+                        isDecideInSalon: false,
+                    });
+                });
             }
 
-            const remainingExisting = [...(editExistingServiceLines || [])];
-            const specs = [];
-            checkedCbs.forEach(cb => {
-                const name = String(cb.value || '').trim();
-                const matchIdx = remainingExisting.findIndex(l => String(l.name || '').trim().toLowerCase() === name.toLowerCase());
-                const matched = matchIdx >= 0 ? remainingExisting.splice(matchIdx, 1)[0] : null;
-                specs.push({
-                    index: specs.length,
-                    lineId: matched ? matched.id : null,
-                    selKey: matched && matched.id ? `line:${matched.id}` : `idx:${specs.length}:${name.toLowerCase()}`,
-                    name,
-                    duration: matched ? (Number(matched.duration) || 30) : (parseInt(cb.dataset.duration, 10) || 30),
-                    existingStaffId: matched && matched.staff_id ? String(matched.staff_id) : '',
-                    isFreebie: Boolean(matched && matched.is_freebie_redemption),
-                });
-            });
-            comboTodayServices.forEach(svc => {
-                const matchIdx = remainingExisting.findIndex(l => String(l.name || '').trim().toLowerCase() === svc.name.toLowerCase());
-                const matched = matchIdx >= 0 ? remainingExisting.splice(matchIdx, 1)[0] : null;
-                specs.push({
-                    index: specs.length,
-                    lineId: matched ? matched.id : null,
-                    selKey: matched && matched.id ? `line:${matched.id}` : `idx:${specs.length}:${svc.name.toLowerCase()}`,
-                    name: svc.name,
-                    duration: matched ? (Number(matched.duration) || svc.duration) : svc.duration,
-                    existingStaffId: matched && matched.staff_id ? String(matched.staff_id) : '',
-                    isFreebie: false,
-                });
+            // Include undecided ("Decide in Salon") Combo packages so mixed bookings get independent per-slice staff dropdowns
+            editComboDrafts.forEach(d => {
+                const usedEarlier = Number(d.pkg.redeemed_elsewhere_count) || 0;
+                if (d.todayIds.length === 0 && d.pendingIds.length === 0 && usedEarlier === 0) {
+                    specs.push({
+                        index: specs.length,
+                        lineId: null,
+                        pkgId: Number(d.pkg.client_package_id),
+                        selKey: `pkg:${d.pkg.client_package_id}`,
+                        name: String(d.pkg.combo_name || 'Combo Package').trim(),
+                        availabilityName: 'Decide in Salon',
+                        duration: Number(d.pkg.hold_duration) || 60,
+                        existingStaffId: d.pkg.hold_staff_id ? String(d.pkg.hold_staff_id) : '',
+                        isFreebie: false,
+                        isDecideInSalon: true,
+                    });
+                }
             });
 
             return specs;
@@ -1812,9 +1863,12 @@
                 }
 
                 const totalSelected = draft.todayIds.length + draft.pendingIds.length + usedEarlier;
+                const holdStaffNote = (totalSelected === 0 && pkg.hold_staff_name)
+                    ? ` &middot; ${escHtml(pkg.hold_staff_name)}`
+                    : '';
                 const secondRowHtml = totalSelected === 0
                     ? `<div class="bk-edit-combo-trigger">
-                            <span class="small" style="color:#d4a373; font-weight:500;">0 / ${qtyIncluded} Selected &middot; Decide in Salon &mdash; Click to choose services</span>
+                            <span class="small" style="color:#d4a373; font-weight:500;">0 / ${qtyIncluded} Selected${holdStaffNote} &mdash; Click to choose services</span>
                             <span style="color:#e5b8a8; font-size:16px; line-height:1;">&rsaquo;</span>
                        </div>`
                     : `<div class="bk-edit-combo-trigger">
@@ -1826,9 +1880,10 @@
 
                 return `<div class="bk-edit-combo-card mb-2" data-open-edit-combo="${idx}" role="button" tabindex="0">
                     <div class="d-flex justify-content-between align-items-center gap-2">
-                        <div class="d-flex align-items-center gap-2 min-w-0">
+                        <div class="d-flex align-items-center gap-2 min-w-0 flex-wrap">
                             <span class="bk-combo-badge">COMBO</span>
                             <strong class="text-truncate" style="color:#f8efe6;">${escHtml(pkg.combo_name)}</strong>
+                            ${totalSelected === 0 ? '<span class="bk-decide-badge" style="font-size:10px;padding:1px 7px;">Decide in Salon</span>' : ''}
                         </div>
                         <strong style="color:#e5b8a8; white-space:nowrap;">${Number(pkg.price_paid).toFixed(2)} QAR</strong>
                     </div>
@@ -1932,6 +1987,9 @@
                             if (svc.state === 'today') todayIds.push(Number(svc.id));
                             else if (svc.state === 'pending') pendingIds.push(Number(svc.id));
                         });
+                        if (pkg.client_package_id && pkg.hold_staff_id) {
+                            editPerServiceSelections[`pkg:${pkg.client_package_id}`] = String(pkg.hold_staff_id);
+                        }
                         return { pkg, todayIds, pendingIds };
                     });
 
@@ -2098,15 +2156,18 @@
                 const savedChoice = Object.prototype.hasOwnProperty.call(editPerServiceSelections, spec.selKey)
                     ? editPerServiceSelections[spec.selKey]
                     : (spec.existingStaffId || (editPendingStaffId ? String(editPendingStaffId) : ''));
-                const inputName = spec.lineId
-                    ? `service_line_staff[${spec.lineId}]`
-                    : `service_staff[${idx}]`;
+                const inputName = spec.pkgId
+                    ? `combo_package_staff[${spec.pkgId}]`
+                    : (spec.lineId
+                        ? `service_line_staff[${spec.lineId}]`
+                        : `service_staff[${idx}]`);
 
                 return `<div class="bk-per-service-row">
                     <div class="min-w-0">
                         <div class="bk-per-service-title">
                             <span>${escHtml(spec.name)}</span>
                             ${spec.isFreebie ? '<span class="bk-per-service-freebie-tag">Freebie</span>' : ''}
+                            ${spec.isDecideInSalon ? '<span class="bk-decide-badge" style="font-size:10px;padding:1px 7px;">Decide in Salon</span>' : ''}
                         </div>
                         <div class="bk-per-service-meta">${escHtml(timeWindow)}${durMin} min</div>
                     </div>
@@ -2167,7 +2228,7 @@
             const params = new URLSearchParams();
             if (specs.length) {
                 specs.forEach(s => {
-                    params.append('services[]', s.name);
+                    params.append('services[]', s.availabilityName || s.name);
                     params.append('service_durations[]', String(s.duration || 30));
                 });
             } else {
