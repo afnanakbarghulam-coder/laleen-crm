@@ -98,6 +98,16 @@ class SyncDecemberSalesPlanCommand extends Command
                 $resolvedPriceLabel = $def['price_label'] ?? null;
             }
 
+            $resolvedChannels = ($isExisting && is_array($offer->channels) && count($offer->channels) > 0)
+                ? $offer->resolvedChannels()
+                : MonthlyOffer::normalizeChannels($def['channels'] ?? null, $def['channel_strategy']);
+            $isDefShared = ! empty($def['quota_shared_with_key']);
+            $vTargetDef = (int) ($def['videos_target'] ?? 0);
+            $aTargetDef = (int) ($def['ad_creatives_target'] ?? 0);
+            $includesPaidDef = in_array(MonthlyOffer::CHANNEL_PAID_ADS, $resolvedChannels, true);
+            $defaultVideoStatus = (! $isDefShared && $vTargetDef === 0) ? MonthlyOffer::VIDEO_NA : MonthlyOffer::VIDEO_TO_SHOOT;
+            $defaultAdStatus = (! $isDefShared && ! $includesPaidDef && $aTargetDef === 0) ? MonthlyOffer::AD_CREATIVE_NA : MonthlyOffer::AD_CREATIVE_TO_BUILD;
+
             $payload = [
                 'title' => $isExisting ? $offer->title : $def['title'],
                 'offer_type' => $isExisting ? $offer->offer_type : MonthlyOffer::TYPE_STANDALONE,
@@ -109,9 +119,7 @@ class SyncDecemberSalesPlanCommand extends Command
                 'valid_until' => $isExisting && $offer->valid_until ? $offer->valid_until->toDateString() : $validUntil,
                 'terms_and_conditions' => ($isExisting && filled($offer->terms_and_conditions)) ? $offer->terms_and_conditions : $def['terms_and_conditions'],
                 'funnel_role' => $def['funnel_role'],
-                'channels' => ($isExisting && is_array($offer->channels) && count($offer->channels) > 0)
-                    ? $offer->resolvedChannels()
-                    : MonthlyOffer::normalizeChannels($def['channels'] ?? null, $def['channel_strategy']),
+                'channels' => $resolvedChannels,
                 'channel_strategy' => $def['channel_strategy'],
                 'paid_ad_priority' => $def['paid_ad_priority'],
                 'campaign_group' => $def['campaign_group'],
@@ -133,9 +141,11 @@ class SyncDecemberSalesPlanCommand extends Command
                     ? $offer->flyer_audit_note
                     : $def['flyer_audit_note'],
                 'videos_done' => $isExisting ? (int) ($offer->videos_done ?? 0) : 0,
-                'videos_target' => (int) ($def['videos_target'] ?? 0),
+                'videos_target' => $vTargetDef,
+                'video_status' => ($isExisting && filled($offer->video_status)) ? $offer->video_status : $defaultVideoStatus,
                 'ad_creatives_done' => $isExisting ? (int) ($offer->ad_creatives_done ?? 0) : 0,
-                'ad_creatives_target' => (int) ($def['ad_creatives_target'] ?? 0),
+                'ad_creatives_target' => $aTargetDef,
+                'ad_creative_status' => ($isExisting && filled($offer->ad_creative_status)) ? $offer->ad_creative_status : $defaultAdStatus,
                 'is_active' => $isExisting ? (bool) $offer->is_active : true,
             ];
 

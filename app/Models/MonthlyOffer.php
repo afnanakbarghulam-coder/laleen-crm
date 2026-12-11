@@ -117,6 +117,30 @@ class MonthlyOffer extends Model
         self::FLYER_NA => 'N/A',
     ];
 
+    public const VIDEO_READY = 'ready';
+    public const VIDEO_FIX_NEEDED = 'fix_needed';
+    public const VIDEO_TO_SHOOT = 'to_shoot';
+    public const VIDEO_NA = 'na';
+
+    public const VIDEO_STATUSES = [
+        self::VIDEO_READY => 'Ready',
+        self::VIDEO_FIX_NEEDED => 'Fix Needed',
+        self::VIDEO_TO_SHOOT => 'To Shoot',
+        self::VIDEO_NA => 'N/A',
+    ];
+
+    public const AD_CREATIVE_READY = 'ready';
+    public const AD_CREATIVE_FIX_NEEDED = 'fix_needed';
+    public const AD_CREATIVE_TO_BUILD = 'to_build';
+    public const AD_CREATIVE_NA = 'na';
+
+    public const AD_CREATIVE_STATUSES = [
+        self::AD_CREATIVE_READY => 'Ready',
+        self::AD_CREATIVE_FIX_NEEDED => 'Fix Needed',
+        self::AD_CREATIVE_TO_BUILD => 'To Build',
+        self::AD_CREATIVE_NA => 'N/A',
+    ];
+
     public const FLYER_STORAGE_DISK = 'local';
     public const FLYER_STORAGE_DIR = 'offer-flyers';
 
@@ -232,8 +256,12 @@ class MonthlyOffer extends Model
         'flyer_uploaded_at',
         'videos_done',
         'videos_target',
+        'video_status',
+        'video_audit_note',
         'ad_creatives_done',
         'ad_creatives_target',
+        'ad_creative_status',
+        'ad_creative_audit_note',
         'quota_shared_with_offer_id',
         'is_active',
         'created_by',
@@ -566,6 +594,21 @@ class MonthlyOffer extends Model
         return self::FLYER_STATUSES[$this->flyer_status] ?? 'To Design';
     }
 
+    public function videoStatusLabel(): string
+    {
+        return self::VIDEO_STATUSES[$this->video_status] ?? 'To Shoot';
+    }
+
+    public function adCreativeStatusLabel(): string
+    {
+        return self::AD_CREATIVE_STATUSES[$this->ad_creative_status] ?? 'To Build';
+    }
+
+    public function isSharedQuota(): bool
+    {
+        return filled($this->quota_shared_with_offer_id);
+    }
+
     public function isPaidAdHero(): bool
     {
         return $this->includesPaidAds();
@@ -704,7 +747,13 @@ class MonthlyOffer extends Model
         $graphicPostsReady = 0;
         $graphicPostsFixNeeded = 0;
         $graphicPostsApplicable = 0;
+        $videosReady = 0;
+        $videosFixNeeded = 0;
+        $videosApplicable = 0;
         $videosDone = 0;
+        $adsReady = 0;
+        $adsFixNeeded = 0;
+        $adsApplicable = 0;
         $adsDone = 0;
         $workflowsLive = 0;
         $workflowsApplicable = 0;
@@ -726,8 +775,30 @@ class MonthlyOffer extends Model
                 }
             }
 
-            $videosDone += max(0, (int) ($offer->videos_done ?? 0));
-            $adsDone += max(0, (int) ($offer->ad_creatives_done ?? 0));
+            // Shared umbrella tiers (e.g. Bridal tiers linked to parent) do not double-count video/ad metrics
+            if (! $offer->isSharedQuota()) {
+                $vStatus = (string) ($offer->video_status ?: self::VIDEO_TO_SHOOT);
+                if ($vStatus !== self::VIDEO_NA) {
+                    $videosApplicable++;
+                    if ($vStatus === self::VIDEO_READY) {
+                        $videosReady++;
+                    } elseif ($vStatus === self::VIDEO_FIX_NEEDED) {
+                        $videosFixNeeded++;
+                    }
+                    $videosDone += max(0, (int) ($offer->videos_done ?? 0));
+                }
+
+                $aStatus = (string) ($offer->ad_creative_status ?: self::AD_CREATIVE_TO_BUILD);
+                if ($aStatus !== self::AD_CREATIVE_NA) {
+                    $adsApplicable++;
+                    if ($aStatus === self::AD_CREATIVE_READY) {
+                        $adsReady++;
+                    } elseif ($aStatus === self::AD_CREATIVE_FIX_NEEDED) {
+                        $adsFixNeeded++;
+                    }
+                    $adsDone += max(0, (int) ($offer->ad_creatives_done ?? 0));
+                }
+            }
 
             $wStatus = (string) ($offer->workflow_status ?: self::WORKFLOW_TO_SETUP);
             if ($wStatus !== self::WORKFLOW_NA) {
@@ -737,6 +808,8 @@ class MonthlyOffer extends Model
                 }
             }
         }
+
+        $assetFixesNeeded = $graphicPostsFixNeeded + $videosFixNeeded + $adsFixNeeded;
 
         return [
             'offers_in_plan' => $total,
@@ -749,8 +822,15 @@ class MonthlyOffer extends Model
             'flyers_ready' => $graphicPostsReady,
             'flyers_fix_needed' => $graphicPostsFixNeeded,
             'flyers_applicable' => $graphicPostsApplicable,
+            'videos_ready' => $videosReady,
+            'videos_fix_needed' => $videosFixNeeded,
+            'videos_applicable' => $videosApplicable,
             'videos_done' => $videosDone,
+            'ad_creatives_ready' => $adsReady,
+            'ad_creatives_fix_needed' => $adsFixNeeded,
+            'ad_creatives_applicable' => $adsApplicable,
             'ad_creatives_done' => $adsDone,
+            'asset_fixes_needed' => $assetFixesNeeded,
             'workflows_live' => $workflowsLive,
             'workflows_applicable' => $workflowsApplicable,
         ];
@@ -1478,7 +1558,17 @@ class MonthlyOffer extends Model
             'flyer_upload_url' => route('offers.flyer.upload', $this),
             'flyer_delete_url' => route('offers.flyer.destroy', $this),
             'videos_done' => (int) ($this->videos_done ?? 0),
+            'video_status' => $this->video_status ?: self::VIDEO_TO_SHOOT,
+            'video_status_label' => $this->videoStatusLabel(),
+            'video_audit_note' => $this->video_audit_note,
             'ad_creatives_done' => (int) ($this->ad_creatives_done ?? 0),
+            'ad_creative_status' => $this->ad_creative_status ?: self::AD_CREATIVE_TO_BUILD,
+            'ad_creative_status_label' => $this->adCreativeStatusLabel(),
+            'ad_creative_audit_note' => $this->ad_creative_audit_note,
+            'quota_shared_with_offer_id' => $this->quota_shared_with_offer_id,
+            'is_shared_quota' => $this->isSharedQuota(),
+            'shared_group_label' => $this->isSharedQuota() ? $this->shortSharedGroupLabel() : null,
+            'quota_parent_title' => $this->quotaParent?->title,
             'plan_update_url' => route('offers.plan.update', $this),
             'valid_from' => $this->valid_from?->toDateString(),
             'valid_until' => $this->valid_until?->toDateString(),

@@ -42,6 +42,8 @@
     $channelOptions = \App\Models\MonthlyOffer::CHANNELS;
     $workflowStatuses = \App\Models\MonthlyOffer::WORKFLOW_STATUSES;
     $graphicPostStatuses = \App\Models\MonthlyOffer::FLYER_STATUSES;
+    $videoStatuses = \App\Models\MonthlyOffer::VIDEO_STATUSES;
+    $adCreativeStatuses = \App\Models\MonthlyOffer::AD_CREATIVE_STATUSES;
     $branchScopes = \App\Models\MonthlyOffer::BRANCH_SCOPES;
 
     $offerStatusCounts = ['active' => 0, 'upcoming' => 0, 'expired' => 0, 'all' => $offersCollection->count()];
@@ -83,7 +85,7 @@
 
     $offerFieldNamesTab1 = ['title', 'category', 'offer_type', 'combo_id', 'combo_ids', 'service_freebie_id', 'service_freebie_package_ids', 'service_ids', 'promo_price_qar', 'branch_scope', 'valid_from', 'valid_until', 'terms_and_conditions', 'staff_notes'];
     $offerFieldNamesTab2 = array_column($pillarDefs, 'key');
-    $offerFieldNamesTab3 = ['whatsapp_script', 'video_shooting_script', 'graphic_post'];
+    $offerFieldNamesTab3 = ['whatsapp_script', 'video_shooting_script', 'graphic_post', 'flyer_status', 'flyer_audit_note', 'video_status', 'video_audit_note', 'ad_creative_status', 'ad_creative_audit_note'];
     $hasOfferTab1Err = $errors->hasAny($offerFieldNamesTab1);
     $hasOfferTab2Err = $errors->hasAny($offerFieldNamesTab2);
     $hasOfferTab3Err = $errors->hasAny($offerFieldNamesTab3);
@@ -1671,7 +1673,7 @@
     .mo-plan-table {
         width: 100%;
         border-collapse: collapse;
-        min-width: 860px;
+        min-width: 960px;
     }
 
     .mo-plan-table thead th {
@@ -1946,12 +1948,13 @@
         color: #f8efe6;
     }
 
-    /* Sleek Uncapped Inline Pill Steppers */
+    /* Sleek Uncapped Inline Pill Steppers + Videos & Ads Status Controls */
     .mo-plan-stepper-row {
         display: flex;
         align-items: center;
-        gap: 8px;
-        margin-bottom: 6px;
+        gap: 6px;
+        margin-bottom: 7px;
+        flex-wrap: nowrap;
     }
 
     .mo-plan-stepper-row:last-child {
@@ -1966,6 +1969,12 @@
         flex-shrink: 0;
     }
 
+    .mo-plan-stepper-row .mo-plan-inline-select {
+        padding: 2.5px 7px;
+        font-size: 11px;
+        min-width: 86px;
+    }
+
     .mo-stepper-group {
         display: inline-flex;
         align-items: center;
@@ -1973,7 +1982,155 @@
         border-radius: 999px;
         background: rgba(255, 255, 255, 0.03);
         overflow: hidden;
-        transition: border-color 0.14s ease, background 0.14s ease;
+        flex-shrink: 0;
+        transition: border-color 0.14s ease, background 0.14s ease, opacity 0.14s ease;
+    }
+
+    .mo-stepper-group.is-disabled {
+        opacity: 0.34;
+        pointer-events: none;
+    }
+
+    .mo-shared-quota-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        padding: 4px 10px;
+        border-radius: 999px;
+        font-size: 11px;
+        font-weight: 600;
+        color: #b8a29a;
+        background: rgba(255, 255, 255, 0.035);
+        border: 1px solid rgba(229, 184, 168, 0.16);
+        white-space: nowrap;
+    }
+
+    .mo-shared-quota-pill i {
+        color: #d98f83;
+        font-size: 12.5px;
+    }
+
+    .mo-asset-note-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 21px;
+        height: 21px;
+        padding: 0;
+        border-radius: 999px;
+        border: 1px solid rgba(255, 255, 255, 0.08);
+        background: rgba(255, 255, 255, 0.025);
+        color: rgba(255, 255, 255, 0.36);
+        font-size: 12px;
+        line-height: 1;
+        cursor: pointer;
+        flex-shrink: 0;
+        transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+    }
+
+    .mo-asset-note-btn:hover,
+    .mo-asset-note-btn.is-open {
+        color: #f8efe6;
+        background: rgba(229, 184, 168, 0.10);
+        border-color: rgba(229, 184, 168, 0.36);
+    }
+
+    .mo-asset-note-btn.is-active {
+        border-color: rgba(245, 158, 11, 0.34);
+        background: rgba(245, 158, 11, 0.12);
+        color: #f5c36c;
+    }
+
+    .mo-asset-note-btn.is-active:hover,
+    .mo-asset-note-btn.is-active.is-open {
+        background: rgba(245, 158, 11, 0.22);
+        border-color: rgba(245, 158, 11, 0.58);
+        color: #fcd34d;
+    }
+
+    .mo-note-popover {
+        position: fixed;
+        z-index: 1092;
+        width: min(296px, calc(100vw - 24px));
+        padding: 12px 13px;
+        border-radius: 13px;
+        background: #1b1215;
+        border: 1px solid rgba(229, 184, 168, 0.24);
+        box-shadow: 0 20px 48px rgba(0, 0, 0, 0.74);
+        color: #f8efe6;
+    }
+
+    .mo-note-popover-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        margin-bottom: 8px;
+    }
+
+    .mo-note-popover-title {
+        font-size: 10.5px;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.11em;
+        color: #e5b8a8;
+    }
+
+    .mo-note-popover-actions {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        margin-top: 9px;
+    }
+
+    .mo-drawer-asset-row {
+        padding: 11px 0;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.055);
+    }
+
+    .mo-drawer-asset-row:first-child {
+        padding-top: 2px;
+    }
+
+    .mo-drawer-asset-row:last-child {
+        border-bottom: none;
+        padding-bottom: 0;
+    }
+
+    .mo-drawer-asset-top {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        flex-wrap: wrap;
+    }
+
+    .mo-drawer-asset-label {
+        font-size: 12.5px;
+        font-weight: 600;
+        color: #f8efe6;
+    }
+
+    .mo-drawer-asset-note-row {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        margin-top: 7px;
+    }
+
+    .mo-drawer-asset-note-input {
+        font-size: 12px !important;
+        padding: 5px 10px !important;
+        border-radius: 9px !important;
+        background: rgba(16, 10, 12, 0.85) !important;
+        border: 1px solid rgba(255, 255, 255, 0.085) !important;
+        color: #f3e4dd !important;
+    }
+
+    .mo-drawer-asset-note-input:focus {
+        border-color: rgba(217, 143, 131, 0.55) !important;
+        box-shadow: none !important;
     }
 
     .mo-stepper-group:hover {
@@ -2601,6 +2758,8 @@
                         $priceParts = $offer->displayPriceParts();
                         $heroBadge = $offer->shortHeroBadge();
                         $isFlyerFixNeeded = ($offer->flyer_status === \App\Models\MonthlyOffer::FLYER_FIX_NEEDED);
+                        $isVideoFixNeeded = ! $offer->isSharedQuota() && ($offer->video_status === \App\Models\MonthlyOffer::VIDEO_FIX_NEEDED);
+                        $isAdFixNeeded = ! $offer->isSharedQuota() && ($offer->ad_creative_status === \App\Models\MonthlyOffer::AD_CREATIVE_FIX_NEEDED);
                         $includedList = $offer->includedServicesList();
                         $linkedTiers = $offer->linkedTiersList();
                         $linkedTiersSummary = $offer->linkedTiersSummaryLine();
@@ -2639,7 +2798,7 @@
                         $searchHaystack = strtolower(
                             $offer->title . ' ' . ($offer->categoryLabel() ?? 'uncategorized') . ' ' . $offer->typeBadgeLabel() . ' ' . $offer->branchScopeLabel() . ' '
                             . ($offer->funnel_role ?? '') . ' ' . implode(' ', $offerChannels) . ' '
-                            . ($offer->flyer_audit_note ?? '') . ' ' . ($offer->wave_1_hook ?? '') . ' ' . ($offer->wave_2_hook ?? '') . ' '
+                            . ($offer->flyer_audit_note ?? '') . ' ' . ($offer->video_audit_note ?? '') . ' ' . ($offer->ad_creative_audit_note ?? '') . ' ' . ($offer->wave_1_hook ?? '') . ' ' . ($offer->wave_2_hook ?? '') . ' '
                             . implode(' ', array_column($includedList, 'name')) . ' '
                             . $linkedTierSearchText . ' '
                             . $offer->terms_and_conditions . ' '
@@ -2683,6 +2842,10 @@
                                     @if ($canManageOfferPlan)
                                         <span class="mo-flyer-fix-cue js-mo-card-flyer-fix {{ $isFlyerFixNeeded ? '' : 'd-none' }}"
                                               title="{{ $offer->flyer_audit_note ?: 'Graphic post needs revision' }}">Graphic Post Fix</span>
+                                        <span class="mo-flyer-fix-cue js-mo-card-video-fix {{ $isVideoFixNeeded ? '' : 'd-none' }}"
+                                              title="{{ $offer->video_audit_note ?: 'Video needs revision' }}">Video Fix</span>
+                                        <span class="mo-flyer-fix-cue js-mo-card-ad-fix {{ $isAdFixNeeded ? '' : 'd-none' }}"
+                                              title="{{ $offer->ad_creative_audit_note ?: 'Ad creative needs revision' }}">Ad Fix</span>
                                     @endif
                                 </div>
 
@@ -2824,14 +2987,15 @@
             <div class="mo-plan-metric-label">Assets Ready</div>
             <div class="mo-plan-metric-value" id="moMetricFlyersReady">{{ $initialPlanMetrics['graphic_posts_ready'] }}/{{ $initialPlanMetrics['graphic_posts_applicable'] }}</div>
             <div class="mo-plan-metric-sub" id="moMetricQuotasSub">
-                Graphic Posts &middot; Vid&nbsp;{{ $initialPlanMetrics['videos_done'] }} &middot; Ads&nbsp;{{ $initialPlanMetrics['ad_creatives_done'] }}
+                Graphic Posts &middot; Vid&nbsp;{{ $initialPlanMetrics['videos_ready'] }}/{{ $initialPlanMetrics['videos_applicable'] }}&nbsp;({{ $initialPlanMetrics['videos_done'] }}) &middot; Ads&nbsp;{{ $initialPlanMetrics['ad_creatives_ready'] }}/{{ $initialPlanMetrics['ad_creatives_applicable'] }}&nbsp;({{ $initialPlanMetrics['ad_creatives_done'] }})
             </div>
         </div>
         <div class="mo-plan-metric-cell">
             <div class="mo-plan-metric-label">Workflows Live</div>
             <div class="mo-plan-metric-value" id="moMetricWorkflowsLive">{{ $initialPlanMetrics['workflows_live'] }} / {{ $initialPlanMetrics['workflows_applicable'] }}</div>
-            <div class="mo-plan-metric-sub" id="moMetricFlyersFixSub">
-                {{ $initialPlanMetrics['graphic_posts_fix_needed'] > 0 ? ($initialPlanMetrics['graphic_posts_fix_needed'] . ' graphic post fix needed') : 'Zero graphic post issues' }}
+            @php $assetFixCnt = (int) ($initialPlanMetrics['asset_fixes_needed'] ?? 0); @endphp
+            <div class="mo-plan-metric-sub" id="moMetricFlyersFixSub" style="{{ $assetFixCnt > 0 ? 'color:#f5c36c;' : '' }}">
+                {{ $assetFixCnt > 0 ? ($assetFixCnt . ' asset ' . ($assetFixCnt === 1 ? 'fix' : 'fixes') . ' needed') : 'Zero asset issues' }}
             </div>
         </div>
     </div>
@@ -2841,11 +3005,11 @@
         <table class="mo-plan-table" id="moPlanTable">
             <thead>
                 <tr>
-                    <th style="width:33%;">Offer &amp; Role</th>
-                    <th style="width:21%;">Channel</th>
-                    <th style="width:17%;">Playbook &amp; Workflow</th>
-                    <th style="width:17%;">Graphic Post</th>
-                    <th style="width:12%;">Videos &amp; Ads</th>
+                    <th style="width:29%;">Offer &amp; Role</th>
+                    <th style="width:17%;">Channel</th>
+                    <th style="width:15%;">Playbook &amp; Workflow</th>
+                    <th style="width:16%;">Graphic Post</th>
+                    <th style="width:23%;">Videos &amp; Ads</th>
                 </tr>
             </thead>
             <tbody id="moPlanTableBody">
@@ -2856,15 +3020,26 @@
                         $rowChannels = $offer->resolvedChannels();
                         $wfKey = $offer->workflow_status ?: 'to_setup';
                         $gpKey = $offer->flyer_status ?: 'to_design';
+                        $vKey = $offer->video_status ?: 'to_shoot';
+                        $aKey = $offer->ad_creative_status ?: 'to_build';
                         $planSearchHaystack = strtolower(
                             $offer->title . ' ' . ($offer->categoryLabel() ?? 'uncategorized') . ' ' . $offer->branchScopeLabel() . ' '
                             . ($offer->funnel_role ?? '') . ' ' . implode(' ', $rowChannels) . ' '
                             . ($offer->displayPriceLabel()) . ' ' . ($offer->linkedTiersSummaryLine() ?? '') . ' '
-                            . ($offer->flyer_audit_note ?? '') . ' ' . ($offer->wave_1_hook ?? '') . ' ' . ($offer->wave_2_hook ?? '')
+                            . ($offer->flyer_audit_note ?? '') . ' ' . ($offer->video_audit_note ?? '') . ' ' . ($offer->ad_creative_audit_note ?? '') . ' '
+                            . ($offer->wave_1_hook ?? '') . ' ' . ($offer->wave_2_hook ?? '')
                         );
                         $wfTone = $wfKey === 'live' ? 'is-emerald' : ($wfKey === 'na' ? 'is-muted' : 'is-amber');
                         $gpTone = $gpKey === 'ready' ? 'is-emerald' : ($gpKey === 'fix_needed' ? 'is-amber' : ($gpKey === 'na' ? 'is-muted' : ''));
+                        $vTone = $vKey === 'ready' ? 'is-emerald' : ($vKey === 'fix_needed' ? 'is-amber' : ($vKey === 'na' ? 'is-muted' : ''));
+                        $aTone = $aKey === 'ready' ? 'is-emerald' : ($aKey === 'fix_needed' ? 'is-amber' : ($aKey === 'na' ? 'is-muted' : ''));
                         $hasGpNote = filled($offer->flyer_audit_note);
+                        $gpNoteActive = $hasGpNote || $gpKey === 'fix_needed';
+                        $hasVideoNote = filled($offer->video_audit_note);
+                        $videoNoteActive = $hasVideoNote || $vKey === 'fix_needed';
+                        $hasAdNote = filled($offer->ad_creative_audit_note);
+                        $adNoteActive = $hasAdNote || $aKey === 'fix_needed';
+                        $isSharedQuota = $offer->isSharedQuota();
                         $channelPillClass = static fn (string $ch): string => match ($ch) {
                             \App\Models\MonthlyOffer::CHANNEL_PAID_ADS => 'is-paid',
                             \App\Models\MonthlyOffer::CHANNEL_ORGANIC => 'is-organic',
@@ -2939,12 +3114,15 @@
                                         <option value="{{ $k }}" {{ $gpKey === $k ? 'selected' : '' }}>{{ $lbl }}</option>
                                     @endforeach
                                 </select>
-                                <span class="mo-gp-note-indicator js-mo-plan-gp-note {{ $hasGpNote ? '' : 'd-none' }}"
-                                      data-tooltip="{{ $offer->flyer_audit_note }}"
-                                      title="{{ $offer->flyer_audit_note }}"
-                                      aria-label="Graphic Post note">
+                                <button type="button"
+                                        class="mo-asset-note-btn js-mo-asset-note-btn js-mo-plan-gp-note {{ $gpNoteActive ? 'is-active' : '' }}"
+                                        data-offer-id="{{ $offer->id }}"
+                                        data-note-field="flyer_audit_note"
+                                        data-asset-label="Graphic Post Note"
+                                        title="{{ $offer->flyer_audit_note ?: 'Add Graphic Post note' }}"
+                                        aria-label="Edit Graphic Post note for {{ $offer->title }}">
                                     <i class="bx bx-info-circle"></i>
-                                </span>
+                                </button>
                             </div>
                             <div class="mo-flyer-chip-row js-mo-plan-flyer-cell" data-offer-id="{{ $offer->id }}">
                                 @if ($offer->hasFlyerFile())
@@ -2966,28 +3144,72 @@
                             </div>
                         </td>
 
-                        {{-- 5. Videos & Ads (Uncapped +1 Steppers) --}}
+                        {{-- 5. Videos & Ads (Status Dropdown + Note Popover + Uncapped Steppers / Shared Umbrella Pill) --}}
                         <td class="mo-num js-mo-plan-quotas-cell" data-offer-id="{{ $offer->id }}">
-                            @php
-                                $vDone = max(0, (int) ($offer->videos_done ?? 0));
-                                $aDone = max(0, (int) ($offer->ad_creatives_done ?? 0));
-                            @endphp
-                            <div class="mo-plan-stepper-row">
-                                <span class="mo-plan-stepper-label">Vid</span>
-                                <span class="mo-stepper-group">
-                                    <button type="button" class="mo-stepper-btn js-mo-quota-step" data-offer-id="{{ $offer->id }}" data-field="videos_done" data-delta="-1" {{ $vDone <= 0 ? 'disabled' : '' }} aria-label="Decrease videos count">&minus;</button>
-                                    <span class="mo-stepper-val js-mo-stepper-val" data-field="videos_done">{{ $vDone }}</span>
-                                    <button type="button" class="mo-stepper-btn js-mo-quota-step" data-offer-id="{{ $offer->id }}" data-field="videos_done" data-delta="1" aria-label="Increase videos count">+</button>
+                            @if ($isSharedQuota)
+                                <span class="mo-shared-quota-pill"
+                                      title="Videos &amp; Ad Creatives are tracked on {{ $offer->quotaParent?->title ?? 'Parent Offer' }}">
+                                    <i class="bx bx-link-alt" aria-hidden="true"></i>
+                                    <span>Shared &middot; {{ $offer->shortSharedGroupLabel() }}</span>
                                 </span>
-                            </div>
-                            <div class="mo-plan-stepper-row">
-                                <span class="mo-plan-stepper-label">Ads</span>
-                                <span class="mo-stepper-group">
-                                    <button type="button" class="mo-stepper-btn js-mo-quota-step" data-offer-id="{{ $offer->id }}" data-field="ad_creatives_done" data-delta="-1" {{ $aDone <= 0 ? 'disabled' : '' }} aria-label="Decrease ads count">&minus;</button>
-                                    <span class="mo-stepper-val js-mo-stepper-val" data-field="ad_creatives_done">{{ $aDone }}</span>
-                                    <button type="button" class="mo-stepper-btn js-mo-quota-step" data-offer-id="{{ $offer->id }}" data-field="ad_creatives_done" data-delta="1" aria-label="Increase ads count">+</button>
-                                </span>
-                            </div>
+                            @else
+                                @php
+                                    $vDone = max(0, (int) ($offer->videos_done ?? 0));
+                                    $aDone = max(0, (int) ($offer->ad_creatives_done ?? 0));
+                                    $vIsNa = $vKey === 'na';
+                                    $aIsNa = $aKey === 'na';
+                                @endphp
+                                <div class="mo-plan-stepper-row">
+                                    <span class="mo-plan-stepper-label">Vid</span>
+                                    <select class="mo-plan-inline-select {{ $vTone }} js-mo-plan-select"
+                                            data-offer-id="{{ $offer->id }}"
+                                            data-field="video_status"
+                                            aria-label="Video status for {{ $offer->title }}">
+                                        @foreach ($videoStatuses as $k => $lbl)
+                                            <option value="{{ $k }}" {{ $vKey === $k ? 'selected' : '' }}>{{ $lbl }}</option>
+                                        @endforeach
+                                    </select>
+                                    <button type="button"
+                                            class="mo-asset-note-btn js-mo-asset-note-btn {{ $videoNoteActive ? 'is-active' : '' }}"
+                                            data-offer-id="{{ $offer->id }}"
+                                            data-note-field="video_audit_note"
+                                            data-asset-label="Video Note"
+                                            title="{{ $offer->video_audit_note ?: 'Add Video note' }}"
+                                            aria-label="Edit Video note for {{ $offer->title }}">
+                                        <i class="bx bx-info-circle"></i>
+                                    </button>
+                                    <span class="mo-stepper-group {{ $vIsNa ? 'is-disabled' : '' }}">
+                                        <button type="button" class="mo-stepper-btn js-mo-quota-step" data-offer-id="{{ $offer->id }}" data-field="videos_done" data-delta="-1" {{ ($vIsNa || $vDone <= 0) ? 'disabled' : '' }} aria-label="Decrease videos count">&minus;</button>
+                                        <span class="mo-stepper-val js-mo-stepper-val" data-field="videos_done">{{ $vDone }}</span>
+                                        <button type="button" class="mo-stepper-btn js-mo-quota-step" data-offer-id="{{ $offer->id }}" data-field="videos_done" data-delta="1" {{ $vIsNa ? 'disabled' : '' }} aria-label="Increase videos count">+</button>
+                                    </span>
+                                </div>
+                                <div class="mo-plan-stepper-row">
+                                    <span class="mo-plan-stepper-label">Ads</span>
+                                    <select class="mo-plan-inline-select {{ $aTone }} js-mo-plan-select"
+                                            data-offer-id="{{ $offer->id }}"
+                                            data-field="ad_creative_status"
+                                            aria-label="Ad Creative status for {{ $offer->title }}">
+                                        @foreach ($adCreativeStatuses as $k => $lbl)
+                                            <option value="{{ $k }}" {{ $aKey === $k ? 'selected' : '' }}>{{ $lbl }}</option>
+                                        @endforeach
+                                    </select>
+                                    <button type="button"
+                                            class="mo-asset-note-btn js-mo-asset-note-btn {{ $adNoteActive ? 'is-active' : '' }}"
+                                            data-offer-id="{{ $offer->id }}"
+                                            data-note-field="ad_creative_audit_note"
+                                            data-asset-label="Ad Creative Note"
+                                            title="{{ $offer->ad_creative_audit_note ?: 'Add Ad Creative note' }}"
+                                            aria-label="Edit Ad Creative note for {{ $offer->title }}">
+                                        <i class="bx bx-info-circle"></i>
+                                    </button>
+                                    <span class="mo-stepper-group {{ $aIsNa ? 'is-disabled' : '' }}">
+                                        <button type="button" class="mo-stepper-btn js-mo-quota-step" data-offer-id="{{ $offer->id }}" data-field="ad_creatives_done" data-delta="-1" {{ ($aIsNa || $aDone <= 0) ? 'disabled' : '' }} aria-label="Decrease ads count">&minus;</button>
+                                        <span class="mo-stepper-val js-mo-stepper-val" data-field="ad_creatives_done">{{ $aDone }}</span>
+                                        <button type="button" class="mo-stepper-btn js-mo-quota-step" data-offer-id="{{ $offer->id }}" data-field="ad_creatives_done" data-delta="1" {{ $aIsNa ? 'disabled' : '' }} aria-label="Increase ads count">+</button>
+                                    </span>
+                                </div>
+                            @endif
                         </td>
                     </tr>
                 @endforeach
@@ -3005,6 +3227,22 @@
                     <span>{{ $chOpt }}</span>
                 </label>
             @endforeach
+        </div>
+    </div>
+
+    {{-- Floating Asset Note Popover (Graphic Post / Video / Ad Creative — portaled to body) --}}
+    <div id="moAssetNotePopover" class="mo-note-popover d-none" role="dialog" aria-label="Edit asset note">
+        <div class="mo-note-popover-head">
+            <span id="moAssetNotePopoverTitle" class="mo-note-popover-title">Asset Note</span>
+            <button type="button" id="moAssetNoteCloseBtn" class="mo-flyer-mini-action" aria-label="Close note editor">&times;</button>
+        </div>
+        <textarea id="moAssetNoteTextarea" rows="3" maxlength="2000" class="form-control mo-input" placeholder="Add production or revision note..."></textarea>
+        <div class="mo-note-popover-actions">
+            <button type="button" id="moAssetNoteClearBtn" class="btn btn-link p-0 d-none" style="font-size:11.5px; color:#fda4af; text-decoration:none; font-weight:600;">Clear</button>
+            <div class="d-flex align-items-center gap-2 ms-auto">
+                <button type="button" id="moAssetNoteCancelBtn" class="mo-graphic-btn" style="padding:4px 10px; font-size:11.5px;">Cancel</button>
+                <button type="button" id="moAssetNoteSaveBtn" class="mo-graphic-btn is-primary" style="padding:4px 12px; font-size:11.5px;">Save</button>
+            </div>
         </div>
     </div>
 </div>
@@ -3334,18 +3572,77 @@
                 </div>
 
                 @if ($canManageOfferPlan)
-                <div id="moDetailsGpNoteWrap" class="mt-3 pt-3 d-none" style="border-top:1px solid rgba(255,255,255,0.06);">
-                    <div class="d-flex align-items-center justify-content-between gap-2 mb-1">
-                        <div style="font-size:10.5px; font-weight:600; text-transform:uppercase; letter-spacing:0.08em; color:#f5c36c;">
-                            <i class="bx bx-info-circle me-1"></i>Graphic Post Note
+                <div id="moDetailsAssetsSection" class="mo-drawer-section-divider">
+                    <div class="mo-drawer-eyebrow">Production Assets</div>
+
+                    {{-- Graphic Post --}}
+                    <div class="mo-drawer-asset-row">
+                        <div class="mo-drawer-asset-top">
+                            <span class="mo-drawer-asset-label">Graphic Post</span>
+                            <select id="moDrawerGpStatus" class="mo-plan-inline-select js-mo-drawer-asset-select" data-field="flyer_status" aria-label="Graphic Post status">
+                                @foreach ($graphicPostStatuses as $gpK => $gpLbl)
+                                    <option value="{{ $gpK }}">{{ $gpLbl }}</option>
+                                @endforeach
+                            </select>
                         </div>
-                        @if ($canEditOffers)
-                            <button type="button" id="moDetailsEditGpNoteBtn" class="btn btn-link p-0" style="font-size:11px; color:#e5b8a8; text-decoration:none; font-weight:600;">
-                                Edit Note &rarr;
-                            </button>
-                        @endif
+                        <div class="mo-drawer-asset-note-row">
+                            <input type="text" id="moDrawerGpNote" class="form-control form-control-sm mo-drawer-asset-note-input js-mo-drawer-asset-note" data-field="flyer_audit_note" maxlength="2000" placeholder="Graphic post note (optional)...">
+                        </div>
                     </div>
-                    <div id="moDetailsGpNoteText" style="font-size:12.5px; line-height:1.5; color:#f3d9a4; white-space:pre-line;"></div>
+
+                    {{-- Shared Umbrella Notice (shown when Videos & Ads are shared with a parent offer) --}}
+                    <div id="moDrawerSharedAssetsNotice" class="mo-drawer-asset-row d-none">
+                        <div class="d-flex align-items-center justify-content-between gap-2 flex-wrap">
+                            <span class="mo-drawer-asset-label">Videos &amp; Ad Creatives</span>
+                            <span id="moDrawerSharedAssetsBadge" class="mo-shared-quota-pill"></span>
+                        </div>
+                        <div id="moDrawerSharedAssetsSub" class="small mt-1" style="color:#9e8780; font-size:11.5px;"></div>
+                    </div>
+
+                    {{-- Videos + Ad Creatives (editable when not shared) --}}
+                    <div id="moDrawerOwnVideoAdWrap">
+                        <div class="mo-drawer-asset-row">
+                            <div class="mo-drawer-asset-top">
+                                <span class="mo-drawer-asset-label">Videos</span>
+                                <div class="d-flex align-items-center gap-2">
+                                    <select id="moDrawerVideoStatus" class="mo-plan-inline-select js-mo-drawer-asset-select" data-field="video_status" aria-label="Video status">
+                                        @foreach ($videoStatuses as $vK => $vLbl)
+                                            <option value="{{ $vK }}">{{ $vLbl }}</option>
+                                        @endforeach
+                                    </select>
+                                    <span id="moDrawerVideoStepperGroup" class="mo-stepper-group mo-num">
+                                        <button type="button" id="moDrawerVideoDecBtn" class="mo-stepper-btn js-mo-drawer-step" data-field="videos_done" data-delta="-1" aria-label="Decrease videos count">&minus;</button>
+                                        <span id="moDrawerVideoCount" class="mo-stepper-val">0</span>
+                                        <button type="button" id="moDrawerVideoIncBtn" class="mo-stepper-btn js-mo-drawer-step" data-field="videos_done" data-delta="1" aria-label="Increase videos count">+</button>
+                                    </span>
+                                </div>
+                            </div>
+                            <div class="mo-drawer-asset-note-row">
+                                <input type="text" id="moDrawerVideoNote" class="form-control form-control-sm mo-drawer-asset-note-input js-mo-drawer-asset-note" data-field="video_audit_note" maxlength="2000" placeholder="Video production or revision note (optional)...">
+                            </div>
+                        </div>
+
+                        <div class="mo-drawer-asset-row">
+                            <div class="mo-drawer-asset-top">
+                                <span class="mo-drawer-asset-label">Ad Creatives</span>
+                                <div class="d-flex align-items-center gap-2">
+                                    <select id="moDrawerAdStatus" class="mo-plan-inline-select js-mo-drawer-asset-select" data-field="ad_creative_status" aria-label="Ad Creative status">
+                                        @foreach ($adCreativeStatuses as $aK => $aLbl)
+                                            <option value="{{ $aK }}">{{ $aLbl }}</option>
+                                        @endforeach
+                                    </select>
+                                    <span id="moDrawerAdStepperGroup" class="mo-stepper-group mo-num">
+                                        <button type="button" id="moDrawerAdDecBtn" class="mo-stepper-btn js-mo-drawer-step" data-field="ad_creatives_done" data-delta="-1" aria-label="Decrease ad creatives count">&minus;</button>
+                                        <span id="moDrawerAdCount" class="mo-stepper-val">0</span>
+                                        <button type="button" id="moDrawerAdIncBtn" class="mo-stepper-btn js-mo-drawer-step" data-field="ad_creatives_done" data-delta="1" aria-label="Increase ad creatives count">+</button>
+                                    </span>
+                                </div>
+                            </div>
+                            <div class="mo-drawer-asset-note-row">
+                                <input type="text" id="moDrawerAdNote" class="form-control form-control-sm mo-drawer-asset-note-input js-mo-drawer-asset-note" data-field="ad_creative_audit_note" maxlength="2000" placeholder="Ad creative note or fix details (optional)...">
+                            </div>
+                        </div>
+                    </div>
                 </div>
                 @endif
             </div>
@@ -3924,6 +4221,46 @@
                                         <textarea name="flyer_audit_note" id="moModalGpAuditNote" rows="2" class="form-control mo-input" placeholder="e.g. Update phone number or pricing before publishing graphic post">{{ old('flyer_audit_note') }}</textarea>
                                     </div>
                                 </div>
+
+                                <div class="row g-2 mt-2 pt-2" style="border-top:1px solid rgba(255,255,255,0.06);">
+                                    <div class="col-md-4">
+                                        <label class="form-label small text-muted mb-1" for="moModalVideoStatus">Video Status</label>
+                                        <select name="video_status" id="moModalVideoStatus" class="form-select mo-select">
+                                            @foreach ($videoStatuses as $vOptKey => $vOptLabel)
+                                                <option value="{{ $vOptKey }}" {{ old('video_status', 'to_shoot') === $vOptKey ? 'selected' : '' }}>{{ $vOptLabel }}</option>
+                                            @endforeach
+                                        </select>
+                                    </div>
+                                    <div class="col-md-8">
+                                        <div class="d-flex align-items-center justify-content-between gap-2 mb-1">
+                                            <label class="form-label small text-muted mb-0" for="moModalVideoAuditNote">Video Note (optional)</label>
+                                            <button type="button" id="moModalClearVideoNoteBtn" class="btn btn-link p-0 d-none" style="font-size:11px; color:#6ee7b7; text-decoration:none; font-weight:600;">
+                                                Mark Ready &amp; Clear Note
+                                            </button>
+                                        </div>
+                                        <textarea name="video_audit_note" id="moModalVideoAuditNote" rows="2" class="form-control mo-input" placeholder="e.g. Reshoot hook with clearer pricing overlay">{{ old('video_audit_note') }}</textarea>
+                                    </div>
+                                </div>
+
+                                <div class="row g-2 mt-2 pt-2" style="border-top:1px solid rgba(255,255,255,0.06);">
+                                    <div class="col-md-4">
+                                        <label class="form-label small text-muted mb-1" for="moModalAdStatus">Ad Creative Status</label>
+                                        <select name="ad_creative_status" id="moModalAdStatus" class="form-select mo-select">
+                                            @foreach ($adCreativeStatuses as $aOptKey => $aOptLabel)
+                                                <option value="{{ $aOptKey }}" {{ old('ad_creative_status', 'to_build') === $aOptKey ? 'selected' : '' }}>{{ $aOptLabel }}</option>
+                                            @endforeach
+                                        </select>
+                                    </div>
+                                    <div class="col-md-8">
+                                        <div class="d-flex align-items-center justify-content-between gap-2 mb-1">
+                                            <label class="form-label small text-muted mb-0" for="moModalAdAuditNote">Ad Creative Note (optional)</label>
+                                            <button type="button" id="moModalClearAdNoteBtn" class="btn btn-link p-0 d-none" style="font-size:11px; color:#6ee7b7; text-decoration:none; font-weight:600;">
+                                                Mark Ready &amp; Clear Note
+                                            </button>
+                                        </div>
+                                        <textarea name="ad_creative_audit_note" id="moModalAdAuditNote" rows="2" class="form-control mo-input" placeholder="e.g. Swap CTA button copy or add branch phone number">{{ old('ad_creative_audit_note') }}</textarea>
+                                    </div>
+                                </div>
                             </div>
 
                             <div>
@@ -3975,6 +4312,8 @@
         window.__laleenMonthlyOffersBound = true;
 
         const pillarKeys = @json(array_column($pillarDefs, 'key'));
+        const videoStatusOptions = @json($videoStatuses);
+        const adCreativeStatusOptions = @json($adCreativeStatuses);
 
         function showMoToast(msg) {
             const existing = document.getElementById('moToastEl');
@@ -4113,7 +4452,13 @@
             let gpReady = 0;
             let gpApplicable = 0;
             let gpFix = 0;
+            let vidReady = 0;
+            let vidApplicable = 0;
+            let vidFix = 0;
             let vidDone = 0;
+            let adsReady = 0;
+            let adsApplicable = 0;
+            let adsFix = 0;
             let adsDone = 0;
             let wfLive = 0;
             let wfApplicable = 0;
@@ -4135,8 +4480,24 @@
                     else if (gp === 'fix_needed') gpFix++;
                 }
 
-                vidDone += Math.max(0, Number(o.videos_done) || 0);
-                adsDone += Math.max(0, Number(o.ad_creatives_done) || 0);
+                // Shared umbrella tiers do not double-count Videos & Ad Creatives
+                if (!o.is_shared_quota) {
+                    const vs = o.video_status || 'to_shoot';
+                    if (vs !== 'na') {
+                        vidApplicable++;
+                        if (vs === 'ready') vidReady++;
+                        else if (vs === 'fix_needed') vidFix++;
+                        vidDone += Math.max(0, Number(o.videos_done) || 0);
+                    }
+
+                    const as = o.ad_creative_status || 'to_build';
+                    if (as !== 'na') {
+                        adsApplicable++;
+                        if (as === 'ready') adsReady++;
+                        else if (as === 'fix_needed') adsFix++;
+                        adsDone += Math.max(0, Number(o.ad_creatives_done) || 0);
+                    }
+                }
 
                 const wf = o.workflow_status || 'to_setup';
                 if (wf !== 'na') {
@@ -4144,6 +4505,8 @@
                     if (wf === 'live') wfLive++;
                 }
             });
+
+            const totalFixes = gpFix + vidFix + adsFix;
 
             const setText = (elId, txt) => {
                 const el = document.getElementById(elId);
@@ -4154,10 +4517,16 @@
             setText('moMetricFlyersReady', `${gpReady}/${gpApplicable}`);
             const quotasSubEl = document.getElementById('moMetricQuotasSub');
             if (quotasSubEl) {
-                quotasSubEl.textContent = `Graphic Posts · Vid\u00A0${vidDone} · Ads\u00A0${adsDone}`;
+                quotasSubEl.textContent = `Graphic Posts · Vid\u00A0${vidReady}/${vidApplicable}\u00A0(${vidDone}) · Ads\u00A0${adsReady}/${adsApplicable}\u00A0(${adsDone})`;
             }
             setText('moMetricWorkflowsLive', `${wfLive} / ${wfApplicable}`);
-            setText('moMetricFlyersFixSub', gpFix > 0 ? `${gpFix} graphic post fix needed` : 'Zero graphic post issues');
+            const fixSubEl = document.getElementById('moMetricFlyersFixSub');
+            if (fixSubEl) {
+                fixSubEl.textContent = totalFixes > 0
+                    ? `${totalFixes} asset ${totalFixes === 1 ? 'fix' : 'fixes'} needed`
+                    : 'Zero asset issues';
+                fixSubEl.style.color = totalFixes > 0 ? '#f5c36c' : '';
+            }
         }
 
         function applyOfferFilters() {
@@ -4825,12 +5194,75 @@
                 staffEl.textContent = sNotes;
             }
 
-            const gpNoteWrap = document.getElementById('moDetailsGpNoteWrap');
-            const gpNoteEl = document.getElementById('moDetailsGpNoteText');
-            if (gpNoteWrap && gpNoteEl) {
-                const gpNote = String(offer.flyer_audit_note || '').trim();
-                gpNoteWrap.classList.toggle('d-none', !gpNote);
-                gpNoteEl.textContent = gpNote;
+            // 4. Production Assets (Plan Managers only — stays 100% synced with Plan Board)
+            const assetsSection = document.getElementById('moDetailsAssetsSection');
+            if (assetsSection) {
+                const applyDrawerSelect = (elId, field, value) => {
+                    const sel = document.getElementById(elId);
+                    if (!sel) return;
+                    sel.value = value;
+                    sel.classList.remove('is-emerald', 'is-amber', 'is-rose', 'is-muted');
+                    const tone = toneClassForPlanField(field, value);
+                    if (tone) sel.classList.add(tone);
+                };
+                const setDrawerNote = (elId, val) => {
+                    const inp = document.getElementById(elId);
+                    if (!inp) return;
+                    const clean = String(val || '');
+                    inp.value = clean;
+                    inp.dataset.savedVal = clean;
+                };
+
+                applyDrawerSelect('moDrawerGpStatus', 'flyer_status', offer.flyer_status || 'to_design');
+                setDrawerNote('moDrawerGpNote', offer.flyer_audit_note || '');
+
+                const sharedNotice = document.getElementById('moDrawerSharedAssetsNotice');
+                const sharedBadge = document.getElementById('moDrawerSharedAssetsBadge');
+                const sharedSub = document.getElementById('moDrawerSharedAssetsSub');
+                const ownWrap = document.getElementById('moDrawerOwnVideoAdWrap');
+
+                if (offer.is_shared_quota) {
+                    sharedNotice?.classList.remove('d-none');
+                    ownWrap?.classList.add('d-none');
+                    if (sharedBadge) {
+                        sharedBadge.innerHTML = `<i class="bx bx-link-alt" aria-hidden="true"></i><span>Shared &middot; ${escapeHtml(offer.shared_group_label || 'Parent')}</span>`;
+                    }
+                    if (sharedSub) {
+                        sharedSub.textContent = offer.quota_parent_title
+                            ? `Videos & Ad Creatives are tracked on "${offer.quota_parent_title}".`
+                            : 'Videos & Ad Creatives are tracked on the linked umbrella offer.';
+                    }
+                } else {
+                    sharedNotice?.classList.add('d-none');
+                    ownWrap?.classList.remove('d-none');
+
+                    const vStatus = offer.video_status || 'to_shoot';
+                    const aStatus = offer.ad_creative_status || 'to_build';
+                    const vDone = Math.max(0, Number(offer.videos_done) || 0);
+                    const aDone = Math.max(0, Number(offer.ad_creatives_done) || 0);
+                    const vIsNa = vStatus === 'na';
+                    const aIsNa = aStatus === 'na';
+
+                    applyDrawerSelect('moDrawerVideoStatus', 'video_status', vStatus);
+                    setDrawerNote('moDrawerVideoNote', offer.video_audit_note || '');
+                    const vCountEl = document.getElementById('moDrawerVideoCount');
+                    if (vCountEl) vCountEl.textContent = String(vDone);
+                    document.getElementById('moDrawerVideoStepperGroup')?.classList.toggle('is-disabled', vIsNa);
+                    const vDec = document.getElementById('moDrawerVideoDecBtn');
+                    const vInc = document.getElementById('moDrawerVideoIncBtn');
+                    if (vDec) vDec.disabled = vIsNa || vDone <= 0;
+                    if (vInc) vInc.disabled = vIsNa;
+
+                    applyDrawerSelect('moDrawerAdStatus', 'ad_creative_status', aStatus);
+                    setDrawerNote('moDrawerAdNote', offer.ad_creative_audit_note || '');
+                    const aCountEl = document.getElementById('moDrawerAdCount');
+                    if (aCountEl) aCountEl.textContent = String(aDone);
+                    document.getElementById('moDrawerAdStepperGroup')?.classList.toggle('is-disabled', aIsNa);
+                    const aDec = document.getElementById('moDrawerAdDecBtn');
+                    const aInc = document.getElementById('moDrawerAdIncBtn');
+                    if (aDec) aDec.disabled = aIsNa || aDone <= 0;
+                    if (aInc) aInc.disabled = aIsNa;
+                }
             }
         }
 
@@ -5493,11 +5925,106 @@
         if (channelPopover && channelPopover.parentElement !== document.body) {
             document.body.appendChild(channelPopover);
         }
+        const assetNotePopover = document.getElementById('moAssetNotePopover');
+        if (assetNotePopover && assetNotePopover.parentElement !== document.body) {
+            document.body.appendChild(assetNotePopover);
+        }
+        const assetNoteTitleEl = document.getElementById('moAssetNotePopoverTitle');
+        const assetNoteTextarea = document.getElementById('moAssetNoteTextarea');
+        const assetNoteClearBtn = document.getElementById('moAssetNoteClearBtn');
+        const assetNoteSaveBtn = document.getElementById('moAssetNoteSaveBtn');
         const quickFlyerInput = document.getElementById('moQuickFlyerFileInput');
         let activeFlyerPreviewOffer = null;
         let pendingFlyerUploadOfferId = null;
         let activeChannelPopoverOfferId = null;
         let activeChannelTriggerBtn = null;
+        let activeNotePopoverState = null;
+
+        function closeAssetNotePopover() {
+            if (!assetNotePopover) return;
+            assetNotePopover.classList.add('d-none');
+            if (activeNotePopoverState?.triggerBtn) {
+                activeNotePopoverState.triggerBtn.classList.remove('is-open');
+            }
+            activeNotePopoverState = null;
+        }
+
+        function openAssetNotePopover(triggerBtn) {
+            if (!assetNotePopover || !triggerBtn) return;
+            const offerId = String(triggerBtn.dataset.offerId || '');
+            const noteField = String(triggerBtn.dataset.noteField || '');
+            const assetLabel = String(triggerBtn.dataset.assetLabel || 'Asset Note');
+            if (!offerId || !noteField) return;
+
+            if (
+                activeNotePopoverState
+                && activeNotePopoverState.offerId === offerId
+                && activeNotePopoverState.noteField === noteField
+                && !assetNotePopover.classList.contains('d-none')
+            ) {
+                closeAssetNotePopover();
+                return;
+            }
+
+            closeChannelPopover();
+            closeAssetNotePopover();
+
+            const offer = getOfferPayloadById(offerId);
+            if (!offer) return;
+
+            const currentVal = String(offer[noteField] || '');
+            if (assetNoteTitleEl) assetNoteTitleEl.textContent = assetLabel;
+            if (assetNoteTextarea) assetNoteTextarea.value = currentVal;
+            assetNoteClearBtn?.classList.toggle('d-none', currentVal.trim() === '');
+
+            activeNotePopoverState = { offerId, noteField, assetLabel, triggerBtn };
+            triggerBtn.classList.add('is-open');
+            assetNotePopover.classList.remove('d-none');
+
+            const rect = triggerBtn.getBoundingClientRect();
+            const popRect = assetNotePopover.getBoundingClientRect();
+            let top = rect.bottom + 6;
+            if (top + popRect.height > window.innerHeight - 12) {
+                top = Math.max(12, rect.top - popRect.height - 6);
+            }
+            let left = rect.right - popRect.width;
+            if (left < 12) {
+                left = Math.min(rect.left, window.innerWidth - popRect.width - 12);
+            }
+            if (left + popRect.width > window.innerWidth - 12) {
+                left = Math.max(12, window.innerWidth - popRect.width - 12);
+            }
+            assetNotePopover.style.top = `${Math.round(top)}px`;
+            assetNotePopover.style.left = `${Math.round(left)}px`;
+            assetNoteTextarea?.focus();
+        }
+
+        async function saveAssetNoteFromPopover(overrideValue = null) {
+            if (!activeNotePopoverState) return;
+            const { offerId, noteField } = activeNotePopoverState;
+            const rawVal = overrideValue !== null ? overrideValue : (assetNoteTextarea?.value ?? '');
+            const cleanVal = String(rawVal).trim();
+            if (assetNoteSaveBtn) assetNoteSaveBtn.disabled = true;
+            try {
+                await patchOfferPlan(offerId, { [noteField]: cleanVal !== '' ? cleanVal : null }, cleanVal !== '' ? 'Note saved' : 'Note cleared');
+                closeAssetNotePopover();
+            } catch (err) {
+                showMoToast(err?.message || 'Unable to save note.');
+            } finally {
+                if (assetNoteSaveBtn) assetNoteSaveBtn.disabled = false;
+            }
+        }
+
+        assetNoteSaveBtn?.addEventListener('click', () => saveAssetNoteFromPopover(null));
+        assetNoteClearBtn?.addEventListener('click', () => saveAssetNoteFromPopover(''));
+        document.getElementById('moAssetNoteCancelBtn')?.addEventListener('click', closeAssetNotePopover);
+        document.getElementById('moAssetNoteCloseBtn')?.addEventListener('click', closeAssetNotePopover);
+        assetNoteTextarea?.addEventListener('keydown', (e) => {
+            if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                e.preventDefault();
+                saveAssetNoteFromPopover(null);
+            }
+        });
 
         function closeChannelPopover() {
             if (!channelPopover) return;
@@ -5577,22 +6104,38 @@
             const trigger = e.target.closest('.js-mo-ch-trigger');
             if (trigger) {
                 e.stopPropagation();
+                closeAssetNotePopover();
                 openChannelPopover(trigger);
+                return;
+            }
+            const noteBtn = e.target.closest('.js-mo-asset-note-btn');
+            if (noteBtn) {
+                e.stopPropagation();
+                openAssetNotePopover(noteBtn);
                 return;
             }
             if (channelPopover && !channelPopover.classList.contains('d-none') && !channelPopover.contains(e.target)) {
                 closeChannelPopover();
             }
+            if (assetNotePopover && !assetNotePopover.classList.contains('d-none') && !assetNotePopover.contains(e.target)) {
+                closeAssetNotePopover();
+            }
         });
 
-        window.addEventListener('resize', closeChannelPopover);
-        document.querySelector('.mo-plan-table-wrap')?.addEventListener('scroll', closeChannelPopover);
+        window.addEventListener('resize', () => {
+            closeChannelPopover();
+            closeAssetNotePopover();
+        });
+        document.querySelector('.mo-plan-table-wrap')?.addEventListener('scroll', () => {
+            closeChannelPopover();
+            closeAssetNotePopover();
+        });
 
         function toneClassForPlanField(field, value) {
             if (field === 'workflow_status') {
                 return value === 'live' ? 'is-emerald' : (value === 'na' ? 'is-muted' : 'is-amber');
             }
-            if (field === 'flyer_status') {
+            if (field === 'flyer_status' || field === 'video_status' || field === 'ad_creative_status') {
                 return value === 'ready' ? 'is-emerald' : (value === 'fix_needed' ? 'is-amber' : (value === 'na' ? 'is-muted' : ''));
             }
             return '';
@@ -5635,24 +6178,81 @@
         function renderPlanRowQuotasCell(row, offer) {
             const cell = row?.querySelector('.js-mo-plan-quotas-cell');
             if (!cell || !offer) return;
+
+            if (offer.is_shared_quota) {
+                const parentTitle = offer.quota_parent_title || 'Parent Offer';
+                const groupLabel = offer.shared_group_label || 'Parent';
+                cell.innerHTML = `
+                    <span class="mo-shared-quota-pill" title="Videos &amp; Ad Creatives are tracked on ${escapeHtml(parentTitle)}">
+                        <i class="bx bx-link-alt" aria-hidden="true"></i>
+                        <span>Shared &middot; ${escapeHtml(groupLabel)}</span>
+                    </span>
+                `;
+                return;
+            }
+
             const vDone = Math.max(0, Number(offer.videos_done || 0));
             const aDone = Math.max(0, Number(offer.ad_creatives_done || 0));
+            const vStatus = offer.video_status || 'to_shoot';
+            const aStatus = offer.ad_creative_status || 'to_build';
+            const vTone = toneClassForPlanField('video_status', vStatus);
+            const aTone = toneClassForPlanField('ad_creative_status', aStatus);
+            const vIsNa = vStatus === 'na';
+            const aIsNa = aStatus === 'na';
+            const vNote = String(offer.video_audit_note || '').trim();
+            const aNote = String(offer.ad_creative_audit_note || '').trim();
+            const vNoteActive = Boolean(vNote) || vStatus === 'fix_needed';
+            const aNoteActive = Boolean(aNote) || aStatus === 'fix_needed';
+
+            const buildOpts = (mapObj, selectedKey) => Object.entries(mapObj || {})
+                .map(([k, lbl]) => `<option value="${escapeHtml(k)}" ${selectedKey === k ? 'selected' : ''}>${escapeHtml(lbl)}</option>`)
+                .join('');
 
             cell.innerHTML = `
                 <div class="mo-plan-stepper-row">
                     <span class="mo-plan-stepper-label">Vid</span>
-                    <span class="mo-stepper-group">
-                        <button type="button" class="mo-stepper-btn js-mo-quota-step" data-offer-id="${offer.id}" data-field="videos_done" data-delta="-1" ${vDone <= 0 ? 'disabled' : ''} aria-label="Decrease videos count">&minus;</button>
+                    <select class="mo-plan-inline-select ${vTone} js-mo-plan-select"
+                            data-offer-id="${offer.id}"
+                            data-field="video_status"
+                            aria-label="Video status for ${escapeHtml(offer.title || '')}">
+                        ${buildOpts(videoStatusOptions, vStatus)}
+                    </select>
+                    <button type="button"
+                            class="mo-asset-note-btn js-mo-asset-note-btn ${vNoteActive ? 'is-active' : ''}"
+                            data-offer-id="${offer.id}"
+                            data-note-field="video_audit_note"
+                            data-asset-label="Video Note"
+                            title="${escapeHtml(vNote || 'Add Video note')}"
+                            aria-label="Edit Video note for ${escapeHtml(offer.title || '')}">
+                        <i class="bx bx-info-circle"></i>
+                    </button>
+                    <span class="mo-stepper-group ${vIsNa ? 'is-disabled' : ''}">
+                        <button type="button" class="mo-stepper-btn js-mo-quota-step" data-offer-id="${offer.id}" data-field="videos_done" data-delta="-1" ${(vIsNa || vDone <= 0) ? 'disabled' : ''} aria-label="Decrease videos count">&minus;</button>
                         <span class="mo-stepper-val js-mo-stepper-val" data-field="videos_done">${vDone}</span>
-                        <button type="button" class="mo-stepper-btn js-mo-quota-step" data-offer-id="${offer.id}" data-field="videos_done" data-delta="1" aria-label="Increase videos count">+</button>
+                        <button type="button" class="mo-stepper-btn js-mo-quota-step" data-offer-id="${offer.id}" data-field="videos_done" data-delta="1" ${vIsNa ? 'disabled' : ''} aria-label="Increase videos count">+</button>
                     </span>
                 </div>
                 <div class="mo-plan-stepper-row">
                     <span class="mo-plan-stepper-label">Ads</span>
-                    <span class="mo-stepper-group">
-                        <button type="button" class="mo-stepper-btn js-mo-quota-step" data-offer-id="${offer.id}" data-field="ad_creatives_done" data-delta="-1" ${aDone <= 0 ? 'disabled' : ''} aria-label="Decrease ads count">&minus;</button>
+                    <select class="mo-plan-inline-select ${aTone} js-mo-plan-select"
+                            data-offer-id="${offer.id}"
+                            data-field="ad_creative_status"
+                            aria-label="Ad Creative status for ${escapeHtml(offer.title || '')}">
+                        ${buildOpts(adCreativeStatusOptions, aStatus)}
+                    </select>
+                    <button type="button"
+                            class="mo-asset-note-btn js-mo-asset-note-btn ${aNoteActive ? 'is-active' : ''}"
+                            data-offer-id="${offer.id}"
+                            data-note-field="ad_creative_audit_note"
+                            data-asset-label="Ad Creative Note"
+                            title="${escapeHtml(aNote || 'Add Ad Creative note')}"
+                            aria-label="Edit Ad Creative note for ${escapeHtml(offer.title || '')}">
+                        <i class="bx bx-info-circle"></i>
+                    </button>
+                    <span class="mo-stepper-group ${aIsNa ? 'is-disabled' : ''}">
+                        <button type="button" class="mo-stepper-btn js-mo-quota-step" data-offer-id="${offer.id}" data-field="ad_creatives_done" data-delta="-1" ${(aIsNa || aDone <= 0) ? 'disabled' : ''} aria-label="Decrease ads count">&minus;</button>
                         <span class="mo-stepper-val js-mo-stepper-val" data-field="ad_creatives_done">${aDone}</span>
-                        <button type="button" class="mo-stepper-btn js-mo-quota-step" data-offer-id="${offer.id}" data-field="ad_creatives_done" data-delta="1" aria-label="Increase ads count">+</button>
+                        <button type="button" class="mo-stepper-btn js-mo-quota-step" data-offer-id="${offer.id}" data-field="ad_creatives_done" data-delta="1" ${aIsNa ? 'disabled' : ''} aria-label="Increase ads count">+</button>
                     </span>
                 </div>
             `;
@@ -5692,6 +6292,16 @@
                     fixEl.classList.toggle('d-none', updatedOffer.flyer_status !== 'fix_needed');
                     fixEl.title = updatedOffer.flyer_audit_note || 'Graphic post needs revision';
                 }
+                const vidFixEl = cardCol.querySelector('.js-mo-card-video-fix');
+                if (vidFixEl) {
+                    vidFixEl.classList.toggle('d-none', Boolean(updatedOffer.is_shared_quota) || updatedOffer.video_status !== 'fix_needed');
+                    vidFixEl.title = updatedOffer.video_audit_note || 'Video needs revision';
+                }
+                const adFixEl = cardCol.querySelector('.js-mo-card-ad-fix');
+                if (adFixEl) {
+                    adFixEl.classList.toggle('d-none', Boolean(updatedOffer.is_shared_quota) || updatedOffer.ad_creative_status !== 'fix_needed');
+                    adFixEl.title = updatedOffer.ad_creative_audit_note || 'Ad creative needs revision';
+                }
             }
 
             // Sync Plan Board Row
@@ -5712,12 +6322,12 @@
                         if (tone) sel.classList.add(tone);
                     }
                 });
-                const gpNoteDot = row.querySelector('.js-mo-plan-gp-note');
-                if (gpNoteDot) {
+                const gpNoteBtn = row.querySelector('.js-mo-plan-gp-note');
+                if (gpNoteBtn) {
                     const note = String(updatedOffer.flyer_audit_note || '').trim();
-                    gpNoteDot.classList.toggle('d-none', !note);
-                    gpNoteDot.title = note;
-                    gpNoteDot.setAttribute('data-tooltip', note);
+                    const active = Boolean(note) || updatedOffer.flyer_status === 'fix_needed';
+                    gpNoteBtn.classList.toggle('is-active', active);
+                    gpNoteBtn.title = note || 'Add Graphic Post note';
                 }
                 renderPlanRowFlyerCell(row, updatedOffer);
                 renderPlanRowQuotasCell(row, updatedOffer);
@@ -5957,9 +6567,73 @@
             if (activeFlyerPreviewOffer) removeOfferFlyer(activeFlyerPreviewOffer.id);
         });
 
-        // Layered Escape key handling: Channel Popover, Graphic Post Preview, Lightbox, then Playbook Drawer
+        // Synced Playbook Drawer -> Production Assets inline selects, steppers, and notes
+        document.getElementById('moDetailsAssetsSection')?.addEventListener('change', async (e) => {
+            const sel = e.target.closest('.js-mo-drawer-asset-select');
+            if (!sel || !activeDrawerOffer) return;
+            const field = sel.dataset.field;
+            const value = sel.value;
+            sel.disabled = true;
+            try {
+                await patchOfferPlan(activeDrawerOffer.id, { [field]: value }, 'Saved');
+            } catch (err) {
+                if (activeDrawerOffer && activeDrawerOffer[field]) sel.value = activeDrawerOffer[field];
+                showMoToast(err?.message || 'Unable to update status.');
+            } finally {
+                sel.disabled = false;
+            }
+        });
+
+        document.getElementById('moDetailsAssetsSection')?.addEventListener('click', async (e) => {
+            const stepBtn = e.target.closest('.js-mo-drawer-step');
+            if (!stepBtn || stepBtn.disabled || !activeDrawerOffer) return;
+            const field = stepBtn.dataset.field;
+            const delta = Number(stepBtn.dataset.delta || 0);
+            if (!field || !delta) return;
+            const nextVal = Math.max(0, (Number(activeDrawerOffer[field]) || 0) + delta);
+            stepBtn.disabled = true;
+            try {
+                await patchOfferPlan(activeDrawerOffer.id, { [field]: nextVal });
+            } catch (err) {
+                showMoToast(err?.message || 'Unable to update count.');
+            } finally {
+                stepBtn.disabled = false;
+            }
+        });
+
+        document.querySelectorAll('.js-mo-drawer-asset-note').forEach(inp => {
+            const commitDrawerNote = async () => {
+                if (!activeDrawerOffer) return;
+                const field = inp.dataset.field;
+                const clean = inp.value.trim();
+                const prev = String(inp.dataset.savedVal || '').trim();
+                if (clean === prev) return;
+                inp.disabled = true;
+                try {
+                    await patchOfferPlan(activeDrawerOffer.id, { [field]: clean !== '' ? clean : null }, clean !== '' ? 'Note saved' : 'Note cleared');
+                } catch (err) {
+                    inp.value = inp.dataset.savedVal || '';
+                    showMoToast(err?.message || 'Unable to save note.');
+                } finally {
+                    inp.disabled = false;
+                }
+            };
+            inp.addEventListener('blur', commitDrawerNote);
+            inp.addEventListener('keydown', (e) => {
+                if (e.key === 'Enter') {
+                    e.preventDefault();
+                    inp.blur();
+                }
+            });
+        });
+
+        // Layered Escape key handling: Asset Note Popover, Channel Popover, Graphic Post Preview, Lightbox, then Playbook Drawer
         document.addEventListener('keydown', (e) => {
             if (e.key !== 'Escape') return;
+            if (assetNotePopover && !assetNotePopover.classList.contains('d-none')) {
+                closeAssetNotePopover();
+                return;
+            }
             if (channelPopover && !channelPopover.classList.contains('d-none')) {
                 closeChannelPopover();
                 return;
@@ -6929,6 +7603,8 @@
         const serviceItemsContainer = document.getElementById('moServiceItemsContainer');
         const addServiceItemBtn = document.getElementById('moAddServiceItemBtn');
         const modalClearGpNoteBtn = document.getElementById('moModalClearGpNoteBtn');
+        const modalClearVideoNoteBtn = document.getElementById('moModalClearVideoNoteBtn');
+        const modalClearAdNoteBtn = document.getElementById('moModalClearAdNoteBtn');
 
         function setModalChannels(channels) {
             const list = Array.isArray(channels) && channels.length > 0 ? channels : ['Organic'];
@@ -6996,6 +7672,20 @@
             if (noteTa) noteTa.value = '';
             modalClearGpNoteBtn.classList.add('d-none');
         });
+        modalClearVideoNoteBtn?.addEventListener('click', () => {
+            const stSel = document.getElementById('moModalVideoStatus');
+            const noteTa = document.getElementById('moModalVideoAuditNote');
+            if (stSel) stSel.value = 'ready';
+            if (noteTa) noteTa.value = '';
+            modalClearVideoNoteBtn.classList.add('d-none');
+        });
+        modalClearAdNoteBtn?.addEventListener('click', () => {
+            const stSel = document.getElementById('moModalAdStatus');
+            const noteTa = document.getElementById('moModalAdAuditNote');
+            if (stSel) stSel.value = 'ready';
+            if (noteTa) noteTa.value = '';
+            modalClearAdNoteBtn.classList.add('d-none');
+        });
 
         window.openMonthlyOfferCreateModal = function () {
             if (!modalEl || !formEl) return;
@@ -7024,6 +7714,12 @@
             if (document.getElementById('moModalGpStatus')) document.getElementById('moModalGpStatus').value = 'to_design';
             if (document.getElementById('moModalGpAuditNote')) document.getElementById('moModalGpAuditNote').value = '';
             modalClearGpNoteBtn?.classList.add('d-none');
+            if (document.getElementById('moModalVideoStatus')) document.getElementById('moModalVideoStatus').value = 'to_shoot';
+            if (document.getElementById('moModalVideoAuditNote')) document.getElementById('moModalVideoAuditNote').value = '';
+            modalClearVideoNoteBtn?.classList.add('d-none');
+            if (document.getElementById('moModalAdStatus')) document.getElementById('moModalAdStatus').value = 'to_build';
+            if (document.getElementById('moModalAdAuditNote')) document.getElementById('moModalAdAuditNote').value = '';
+            modalClearAdNoteBtn?.classList.add('d-none');
             document.getElementById('moBranchScope').value = 'all';
             document.getElementById('moValidFrom').value = '{{ $todayQatar->copy()->startOfMonth()->toDateString() }}';
             document.getElementById('moValidUntil').value = '{{ $todayQatar->copy()->endOfMonth()->toDateString() }}';
@@ -7101,6 +7797,22 @@
             if (modalClearGpNoteBtn) {
                 const showClear = offer.flyer_status === 'fix_needed' || Boolean(offer.flyer_audit_note);
                 modalClearGpNoteBtn.classList.toggle('d-none', !showClear);
+            }
+            const vidStatusEl = document.getElementById('moModalVideoStatus');
+            const vidNoteEl = document.getElementById('moModalVideoAuditNote');
+            if (vidStatusEl) vidStatusEl.value = offer.video_status || 'to_shoot';
+            if (vidNoteEl) vidNoteEl.value = offer.video_audit_note || '';
+            if (modalClearVideoNoteBtn) {
+                const showClearVid = offer.video_status === 'fix_needed' || Boolean(offer.video_audit_note);
+                modalClearVideoNoteBtn.classList.toggle('d-none', !showClearVid);
+            }
+            const adStatusEl = document.getElementById('moModalAdStatus');
+            const adNoteEl = document.getElementById('moModalAdAuditNote');
+            if (adStatusEl) adStatusEl.value = offer.ad_creative_status || 'to_build';
+            if (adNoteEl) adNoteEl.value = offer.ad_creative_audit_note || '';
+            if (modalClearAdNoteBtn) {
+                const showClearAd = offer.ad_creative_status === 'fix_needed' || Boolean(offer.ad_creative_audit_note);
+                modalClearAdNoteBtn.classList.toggle('d-none', !showClearAd);
             }
             document.getElementById('moBranchScope').value = offer.branch_scope || 'all';
             document.getElementById('moValidFrom').value = offer.valid_from || '';
