@@ -101,12 +101,11 @@ class SyncDecemberSalesPlanCommand extends Command
             $resolvedChannels = ($isExisting && is_array($offer->channels) && count($offer->channels) > 0)
                 ? $offer->resolvedChannels()
                 : MonthlyOffer::normalizeChannels($def['channels'] ?? null, $def['channel_strategy']);
-            $isDefShared = ! empty($def['quota_shared_with_key']);
             $vTargetDef = (int) ($def['videos_target'] ?? 0);
             $aTargetDef = (int) ($def['ad_creatives_target'] ?? 0);
             $includesPaidDef = in_array(MonthlyOffer::CHANNEL_PAID_ADS, $resolvedChannels, true);
-            $defaultVideoStatus = (! $isDefShared && $vTargetDef === 0) ? MonthlyOffer::VIDEO_NA : MonthlyOffer::VIDEO_TO_SHOOT;
-            $defaultAdStatus = (! $isDefShared && ! $includesPaidDef && $aTargetDef === 0) ? MonthlyOffer::AD_CREATIVE_NA : MonthlyOffer::AD_CREATIVE_TO_BUILD;
+            $defaultVideoStatus = (! $includesPaidDef && $vTargetDef === 0) ? MonthlyOffer::VIDEO_NA : MonthlyOffer::VIDEO_TO_SHOOT;
+            $defaultAdStatus = (! $includesPaidDef && $aTargetDef === 0) ? MonthlyOffer::AD_CREATIVE_NA : MonthlyOffer::AD_CREATIVE_TO_BUILD;
 
             $payload = [
                 'title' => $isExisting ? $offer->title : $def['title'],
@@ -146,6 +145,7 @@ class SyncDecemberSalesPlanCommand extends Command
                 'ad_creatives_done' => $isExisting ? (int) ($offer->ad_creatives_done ?? 0) : 0,
                 'ad_creatives_target' => $aTargetDef,
                 'ad_creative_status' => ($isExisting && filled($offer->ad_creative_status)) ? $offer->ad_creative_status : $defaultAdStatus,
+                'quota_shared_with_offer_id' => null,
                 'is_active' => $isExisting ? (bool) $offer->is_active : true,
             ];
 
@@ -166,22 +166,6 @@ class SyncDecemberSalesPlanCommand extends Command
 
             $lookupBySlug[Str::slug((string) $offer->title)] = $offer;
             $syncedByKey[$def['key']] = $offer;
-        }
-
-        // Second pass: wire shared quota parent links (e.g. Bridal Umbrella Tiers 2–5 -> Tier 1)
-        foreach ($definitions as $def) {
-            $child = $syncedByKey[$def['key']] ?? null;
-            if (! $child) {
-                continue;
-            }
-            $parentKey = $def['quota_shared_with_key'] ?? null;
-            $parentId = ($parentKey && isset($syncedByKey[$parentKey]))
-                ? (int) $syncedByKey[$parentKey]->id
-                : null;
-
-            if ($child->quota_shared_with_offer_id !== $parentId) {
-                $child->update(['quota_shared_with_offer_id' => $parentId]);
-            }
         }
 
         $this->info("December {$year} Sales Plan synced cleanly: {$createdCount} created, {$updatedCount} enriched (" . count($syncedByKey) . ' total plan offers).');

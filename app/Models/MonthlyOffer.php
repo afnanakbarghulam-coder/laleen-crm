@@ -775,29 +775,26 @@ class MonthlyOffer extends Model
                 }
             }
 
-            // Shared umbrella tiers (e.g. Bridal tiers linked to parent) do not double-count video/ad metrics
-            if (! $offer->isSharedQuota()) {
-                $vStatus = (string) ($offer->video_status ?: self::VIDEO_TO_SHOOT);
-                if ($vStatus !== self::VIDEO_NA) {
-                    $videosApplicable++;
-                    if ($vStatus === self::VIDEO_READY) {
-                        $videosReady++;
-                    } elseif ($vStatus === self::VIDEO_FIX_NEEDED) {
-                        $videosFixNeeded++;
-                    }
-                    $videosDone += max(0, (int) ($offer->videos_done ?? 0));
+            $vStatus = (string) ($offer->video_status ?: self::VIDEO_TO_SHOOT);
+            if ($vStatus !== self::VIDEO_NA) {
+                $videosApplicable++;
+                if ($vStatus === self::VIDEO_READY) {
+                    $videosReady++;
+                } elseif ($vStatus === self::VIDEO_FIX_NEEDED) {
+                    $videosFixNeeded++;
                 }
+                $videosDone += max(0, (int) ($offer->videos_done ?? 0));
+            }
 
-                $aStatus = (string) ($offer->ad_creative_status ?: self::AD_CREATIVE_TO_BUILD);
-                if ($aStatus !== self::AD_CREATIVE_NA) {
-                    $adsApplicable++;
-                    if ($aStatus === self::AD_CREATIVE_READY) {
-                        $adsReady++;
-                    } elseif ($aStatus === self::AD_CREATIVE_FIX_NEEDED) {
-                        $adsFixNeeded++;
-                    }
-                    $adsDone += max(0, (int) ($offer->ad_creatives_done ?? 0));
+            $aStatus = (string) ($offer->ad_creative_status ?: self::AD_CREATIVE_TO_BUILD);
+            if ($aStatus !== self::AD_CREATIVE_NA) {
+                $adsApplicable++;
+                if ($aStatus === self::AD_CREATIVE_READY) {
+                    $adsReady++;
+                } elseif ($aStatus === self::AD_CREATIVE_FIX_NEEDED) {
+                    $adsFixNeeded++;
                 }
+                $adsDone += max(0, (int) ($offer->ad_creatives_done ?? 0));
             }
 
             $wStatus = (string) ($offer->workflow_status ?: self::WORKFLOW_TO_SETUP);
@@ -1565,10 +1562,6 @@ class MonthlyOffer extends Model
             'ad_creative_status' => $this->ad_creative_status ?: self::AD_CREATIVE_TO_BUILD,
             'ad_creative_status_label' => $this->adCreativeStatusLabel(),
             'ad_creative_audit_note' => $this->ad_creative_audit_note,
-            'quota_shared_with_offer_id' => $this->quota_shared_with_offer_id,
-            'is_shared_quota' => $this->isSharedQuota(),
-            'shared_group_label' => $this->isSharedQuota() ? $this->shortSharedGroupLabel() : null,
-            'quota_parent_title' => $this->quotaParent?->title,
             'plan_update_url' => route('offers.plan.update', $this),
             'valid_from' => $this->valid_from?->toDateString(),
             'valid_until' => $this->valid_until?->toDateString(),

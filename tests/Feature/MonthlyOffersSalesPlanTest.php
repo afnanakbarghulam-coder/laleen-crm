@@ -107,7 +107,8 @@ class MonthlyOffersSalesPlanTest extends TestCase
                 ->assertSee('id="moChannelPopover"', false)
                 ->assertSee('id="moAssetNotePopover"', false)
                 ->assertSee('id="moDetailsAssetsSection"', false)
-                ->assertSee('Shared &middot; Bridal &amp; Glam', false)
+                ->assertDontSee('Shared &middot; Bridal &amp; Glam', false)
+                ->assertDontSee('mo-shared-quota-pill', false)
                 ->assertSee('Sales Playbook')
                 ->assertSee('Offer Details')
                 ->assertSee('Services Included')
@@ -185,10 +186,9 @@ class MonthlyOffersSalesPlanTest extends TestCase
             ->assertJsonPath('offer.flyer_status', 'ready')
             ->assertJsonPath('offer.flyer_audit_note', null);
 
-        // Even very large uncapped counts (e.g., 750) on non-shared offers persist and sum cleanly,
-        // while shared umbrella child rows (Royal Bridal -> Complete Bridal) never double-count in top metrics.
+        // Even very large uncapped counts (e.g., 750) on Makeup/Bridal offers persist and sum uniformly across the board
         $this->actingAs($this->opsLead)
-            ->patchJson(route('offers.plan.update', $hairColor), [
+            ->patchJson(route('offers.plan.update', $royalBridal), [
                 'videos_done' => 750,
                 'ad_creatives_done' => 12,
                 'video_status' => MonthlyOffer::VIDEO_READY,
@@ -202,8 +202,7 @@ class MonthlyOffersSalesPlanTest extends TestCase
             ->assertJsonPath('offer.ad_creative_status', 'ready')
             ->assertJsonPath('offer.workflow_status', 'live');
 
-        $this->assertTrue($royalBridal->isSharedQuota());
-        $royalBridal->update(['videos_done' => 99, 'ad_creatives_done' => 88]);
+        $this->assertNull($royalBridal->fresh()->quota_shared_with_offer_id);
 
         $metrics = MonthlyOffer::computePlanMetrics(MonthlyOffer::all());
         $this->assertSame(755, $metrics['videos_done']);
@@ -467,7 +466,7 @@ class MonthlyOffersSalesPlanTest extends TestCase
         $this->assertEquals(350.0, $existingPartyGlam->promo_price_qar);
         $this->assertNull($existingPartyGlam->price_label);
         $this->assertSame('350 QAR', $existingPartyGlam->displayPriceLabel());
-        $this->assertSame($existingBridal->id, $existingPartyGlam->quota_shared_with_offer_id);
+        $this->assertNull($existingPartyGlam->quota_shared_with_offer_id);
 
         $existingWinter->refresh();
         $this->assertEquals(320.0, $existingWinter->promo_price_qar);
@@ -475,16 +474,19 @@ class MonthlyOffersSalesPlanTest extends TestCase
         $this->assertSame('320 QAR', $existingWinter->displayPriceLabel());
         $this->assertSame(['Paid ads'], $existingWinter->channels);
 
-        // Verify aligned December Sales Plan prices, shared quotas, and the 3 exact replacement offers
+        // Verify aligned December Sales Plan prices, independent Makeup/Bridal offers (no shared quota links), and replacement offers
         $royalBridal = MonthlyOffer::where('title', 'Royal Bridal / Reception Complete')->firstOrFail();
         $this->assertEquals(800.0, $royalBridal->promo_price_qar);
         $this->assertSame('800 QAR', $royalBridal->price_label);
-        $this->assertSame($existingBridal->id, $royalBridal->quota_shared_with_offer_id);
+        $this->assertNull($royalBridal->quota_shared_with_offer_id);
 
         $nikah = MonthlyOffer::where('title', 'Signature Nikah Makeup & Bridal Hairstyle')->firstOrFail();
         $this->assertEquals(650.0, $nikah->promo_price_qar);
         $this->assertSame('650 QAR', $nikah->price_label);
-        $this->assertSame($existingBridal->id, $nikah->quota_shared_with_offer_id);
+        $this->assertNull($nikah->quota_shared_with_offer_id);
+
+        $simpleMakeup = MonthlyOffer::where('title', 'Simple Makeup Finish')->firstOrFail();
+        $this->assertNull($simpleMakeup->quota_shared_with_offer_id);
 
         $globalColor = MonthlyOffer::where('title', 'Global Hair Color & Gloss Refresh')->firstOrFail();
         $this->assertEquals(150.0, $globalColor->promo_price_qar);
@@ -694,21 +696,29 @@ class MonthlyOffersSalesPlanTest extends TestCase
         $this->assertDatabaseMissing('monthly_offers', ['id' => $childOffer->id]);
     }
 
-    public function test_video_and_ad_creative_statuses_audit_notes_validation_rbac_and_zero_double_counting_metrics(): void
+    public function test_video_and_ad_creative_statuses_audit_notes_validation_rbac_and_uniform_independent_metrics(): void
     {
         $this->artisan('offers:sync-december-plan', ['--year' => 2026])->assertSuccessful();
 
         $haircut = MonthlyOffer::where('title', 'Signature Haircut & Blowdry Setting + 1 Free Service')->firstOrFail();
         $completeBridal = MonthlyOffer::where('title', 'Complete Bridal Full Package (Prep + Wedding Day)')->firstOrFail();
         $royalBridal = MonthlyOffer::where('title', 'Royal Bridal / Reception Complete')->firstOrFail();
+        $nikah = MonthlyOffer::where('title', 'Signature Nikah Makeup & Bridal Hairstyle')->firstOrFail();
+        $simpleMakeup = MonthlyOffer::where('title', 'Simple Makeup Finish')->firstOrFail();
         $facials = MonthlyOffer::where('title', 'Facials')->firstOrFail();
 
-        // Sync smart defaults: Facials (stories_only, 0 targets) defaults to video=na, ad=na; Haircut defaults to to_shoot / to_build
+        // Every Makeup/Bridal offer is completely independent (zero shared-quota links) with standard defaults
+        foreach ([$completeBridal, $royalBridal, $nikah, $simpleMakeup] as $makeupOffer) {
+            $this->assertNull($makeupOffer->quota_shared_with_offer_id);
+            $this->assertSame(MonthlyOffer::VIDEO_TO_SHOOT, $makeupOffer->video_status);
+            $this->assertSame(MonthlyOffer::AD_CREATIVE_TO_BUILD, $makeupOffer->ad_creative_status);
+        }
+
+        // Non-paid stories-only offer with 0 targets defaults cleanly to N/A
         $this->assertSame(MonthlyOffer::VIDEO_TO_SHOOT, $haircut->video_status);
         $this->assertSame(MonthlyOffer::AD_CREATIVE_TO_BUILD, $haircut->ad_creative_status);
         $this->assertSame(MonthlyOffer::VIDEO_NA, $facials->video_status);
         $this->assertSame(MonthlyOffer::AD_CREATIVE_NA, $facials->ad_creative_status);
-        $this->assertSame($completeBridal->id, $royalBridal->quota_shared_with_offer_id);
 
         // 1. Authorized editors update video_status, video_audit_note, ad_creative_status, ad_creative_audit_note cleanly
         $this->actingAs($this->socialEditor)
@@ -737,7 +747,7 @@ class MonthlyOffersSalesPlanTest extends TestCase
         $this->assertSame('fix_needed', $haircut->ad_creative_status);
         $this->assertSame('Update CTA button to Book Now on WhatsApp', $haircut->ad_creative_audit_note);
 
-        // 2. Clearing notes via blank string stores null cleanly; marking ready updates metrics
+        // 2. Makeup offers (Complete Bridal, Simple Makeup Finish, Signature Nikah) update independently and count uniformly
         $this->actingAs($this->marketing)
             ->patchJson(route('offers.plan.update', $completeBridal), [
                 'video_status' => MonthlyOffer::VIDEO_READY,
@@ -753,6 +763,33 @@ class MonthlyOffersSalesPlanTest extends TestCase
             ->assertJsonPath('offer.ad_creative_status', 'ready')
             ->assertJsonPath('offer.ad_creative_audit_note', null);
 
+        $this->actingAs($this->socialEditor)
+            ->patchJson(route('offers.plan.update', $simpleMakeup), [
+                'video_status' => MonthlyOffer::VIDEO_READY,
+                'video_audit_note' => 'Soft glam reel finalized',
+                'ad_creative_status' => MonthlyOffer::AD_CREATIVE_FIX_NEEDED,
+                'ad_creative_audit_note' => 'Add 250 QAR price badge',
+                'videos_done' => 1,
+                'ad_creatives_done' => 2,
+            ])
+            ->assertOk()
+            ->assertJsonPath('offer.video_status', 'ready')
+            ->assertJsonPath('offer.video_audit_note', 'Soft glam reel finalized')
+            ->assertJsonPath('offer.ad_creative_status', 'fix_needed')
+            ->assertJsonPath('offer.videos_done', 1)
+            ->assertJsonPath('offer.ad_creatives_done', 2);
+
+        $this->actingAs($this->opsLead)
+            ->patchJson(route('offers.plan.update', $nikah), [
+                'video_status' => MonthlyOffer::VIDEO_FIX_NEEDED,
+                'videos_done' => 2,
+                'ad_creative_status' => MonthlyOffer::AD_CREATIVE_READY,
+                'ad_creatives_done' => 1,
+            ])
+            ->assertOk()
+            ->assertJsonPath('offer.video_status', 'fix_needed')
+            ->assertJsonPath('offer.ad_creative_status', 'ready');
+
         // 3. Invalid enum values rejected with 422
         $this->actingAs($this->admin)
             ->patchJson(route('offers.plan.update', $haircut), ['video_status' => 'invalid_video_state'])
@@ -767,7 +804,7 @@ class MonthlyOffersSalesPlanTest extends TestCase
         // 4. Unauthorized / read-only roles receive 403 Forbidden
         foreach ([$this->chatAgent, $this->salonManager, $this->salonStaff, $this->legalTeam] as $blocked) {
             $this->actingAs($blocked)
-                ->patchJson(route('offers.plan.update', $haircut), [
+                ->patchJson(route('offers.plan.update', $simpleMakeup), [
                     'video_status' => MonthlyOffer::VIDEO_READY,
                     'video_audit_note' => 'Unauthorized edit',
                     'ad_creative_status' => MonthlyOffer::AD_CREATIVE_READY,
@@ -776,32 +813,31 @@ class MonthlyOffersSalesPlanTest extends TestCase
                 ->assertForbidden();
         }
 
-        // 5. Top summary metrics & shared umbrella rows: zero double-counting even if shared child has statuses/counts
-        $royalBridal->update([
-            'video_status' => MonthlyOffer::VIDEO_FIX_NEEDED,
-            'ad_creative_status' => MonthlyOffer::AD_CREATIVE_FIX_NEEDED,
-            'videos_done' => 50,
-            'ad_creatives_done' => 60,
-        ]);
-
-        // Also put a count on an N/A offer (Facials) and confirm N/A rows are excluded from applicable denominators & counts
+        // 5. Uniform top summary metrics: ALL non-N/A offers (including Makeup/Bridal tiers) are counted uniformly; N/A excluded
         $facials->update(['videos_done' => 7, 'ad_creatives_done' => 8]);
 
-        $allOffers = MonthlyOffer::with('quotaParent')->get();
+        $allOffers = MonthlyOffer::all();
         $metrics = MonthlyOffer::computePlanMetrics($allOffers);
 
-        $this->assertSame(1, $metrics['videos_ready']);
-        $this->assertSame(1, $metrics['videos_fix_needed']);
-        $this->assertSame(5, $metrics['videos_done']); // 2 (haircut) + 3 (completeBridal); royalBridal (shared) & facials (N/A) excluded
-        $this->assertSame(1, $metrics['ad_creatives_ready']);
-        $this->assertSame(1, $metrics['ad_creatives_fix_needed']);
-        $this->assertSame(5, $metrics['ad_creatives_done']); // 1 (haircut) + 4 (completeBridal)
+        $this->assertSame(2, $metrics['videos_ready']); // completeBridal + simpleMakeup
+        $this->assertSame(2, $metrics['videos_fix_needed']); // haircut + nikah
+        $this->assertSame(8, $metrics['videos_done']); // 2 (haircut) + 3 (completeBridal) + 1 (simpleMakeup) + 2 (nikah); facials (N/A) excluded
+        $this->assertSame(2, $metrics['ad_creatives_ready']); // completeBridal + nikah
+        $this->assertSame(2, $metrics['ad_creatives_fix_needed']); // haircut + simpleMakeup
+        $this->assertSame(8, $metrics['ad_creatives_done']); // 1 (haircut) + 4 (completeBridal) + 2 (simpleMakeup) + 1 (nikah)
         $this->assertSame(
             $metrics['graphic_posts_fix_needed'] + $metrics['videos_fix_needed'] + $metrics['ad_creatives_fix_needed'],
             $metrics['asset_fixes_needed']
         );
 
-        // 6. Rendered Plan Board + Cards + Drawer + Modal expose new controls for planners and hide them from read-only roles
+        // Makeup category subset counts all 5 Makeup offers uniformly (5/5 applicable for both Vid and Ads)
+        $makeupOffers = MonthlyOffer::where('category', MonthlyOffer::CATEGORY_MAKEUP)->get();
+        $makeupMetrics = MonthlyOffer::computePlanMetrics($makeupOffers);
+        $this->assertSame(5, $makeupMetrics['offers_in_plan']);
+        $this->assertSame(5, $makeupMetrics['videos_applicable']);
+        $this->assertSame(5, $makeupMetrics['ad_creatives_applicable']);
+
+        // 6. Rendered Plan Board + Cards + Drawer + Modal expose independent controls on every Makeup row and ZERO Shared pills
         $this->actingAs($this->admin)
             ->get(route('services.index', ['tab' => 'offers', 'view' => 'plan']))
             ->assertOk()
@@ -809,13 +845,18 @@ class MonthlyOffersSalesPlanTest extends TestCase
             ->assertSee('data-field="ad_creative_status"', false)
             ->assertSee('data-note-field="video_audit_note"', false)
             ->assertSee('data-note-field="ad_creative_audit_note"', false)
+            ->assertSee('aria-label="Video status for Simple Makeup Finish"', false)
+            ->assertSee('aria-label="Ad Creative status for Simple Makeup Finish"', false)
+            ->assertSee('aria-label="Video status for Signature Nikah Makeup &amp; Bridal Hairstyle"', false)
+            ->assertSee('aria-label="Ad Creative status for Signature Nikah Makeup &amp; Bridal Hairstyle"', false)
             ->assertSee('id="moModalVideoStatus"', false)
             ->assertSee('id="moModalAdStatus"', false)
             ->assertSee('id="moDrawerVideoStatus"', false)
             ->assertSee('id="moDrawerAdStatus"', false)
             ->assertSee('Video Fix')
             ->assertSee('Ad Fix')
-            ->assertSee('Shared &middot; Bridal &amp; Glam', false);
+            ->assertDontSee('Shared &middot; Bridal &amp; Glam', false)
+            ->assertDontSee('mo-shared-quota-pill', false);
 
         $this->actingAs($this->chatAgent)
             ->get(route('offers.index'))

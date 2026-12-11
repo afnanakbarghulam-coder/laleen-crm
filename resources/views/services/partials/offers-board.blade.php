@@ -1991,25 +1991,6 @@
         pointer-events: none;
     }
 
-    .mo-shared-quota-pill {
-        display: inline-flex;
-        align-items: center;
-        gap: 5px;
-        padding: 4px 10px;
-        border-radius: 999px;
-        font-size: 11px;
-        font-weight: 600;
-        color: #b8a29a;
-        background: rgba(255, 255, 255, 0.035);
-        border: 1px solid rgba(229, 184, 168, 0.16);
-        white-space: nowrap;
-    }
-
-    .mo-shared-quota-pill i {
-        color: #d98f83;
-        font-size: 12.5px;
-    }
-
     .mo-asset-note-btn {
         display: inline-flex;
         align-items: center;
@@ -2758,8 +2739,8 @@
                         $priceParts = $offer->displayPriceParts();
                         $heroBadge = $offer->shortHeroBadge();
                         $isFlyerFixNeeded = ($offer->flyer_status === \App\Models\MonthlyOffer::FLYER_FIX_NEEDED);
-                        $isVideoFixNeeded = ! $offer->isSharedQuota() && ($offer->video_status === \App\Models\MonthlyOffer::VIDEO_FIX_NEEDED);
-                        $isAdFixNeeded = ! $offer->isSharedQuota() && ($offer->ad_creative_status === \App\Models\MonthlyOffer::AD_CREATIVE_FIX_NEEDED);
+                        $isVideoFixNeeded = ($offer->video_status === \App\Models\MonthlyOffer::VIDEO_FIX_NEEDED);
+                        $isAdFixNeeded = ($offer->ad_creative_status === \App\Models\MonthlyOffer::AD_CREATIVE_FIX_NEEDED);
                         $includedList = $offer->includedServicesList();
                         $linkedTiers = $offer->linkedTiersList();
                         $linkedTiersSummary = $offer->linkedTiersSummaryLine();
@@ -3039,7 +3020,6 @@
                         $videoNoteActive = $hasVideoNote || $vKey === 'fix_needed';
                         $hasAdNote = filled($offer->ad_creative_audit_note);
                         $adNoteActive = $hasAdNote || $aKey === 'fix_needed';
-                        $isSharedQuota = $offer->isSharedQuota();
                         $channelPillClass = static fn (string $ch): string => match ($ch) {
                             \App\Models\MonthlyOffer::CHANNEL_PAID_ADS => 'is-paid',
                             \App\Models\MonthlyOffer::CHANNEL_ORGANIC => 'is-organic',
@@ -3144,72 +3124,64 @@
                             </div>
                         </td>
 
-                        {{-- 5. Videos & Ads (Status Dropdown + Note Popover + Uncapped Steppers / Shared Umbrella Pill) --}}
+                        {{-- 5. Videos & Ads (Uniform Status Dropdown + Note Popover + Uncapped Steppers) --}}
                         <td class="mo-num js-mo-plan-quotas-cell" data-offer-id="{{ $offer->id }}">
-                            @if ($isSharedQuota)
-                                <span class="mo-shared-quota-pill"
-                                      title="Videos &amp; Ad Creatives are tracked on {{ $offer->quotaParent?->title ?? 'Parent Offer' }}">
-                                    <i class="bx bx-link-alt" aria-hidden="true"></i>
-                                    <span>Shared &middot; {{ $offer->shortSharedGroupLabel() }}</span>
+                            @php
+                                $vDone = max(0, (int) ($offer->videos_done ?? 0));
+                                $aDone = max(0, (int) ($offer->ad_creatives_done ?? 0));
+                                $vIsNa = $vKey === 'na';
+                                $aIsNa = $aKey === 'na';
+                            @endphp
+                            <div class="mo-plan-stepper-row">
+                                <span class="mo-plan-stepper-label">Vid</span>
+                                <select class="mo-plan-inline-select {{ $vTone }} js-mo-plan-select"
+                                        data-offer-id="{{ $offer->id }}"
+                                        data-field="video_status"
+                                        aria-label="Video status for {{ $offer->title }}">
+                                    @foreach ($videoStatuses as $k => $lbl)
+                                        <option value="{{ $k }}" {{ $vKey === $k ? 'selected' : '' }}>{{ $lbl }}</option>
+                                    @endforeach
+                                </select>
+                                <button type="button"
+                                        class="mo-asset-note-btn js-mo-asset-note-btn {{ $videoNoteActive ? 'is-active' : '' }}"
+                                        data-offer-id="{{ $offer->id }}"
+                                        data-note-field="video_audit_note"
+                                        data-asset-label="Video Note"
+                                        title="{{ $offer->video_audit_note ?: 'Add Video note' }}"
+                                        aria-label="Edit Video note for {{ $offer->title }}">
+                                    <i class="bx bx-info-circle"></i>
+                                </button>
+                                <span class="mo-stepper-group {{ $vIsNa ? 'is-disabled' : '' }}">
+                                    <button type="button" class="mo-stepper-btn js-mo-quota-step" data-offer-id="{{ $offer->id }}" data-field="videos_done" data-delta="-1" {{ ($vIsNa || $vDone <= 0) ? 'disabled' : '' }} aria-label="Decrease videos count">&minus;</button>
+                                    <span class="mo-stepper-val js-mo-stepper-val" data-field="videos_done">{{ $vDone }}</span>
+                                    <button type="button" class="mo-stepper-btn js-mo-quota-step" data-offer-id="{{ $offer->id }}" data-field="videos_done" data-delta="1" {{ $vIsNa ? 'disabled' : '' }} aria-label="Increase videos count">+</button>
                                 </span>
-                            @else
-                                @php
-                                    $vDone = max(0, (int) ($offer->videos_done ?? 0));
-                                    $aDone = max(0, (int) ($offer->ad_creatives_done ?? 0));
-                                    $vIsNa = $vKey === 'na';
-                                    $aIsNa = $aKey === 'na';
-                                @endphp
-                                <div class="mo-plan-stepper-row">
-                                    <span class="mo-plan-stepper-label">Vid</span>
-                                    <select class="mo-plan-inline-select {{ $vTone }} js-mo-plan-select"
-                                            data-offer-id="{{ $offer->id }}"
-                                            data-field="video_status"
-                                            aria-label="Video status for {{ $offer->title }}">
-                                        @foreach ($videoStatuses as $k => $lbl)
-                                            <option value="{{ $k }}" {{ $vKey === $k ? 'selected' : '' }}>{{ $lbl }}</option>
-                                        @endforeach
-                                    </select>
-                                    <button type="button"
-                                            class="mo-asset-note-btn js-mo-asset-note-btn {{ $videoNoteActive ? 'is-active' : '' }}"
-                                            data-offer-id="{{ $offer->id }}"
-                                            data-note-field="video_audit_note"
-                                            data-asset-label="Video Note"
-                                            title="{{ $offer->video_audit_note ?: 'Add Video note' }}"
-                                            aria-label="Edit Video note for {{ $offer->title }}">
-                                        <i class="bx bx-info-circle"></i>
-                                    </button>
-                                    <span class="mo-stepper-group {{ $vIsNa ? 'is-disabled' : '' }}">
-                                        <button type="button" class="mo-stepper-btn js-mo-quota-step" data-offer-id="{{ $offer->id }}" data-field="videos_done" data-delta="-1" {{ ($vIsNa || $vDone <= 0) ? 'disabled' : '' }} aria-label="Decrease videos count">&minus;</button>
-                                        <span class="mo-stepper-val js-mo-stepper-val" data-field="videos_done">{{ $vDone }}</span>
-                                        <button type="button" class="mo-stepper-btn js-mo-quota-step" data-offer-id="{{ $offer->id }}" data-field="videos_done" data-delta="1" {{ $vIsNa ? 'disabled' : '' }} aria-label="Increase videos count">+</button>
-                                    </span>
-                                </div>
-                                <div class="mo-plan-stepper-row">
-                                    <span class="mo-plan-stepper-label">Ads</span>
-                                    <select class="mo-plan-inline-select {{ $aTone }} js-mo-plan-select"
-                                            data-offer-id="{{ $offer->id }}"
-                                            data-field="ad_creative_status"
-                                            aria-label="Ad Creative status for {{ $offer->title }}">
-                                        @foreach ($adCreativeStatuses as $k => $lbl)
-                                            <option value="{{ $k }}" {{ $aKey === $k ? 'selected' : '' }}>{{ $lbl }}</option>
-                                        @endforeach
-                                    </select>
-                                    <button type="button"
-                                            class="mo-asset-note-btn js-mo-asset-note-btn {{ $adNoteActive ? 'is-active' : '' }}"
-                                            data-offer-id="{{ $offer->id }}"
-                                            data-note-field="ad_creative_audit_note"
-                                            data-asset-label="Ad Creative Note"
-                                            title="{{ $offer->ad_creative_audit_note ?: 'Add Ad Creative note' }}"
-                                            aria-label="Edit Ad Creative note for {{ $offer->title }}">
-                                        <i class="bx bx-info-circle"></i>
-                                    </button>
-                                    <span class="mo-stepper-group {{ $aIsNa ? 'is-disabled' : '' }}">
-                                        <button type="button" class="mo-stepper-btn js-mo-quota-step" data-offer-id="{{ $offer->id }}" data-field="ad_creatives_done" data-delta="-1" {{ ($aIsNa || $aDone <= 0) ? 'disabled' : '' }} aria-label="Decrease ads count">&minus;</button>
-                                        <span class="mo-stepper-val js-mo-stepper-val" data-field="ad_creatives_done">{{ $aDone }}</span>
-                                        <button type="button" class="mo-stepper-btn js-mo-quota-step" data-offer-id="{{ $offer->id }}" data-field="ad_creatives_done" data-delta="1" {{ $aIsNa ? 'disabled' : '' }} aria-label="Increase ads count">+</button>
-                                    </span>
-                                </div>
-                            @endif
+                            </div>
+                            <div class="mo-plan-stepper-row">
+                                <span class="mo-plan-stepper-label">Ads</span>
+                                <select class="mo-plan-inline-select {{ $aTone }} js-mo-plan-select"
+                                        data-offer-id="{{ $offer->id }}"
+                                        data-field="ad_creative_status"
+                                        aria-label="Ad Creative status for {{ $offer->title }}">
+                                    @foreach ($adCreativeStatuses as $k => $lbl)
+                                        <option value="{{ $k }}" {{ $aKey === $k ? 'selected' : '' }}>{{ $lbl }}</option>
+                                    @endforeach
+                                </select>
+                                <button type="button"
+                                        class="mo-asset-note-btn js-mo-asset-note-btn {{ $adNoteActive ? 'is-active' : '' }}"
+                                        data-offer-id="{{ $offer->id }}"
+                                        data-note-field="ad_creative_audit_note"
+                                        data-asset-label="Ad Creative Note"
+                                        title="{{ $offer->ad_creative_audit_note ?: 'Add Ad Creative note' }}"
+                                        aria-label="Edit Ad Creative note for {{ $offer->title }}">
+                                    <i class="bx bx-info-circle"></i>
+                                </button>
+                                <span class="mo-stepper-group {{ $aIsNa ? 'is-disabled' : '' }}">
+                                    <button type="button" class="mo-stepper-btn js-mo-quota-step" data-offer-id="{{ $offer->id }}" data-field="ad_creatives_done" data-delta="-1" {{ ($aIsNa || $aDone <= 0) ? 'disabled' : '' }} aria-label="Decrease ads count">&minus;</button>
+                                    <span class="mo-stepper-val js-mo-stepper-val" data-field="ad_creatives_done">{{ $aDone }}</span>
+                                    <button type="button" class="mo-stepper-btn js-mo-quota-step" data-offer-id="{{ $offer->id }}" data-field="ad_creatives_done" data-delta="1" {{ $aIsNa ? 'disabled' : '' }} aria-label="Increase ads count">+</button>
+                                </span>
+                            </div>
                         </td>
                     </tr>
                 @endforeach
@@ -3590,16 +3562,7 @@
                         </div>
                     </div>
 
-                    {{-- Shared Umbrella Notice (shown when Videos & Ads are shared with a parent offer) --}}
-                    <div id="moDrawerSharedAssetsNotice" class="mo-drawer-asset-row d-none">
-                        <div class="d-flex align-items-center justify-content-between gap-2 flex-wrap">
-                            <span class="mo-drawer-asset-label">Videos &amp; Ad Creatives</span>
-                            <span id="moDrawerSharedAssetsBadge" class="mo-shared-quota-pill"></span>
-                        </div>
-                        <div id="moDrawerSharedAssetsSub" class="small mt-1" style="color:#9e8780; font-size:11.5px;"></div>
-                    </div>
-
-                    {{-- Videos + Ad Creatives (editable when not shared) --}}
+                    {{-- Videos + Ad Creatives (uniform editable controls on every offer) --}}
                     <div id="moDrawerOwnVideoAdWrap">
                         <div class="mo-drawer-asset-row">
                             <div class="mo-drawer-asset-top">
@@ -4480,23 +4443,20 @@
                     else if (gp === 'fix_needed') gpFix++;
                 }
 
-                // Shared umbrella tiers do not double-count Videos & Ad Creatives
-                if (!o.is_shared_quota) {
-                    const vs = o.video_status || 'to_shoot';
-                    if (vs !== 'na') {
-                        vidApplicable++;
-                        if (vs === 'ready') vidReady++;
-                        else if (vs === 'fix_needed') vidFix++;
-                        vidDone += Math.max(0, Number(o.videos_done) || 0);
-                    }
+                const vs = o.video_status || 'to_shoot';
+                if (vs !== 'na') {
+                    vidApplicable++;
+                    if (vs === 'ready') vidReady++;
+                    else if (vs === 'fix_needed') vidFix++;
+                    vidDone += Math.max(0, Number(o.videos_done) || 0);
+                }
 
-                    const as = o.ad_creative_status || 'to_build';
-                    if (as !== 'na') {
-                        adsApplicable++;
-                        if (as === 'ready') adsReady++;
-                        else if (as === 'fix_needed') adsFix++;
-                        adsDone += Math.max(0, Number(o.ad_creatives_done) || 0);
-                    }
+                const as = o.ad_creative_status || 'to_build';
+                if (as !== 'na') {
+                    adsApplicable++;
+                    if (as === 'ready') adsReady++;
+                    else if (as === 'fix_needed') adsFix++;
+                    adsDone += Math.max(0, Number(o.ad_creatives_done) || 0);
                 }
 
                 const wf = o.workflow_status || 'to_setup';
@@ -5216,53 +5176,32 @@
                 applyDrawerSelect('moDrawerGpStatus', 'flyer_status', offer.flyer_status || 'to_design');
                 setDrawerNote('moDrawerGpNote', offer.flyer_audit_note || '');
 
-                const sharedNotice = document.getElementById('moDrawerSharedAssetsNotice');
-                const sharedBadge = document.getElementById('moDrawerSharedAssetsBadge');
-                const sharedSub = document.getElementById('moDrawerSharedAssetsSub');
-                const ownWrap = document.getElementById('moDrawerOwnVideoAdWrap');
+                const vStatus = offer.video_status || 'to_shoot';
+                const aStatus = offer.ad_creative_status || 'to_build';
+                const vDone = Math.max(0, Number(offer.videos_done) || 0);
+                const aDone = Math.max(0, Number(offer.ad_creatives_done) || 0);
+                const vIsNa = vStatus === 'na';
+                const aIsNa = aStatus === 'na';
 
-                if (offer.is_shared_quota) {
-                    sharedNotice?.classList.remove('d-none');
-                    ownWrap?.classList.add('d-none');
-                    if (sharedBadge) {
-                        sharedBadge.innerHTML = `<i class="bx bx-link-alt" aria-hidden="true"></i><span>Shared &middot; ${escapeHtml(offer.shared_group_label || 'Parent')}</span>`;
-                    }
-                    if (sharedSub) {
-                        sharedSub.textContent = offer.quota_parent_title
-                            ? `Videos & Ad Creatives are tracked on "${offer.quota_parent_title}".`
-                            : 'Videos & Ad Creatives are tracked on the linked umbrella offer.';
-                    }
-                } else {
-                    sharedNotice?.classList.add('d-none');
-                    ownWrap?.classList.remove('d-none');
+                applyDrawerSelect('moDrawerVideoStatus', 'video_status', vStatus);
+                setDrawerNote('moDrawerVideoNote', offer.video_audit_note || '');
+                const vCountEl = document.getElementById('moDrawerVideoCount');
+                if (vCountEl) vCountEl.textContent = String(vDone);
+                document.getElementById('moDrawerVideoStepperGroup')?.classList.toggle('is-disabled', vIsNa);
+                const vDec = document.getElementById('moDrawerVideoDecBtn');
+                const vInc = document.getElementById('moDrawerVideoIncBtn');
+                if (vDec) vDec.disabled = vIsNa || vDone <= 0;
+                if (vInc) vInc.disabled = vIsNa;
 
-                    const vStatus = offer.video_status || 'to_shoot';
-                    const aStatus = offer.ad_creative_status || 'to_build';
-                    const vDone = Math.max(0, Number(offer.videos_done) || 0);
-                    const aDone = Math.max(0, Number(offer.ad_creatives_done) || 0);
-                    const vIsNa = vStatus === 'na';
-                    const aIsNa = aStatus === 'na';
-
-                    applyDrawerSelect('moDrawerVideoStatus', 'video_status', vStatus);
-                    setDrawerNote('moDrawerVideoNote', offer.video_audit_note || '');
-                    const vCountEl = document.getElementById('moDrawerVideoCount');
-                    if (vCountEl) vCountEl.textContent = String(vDone);
-                    document.getElementById('moDrawerVideoStepperGroup')?.classList.toggle('is-disabled', vIsNa);
-                    const vDec = document.getElementById('moDrawerVideoDecBtn');
-                    const vInc = document.getElementById('moDrawerVideoIncBtn');
-                    if (vDec) vDec.disabled = vIsNa || vDone <= 0;
-                    if (vInc) vInc.disabled = vIsNa;
-
-                    applyDrawerSelect('moDrawerAdStatus', 'ad_creative_status', aStatus);
-                    setDrawerNote('moDrawerAdNote', offer.ad_creative_audit_note || '');
-                    const aCountEl = document.getElementById('moDrawerAdCount');
-                    if (aCountEl) aCountEl.textContent = String(aDone);
-                    document.getElementById('moDrawerAdStepperGroup')?.classList.toggle('is-disabled', aIsNa);
-                    const aDec = document.getElementById('moDrawerAdDecBtn');
-                    const aInc = document.getElementById('moDrawerAdIncBtn');
-                    if (aDec) aDec.disabled = aIsNa || aDone <= 0;
-                    if (aInc) aInc.disabled = aIsNa;
-                }
+                applyDrawerSelect('moDrawerAdStatus', 'ad_creative_status', aStatus);
+                setDrawerNote('moDrawerAdNote', offer.ad_creative_audit_note || '');
+                const aCountEl = document.getElementById('moDrawerAdCount');
+                if (aCountEl) aCountEl.textContent = String(aDone);
+                document.getElementById('moDrawerAdStepperGroup')?.classList.toggle('is-disabled', aIsNa);
+                const aDec = document.getElementById('moDrawerAdDecBtn');
+                const aInc = document.getElementById('moDrawerAdIncBtn');
+                if (aDec) aDec.disabled = aIsNa || aDone <= 0;
+                if (aInc) aInc.disabled = aIsNa;
             }
         }
 
@@ -6179,18 +6118,6 @@
             const cell = row?.querySelector('.js-mo-plan-quotas-cell');
             if (!cell || !offer) return;
 
-            if (offer.is_shared_quota) {
-                const parentTitle = offer.quota_parent_title || 'Parent Offer';
-                const groupLabel = offer.shared_group_label || 'Parent';
-                cell.innerHTML = `
-                    <span class="mo-shared-quota-pill" title="Videos &amp; Ad Creatives are tracked on ${escapeHtml(parentTitle)}">
-                        <i class="bx bx-link-alt" aria-hidden="true"></i>
-                        <span>Shared &middot; ${escapeHtml(groupLabel)}</span>
-                    </span>
-                `;
-                return;
-            }
-
             const vDone = Math.max(0, Number(offer.videos_done || 0));
             const aDone = Math.max(0, Number(offer.ad_creatives_done || 0));
             const vStatus = offer.video_status || 'to_shoot';
@@ -6294,12 +6221,12 @@
                 }
                 const vidFixEl = cardCol.querySelector('.js-mo-card-video-fix');
                 if (vidFixEl) {
-                    vidFixEl.classList.toggle('d-none', Boolean(updatedOffer.is_shared_quota) || updatedOffer.video_status !== 'fix_needed');
+                    vidFixEl.classList.toggle('d-none', updatedOffer.video_status !== 'fix_needed');
                     vidFixEl.title = updatedOffer.video_audit_note || 'Video needs revision';
                 }
                 const adFixEl = cardCol.querySelector('.js-mo-card-ad-fix');
                 if (adFixEl) {
-                    adFixEl.classList.toggle('d-none', Boolean(updatedOffer.is_shared_quota) || updatedOffer.ad_creative_status !== 'fix_needed');
+                    adFixEl.classList.toggle('d-none', updatedOffer.ad_creative_status !== 'fix_needed');
                     adFixEl.title = updatedOffer.ad_creative_audit_note || 'Ad creative needs revision';
                 }
             }
