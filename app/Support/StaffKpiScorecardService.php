@@ -1252,6 +1252,7 @@ class StaffKpiScorecardService
         return [
             'owner' => $owner,
             'role' => $role,
+            'agent_user_id' => $agentUserIds->first(),
             'daily_target' => $dailyTarget,
             'today_bookings' => $todayBookings,
             'today_pending_time_count' => $todayPendingTimeCount,
@@ -3755,7 +3756,19 @@ class StaffKpiScorecardService
         $passing = (int) ($agent['passing_kpis_count'] ?? ($bkPass ? 1 : 0));
         $total = (int) ($agent['total_kpis_count'] ?? 1);
 
-        $agentsUrl = $this->safeUrl($viewer, 'kpis', 'kpi.agents.index', ['month' => $ctx['month']]);
+        $agentsQuery = ['month' => $ctx['month']];
+        if (!empty($agent['agent_user_id'])) {
+            $agentsQuery['agent'] = (int) $agent['agent_user_id'];
+        } elseif (trim($ownerName) !== '') {
+            $agentsQuery['agent'] = strtolower(explode(' ', trim($ownerName))[0]);
+        }
+        if (!empty($ctx['period_start'])) {
+            $agentsQuery['from'] = $ctx['period_start'];
+        }
+        if (!empty($ctx['period_end'])) {
+            $agentsQuery['to'] = $ctx['period_end'];
+        }
+        $agentsUrl = $this->safeUrl($viewer, 'kpis', 'kpi.agents.index', $agentsQuery);
 
         return [
             'owner_key' => $ownerKey,

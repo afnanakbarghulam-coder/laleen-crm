@@ -3043,7 +3043,7 @@ class AppointmentController extends Controller
 
         if ($view === 'month') {
             $rangeStart = $anchor->copy()->startOfMonth()->startOfWeek(Carbon::SUNDAY);
-            $rangeEnd = $anchor->copy()->endOfMonth()->endOfWeek(Carbon::SUNDAY)->endOfDay();
+            $rangeEnd = $anchor->copy()->endOfMonth()->endOfWeek(Carbon::SATURDAY)->endOfDay();
         } elseif ($view === 'week') {
             $rangeStart = $anchor->copy()->startOfWeek(Carbon::MONDAY);
             $rangeEnd = $rangeStart->copy()->endOfWeek(Carbon::SUNDAY)->endOfDay();
@@ -3141,15 +3141,17 @@ class AppointmentController extends Controller
 
         if ($view === 'month') {
             $monthStart = $anchor->copy()->startOfMonth()->startOfWeek(Carbon::SUNDAY);
-            $monthEnd = $anchor->copy()->endOfMonth()->endOfWeek(Carbon::SUNDAY);
+            $monthEnd = $anchor->copy()->endOfMonth()->endOfWeek(Carbon::SATURDAY);
             $currentMonth = $anchor->month;
+            $todayQatar = now('Asia/Qatar')->startOfDay();
 
             $days = [];
             for ($d = $monthStart->copy(); $d->lte($monthEnd); $d->addDay()) {
                 $days[] = [
                     'date' => $d->format('Y-m-d'),
                     'day_num' => $d->format('j'),
-                    'is_today' => $d->isSameDay(now()),
+                    'is_today' => $d->isSameDay($todayQatar),
+                    'is_past' => $d->lt($todayQatar),
                     'in_month' => $d->month === $currentMonth,
                 ];
             }

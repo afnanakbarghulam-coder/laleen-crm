@@ -145,12 +145,184 @@
         border-color: rgba(217, 143, 131,0.32);
     }
 
+    .cal-date-picker-wrap {
+        position: relative;
+        display: inline-flex;
+        align-items: center;
+    }
+
     .cal-date-label {
         font-weight: 700;
         font-size: 16px;
         color: var(--cal-ink);
         min-width: 170px;
         letter-spacing: -.01em;
+    }
+
+    .cal-date-trigger {
+        display: inline-flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        min-width: 170px;
+        height: 38px;
+        padding: 0 12px;
+        border-radius: 9px;
+        border: 1px solid transparent;
+        background: transparent;
+        cursor: pointer;
+        transition: background .15s ease, border-color .15s ease, color .15s ease;
+    }
+
+    .cal-date-trigger:hover,
+    .cal-date-trigger[aria-expanded="true"] {
+        background: rgba(217, 143, 131, 0.08);
+        border-color: var(--cal-border-strong);
+        color: #f8efe6;
+    }
+
+    .cal-date-caret {
+        font-size: 16px;
+        color: var(--cal-muted);
+        transition: transform .15s ease;
+    }
+
+    .cal-date-trigger[aria-expanded="true"] .cal-date-caret {
+        transform: rotate(180deg);
+    }
+
+    .cal-month-jump-popover {
+        position: absolute;
+        top: calc(100% + 8px);
+        left: 0;
+        z-index: 60;
+        width: 268px;
+        padding: 12px;
+        border-radius: 14px;
+        background: linear-gradient(180deg, #24191c 0%, #171113 100%);
+        border: 1px solid rgba(229, 184, 168, 0.24);
+        box-shadow: 0 18px 44px rgba(0, 0, 0, 0.6);
+    }
+
+    .cal-jump-year-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin-bottom: 10px;
+    }
+
+    .cal-jump-year-btn {
+        width: 30px;
+        height: 30px;
+        border-radius: 8px;
+        border: 1px solid rgba(255, 255, 255, 0.08);
+        background: rgba(255, 255, 255, 0.03);
+        color: #d9c3ba;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+        padding: 0;
+        transition: background .14s ease, color .14s ease, border-color .14s ease;
+    }
+
+    .cal-jump-year-btn:hover {
+        background: rgba(217, 143, 131, 0.16);
+        border-color: rgba(229, 184, 168, 0.35);
+        color: #f8efe6;
+    }
+
+    .cal-jump-year-label {
+        font-size: 14px;
+        font-weight: 700;
+        color: #f8efe6;
+        letter-spacing: 0.02em;
+    }
+
+    .cal-jump-months-grid {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 6px;
+    }
+
+    .cal-jump-month-btn {
+        height: 34px;
+        border-radius: 8px;
+        border: 1px solid rgba(255, 255, 255, 0.06);
+        background: rgba(255, 255, 255, 0.025);
+        color: #e2d3cd;
+        font-size: 12.5px;
+        font-weight: 600;
+        cursor: pointer;
+        transition: all .14s ease;
+    }
+
+    .cal-jump-month-btn:hover {
+        background: rgba(217, 143, 131, 0.16);
+        border-color: rgba(229, 184, 168, 0.34);
+        color: #fff;
+    }
+
+    .cal-jump-month-btn.is-current-real {
+        border-color: rgba(212, 163, 115, 0.5);
+        color: #e9c9a2;
+    }
+
+    .cal-jump-month-btn.is-active {
+        background: #d98f83;
+        border-color: #d98f83;
+        color: #1c1315;
+        font-weight: 700;
+    }
+
+    .cal-jump-footer {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin-top: 10px;
+        padding-top: 8px;
+        border-top: 1px solid rgba(255, 255, 255, 0.06);
+    }
+
+    .cal-jump-today-btn {
+        border: none;
+        background: transparent;
+        color: #e5b8a8;
+        font-size: 12px;
+        font-weight: 600;
+        padding: 3px 8px;
+        border-radius: 6px;
+        cursor: pointer;
+    }
+
+    .cal-jump-today-btn:hover {
+        background: rgba(217, 143, 131, 0.14);
+        color: #f8efe6;
+    }
+
+    .cal-drawer-reschedule-box {
+        background: rgba(255, 255, 255, 0.03);
+        border: 1px solid rgba(229, 184, 168, 0.18);
+        border-radius: 10px;
+    }
+
+    .cal-toast-action {
+        margin-left: 6px;
+        padding: 3px 9px;
+        border-radius: 6px;
+        border: 1px solid rgba(229, 184, 168, 0.38);
+        background: rgba(217, 143, 131, 0.16);
+        color: #f8efe6;
+        font-size: 11.5px;
+        font-weight: 600;
+        white-space: nowrap;
+        cursor: pointer;
+        transition: background .14s ease, border-color .14s ease;
+    }
+
+    .cal-toast-action:hover {
+        background: rgba(217, 143, 131, 0.28);
+        border-color: rgba(229, 184, 168, 0.6);
     }
 
     /* Compound selector (not just .cal-filter-panel) so this reliably
@@ -1326,7 +1498,8 @@
     /* ---------------- MONTH VIEW ---------------- */
     .cal-month-grid {
         display: grid;
-        grid-template-columns: repeat(7, 1fr);
+        grid-template-columns: repeat(7, minmax(0, 1fr));
+        width: 100%;
         border-top: 1px solid var(--cal-border);
         border-left: 1px solid var(--cal-border);
     }
@@ -1337,18 +1510,22 @@
         font-weight: 700;
         text-transform: uppercase;
         color: var(--cal-muted);
-        padding: 8px 0;
+        padding: 8px 4px;
         border-right: 1px solid var(--cal-border);
         border-bottom: 1px solid var(--cal-border);
         background: rgba(217, 143, 131,0.06);
+        min-width: 0;
     }
 
     .cal-month-cell {
-        min-height: 108px;
+        min-width: 0;
+        min-height: 112px;
         border-right: 1px solid var(--cal-border);
         border-bottom: 1px solid var(--cal-border);
         padding: 6px;
         cursor: pointer;
+        overflow: hidden;
+        position: relative;
     }
 
     .cal-month-cell:hover {
@@ -1360,11 +1537,60 @@
         color: rgba(217, 143, 131,0.28);
     }
 
+    .cal-month-cell-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 4px;
+        margin-bottom: 4px;
+    }
+
     .cal-month-daynum {
         font-size: 12.5px;
         font-weight: 700;
         color: var(--cal-ink);
-        margin-bottom: 4px;
+        line-height: 1;
+        padding: 2px 4px;
+        border-radius: 6px;
+    }
+
+    .cal-month-daynum:hover {
+        background: rgba(217, 143, 131, 0.14);
+    }
+
+    .cal-month-add-btn {
+        width: 20px;
+        height: 20px;
+        border-radius: 6px;
+        border: 1px solid rgba(229, 184, 168, 0.22);
+        background: rgba(34, 22, 27, 0.85);
+        color: #e5b8a8;
+        font-size: 13px;
+        line-height: 1;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        padding: 0;
+        cursor: pointer;
+        opacity: 0;
+        transition: opacity .14s ease, background .14s ease, color .14s ease, border-color .14s ease;
+    }
+
+    .cal-month-cell:hover .cal-month-add-btn,
+    .cal-month-add-btn:focus-visible {
+        opacity: 1;
+    }
+
+    .cal-month-add-btn:hover {
+        background: rgba(217, 143, 131, 0.24);
+        border-color: rgba(229, 184, 168, 0.55);
+        color: #fff;
+    }
+
+    @media (max-width: 991px) {
+        .cal-month-add-btn {
+            opacity: 0.72;
+        }
     }
 
     .cal-month-cell.out-month .cal-month-daynum {
@@ -1377,6 +1603,7 @@
         border-radius: 50%;
         width: 22px;
         height: 22px;
+        padding: 0;
         display: inline-flex;
         align-items: center;
         justify-content: center;
@@ -2162,6 +2389,12 @@
     @media (max-width: 991px) {
         .cal-workspace {
             flex-direction: column-reverse;
+            align-items: stretch;
+        }
+        .cal-workspace > .cal-scroll {
+            width: 100%;
+            max-width: 100%;
+            flex: 0 0 auto;
         }
         .cal-unscheduled-sidebar,
         .cal-unscheduled-sidebar.is-collapsed {
@@ -2176,6 +2409,17 @@
         .cal-unscheduled-sidebar.is-collapsed .cal-unscheduled-title-wrap {
             writing-mode: horizontal-tb;
             transform: none;
+        }
+    }
+
+    @media (max-width: 575px) {
+        .cal-month-grid {
+            min-width: 540px;
+        }
+        .cal-date-trigger {
+            min-width: 0;
+            font-size: 14.5px;
+            padding: 0 8px;
         }
     }
 </style>
@@ -2201,7 +2445,24 @@
                     <button type="button" id="nextBtn" title="Next"><i class="bx bx-chevron-right"></i></button>
                 </div>
                 <button type="button" class="cal-today-btn" id="todayBtn">Today</button>
-                <div class="cal-date-label" id="dateLabel">&nbsp;</div>
+                <div class="cal-date-picker-wrap">
+                    <button type="button" class="cal-date-label cal-date-trigger" id="dateLabel" aria-haspopup="dialog" aria-expanded="false" title="Jump to any month or year">
+                        <span id="dateLabelText">&nbsp;</span>
+                        <i class="bx bx-chevron-down cal-date-caret" aria-hidden="true"></i>
+                    </button>
+                    <div class="cal-month-jump-popover d-none" id="calMonthJumpPopover" role="dialog" aria-label="Jump to Month and Year">
+                        <div class="cal-jump-year-row">
+                            <button type="button" class="cal-jump-year-btn" id="calJumpYearPrev" title="Previous year"><i class="bx bx-chevron-left"></i></button>
+                            <span class="cal-jump-year-label" id="calJumpYearLabel">2026</span>
+                            <button type="button" class="cal-jump-year-btn" id="calJumpYearNext" title="Next year"><i class="bx bx-chevron-right"></i></button>
+                        </div>
+                        <div class="cal-jump-months-grid" id="calJumpMonthsGrid"></div>
+                        <div class="cal-jump-footer">
+                            <button type="button" class="cal-jump-today-btn" id="calJumpTodayBtn">Today</button>
+                            <button type="button" class="cal-jump-today-btn" id="calJumpCloseBtn" style="color:#9e8a83;">Close</button>
+                        </div>
+                    </div>
+                </div>
             </div>
 
             <div class="cal-toolbar-right">
@@ -2599,22 +2860,23 @@
                     </ul>
                 </div>
 
-                <div id="drawerRescheduleForm" class="d-none border rounded p-2 mb-2 bg-light">
+                <div id="drawerRescheduleForm" class="d-none p-2 mb-2 cal-drawer-reschedule-box">
                     <input type="hidden" id="drawerRescheduleBranch" value="old_airport">
                     <div class="row g-2">
-                        <div class="col-6">
+                        <div class="col-7">
                             <input type="date" id="drawerRescheduleDate" class="form-control form-control-sm">
                         </div>
-                        <div class="col-6">
+                        <div class="col-5">
                             <input type="time" id="drawerRescheduleTime" class="form-control form-control-sm">
                         </div>
                     </div>
                     <select id="drawerRescheduleStaff" class="form-select form-select-sm mt-2">
                         <option value="">Unassigned</option>
                         @foreach ($staffs as $staff)
-                            <option value="{{ $staff->id }}" data-branch="{{ $staff->branch_key }}">{{ $staff->name }}</option>
+                            <option value="{{ $staff->id }}" data-branch="{{ $staff->branch_key }}" data-base-name="{{ $staff->name }}">{{ $staff->name }}</option>
                         @endforeach
                     </select>
+                    <div id="drawerRescheduleAvailHint" class="small text-muted mt-1 d-none" style="font-size: 11px;"></div>
                     <div class="d-flex gap-2 mt-2">
                         <button type="button" class="btn btn-sm btn-outline-secondary flex-grow-1" id="drawerCancelRescheduleBtn">Cancel</button>
                         <button type="button" class="btn btn-sm btn-primary flex-grow-1" id="drawerConfirmRescheduleBtn">Confirm</button>
@@ -3253,6 +3515,7 @@
     @moduleEdit('bookings')
         @include('appointments.calendar_book')
     @endmoduleEdit
+    @include('appointments._date-picker')
 
     <script>
         // Drives every UI gate below: view-only users can browse the calendar
@@ -3333,6 +3596,10 @@
             if (urlParams.get('date')) {
                 state.date = urlParams.get('date');
             }
+            const urlView = urlParams.get('view');
+            if (urlView && ['day', '3day', 'week', 'month'].includes(urlView)) {
+                state.view = urlView;
+            }
             return state;
         }
 
@@ -3412,6 +3679,7 @@
 
             document.getElementById('zoomControl').style.display = (state.view === 'month') ? 'none' : 'inline-flex';
             document.getElementById('blockDate').value = state.date;
+            syncUnscheduledRailForView();
         }
 
         function renderLegend(statusColors) {
@@ -3717,6 +3985,7 @@
         /* ---------------- MONTH VIEW ---------------- */
         function renderMonth(data) {
             const dow = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+            const todayIso = toLocalISODate(new Date());
             let html = `<div class="cal-month-grid">`;
             dow.forEach(d => html += `<div class="cal-month-dow">${d}</div>`);
 
@@ -3725,9 +3994,16 @@
                 const cls = ['cal-month-cell'];
                 if (!day.in_month) cls.push('out-month');
                 if (day.is_today) cls.push('is-today');
+                const isPastDay = (typeof day.is_past === 'boolean') ? day.is_past : (day.date < todayIso);
+                const quickAddHtml = (CAN_EDIT_BOOKINGS && !isPastDay)
+                    ? `<button type="button" class="cal-month-add-btn" title="Book appointment on ${day.date}" aria-label="Book appointment on ${day.date}" onclick="onMonthQuickBook(event, '${day.date}')"><i class="bx bx-plus"></i></button>`
+                    : '';
 
-                html += `<div class="${cls.join(' ')}" onclick="onMonthCellClick('${day.date}')">
-                    <div class="cal-month-daynum">${day.day_num}</div>`;
+                html += `<div class="${cls.join(' ')}" data-date="${day.date}" onclick="onMonthCellClick('${day.date}')">
+                    <div class="cal-month-cell-head">
+                        <span class="cal-month-daynum" title="Open ${day.date} in Day view">${day.day_num}</span>
+                        ${quickAddHtml}
+                    </div>`;
 
                 appts.slice(0, 3).forEach(a => {
                     const color = data.status_colors[a.status] || '#c9a39a';
@@ -3756,6 +4032,15 @@
             saveFilters();
             syncToolbar();
             loadCalendar();
+        }
+
+        function onMonthQuickBook(e, date) {
+            e.stopPropagation();
+            if (!CAN_EDIT_BOOKINGS || typeof openCalendarBookModal !== 'function') return;
+            openCalendarBookModal({
+                datetime: `${date}T10:00`,
+                branch: state.branch,
+            });
         }
 
         /* ---------------- UNSCHEDULED QUEUE SIDEBAR ---------------- */
@@ -3824,12 +4109,151 @@
             }).join('');
         }
 
-        document.getElementById('toggleUnscheduledSidebarBtn').addEventListener('click', function() {
+        let userNonMonthSidebarCollapsed = false;
+
+        function setUnscheduledSidebarCollapsed(collapsed) {
             const sidebar = document.getElementById('unscheduledSidebar');
             const icon = document.getElementById('toggleUnscheduledIcon');
-            const collapsed = sidebar.classList.toggle('is-collapsed');
+            if (!sidebar || !icon) return;
+            sidebar.classList.toggle('is-collapsed', !!collapsed);
             icon.className = collapsed ? 'bx bx-chevron-left' : 'bx bx-chevron-right';
+        }
+
+        function syncUnscheduledRailForView() {
+            if (state.view === 'month') {
+                setUnscheduledSidebarCollapsed(true);
+            } else {
+                setUnscheduledSidebarCollapsed(userNonMonthSidebarCollapsed);
+            }
+        }
+
+        document.getElementById('toggleUnscheduledSidebarBtn').addEventListener('click', function() {
+            const sidebar = document.getElementById('unscheduledSidebar');
+            const collapsed = !sidebar.classList.contains('is-collapsed');
+            setUnscheduledSidebarCollapsed(collapsed);
+            if (state.view !== 'month') {
+                userNonMonthSidebarCollapsed = collapsed;
+            }
         });
+
+        /* ---------------- MONTH & YEAR JUMP POPOVER ---------------- */
+        const CAL_JUMP_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+        let calJumpYear = new Date().getFullYear();
+
+        function renderCalMonthJumpPopover() {
+            const yearLabel = document.getElementById('calJumpYearLabel');
+            const grid = document.getElementById('calJumpMonthsGrid');
+            if (!yearLabel || !grid) return;
+
+            yearLabel.textContent = String(calJumpYear);
+            const activeParts = (state.date || toLocalISODate(new Date())).split('-').map(Number);
+            const activeY = activeParts[0];
+            const activeM = (activeParts[1] || 1) - 1;
+            const now = new Date();
+            const realY = now.getFullYear();
+            const realM = now.getMonth();
+
+            grid.innerHTML = CAL_JUMP_MONTHS.map((label, idx) => {
+                const cls = ['cal-jump-month-btn'];
+                if (calJumpYear === activeY && idx === activeM) cls.push('is-active');
+                if (calJumpYear === realY && idx === realM) cls.push('is-current-real');
+                return `<button type="button" class="${cls.join(' ')}" data-jump-month="${idx}">${label}</button>`;
+            }).join('');
+
+            grid.querySelectorAll('[data-jump-month]').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    jumpToMonthYear(calJumpYear, Number(btn.dataset.jumpMonth));
+                });
+            });
+        }
+
+        function openCalMonthJumpPopover() {
+            const pop = document.getElementById('calMonthJumpPopover');
+            const trigger = document.getElementById('dateLabel');
+            if (!pop || !trigger) return;
+            const activeParts = (state.date || toLocalISODate(new Date())).split('-').map(Number);
+            calJumpYear = activeParts[0] || new Date().getFullYear();
+            renderCalMonthJumpPopover();
+            pop.classList.remove('d-none');
+            trigger.setAttribute('aria-expanded', 'true');
+        }
+
+        function closeCalMonthJumpPopover() {
+            const pop = document.getElementById('calMonthJumpPopover');
+            const trigger = document.getElementById('dateLabel');
+            if (pop) pop.classList.add('d-none');
+            if (trigger) trigger.setAttribute('aria-expanded', 'false');
+        }
+
+        function jumpToMonthYear(targetYear, targetMonthIndex) {
+            const activeParts = (state.date || toLocalISODate(new Date())).split('-').map(Number);
+            const currentDay = activeParts[2] || 1;
+            const maxDay = new Date(targetYear, targetMonthIndex + 1, 0).getDate();
+            const nextDay = state.view === 'month' ? 1 : Math.min(currentDay, maxDay);
+            state.date = toLocalISODate(new Date(targetYear, targetMonthIndex, nextDay));
+            closeCalMonthJumpPopover();
+            saveFilters();
+            syncToolbar();
+            loadCalendar();
+        }
+
+        function jumpToCalendarDate(isoDate) {
+            if (!isoDate || !/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) return;
+            state.date = isoDate;
+            saveFilters();
+            syncToolbar();
+            loadCalendar();
+        }
+        window.jumpToCalendarDate = jumpToCalendarDate;
+
+        document.getElementById('dateLabel')?.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const pop = document.getElementById('calMonthJumpPopover');
+            if (!pop) return;
+            if (pop.classList.contains('d-none')) {
+                openCalMonthJumpPopover();
+            } else {
+                closeCalMonthJumpPopover();
+            }
+        });
+        document.getElementById('calJumpYearPrev')?.addEventListener('click', (e) => {
+            e.stopPropagation();
+            calJumpYear -= 1;
+            renderCalMonthJumpPopover();
+        });
+        document.getElementById('calJumpYearNext')?.addEventListener('click', (e) => {
+            e.stopPropagation();
+            calJumpYear += 1;
+            renderCalMonthJumpPopover();
+        });
+        document.getElementById('calJumpTodayBtn')?.addEventListener('click', (e) => {
+            e.stopPropagation();
+            closeCalMonthJumpPopover();
+            state.date = toLocalISODate(new Date());
+            saveFilters();
+            syncToolbar();
+            loadCalendar();
+        });
+        document.getElementById('calJumpCloseBtn')?.addEventListener('click', (e) => {
+            e.stopPropagation();
+            closeCalMonthJumpPopover();
+        });
+        document.addEventListener('mousedown', (e) => {
+            const pop = document.getElementById('calMonthJumpPopover');
+            const trigger = document.getElementById('dateLabel');
+            if (!pop || pop.classList.contains('d-none')) return;
+            if (pop.contains(e.target) || (trigger && trigger.contains(e.target))) return;
+            closeCalMonthJumpPopover();
+        });
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape') closeCalMonthJumpPopover();
+        });
+
+        // Attach shared dark-luxury Month & Year Date Picker to calendar booking & drawer reschedule inputs
+        if (window.LaleenDatePicker) {
+            window.LaleenDatePicker.attach('drawerRescheduleDate');
+            window.LaleenDatePicker.attach('bookDateInput');
+        }
 
         /* ---------------- LOAD / NAV ---------------- */
         function loadCalendar() {
@@ -3854,15 +4278,16 @@
                     renderLegend(data.status_colors);
                     renderUnscheduledQueue(data.pending_time_bookings || data.pendingTimeBookings || []);
 
+                    const dateLabelTextEl = document.getElementById('dateLabelText') || document.getElementById('dateLabel');
                     if (data.view === 'month') {
-                        document.getElementById('dateLabel').textContent = data.month_label;
+                        dateLabelTextEl.textContent = data.month_label;
                         renderMonth(data);
                     } else if (data.view === 'week' || data.view === '3day') {
-                        document.getElementById('dateLabel').textContent =
+                        dateLabelTextEl.textContent =
                             `${fmtDateLabel(data.week_start)} – ${fmtDateLabel(data.week_end)}`;
                         renderWeek(data);
                     } else {
-                        document.getElementById('dateLabel').textContent = fmtDateLabel(data.date);
+                        dateLabelTextEl.textContent = fmtDateLabel(data.date);
                         renderDay(data);
                     }
                 });
@@ -3878,6 +4303,8 @@
         function shiftDate(delta) {
             const d = new Date(state.date + 'T00:00:00');
             if (state.view === 'month') {
+                // Anchor to day 1 first so stepping from the 29th/30th/31st across months/years never skips February
+                d.setDate(1);
                 d.setMonth(d.getMonth() + delta);
             } else {
                 const step = state.view === 'week' ? 7 : (state.view === '3day' ? 3 : 1);
@@ -3972,8 +4399,8 @@
             }
         }, 30000);
 
-        /* ---------------- TOAST NOTIFICATIONS (FLOATING TOP-RIGHT, 5S AUTO-DISMISS) ---------------- */
-        function showCalToast(message, type, reason) {
+        /* ---------------- TOAST NOTIFICATIONS (FLOATING TOP-RIGHT, AUTO-DISMISS) ---------------- */
+        function showCalToast(message, type, reason, action) {
             const container = document.getElementById('calToastContainer');
             if (!container) return;
             const toast = document.createElement('div');
@@ -3982,9 +4409,13 @@
                 toast.dataset.reason = reason;
             }
             toast.setAttribute('role', type === 'error' ? 'alert' : 'status');
+            const actionHtml = (action && action.label)
+                ? `<button type="button" class="cal-toast-action">${escapeHtml(action.label)}</button>`
+                : '';
             toast.innerHTML = `
                 <span class="cal-toast-dot" aria-hidden="true"></span>
                 <span class="cal-toast-text">${escapeHtml(message)}</span>
+                ${actionHtml}
                 <button type="button" class="toast-close" aria-label="Close">&times;</button>
             `;
             let dismissed = false;
@@ -3993,9 +4424,15 @@
                 dismissed = true;
                 toast.remove();
             };
+            if (action && typeof action.onClick === 'function') {
+                toast.querySelector('.cal-toast-action')?.addEventListener('click', () => {
+                    action.onClick();
+                    removeToast();
+                });
+            }
             toast.querySelector('.toast-close').addEventListener('click', removeToast);
             container.appendChild(toast);
-            setTimeout(removeToast, 5000);
+            setTimeout(removeToast, action ? 8000 : 5000);
         }
         window.showCalToast = showCalToast;
         window.refreshCalendarView = loadCalendar;
@@ -5726,10 +6163,109 @@
         });
 
         /* ---------------- RESCHEDULE (drawer form + drag-and-drop + duration resize) ---------------- */
-        ['drawerRescheduleDate', 'drawerRescheduleTime', 'drawerRescheduleStaff'].forEach(id => {
+        let drawerAvailRequestSeq = 0;
+
+        function loadDrawerRescheduleAvailableStaff() {
+            const date = document.getElementById('drawerRescheduleDate')?.value || '';
+            const time = document.getElementById('drawerRescheduleTime')?.value || '';
+            const branch = normalizeCalendarBranch(document.getElementById('drawerRescheduleBranch')?.value) || state.branch;
+            const staffSelect = document.getElementById('drawerRescheduleStaff');
+            const hintEl = document.getElementById('drawerRescheduleAvailHint');
+            if (!staffSelect || !date || !time) return;
+
+            const reqSeq = ++drawerAvailRequestSeq;
+            const params = new URLSearchParams({
+                appointment_datetime: `${date}T${time}`,
+                branch: branch,
+                include_all: '1',
+            });
+            if (selectedAppointmentId) {
+                params.append('exclude_appointment_id', String(selectedAppointmentId));
+            }
+
+            const serviceNames = [];
+            if (lastDrawerData && Array.isArray(lastDrawerData.services) && lastDrawerData.services.length) {
+                lastDrawerData.services.forEach(s => {
+                    if (s && s.name && !s.is_pending) serviceNames.push(s.name);
+                });
+            } else if (lastDrawerData && lastDrawerData.service_name && !lastDrawerData.decide_in_salon && !lastDrawerData.is_combo_tbd) {
+                String(lastDrawerData.service_name).split(',').map(v => v.trim()).filter(Boolean).forEach(v => serviceNames.push(v));
+            }
+            if (serviceNames.length && !(lastDrawerData && lastDrawerData.decide_in_salon)) {
+                serviceNames.forEach(name => params.append('services[]', name));
+            } else {
+                params.append('decide_in_salon', '1');
+            }
+            if (lastDrawerData && lastDrawerData.duration) {
+                params.append('duration', String(lastDrawerData.duration));
+            }
+
+            if (hintEl) {
+                hintEl.textContent = 'Checking staff availability…';
+                hintEl.classList.remove('d-none');
+            }
+
+            fetch(`{{ route('appointments.availableStaff') }}?${params.toString()}`, {
+                    headers: { 'Accept': 'application/json' }
+                })
+                .then(r => r.ok ? r.json() : null)
+                .then(data => {
+                    if (reqSeq !== drawerAvailRequestSeq || !data) return;
+                    const byId = new Map();
+                    const list = Array.isArray(data.all_staff) ? data.all_staff : (Array.isArray(data.staff) ? data.staff : []);
+                    list.forEach(s => byId.set(String(s.id), s));
+
+                    let availCount = 0;
+                    Array.from(staffSelect.options).forEach(opt => {
+                        if (!opt.value) return;
+                        const baseName = opt.dataset.baseName || opt.textContent.replace(/\s*\([^)]*\)\s*$/, '').trim();
+                        opt.dataset.baseName = baseName;
+                        const meta = byId.get(String(opt.value));
+                        if (!meta) {
+                            opt.textContent = baseName;
+                            return;
+                        }
+                        if (meta.available) {
+                            availCount++;
+                            opt.textContent = meta.is_overtime
+                                ? `${baseName} (Overtime)`
+                                : `${baseName} (Available)`;
+                        } else {
+                            const reason = meta.status_label || meta.reason || 'Unavailable';
+                            opt.textContent = `${baseName} (${reason})`;
+                        }
+                    });
+
+                    if (hintEl) {
+                        hintEl.textContent = availCount > 0
+                            ? `${availCount} available specialist${availCount === 1 ? '' : 's'} for ${fmtShortDate(date)}`
+                            : `No open skilled staff for ${fmtShortDate(date)} — you may still leave Unassigned or pick any stylist.`;
+                        hintEl.classList.remove('d-none');
+                    }
+                })
+                .catch(() => {
+                    if (reqSeq === drawerAvailRequestSeq && hintEl) {
+                        hintEl.classList.add('d-none');
+                    }
+                });
+        }
+
+        function fmtShortDate(iso) {
+            if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return iso || '';
+            const d = new Date(iso + 'T00:00:00');
+            return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+        }
+
+        ['drawerRescheduleDate', 'drawerRescheduleTime'].forEach(id => {
             const el = document.getElementById(id);
-            if (el) el.addEventListener('change', clearDrawerConflict);
+            if (el) {
+                el.addEventListener('change', () => {
+                    clearDrawerConflict();
+                    loadDrawerRescheduleAvailableStaff();
+                });
+            }
         });
+        document.getElementById('drawerRescheduleStaff')?.addEventListener('change', clearDrawerConflict);
 
         function openDrawerFullEdit() {
             if (!lastDrawerData || !CAN_EDIT_BOOKINGS) return;
@@ -5763,6 +6299,7 @@
             e.preventDefault();
             clearDrawerConflict();
             document.getElementById('drawerRescheduleForm').classList.remove('d-none');
+            loadDrawerRescheduleAvailableStaff();
         });
         document.getElementById('drawerCancelRescheduleBtn').addEventListener('click', function() {
             clearDrawerConflict();
@@ -5784,7 +6321,7 @@
                     document.getElementById('drawerRescheduleForm').classList.add('d-none');
                     fetch(`/appointments/${selectedAppointmentId}`).then(r => r.json()).then(renderDrawer);
                 }
-            }, branch, { source: 'drawer' });
+            }, branch, { source: 'drawer', targetDate: date });
         });
 
         function rescheduleAppointment(appointmentId, datetime, staffId, callback, branch, options) {
@@ -5819,7 +6356,20 @@
                 .then(r => r.json().then(data => ({ ok: r.ok, data })))
                 .then(({ ok, data }) => {
                     if (ok && data.success) {
-                        showCalToast(data.message || 'Appointment rescheduled', 'success');
+                        const movedDate = opts.targetDate || (typeof datetime === 'string' && datetime.includes('T') ? datetime.slice(0, 10) : '');
+                        const currentMonth = (state.date || '').slice(0, 7);
+                        const movedMonth = movedDate ? movedDate.slice(0, 7) : '';
+                        const needsJumpAction = isDrawer && movedDate && (
+                            (state.view === 'month' && movedMonth !== currentMonth)
+                            || (state.view !== 'month' && movedDate !== state.date)
+                        );
+                        const toastAction = needsJumpAction
+                            ? {
+                                label: `Jump to ${fmtShortDate(movedDate)} →`,
+                                onClick: () => jumpToCalendarDate(movedDate),
+                            }
+                            : null;
+                        showCalToast(data.message || 'Appointment rescheduled', 'success', '', toastAction);
                         loadCalendar();
                         if (callback) callback(true, data);
                     } else {

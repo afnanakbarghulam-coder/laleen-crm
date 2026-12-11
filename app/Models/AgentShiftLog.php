@@ -9,6 +9,8 @@ class AgentShiftLog extends Model
 {
     public const SHIFT_TIMEZONE = 'Asia/Qatar';
 
+    public const STANDARD_SHIFT_MINUTES = 450; // 7.5 hours
+
     const SHIFTS = [
         'morning' => 'Morning',
         'evening' => 'Evening',
@@ -60,6 +62,69 @@ class AgentShiftLog extends Model
         }
 
         return $qatarDay->setTimeFromTimeString($this->check_out_time);
+    }
+
+    public function workedMinutes(): ?int
+    {
+        if (empty($this->check_in_time) || empty($this->check_out_time)) {
+            return null;
+        }
+
+        $start = $this->windowStart();
+        $end = $this->windowEnd();
+        if ($end->lt($start)) {
+            $end = $end->copy()->addDay();
+        }
+
+        return max(0, (int) $start->diffInMinutes($end));
+    }
+
+    public function workedHoursFormatted(): ?string
+    {
+        $minutes = $this->workedMinutes();
+        if ($minutes === null) {
+            return null;
+        }
+
+        return self::formatDurationMinutes($minutes);
+    }
+
+    public function hoursStatus(): ?string
+    {
+        $minutes = $this->workedMinutes();
+        if ($minutes === null) {
+            return null;
+        }
+
+        return $minutes >= self::STANDARD_SHIFT_MINUTES ? 'full' : 'short';
+    }
+
+    public function elapsedMinutes(?Carbon $now = null): ?int
+    {
+        if (empty($this->check_in_time) || !empty($this->check_out_time)) {
+            return null;
+        }
+
+        $ref = ($now ? $now->copy() : now(self::SHIFT_TIMEZONE))->timezone(self::SHIFT_TIMEZONE);
+        $start = $this->windowStart();
+
+        return max(0, (int) $start->diffInMinutes($ref, false));
+    }
+
+    public static function formatDurationMinutes(int $minutes): string
+    {
+        $minutes = max(0, $minutes);
+        $hours = intdiv($minutes, 60);
+        $mins = $minutes % 60;
+
+        if ($hours === 0) {
+            return "{$mins}m";
+        }
+        if ($mins === 0) {
+            return "{$hours}h";
+        }
+
+        return "{$hours}h {$mins}m";
     }
 
     /**

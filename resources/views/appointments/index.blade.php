@@ -2349,4 +2349,10 @@
             grid: { borderColor: 'rgba(217, 143, 131,0.16)' },
         }).render();
     </script>
+    @include('appointments._date-picker')
+    <script>
+        if (window.LaleenDatePicker) {
+            window.LaleenDatePicker.attach('editDate');
+        }
+    </script>
 @endsection

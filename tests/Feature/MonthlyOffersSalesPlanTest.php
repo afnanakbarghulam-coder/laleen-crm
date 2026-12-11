@@ -377,12 +377,13 @@ class MonthlyOffersSalesPlanTest extends TestCase
 
     public function test_sync_december_plan_command_is_idempotent_preserves_existing_prices_and_channels(): void
     {
-        // Pre-seed two existing CRM offers with custom confirmed numeric prices and multi-select channels
+        // Pre-seed existing CRM offers with live production numeric prices (no price_label yet) and multi-select channels
         $existingBridal = MonthlyOffer::create([
             'title' => 'Complete Bridal Full Package (Prep + Wedding Day)',
             'offer_type' => MonthlyOffer::TYPE_STANDALONE,
             'category' => MonthlyOffer::CATEGORY_MAKEUP,
-            'promo_price_qar' => 2750,
+            'promo_price_qar' => 1350,
+            'price_label' => null,
             'branch_scope' => 'all',
             'channels' => ['Paid ads', 'Social Media Post/Reel'],
             'valid_from' => '2026-12-01',
@@ -398,11 +399,32 @@ class MonthlyOffersSalesPlanTest extends TestCase
             'is_active' => true,
         ]);
 
+        $existingPartyGlam = MonthlyOffer::create([
+            'title' => 'Full Party Glam',
+            'offer_type' => MonthlyOffer::TYPE_STANDALONE,
+            'category' => MonthlyOffer::CATEGORY_MAKEUP,
+            'promo_price_qar' => 350,
+            'price_label' => null,
+            'branch_scope' => 'all',
+            'valid_from' => '2026-12-01',
+            'valid_until' => '2026-12-31',
+            'terms_and_conditions' => 'Existing glam T&C',
+            'dream_outcome' => 'Existing glam dream',
+            'problem_solved' => 'Existing glam problem',
+            'core_value_additions' => 'Existing glam core',
+            'value_stack_bonuses' => 'Existing glam bonus',
+            'conditional_guarantee' => 'Existing glam guarantee',
+            'transparent_pricing' => 'Existing glam pricing',
+            'capacity_scarcity' => 'Existing glam scarcity',
+            'is_active' => true,
+        ]);
+
         $existingWinter = MonthlyOffer::create([
             'title' => 'Winter Skin & Herbal Scalp Reset Combo',
             'offer_type' => MonthlyOffer::TYPE_STANDALONE,
             'category' => MonthlyOffer::CATEGORY_SKIN,
             'promo_price_qar' => 320,
+            'price_label' => 'Price TBD',
             'branch_scope' => 'all',
             'valid_from' => '2026-12-01',
             'valid_until' => '2026-12-31',
@@ -423,17 +445,78 @@ class MonthlyOffersSalesPlanTest extends TestCase
 
         $this->assertSame(20, MonthlyOffer::count());
 
-        // Existing custom prices & multi-select channels were NEVER overwritten
+        // Existing live prices, formatted displays, & multi-select channels were NEVER overwritten with conflicting labels
         $existingBridal->refresh();
-        $this->assertEquals(2750.0, $existingBridal->promo_price_qar);
-        $this->assertSame('2,750 QAR', $existingBridal->displayPriceLabel());
+        $this->assertEquals(1350.0, $existingBridal->promo_price_qar);
+        $this->assertNull($existingBridal->price_label);
+        $this->assertSame('1,350 QAR', $existingBridal->displayPriceLabel());
         $this->assertSame(['Paid ads', 'Social Media Post/Reel'], $existingBridal->channels);
+
+        $existingPartyGlam->refresh();
+        $this->assertEquals(350.0, $existingPartyGlam->promo_price_qar);
+        $this->assertNull($existingPartyGlam->price_label);
+        $this->assertSame('350 QAR', $existingPartyGlam->displayPriceLabel());
+        $this->assertSame($existingBridal->id, $existingPartyGlam->quota_shared_with_offer_id);
 
         $existingWinter->refresh();
         $this->assertEquals(320.0, $existingWinter->promo_price_qar);
+        $this->assertNull($existingWinter->price_label);
         $this->assertSame('320 QAR', $existingWinter->displayPriceLabel());
         $this->assertSame(['Paid ads'], $existingWinter->channels);
-        $this->assertNotSame('Price TBD', $existingWinter->price_label);
+
+        // Verify aligned December Sales Plan prices, shared quotas, and the 3 exact replacement offers
+        $royalBridal = MonthlyOffer::where('title', 'Royal Bridal / Reception Complete')->firstOrFail();
+        $this->assertEquals(800.0, $royalBridal->promo_price_qar);
+        $this->assertSame('800 QAR', $royalBridal->price_label);
+        $this->assertSame($existingBridal->id, $royalBridal->quota_shared_with_offer_id);
+
+        $nikah = MonthlyOffer::where('title', 'Signature Nikah Makeup & Bridal Hairstyle')->firstOrFail();
+        $this->assertEquals(650.0, $nikah->promo_price_qar);
+        $this->assertSame('650 QAR', $nikah->price_label);
+        $this->assertSame($existingBridal->id, $nikah->quota_shared_with_offer_id);
+
+        $globalColor = MonthlyOffer::where('title', 'Global Hair Color & Gloss Refresh')->firstOrFail();
+        $this->assertEquals(150.0, $globalColor->promo_price_qar);
+        $this->assertSame('150–299 QAR', $globalColor->price_label);
+        $this->assertSame(MonthlyOffer::FLYER_FIX_NEEDED, $globalColor->flyer_status);
+        $this->assertStringContainsString('7613 2353', (string) $globalColor->flyer_audit_note);
+        $this->assertStringContainsString('7713 2353', (string) $globalColor->flyer_audit_note);
+
+        $homeSvc = MonthlyOffer::where('title', 'Home Service Beauty Packages')->firstOrFail();
+        $this->assertEquals(250.0, $homeSvc->promo_price_qar);
+        $this->assertSame('250 QAR', $homeSvc->price_label);
+        $this->assertSame('home_service', $homeSvc->branch_scope);
+        $this->assertSame(MonthlyOffer::FLYER_FIX_NEEDED, $homeSvc->flyer_status);
+
+        $fiveFor99 = MonthlyOffer::where('title', '5 Services for 99 QAR')->firstOrFail();
+        $this->assertSame(MonthlyOffer::CATEGORY_COMBO, $fiveFor99->category);
+        $this->assertEquals(99.0, $fiveFor99->promo_price_qar);
+        $this->assertSame('99 QAR', $fiveFor99->price_label);
+        $this->assertSame(MonthlyOffer::FLYER_TO_DESIGN, $fiveFor99->flyer_status);
+        $this->assertSame(1, $fiveFor99->videos_target);
+        $this->assertSame(0, $fiveFor99->ad_creatives_target);
+
+        $lashExt = MonthlyOffer::where('title', 'Eyelash Extensions')->firstOrFail();
+        $this->assertSame(MonthlyOffer::CATEGORY_LASHES_NAILS, $lashExt->category);
+        $this->assertEquals(150.0, $lashExt->promo_price_qar);
+        $this->assertSame('150 / 199 QAR', $lashExt->price_label);
+        $this->assertSame(MonthlyOffer::FLYER_READY, $lashExt->flyer_status);
+        $this->assertSame(1, $lashExt->videos_target);
+        $this->assertSame(0, $lashExt->ad_creatives_target);
+
+        $facials = MonthlyOffer::where('title', 'Facials')->firstOrFail();
+        $this->assertSame(MonthlyOffer::CATEGORY_SKIN, $facials->category);
+        $this->assertEquals(40.0, $facials->promo_price_qar);
+        $this->assertSame('40–150 QAR', $facials->price_label);
+        $this->assertSame(MonthlyOffer::CHANNEL_STORIES_ONLY, $facials->channel_strategy);
+        $this->assertSame(MonthlyOffer::FLYER_READY, $facials->flyer_status);
+        $this->assertSame(0, $facials->videos_target);
+        $this->assertSame(0, $facials->ad_creatives_target);
+
+        // Old placeholder titles are gone
+        foreach (['Hair Spa & Scalp Nourishment Ritual', 'Eyelash Lifting & Tint', 'Classic Manicure & Pedicure Polish Combo'] as $retiredTitle) {
+            $this->assertDatabaseMissing('monthly_offers', ['title' => $retiredTitle]);
+        }
 
         // Unpriced TBD offers receive 'Price TBD'
         foreach (['Luxury Services Offer', 'Full Body Wax', 'Hydra Facial', 'Nails Extension'] as $tbdTitle) {
@@ -447,9 +530,5 @@ class MonthlyOffersSalesPlanTest extends TestCase
         $this->assertSame(MonthlyOffer::FLYER_FIX_NEEDED, $highlights->flyer_status);
         $this->assertStringContainsString('7613 2353', (string) $highlights->flyer_audit_note);
         $this->assertStringContainsString('7713 2353', (string) $highlights->flyer_audit_note);
-
-        $homeSvc = MonthlyOffer::where('title', 'Home Service Beauty Packages')->firstOrFail();
-        $this->assertSame('home_service', $homeSvc->branch_scope);
-        $this->assertSame(MonthlyOffer::FLYER_FIX_NEEDED, $homeSvc->flyer_status);
     }
 }

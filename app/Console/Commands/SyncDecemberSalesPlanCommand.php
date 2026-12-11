@@ -59,25 +59,40 @@ class SyncDecemberSalesPlanCommand extends Command
             }
 
             $isExisting = $offer !== null;
-            $hasExistingPositivePrice = $isExisting
-                && $offer->promo_price_qar !== null
-                && (float) $offer->promo_price_qar > 0;
+            $hasExistingNumericPrice = $isExisting && $offer->promo_price_qar !== null;
+            $hasExistingPositivePrice = $hasExistingNumericPrice && (float) $offer->promo_price_qar > 0;
             $hasExistingLinkedPrice = $isExisting
                 && in_array($offer->offer_type, [MonthlyOffer::TYPE_COMBO, MonthlyOffer::TYPE_SERVICE_FREEBIE], true)
                 && ($offer->combo_id !== null || $offer->service_freebie_id !== null);
 
             $isPriceTbd = (bool) ($def['price_tbd'] ?? false);
+            $existingLabel = $isExisting ? trim((string) ($offer->price_label ?? '')) : '';
 
-            // NEVER overwrite an existing non-null positive numeric price already saved in the CRM
+            // NEVER overwrite an existing non-null numeric price saved in production,
+            // and NEVER write a conflicting hardcoded price_label over a live CRM price.
             if ($hasExistingPositivePrice) {
                 $resolvedPromoPrice = (float) $offer->promo_price_qar;
                 $matchesDefaultNumeric = $def['promo_price_qar'] !== null
                     && abs($resolvedPromoPrice - (float) $def['promo_price_qar']) < 0.01;
-                $resolvedPriceLabel = $offer->price_label
-                    ?: ($matchesDefaultNumeric && ! $isPriceTbd ? ($def['price_label'] ?? null) : null);
+
+                if ($existingLabel !== '' && strcasecmp($existingLabel, 'Price TBD') !== 0) {
+                    $resolvedPriceLabel = $existingLabel;
+                } elseif ($matchesDefaultNumeric && ! $isPriceTbd && ! empty($def['price_label'])) {
+                    $resolvedPriceLabel = (string) $def['price_label'];
+                } else {
+                    // Keep null so MonthlyOffer::displayPriceLabel() formats the live promo_price_qar directly.
+                    $resolvedPriceLabel = null;
+                }
             } elseif ($hasExistingLinkedPrice) {
                 $resolvedPromoPrice = $offer->promo_price_qar;
-                $resolvedPriceLabel = $offer->price_label ?: null;
+                $resolvedPriceLabel = ($existingLabel !== '' && strcasecmp($existingLabel, 'Price TBD') !== 0)
+                    ? $existingLabel
+                    : null;
+            } elseif ($hasExistingNumericPrice && (float) $offer->promo_price_qar == 0.0) {
+                $resolvedPromoPrice = 0.0;
+                $resolvedPriceLabel = ($existingLabel !== '' && strcasecmp($existingLabel, 'Price TBD') !== 0)
+                    ? $existingLabel
+                    : ($def['price_label'] ?? 'Free');
             } else {
                 $resolvedPromoPrice = $def['promo_price_qar'] !== null ? (float) $def['promo_price_qar'] : null;
                 $resolvedPriceLabel = $def['price_label'] ?? null;

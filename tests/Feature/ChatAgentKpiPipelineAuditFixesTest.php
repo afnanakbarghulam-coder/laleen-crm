@@ -446,13 +446,13 @@ class ChatAgentKpiPipelineAuditFixesTest extends TestCase
                 ->delete(route('kpi.agent-shift-logs.destroy', $areebaLog))
                 ->assertForbidden();
 
-            // Agent view hides Edit/Delete buttons and renders updated banner + Doha date
+            // Agent view hides Edit/Delete/Manual Log buttons and renders 1-click Check In / Check Out + Booking Agent copy
             $agentPageHtml = $this->actingAs($this->areeba)
                 ->get(route('kpi.agents.index'))
                 ->assertOk()
                 ->getContent();
 
-            $this->assertStringContainsString('Log Sign-In', $agentPageHtml);
+            $this->assertStringContainsString('Check Out', $agentPageHtml);
             $this->assertStringContainsString('Booking Agent', $agentPageHtml);
             $this->assertStringNotContainsString('shift-log-edit-btn', $agentPageHtml);
             $this->assertStringNotContainsString('Generate Report', $agentPageHtml);

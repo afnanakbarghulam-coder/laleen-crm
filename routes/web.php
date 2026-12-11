@@ -712,9 +712,11 @@ Route::middleware(['auth', 'active', 'portal-isolated'])->group(function () {
         Route::middleware('module:operations|kpis')->get('/agents/{report}', [AgentTargetController::class, 'show'])->name('agents.show');
         Route::middleware(['module:operations|kpis,edit', 'role:admin,owner,super_admin'])->delete('/agents/{report}', [AgentTargetController::class, 'destroy'])->name('agents.destroy');
 
-        Route::middleware(['module:operations|kpis', 'role:admin,owner,super_admin,agent'])->post('/agent-shift-logs', [AgentShiftLogController::class, 'store'])->name('agent-shift-logs.store');
-        Route::middleware(['module:operations|kpis,edit', 'role:admin,owner,super_admin'])->put('/agent-shift-logs/{agentShiftLog}', [AgentShiftLogController::class, 'update'])->name('agent-shift-logs.update');
-        Route::middleware(['module:operations|kpis,edit', 'role:admin,owner,super_admin'])->delete('/agent-shift-logs/{agentShiftLog}', [AgentShiftLogController::class, 'destroy'])->name('agent-shift-logs.destroy');
+        Route::middleware(['module:operations|kpis', 'role:admin,owner,super_admin,sales_coordinator,agent'])->post('/agent-shift-logs', [AgentShiftLogController::class, 'store'])->name('agent-shift-logs.store');
+        Route::middleware(['module:operations|kpis', 'role:admin,owner,super_admin,sales_coordinator,agent'])->post('/agent-shift-logs/check-in', [AgentShiftLogController::class, 'checkIn'])->name('agent-shift-logs.check-in');
+        Route::middleware(['module:operations|kpis', 'role:admin,owner,super_admin,sales_coordinator,agent'])->post('/agent-shift-logs/{agentShiftLog}/check-out', [AgentShiftLogController::class, 'checkOut'])->name('agent-shift-logs.check-out');
+        Route::middleware(['module:operations|kpis', 'role:admin,owner,super_admin,sales_coordinator'])->put('/agent-shift-logs/{agentShiftLog}', [AgentShiftLogController::class, 'update'])->name('agent-shift-logs.update');
+        Route::middleware(['module:operations|kpis', 'role:admin,owner,super_admin,sales_coordinator'])->delete('/agent-shift-logs/{agentShiftLog}', [AgentShiftLogController::class, 'destroy'])->name('agent-shift-logs.destroy');
 
         Route::middleware('module:operations|kpis')->get('/staff-sales', [StaffSalesController::class, 'index'])->name('staff-sales.index');
 
