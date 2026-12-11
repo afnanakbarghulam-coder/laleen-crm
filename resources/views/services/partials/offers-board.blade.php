@@ -9,10 +9,26 @@
         : (bool) (auth()->user()?->canManageMonthlyOfferPlan());
     $isStandaloneOffersPage = (bool) ($isStandaloneOffersPage ?? false);
     $offersCollection = collect($monthlyOffers ?? []);
-    $combosList = collect($combos ?? []);
-    $freebiesList = collect($freebiePackages ?? []);
+    $combosList = collect($combos ?? [])->sort(static function ($a, $b): int {
+        return [strtolower((string) $a->name), (float) ($a->price ?? 0), (int) $a->id]
+            <=> [strtolower((string) $b->name), (float) ($b->price ?? 0), (int) $b->id];
+    })->values();
+    $freebiesList = collect($freebiePackages ?? [])->sort(static function ($a, $b): int {
+        return [strtolower((string) $a->name), (float) ($a->price ?? 0), (int) $a->id]
+            <=> [strtolower((string) $b->name), (float) ($b->price ?? 0), (int) $b->id];
+    })->values();
     $catalogServicesList = collect($catalogServices ?? []);
     $oldServiceIds = array_values(array_unique(array_map('intval', (array) old('service_ids', []))));
+    $rawOldComboIds = old('combo_ids');
+    if ($rawOldComboIds === null && old('combo_id')) {
+        $rawOldComboIds = [old('combo_id')];
+    }
+    $oldComboIds = array_values(array_unique(array_map('intval', (array) ($rawOldComboIds ?? []))));
+    $rawOldFreebieIds = old('service_freebie_package_ids');
+    if ($rawOldFreebieIds === null && old('service_freebie_id')) {
+        $rawOldFreebieIds = [old('service_freebie_id')];
+    }
+    $oldFreebieIds = array_values(array_unique(array_map('intval', (array) ($rawOldFreebieIds ?? []))));
     $pillarDefs = \App\Models\MonthlyOffer::PILLAR_DEFINITIONS;
 
     $offerCategories = \App\Models\MonthlyOffer::CATEGORIES;
@@ -64,7 +80,7 @@
         'standalone' => ['bg' => 'rgba(217, 143, 131, 0.15)', 'border' => 'rgba(217, 143, 131, 0.34)', 'color' => '#e79a91'],
     ];
 
-    $offerFieldNamesTab1 = ['title', 'category', 'offer_type', 'combo_id', 'service_freebie_id', 'service_ids', 'promo_price_qar', 'branch_scope', 'valid_from', 'valid_until', 'terms_and_conditions', 'staff_notes'];
+    $offerFieldNamesTab1 = ['title', 'category', 'offer_type', 'combo_id', 'combo_ids', 'service_freebie_id', 'service_freebie_package_ids', 'service_ids', 'promo_price_qar', 'branch_scope', 'valid_from', 'valid_until', 'terms_and_conditions', 'staff_notes'];
     $offerFieldNamesTab2 = array_column($pillarDefs, 'key');
     $offerFieldNamesTab3 = ['whatsapp_script', 'video_shooting_script', 'graphic_post'];
     $hasOfferTab1Err = $errors->hasAny($offerFieldNamesTab1);
@@ -788,6 +804,23 @@
 
     .mo-svc-picker.is-open {
         border-color: rgba(217, 143, 131, 0.52);
+    }
+
+    .mo-svc-picker.is-field-invalid {
+        border-color: rgba(248, 113, 113, 0.72) !important;
+        box-shadow: 0 0 0 2px rgba(248, 113, 113, 0.16);
+    }
+
+    .mo-picker-sync-preview {
+        margin-top: 6px;
+        font-size: 11.5px;
+        line-height: 1.45;
+        color: #b8a29a;
+    }
+
+    .mo-picker-sync-preview strong {
+        color: #f3d9a4;
+        font-weight: 600;
     }
 
     .mo-svc-selected-strip {
@@ -2175,6 +2208,50 @@
         padding-bottom: 2px;
     }
 
+    .mo-tier-drawer-row {
+        padding: 10px 0;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.055);
+    }
+
+    .mo-tier-drawer-row:last-child {
+        border-bottom: none;
+        padding-bottom: 2px;
+    }
+
+    .mo-tier-drawer-head {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 12px;
+    }
+
+    .mo-tier-drawer-name {
+        font-size: 13px;
+        font-weight: 600;
+        color: #f8efe6;
+        line-height: 1.35;
+    }
+
+    .mo-tier-drawer-price {
+        font-size: 13px;
+        font-weight: 600;
+        color: #f3d9a4;
+        white-space: nowrap;
+        flex-shrink: 0;
+    }
+
+    .mo-tier-drawer-meta {
+        margin-top: 3px;
+        font-size: 11.5px;
+        line-height: 1.45;
+        color: rgba(255, 255, 255, 0.56);
+    }
+
+    .mo-tier-drawer-free {
+        color: #6ee7b7;
+        font-weight: 500;
+    }
+
     .mo-details-price-hero {
         padding: 14px 16px;
         border-radius: 12px;
@@ -2432,18 +2509,26 @@
                         $heroBadge = $offer->shortHeroBadge();
                         $isFlyerFixNeeded = ($offer->flyer_status === \App\Models\MonthlyOffer::FLYER_FIX_NEEDED);
                         $includedList = $offer->includedServicesList();
+                        $linkedTiers = $offer->linkedTiersList();
+                        $linkedTiersSummary = $offer->linkedTiersSummaryLine();
                         $serviceNamesOnly = array_values(array_filter(array_map(
                             fn ($inc) => ($inc['meta'] ?? null) === 'Combo Pool' ? null : trim((string) ($inc['name'] ?? '')),
                             $includedList
                         )));
                         $summaryLine = '';
-                        if (!empty($serviceNamesOnly)) {
+                        if ($linkedTiersSummary !== null) {
+                            $summaryLine = $linkedTiersSummary;
+                        } elseif (!empty($serviceNamesOnly)) {
                             $shownNames = array_slice($serviceNamesOnly, 0, 3);
                             $extraCount = max(0, count($serviceNamesOnly) - 3);
                             $summaryLine = implode(' · ', $shownNames) . ($extraCount > 0 ? " (+{$extraCount} more)" : '');
                         } elseif (filled($offer->dream_outcome)) {
                             $summaryLine = trim((string) $offer->dream_outcome);
                         }
+                        $linkedTierSearchText = implode(' ', array_map(
+                            fn ($t) => trim(($t['name'] ?? '') . ' ' . ($t['anchor_service'] ?? '') . ' ' . ($t['price_label'] ?? '')),
+                            $linkedTiers
+                        ));
                         $statusWord = match ($st['key']) {
                             'active' => 'Active',
                             'upcoming' => 'Upcoming',
@@ -2463,6 +2548,7 @@
                             . ($offer->funnel_role ?? '') . ' ' . implode(' ', $offerChannels) . ' '
                             . ($offer->flyer_audit_note ?? '') . ' ' . ($offer->wave_1_hook ?? '') . ' ' . ($offer->wave_2_hook ?? '') . ' '
                             . implode(' ', array_column($includedList, 'name')) . ' '
+                            . $linkedTierSearchText . ' '
                             . $offer->terms_and_conditions . ' '
                             . ($offer->dream_outcome ?? '') . ' '
                             . ($offer->problem_solved ?? '') . ' '
@@ -2676,6 +2762,7 @@
                         $planSearchHaystack = strtolower(
                             $offer->title . ' ' . ($offer->categoryLabel() ?? 'uncategorized') . ' ' . $offer->branchScopeLabel() . ' '
                             . ($offer->funnel_role ?? '') . ' ' . implode(' ', $rowChannels) . ' '
+                            . ($offer->displayPriceLabel()) . ' ' . ($offer->linkedTiersSummaryLine() ?? '') . ' '
                             . ($offer->flyer_audit_note ?? '') . ' ' . ($offer->wave_1_hook ?? '') . ' ' . ($offer->wave_2_hook ?? '')
                         );
                         $wfTone = $wfKey === 'live' ? 'is-emerald' : ($wfKey === 'na' ? 'is-muted' : 'is-amber');
@@ -2893,6 +2980,14 @@
             <div class="mo-drawer-pane" data-drawer-pane="pillars">
                 <div id="moDrawerPillarsList"></div>
 
+                <div id="moDrawerLinkedTiersWrap" class="mo-drawer-section-divider d-none">
+                    <div class="d-flex align-items-center justify-content-between gap-2 mb-2">
+                        <div id="moDrawerLinkedTiersEyebrow" class="mo-drawer-eyebrow mb-0">Linked Tiers &amp; Freebies</div>
+                        <span id="moDrawerLinkedTiersCount" class="small mo-num" style="font-size:11px; color:rgba(255,255,255,0.45);"></span>
+                    </div>
+                    <div id="moDrawerLinkedTiersList"></div>
+                </div>
+
                 <div id="moDrawerIncludedWrap" class="mo-drawer-section-divider d-none">
                     <div class="mo-drawer-eyebrow">Included Services</div>
                     <div id="moDrawerIncludedList" class="d-flex flex-column gap-1"></div>
@@ -3036,12 +3131,21 @@
         </div>
         </div>{{-- /#moDrawerPrimarySales --}}
 
-        {{-- PRIMARY TAB 2: OFFER DETAILS (SERVICES INCLUDED, PRICING BREAKDOWN, VALIDITY & TERMS) --}}
+        {{-- PRIMARY TAB 2: OFFER DETAILS (LINKED TIERS & FREEBIES, SERVICES INCLUDED, PRICING BREAKDOWN, VALIDITY & TERMS) --}}
         <div id="moDrawerPrimaryDetails" class="d-none">
-            {{-- 1. Services Included --}}
-            <div>
+            {{-- 1A. Linked Tiers & Freebies (shown for linked Service+Freebies or Combo offers) --}}
+            <div id="moDetailsLinkedTiersWrap" class="d-none mb-3">
                 <div class="d-flex align-items-center justify-content-between gap-2 mb-2">
-                    <div class="mo-drawer-eyebrow mb-0">Services Included</div>
+                    <div id="moDetailsLinkedTiersEyebrow" class="mo-drawer-eyebrow mb-0">Linked Tiers &amp; Freebies</div>
+                    <span id="moDetailsLinkedTiersCount" class="small mo-num" style="font-size:11px; color:rgba(255,255,255,0.45);"></span>
+                </div>
+                <div id="moDetailsLinkedTiersList"></div>
+            </div>
+
+            {{-- 1B. Services Included --}}
+            <div id="moDetailsServicesSection">
+                <div class="d-flex align-items-center justify-content-between gap-2 mb-2">
+                    <div id="moDetailsServicesEyebrow" class="mo-drawer-eyebrow mb-0">Services Included</div>
                     @if ($canEditOffers)
                         <button type="button" id="moDetailsEditServicesBtn" class="btn btn-link p-0" style="font-size:11.5px; color:#e5b8a8; text-decoration:none; font-weight:600;">
                             Edit Items &rarr;
@@ -3283,28 +3387,170 @@
                                 </select>
                             </div>
 
+                            {{-- Searchable Multi-Select Linked Combo Picker --}}
                             <div class="col-12" id="moComboWrap">
-                                <label class="form-label small text-muted" for="moComboId">Select Combo (price &amp; services sync live) <span style="color:#fda4af;">*</span></label>
-                                <select name="combo_id" id="moComboId" class="form-select mo-select" data-mo-label="Linked Combo">
-                                    <option value="">Choose a combo...</option>
-                                    @foreach ($combosList as $cb)
-                                        <option value="{{ $cb->id }}" {{ (string) old('combo_id') === (string) $cb->id ? 'selected' : '' }}>
-                                            {{ $cb->name }} — {{ number_format((float) $cb->price, 0) }} QAR ({{ $cb->services->count() }} services)
-                                        </option>
-                                    @endforeach
-                                </select>
+                                <div class="d-flex align-items-baseline justify-content-between gap-2 mb-1">
+                                    <label class="form-label small text-muted mb-0" for="moComboSearchInput">Select Combo(s) (price &amp; services sync live) <span style="color:#fda4af;">*</span></label>
+                                    <span class="small" style="font-size:11px; color:#8f7a73;">Pick 1 or multiple tiers</span>
+                                </div>
+                                <div class="mo-svc-picker" id="moComboPickerBox">
+                                    <div id="moComboSelectedStrip" class="mo-svc-selected-strip d-none">
+                                        <div class="d-flex align-items-center justify-content-between gap-2">
+                                            <span id="moComboSelectedCount" class="small mo-num fw-semibold" style="font-size:11.5px; color:#f3d9a4;">0 combos selected</span>
+                                            <button type="button" id="moComboClearAllBtn" class="btn btn-link p-0 d-none" style="font-size:11.5px; color:#d98f83; text-decoration:none;">Clear all</button>
+                                        </div>
+                                        <div id="moComboSelectedPills" class="d-flex flex-wrap gap-1"></div>
+                                    </div>
+
+                                    <div class="mo-svc-search-bar" id="moComboTriggerBar">
+                                        <i class="bx bx-search" style="color:#9e8780; font-size:15px;"></i>
+                                        <input type="text" id="moComboSearchInput" class="mo-svc-search-input" placeholder="Search combos by name, service, or price..." autocomplete="off">
+                                        <button type="button" id="moComboSearchClear" class="mo-svc-search-clear d-none" aria-label="Clear combo search">&times;</button>
+                                        <button type="button" id="moComboToggleBtn" class="mo-svc-toggle-btn" aria-expanded="false" aria-controls="moComboDropdownPanel" aria-label="Toggle combos list">
+                                            <i class="bx bx-chevron-down"></i>
+                                        </button>
+                                    </div>
+
+                                    <div id="moComboDropdownPanel" class="d-none">
+                                        <div id="moComboList" class="mo-svc-list">
+                                            @forelse ($combosList as $cb)
+                                                @php
+                                                    $cbPriceNum = round((float) $cb->price, 2);
+                                                    $cbPriceFmt = \App\Models\MonthlyOffer::formatQarNumber($cbPriceNum);
+                                                    $cbSvcNames = $cb->services->pluck('name')->values()->all();
+                                                    $cbSubParts = [];
+                                                    if ($cb->quantity_included && $cb->quantity_included < count($cbSvcNames)) {
+                                                        $cbSubParts[] = "Choose {$cb->quantity_included} of " . count($cbSvcNames);
+                                                    } else {
+                                                        $cbSubParts[] = count($cbSvcNames) . ' ' . (count($cbSvcNames) === 1 ? 'service' : 'services');
+                                                    }
+                                                    if (! empty($cbSvcNames)) {
+                                                        $cbSubParts[] = implode(', ', array_slice($cbSvcNames, 0, 2)) . (count($cbSvcNames) > 2 ? ' +' . (count($cbSvcNames) - 2) : '');
+                                                    }
+                                                    $cbSubtitle = implode(' · ', $cbSubParts);
+                                                    $cbChecked = in_array((int) $cb->id, $oldComboIds, true);
+                                                @endphp
+                                                <label class="mo-svc-row {{ $cbChecked ? 'is-selected' : '' }}"
+                                                       data-combo-row="1"
+                                                       data-combo-id="{{ $cb->id }}"
+                                                       data-combo-search="{{ strtolower($cb->name . ' ' . $cbPriceFmt . ' ' . implode(' ', $cbSvcNames)) }}">
+                                                    <span class="d-flex align-items-center gap-2 min-w-0">
+                                                        <input type="checkbox"
+                                                               name="combo_ids[]"
+                                                               value="{{ $cb->id }}"
+                                                               class="mo-svc-checkbox js-mo-combo-check"
+                                                               data-pkg-name="{{ $cb->name }}"
+                                                               data-pkg-price="{{ $cbPriceNum }}"
+                                                               data-pkg-price-fmt="{{ $cbPriceFmt }}"
+                                                               data-pkg-sub="{{ $cbSubtitle }}"
+                                                               data-pkg-services='@json($cbSvcNames)'
+                                                               {{ $cbChecked ? 'checked' : '' }}>
+                                                        <span class="min-w-0">
+                                                            <span class="d-block fw-semibold text-truncate" style="font-size:12.5px; color:#f8efe6;">{{ $cb->name }}</span>
+                                                            <span class="d-block text-truncate" style="font-size:11px; color:#9e8780;">{{ $cbSubtitle }}</span>
+                                                        </span>
+                                                    </span>
+                                                    <span class="small mo-num fw-semibold flex-shrink-0" style="font-size:12px; color:#e5b8a8;">
+                                                        {{ $cbPriceFmt }} QAR
+                                                    </span>
+                                                </label>
+                                            @empty
+                                                <div class="text-center py-3 small" style="color:#8f7a73;">No combos available in the catalog yet.</div>
+                                            @endforelse
+                                            <div id="moComboEmptySearch" class="text-center py-3 small d-none" style="color:#8f7a73;">No combos match your search.</div>
+                                        </div>
+
+                                        <div class="mo-svc-dropdown-footer">
+                                            <span id="moComboFooterHint" class="small mo-num" style="font-size:11.5px; color:#9e8780;">Select one or more combos</span>
+                                            <button type="button" id="moComboDoneBtn" class="mo-svc-done-btn">Done</button>
+                                        </div>
+                                    </div>
+                                </div>
+                                <div id="moComboSyncPreview" class="mo-picker-sync-preview mo-num d-none"></div>
                             </div>
 
+                            {{-- Searchable Multi-Select Linked Service + Freebies Picker --}}
                             <div class="col-12 d-none" id="moFreebieWrap">
-                                <label class="form-label small text-muted" for="moFreebieId">Select Service + Freebies Package (price &amp; freebies sync live) <span style="color:#fda4af;">*</span></label>
-                                <select name="service_freebie_id" id="moFreebieId" class="form-select mo-select" data-mo-label="Linked Service + Freebies">
-                                    <option value="">Choose a Service + Freebies offer...</option>
-                                    @foreach ($freebiesList as $fp)
-                                        <option value="{{ $fp->id }}" {{ (string) old('service_freebie_id') === (string) $fp->id ? 'selected' : '' }}>
-                                            {{ $fp->name }} — {{ number_format((float) $fp->price, 0) }} QAR
-                                        </option>
-                                    @endforeach
-                                </select>
+                                <div class="d-flex align-items-baseline justify-content-between gap-2 mb-1">
+                                    <label class="form-label small text-muted mb-0" for="moFreebieSearchInput">Select Service + Freebies Package(s) (price &amp; freebies sync live) <span style="color:#fda4af;">*</span></label>
+                                    <span class="small" style="font-size:11px; color:#8f7a73;">Pick 1 or multiple length tiers</span>
+                                </div>
+                                <div class="mo-svc-picker" id="moFreebiePickerBox">
+                                    <div id="moFreebieSelectedStrip" class="mo-svc-selected-strip d-none">
+                                        <div class="d-flex align-items-center justify-content-between gap-2">
+                                            <span id="moFreebieSelectedCount" class="small mo-num fw-semibold" style="font-size:11.5px; color:#f3d9a4;">0 packages selected</span>
+                                            <button type="button" id="moFreebieClearAllBtn" class="btn btn-link p-0 d-none" style="font-size:11.5px; color:#d98f83; text-decoration:none;">Clear all</button>
+                                        </div>
+                                        <div id="moFreebieSelectedPills" class="d-flex flex-wrap gap-1"></div>
+                                    </div>
+
+                                    <div class="mo-svc-search-bar" id="moFreebieTriggerBar">
+                                        <i class="bx bx-search" style="color:#9e8780; font-size:15px;"></i>
+                                        <input type="text" id="moFreebieSearchInput" class="mo-svc-search-input" placeholder="Search packages by name, length, or price..." autocomplete="off">
+                                        <button type="button" id="moFreebieSearchClear" class="mo-svc-search-clear d-none" aria-label="Clear package search">&times;</button>
+                                        <button type="button" id="moFreebieToggleBtn" class="mo-svc-toggle-btn" aria-expanded="false" aria-controls="moFreebieDropdownPanel" aria-label="Toggle packages list">
+                                            <i class="bx bx-chevron-down"></i>
+                                        </button>
+                                    </div>
+
+                                    <div id="moFreebieDropdownPanel" class="d-none">
+                                        <div id="moFreebieList" class="mo-svc-list">
+                                            @forelse ($freebiesList as $fp)
+                                                @php
+                                                    $fpPriceNum = round((float) $fp->price, 2);
+                                                    $fpPriceFmt = \App\Models\MonthlyOffer::formatQarNumber($fpPriceNum);
+                                                    $fpAnchorName = trim((string) ($fp->anchorService?->name ?? ''));
+                                                    $fpChoices = (int) $fp->effective_choices_count;
+                                                    $fpEligibleNames = $fp->eligibleServices->pluck('name')->values()->all();
+                                                    $fpSubParts = [];
+                                                    if ($fpAnchorName !== '') {
+                                                        $fpSubParts[] = $fpAnchorName;
+                                                    }
+                                                    $fpSubParts[] = "{$fpChoices} free";
+                                                    if (! empty($fpEligibleNames)) {
+                                                        $fpSubParts[] = count($fpEligibleNames) . ' eligible';
+                                                    }
+                                                    $fpSubtitle = implode(' · ', $fpSubParts);
+                                                    $fpChecked = in_array((int) $fp->id, $oldFreebieIds, true);
+                                                @endphp
+                                                <label class="mo-svc-row {{ $fpChecked ? 'is-selected' : '' }}"
+                                                       data-freebie-row="1"
+                                                       data-freebie-id="{{ $fp->id }}"
+                                                       data-freebie-search="{{ strtolower($fp->name . ' ' . $fpAnchorName . ' ' . $fpPriceFmt . ' ' . $fpChoices . ' free ' . implode(' ', $fpEligibleNames)) }}">
+                                                    <span class="d-flex align-items-center gap-2 min-w-0">
+                                                        <input type="checkbox"
+                                                               name="service_freebie_package_ids[]"
+                                                               value="{{ $fp->id }}"
+                                                               class="mo-svc-checkbox js-mo-freebie-check"
+                                                               data-pkg-name="{{ $fp->name }}"
+                                                               data-pkg-price="{{ $fpPriceNum }}"
+                                                               data-pkg-price-fmt="{{ $fpPriceFmt }}"
+                                                               data-pkg-anchor="{{ $fpAnchorName }}"
+                                                               data-pkg-choices="{{ $fpChoices }}"
+                                                               data-pkg-freebies='@json($fpEligibleNames)'
+                                                               {{ $fpChecked ? 'checked' : '' }}>
+                                                        <span class="min-w-0">
+                                                            <span class="d-block fw-semibold text-truncate" style="font-size:12.5px; color:#f8efe6;">{{ $fp->name }}</span>
+                                                            <span class="d-block text-truncate" style="font-size:11px; color:#9e8780;">{{ $fpSubtitle }}</span>
+                                                        </span>
+                                                    </span>
+                                                    <span class="small mo-num fw-semibold flex-shrink-0" style="font-size:12px; color:#e5b8a8;">
+                                                        {{ $fpPriceFmt }} QAR
+                                                    </span>
+                                                </label>
+                                            @empty
+                                                <div class="text-center py-3 small" style="color:#8f7a73;">No Service + Freebies packages available yet.</div>
+                                            @endforelse
+                                            <div id="moFreebieEmptySearch" class="text-center py-3 small d-none" style="color:#8f7a73;">No packages match your search.</div>
+                                        </div>
+
+                                        <div class="mo-svc-dropdown-footer">
+                                            <span id="moFreebieFooterHint" class="small mo-num" style="font-size:11.5px; color:#9e8780;">Select one or more packages</span>
+                                            <button type="button" id="moFreebieDoneBtn" class="mo-svc-done-btn">Done</button>
+                                        </div>
+                                    </div>
+                                </div>
+                                <div id="moFreebieSyncPreview" class="mo-picker-sync-preview mo-num d-none"></div>
                             </div>
 
                             {{-- Collapsible Searchable Single / Multi-Service Catalog Picker --}}
@@ -4116,30 +4362,110 @@
                 .replace(/"/g, '&quot;');
         }
 
+        function renderLinkedTiersListHtml(tiers) {
+            return (tiers || []).map(tier => {
+                const isFreebie = tier.kind === 'service_freebie';
+                const anchor = String(tier.anchor_service || '').trim();
+                const showAnchor = anchor !== '' && anchor.toLowerCase() !== String(tier.name || '').trim().toLowerCase();
+                const elig = Array.isArray(tier.eligible_services) ? tier.eligible_services.filter(Boolean) : [];
+                const metaBits = [];
+                if (showAnchor) {
+                    metaBits.push(`<span>${escapeHtml(anchor)}</span>`);
+                }
+                if (isFreebie) {
+                    const freeCount = Number(tier.free_choices_count || 0);
+                    if (freeCount > 0) {
+                        const eligSummary = elig.length > 0
+                            ? `: ${escapeHtml(elig.slice(0, 4).join(', '))}${elig.length > 4 ? ` +${elig.length - 4}` : ''}`
+                            : '';
+                        metaBits.push(`<span class="mo-tier-drawer-free">Choose ${freeCount} Free${eligSummary}</span>`);
+                    }
+                } else {
+                    if (tier.quantity_included && tier.quantity_included < elig.length) {
+                        metaBits.push(`<span>Choose ${tier.quantity_included} of ${elig.length}</span>`);
+                    }
+                    if (elig.length > 0) {
+                        metaBits.push(`<span>${escapeHtml(elig.slice(0, 4).join(', '))}${elig.length > 4 ? ` +${elig.length - 4}` : ''}</span>`);
+                    }
+                }
+
+                return `
+                    <div class="mo-tier-drawer-row">
+                        <div class="mo-tier-drawer-head">
+                            <span class="mo-tier-drawer-name">${escapeHtml(tier.name || '')}</span>
+                            <span class="mo-tier-drawer-price mo-num">${escapeHtml(tier.price_label || '')}</span>
+                        </div>
+                        ${metaBits.length > 0 ? `<div class="mo-tier-drawer-meta">${metaBits.join(' &middot; ')}</div>` : ''}
+                    </div>
+                `;
+            }).join('');
+        }
+
         function renderDrawerOfferDetails(offer) {
             if (!drawerPrimaryDetails || !offer) return;
 
-            // 1. Services Included
+            // 1A. Linked Tiers & Freebies (for Linked Service+Freebies or Linked Combo offers)
+            const tiersWrap = document.getElementById('moDetailsLinkedTiersWrap');
+            const tiersEyebrow = document.getElementById('moDetailsLinkedTiersEyebrow');
+            const tiersCount = document.getElementById('moDetailsLinkedTiersCount');
+            const tiersListEl = document.getElementById('moDetailsLinkedTiersList');
+            const linkedTiers = Array.isArray(offer.linked_tiers) ? offer.linked_tiers : [];
+            const hasLinkedTiers = linkedTiers.length > 0;
+            if (tiersWrap && tiersListEl) {
+                if (hasLinkedTiers) {
+                    tiersWrap.classList.remove('d-none');
+                    if (tiersEyebrow) {
+                        tiersEyebrow.textContent = offer.offer_type === 'combo'
+                            ? (linkedTiers.length > 1 ? 'Linked Combos' : 'Linked Combo')
+                            : 'Linked Tiers & Freebies';
+                    }
+                    if (tiersCount) {
+                        tiersCount.textContent = linkedTiers.length > 1
+                            ? `${linkedTiers.length} ${offer.offer_type === 'combo' ? 'combos' : 'tiers'}`
+                            : '1 package';
+                    }
+                    tiersListEl.innerHTML = renderLinkedTiersListHtml(linkedTiers);
+                } else {
+                    tiersWrap.classList.add('d-none');
+                    tiersListEl.innerHTML = '';
+                }
+            }
+
+            // 1B. Services Included (avoid repeating linked catalog tiers when already rendered above)
+            const svcSection = document.getElementById('moDetailsServicesSection');
+            const svcEyebrow = document.getElementById('moDetailsServicesEyebrow');
             const svcListEl = document.getElementById('moDetailsServicesList');
             const svcEmptyEl = document.getElementById('moDetailsServicesEmpty');
-            const detailsServices = Array.isArray(offer.offer_details_services) ? offer.offer_details_services : [];
-            if (svcListEl && svcEmptyEl) {
-                if (detailsServices.length > 0) {
-                    svcEmptyEl.classList.add('d-none');
-                    svcListEl.innerHTML = detailsServices.map(item => `
-                        <div class="mo-details-service-row">
-                            <span class="d-flex align-items-start gap-2 min-w-0">
-                                <i class="bx ${item.is_free ? 'bx-gift' : 'bx-check'}" style="color:${item.is_free ? '#6ee7b7' : '#d98f83'}; margin-top:2px; flex-shrink:0;"></i>
-                                <span style="line-height:1.45;">${escapeHtml(item.name)}</span>
-                            </span>
-                            ${item.is_free
-                                ? '<span class="mo-badge flex-shrink-0" style="background:rgba(52,211,153,0.14); border:1px solid rgba(52,211,153,0.30); color:#6ee7b7; font-size:10px; padding:1px 7px;">FREE</span>'
-                                : (item.meta ? `<span class="mo-num flex-shrink-0" style="color:rgba(255,255,255,0.45); font-size:11.5px;">${escapeHtml(item.meta)}</span>` : '')}
-                        </div>
-                    `).join('');
+            const allDetailsServices = Array.isArray(offer.offer_details_services) ? offer.offer_details_services : [];
+            const detailsServices = hasLinkedTiers
+                ? allDetailsServices.filter(item => item.source === 'custom')
+                : allDetailsServices;
+            if (svcSection && svcListEl && svcEmptyEl) {
+                if (hasLinkedTiers && detailsServices.length === 0) {
+                    svcSection.classList.add('d-none');
                 } else {
-                    svcListEl.innerHTML = '';
-                    svcEmptyEl.classList.remove('d-none');
+                    svcSection.classList.remove('d-none');
+                    svcSection.classList.toggle('mo-drawer-section-divider', hasLinkedTiers);
+                    if (svcEyebrow) {
+                        svcEyebrow.textContent = hasLinkedTiers ? 'Additional Offer Items' : 'Services Included';
+                    }
+                    if (detailsServices.length > 0) {
+                        svcEmptyEl.classList.add('d-none');
+                        svcListEl.innerHTML = detailsServices.map(item => `
+                            <div class="mo-details-service-row">
+                                <span class="d-flex align-items-start gap-2 min-w-0">
+                                    <i class="bx ${item.is_free ? 'bx-gift' : 'bx-check'}" style="color:${item.is_free ? '#6ee7b7' : '#d98f83'}; margin-top:2px; flex-shrink:0;"></i>
+                                    <span style="line-height:1.45;">${escapeHtml(item.name)}</span>
+                                </span>
+                                ${item.is_free
+                                    ? '<span class="mo-badge flex-shrink-0" style="background:rgba(52,211,153,0.14); border:1px solid rgba(52,211,153,0.30); color:#6ee7b7; font-size:10px; padding:1px 7px;">FREE</span>'
+                                    : (item.meta ? `<span class="mo-num flex-shrink-0" style="color:rgba(255,255,255,0.45); font-size:11.5px;">${escapeHtml(item.meta)}</span>` : '')}
+                            </div>
+                        `).join('');
+                    } else {
+                        svcListEl.innerHTML = '';
+                        svcEmptyEl.classList.remove('d-none');
+                    }
                 }
             }
 
@@ -4305,26 +4631,45 @@
 
             renderDrawerOfferDetails(offer);
 
-            // Linked inclusions
+            // Linked Tiers & Freebies (multi-tier) OR flat Included Services (single / standalone)
+            const drawerTiersWrap = document.getElementById('moDrawerLinkedTiersWrap');
+            const drawerTiersEyebrow = document.getElementById('moDrawerLinkedTiersEyebrow');
+            const drawerTiersCount = document.getElementById('moDrawerLinkedTiersCount');
+            const drawerTiersList = document.getElementById('moDrawerLinkedTiersList');
             const incWrap = document.getElementById('moDrawerIncludedWrap');
             const incList = document.getElementById('moDrawerIncludedList');
-            if (incWrap && incList) {
-                const items = offer.included_services || [];
-                if (items.length > 0) {
-                    incWrap.classList.remove('d-none');
-                    incList.innerHTML = items.map(inc => `
-                        <div class="d-flex align-items-center justify-content-between gap-2 py-1" style="border-bottom:1px solid rgba(255,255,255,0.04); font-size:12.5px;">
-                            <span class="d-flex align-items-center gap-2">
-                                <i class="bx ${inc.is_free ? 'bx-gift' : 'bx-check'}" style="color:${inc.is_free ? '#6ee7b7' : '#d98f83'};"></i>
-                                <span>${escapeHtml(inc.name)}</span>
-                            </span>
-                            ${inc.is_free
-                                ? '<span class="mo-badge" style="background:rgba(52,211,153,0.14); border:1px solid rgba(52,211,153,0.34); color:#6ee7b7; font-size:10px; padding:1px 7px;">FREE</span>'
-                                : (inc.meta ? `<span class="mo-num" style="color:rgba(255,255,255,0.45); font-size:11.5px;">${escapeHtml(inc.meta)}</span>` : '')}
-                        </div>
-                    `).join('');
-                } else {
-                    incWrap.classList.add('d-none');
+            const linkedTiers = Array.isArray(offer.linked_tiers) ? offer.linked_tiers : [];
+            if (linkedTiers.length >= 2 && drawerTiersWrap && drawerTiersList) {
+                drawerTiersWrap.classList.remove('d-none');
+                if (drawerTiersEyebrow) {
+                    drawerTiersEyebrow.textContent = offer.offer_type === 'combo' ? 'Linked Combos' : 'Linked Tiers & Freebies';
+                }
+                if (drawerTiersCount) {
+                    drawerTiersCount.textContent = `${linkedTiers.length} ${offer.offer_type === 'combo' ? 'combos' : 'tiers'}`;
+                }
+                drawerTiersList.innerHTML = renderLinkedTiersListHtml(linkedTiers);
+                incWrap?.classList.add('d-none');
+            } else {
+                drawerTiersWrap?.classList.add('d-none');
+                if (drawerTiersList) drawerTiersList.innerHTML = '';
+                if (incWrap && incList) {
+                    const items = offer.included_services || [];
+                    if (items.length > 0) {
+                        incWrap.classList.remove('d-none');
+                        incList.innerHTML = items.map(inc => `
+                            <div class="d-flex align-items-center justify-content-between gap-2 py-1" style="border-bottom:1px solid rgba(255,255,255,0.04); font-size:12.5px;">
+                                <span class="d-flex align-items-center gap-2">
+                                    <i class="bx ${inc.is_free ? 'bx-gift' : 'bx-check'}" style="color:${inc.is_free ? '#6ee7b7' : '#d98f83'};"></i>
+                                    <span>${escapeHtml(inc.name)}</span>
+                                </span>
+                                ${inc.is_free
+                                    ? '<span class="mo-badge" style="background:rgba(52,211,153,0.14); border:1px solid rgba(52,211,153,0.34); color:#6ee7b7; font-size:10px; padding:1px 7px;">FREE</span>'
+                                    : (inc.meta ? `<span class="mo-num" style="color:rgba(255,255,255,0.45); font-size:11.5px;">${escapeHtml(inc.meta)}</span>` : '')}
+                            </div>
+                        `).join('');
+                    } else {
+                        incWrap.classList.add('d-none');
+                    }
                 }
             }
 
@@ -5276,9 +5621,8 @@
         const freebieWrap = document.getElementById('moFreebieWrap');
         const servicePickerWrap = document.getElementById('moServicePickerWrap');
         const promoPriceInput = document.getElementById('moPromoPrice');
+        const priceLabelInput = document.getElementById('moPriceLabel');
         const priceReqStar = document.getElementById('moPriceReqStar');
-        const comboSelect = document.getElementById('moComboId');
-        const freebieSelect = document.getElementById('moFreebieId');
         const svcPickerBox = document.getElementById('moSvcPickerBox');
         const svcTriggerBar = document.getElementById('moSvcTriggerBar');
         const svcToggleBtn = document.getElementById('moSvcToggleBtn');
@@ -5294,6 +5638,103 @@
         const svcSelectedPills = document.getElementById('moSvcSelectedPills');
         const svcClearAllBtn = document.getElementById('moSvcClearAllBtn');
         const svcEmptySearch = document.getElementById('moSvcEmptySearch');
+
+        const comboPickerBox = document.getElementById('moComboPickerBox');
+        const comboTriggerBar = document.getElementById('moComboTriggerBar');
+        const comboToggleBtn = document.getElementById('moComboToggleBtn');
+        const comboDropdownPanel = document.getElementById('moComboDropdownPanel');
+        const comboDoneBtn = document.getElementById('moComboDoneBtn');
+        const comboFooterHint = document.getElementById('moComboFooterHint');
+        const comboSearchInput = document.getElementById('moComboSearchInput');
+        const comboSearchClear = document.getElementById('moComboSearchClear');
+        const comboRows = Array.from(document.querySelectorAll('[data-combo-row="1"]'));
+        const comboCheckboxes = Array.from(document.querySelectorAll('.js-mo-combo-check'));
+        const comboSelectedStrip = document.getElementById('moComboSelectedStrip');
+        const comboSelectedCount = document.getElementById('moComboSelectedCount');
+        const comboSelectedPills = document.getElementById('moComboSelectedPills');
+        const comboClearAllBtn = document.getElementById('moComboClearAllBtn');
+        const comboEmptySearch = document.getElementById('moComboEmptySearch');
+        const comboSyncPreview = document.getElementById('moComboSyncPreview');
+
+        const freebiePickerBox = document.getElementById('moFreebiePickerBox');
+        const freebieTriggerBar = document.getElementById('moFreebieTriggerBar');
+        const freebieToggleBtn = document.getElementById('moFreebieToggleBtn');
+        const freebieDropdownPanel = document.getElementById('moFreebieDropdownPanel');
+        const freebieDoneBtn = document.getElementById('moFreebieDoneBtn');
+        const freebieFooterHint = document.getElementById('moFreebieFooterHint');
+        const freebieSearchInput = document.getElementById('moFreebieSearchInput');
+        const freebieSearchClear = document.getElementById('moFreebieSearchClear');
+        const freebieRows = Array.from(document.querySelectorAll('[data-freebie-row="1"]'));
+        const freebieCheckboxes = Array.from(document.querySelectorAll('.js-mo-freebie-check'));
+        const freebieSelectedStrip = document.getElementById('moFreebieSelectedStrip');
+        const freebieSelectedCount = document.getElementById('moFreebieSelectedCount');
+        const freebieSelectedPills = document.getElementById('moFreebieSelectedPills');
+        const freebieClearAllBtn = document.getElementById('moFreebieClearAllBtn');
+        const freebieEmptySearch = document.getElementById('moFreebieEmptySearch');
+        const freebieSyncPreview = document.getElementById('moFreebieSyncPreview');
+
+        let priceLabelManuallyEdited = false;
+        priceLabelInput?.addEventListener('input', () => {
+            priceLabelManuallyEdited = priceLabelInput.value.trim() !== '';
+        });
+
+        function formatQarNumJs(val) {
+            const num = Math.round((Number(val) || 0) * 100) / 100;
+            const hasDecimals = Math.abs(num - Math.round(num)) >= 0.005;
+            return num.toLocaleString('en-US', {
+                minimumFractionDigits: hasDecimals ? 2 : 0,
+                maximumFractionDigits: hasDecimals ? 2 : 0,
+            });
+        }
+
+        function computeTieredSummaryJs(prices) {
+            const map = new Map();
+            (prices || []).forEach(p => {
+                const n = Math.round((Number(p) || 0) * 100) / 100;
+                if (!Number.isNaN(n)) map.set(String(n), n);
+            });
+            const distinct = Array.from(map.values()).sort((a, b) => a - b);
+            if (distinct.length === 0) {
+                return { minPrice: null, priceLabel: '', distinct: [] };
+            }
+            const min = distinct[0];
+            const max = distinct[distinct.length - 1];
+            let label = `${formatQarNumJs(min)} QAR`;
+            if (distinct.length === 2) {
+                label = `${formatQarNumJs(distinct[0])} / ${formatQarNumJs(distinct[1])} QAR`;
+            } else if (distinct.length >= 3) {
+                label = `${formatQarNumJs(min)}\u2013${formatQarNumJs(max)} QAR`;
+            }
+            return { minPrice: min, priceLabel: label, distinct };
+        }
+
+        function buildCompactTierPillsHtml(selectedCheckboxes, removeAttr) {
+            const sorted = [...selectedCheckboxes].sort((a, b) => {
+                const pa = Number(a.dataset.pkgPrice || 0);
+                const pb = Number(b.dataset.pkgPrice || 0);
+                if (pa !== pb) return pa - pb;
+                return (a.dataset.pkgName || '').localeCompare(b.dataset.pkgName || '');
+            });
+            const seenNames = new Set();
+            return sorted.map(cb => {
+                const name = cb.dataset.pkgName || '';
+                const nameKey = name.trim().toLowerCase();
+                const priceFmt = cb.dataset.pkgPriceFmt || formatQarNumJs(cb.dataset.pkgPrice || 0);
+                const anchor = (cb.dataset.pkgAnchor || '').trim();
+                const showName = !seenNames.has(nameKey);
+                seenNames.add(nameKey);
+                const chipText = showName ? `${name} · ${priceFmt} QAR` : `${priceFmt} QAR`;
+                const tooltip = anchor && anchor.toLowerCase() !== nameKey
+                    ? `${name} (${anchor}) — ${priceFmt} QAR`
+                    : `${name} — ${priceFmt} QAR`;
+                return `
+                    <span class="mo-svc-pill" title="${escapeHtml(tooltip)}">
+                        <span>${escapeHtml(chipText)}</span>
+                        <button type="button" class="mo-svc-pill-remove" ${removeAttr}="${escapeHtml(cb.value)}" aria-label="Remove ${escapeHtml(name)} ${escapeHtml(priceFmt)} QAR">&times;</button>
+                    </span>
+                `;
+            }).join('');
+        }
         const tcsInfoBar = document.getElementById('moTcsInfoBar');
         const tcsHeaderToggle = document.getElementById('moTcsHeaderToggle');
         const tcsBody = document.getElementById('moTcsBody');
@@ -5436,24 +5877,391 @@
             closeServiceDropdown(false);
         });
 
-        // Close dropdown when clicking anywhere outside the picker inside the modal
+        // ---- Linked Service + Freebies Multi-Select Picker ----
+        function isFreebieDropdownOpen() {
+            return Boolean(freebieDropdownPanel && !freebieDropdownPanel.classList.contains('d-none'));
+        }
+
+        function openFreebieDropdown() {
+            if (!freebieDropdownPanel || !freebiePickerBox) return;
+            closeServiceDropdown(false);
+            closeComboDropdown(false);
+            freebieDropdownPanel.classList.remove('d-none');
+            freebiePickerBox.classList.add('is-open');
+            freebieToggleBtn?.setAttribute('aria-expanded', 'true');
+        }
+
+        function closeFreebieDropdown(clearQuery = false) {
+            if (!freebieDropdownPanel || !freebiePickerBox) return;
+            freebieDropdownPanel.classList.add('d-none');
+            freebiePickerBox.classList.remove('is-open');
+            freebieToggleBtn?.setAttribute('aria-expanded', 'false');
+            if (clearQuery && freebieSearchInput) {
+                freebieSearchInput.value = '';
+                filterFreebiePackages();
+            }
+        }
+
+        function filterFreebiePackages() {
+            if (!freebieSearchInput) return;
+            const q = freebieSearchInput.value.trim().toLowerCase();
+            freebieSearchClear?.classList.toggle('d-none', q === '');
+            let visible = 0;
+            freebieRows.forEach(row => {
+                const haystack = row.dataset.freebieSearch || '';
+                const show = !q || haystack.includes(q);
+                row.style.display = show ? '' : 'none';
+                if (show) visible++;
+            });
+            if (freebieEmptySearch) {
+                freebieEmptySearch.classList.toggle('d-none', freebieRows.length === 0 || visible > 0);
+            }
+        }
+
+        function renderSelectedFreebiesStrip(syncPrices = false) {
+            const selected = freebieCheckboxes.filter(cb => cb.checked);
+            freebieRows.forEach(row => {
+                const cb = row.querySelector('.js-mo-freebie-check');
+                row.classList.toggle('is-selected', Boolean(cb && cb.checked));
+            });
+
+            if (freebieDoneBtn) {
+                freebieDoneBtn.textContent = selected.length > 0 ? `Done (${selected.length})` : 'Done';
+            }
+            if (freebieFooterHint) {
+                freebieFooterHint.textContent = selected.length > 0
+                    ? `${selected.length} ${selected.length === 1 ? 'package' : 'packages'} selected`
+                    : 'Select one or more packages';
+            }
+
+            if (freebieSelectedStrip && freebieSelectedPills && freebieSelectedCount) {
+                if (selected.length === 0) {
+                    freebieSelectedStrip.classList.add('d-none');
+                    freebieSelectedPills.innerHTML = '';
+                    freebieClearAllBtn?.classList.add('d-none');
+                } else {
+                    freebieSelectedStrip.classList.remove('d-none');
+                    freebieSelectedCount.textContent = `${selected.length} ${selected.length === 1 ? 'package' : 'packages'} selected`;
+                    freebieClearAllBtn?.classList.toggle('d-none', selected.length <= 1);
+                    freebieSelectedPills.innerHTML = buildCompactTierPillsHtml(selected, 'data-remove-freebie-id');
+                }
+            }
+
+            const summary = computeTieredSummaryJs(selected.map(cb => Number(cb.dataset.pkgPrice || 0)));
+
+            if (freebieSyncPreview) {
+                if (selected.length === 0) {
+                    freebieSyncPreview.classList.add('d-none');
+                    freebieSyncPreview.innerHTML = '';
+                } else {
+                    const freebieSet = new Set();
+                    let maxChoices = 0;
+                    selected.forEach(cb => {
+                        maxChoices = Math.max(maxChoices, Number(cb.dataset.pkgChoices || 0));
+                        try {
+                            const arr = JSON.parse(cb.dataset.pkgFreebies || '[]');
+                            if (Array.isArray(arr)) arr.forEach(n => { if (n) freebieSet.add(String(n)); });
+                        } catch (e) {}
+                    });
+                    const freebiesArr = Array.from(freebieSet);
+                    const tierText = selected.length === 1
+                        ? `1 package (<strong>${escapeHtml(summary.priceLabel)}</strong>)`
+                        : `${selected.length} tiers (<strong>${escapeHtml(summary.distinct.map(formatQarNumJs).join(' / '))} QAR</strong> &rarr; ${escapeHtml(summary.priceLabel)})`;
+                    const freebiesText = freebiesArr.length > 0
+                        ? ` &middot; Freebies (${maxChoices} free): ${escapeHtml(freebiesArr.slice(0, 4).join(', '))}${freebiesArr.length > 4 ? ` +${freebiesArr.length - 4}` : ''}`
+                        : (maxChoices > 0 ? ` &middot; +${maxChoices} free choices` : '');
+                    freebieSyncPreview.innerHTML = `Synced: ${tierText}${freebiesText}`;
+                    freebieSyncPreview.classList.remove('d-none');
+                }
+            }
+
+            if (syncPrices && typeSelect?.value === 'service_freebie') {
+                freebiePickerBox?.classList.remove('is-field-invalid');
+                if (selected.length > 0 && summary.minPrice !== null) {
+                    if (promoPriceInput) promoPriceInput.value = String(summary.minPrice);
+                    if (priceLabelInput && !priceLabelManuallyEdited) {
+                        priceLabelInput.value = summary.priceLabel;
+                    }
+                } else {
+                    if (promoPriceInput) promoPriceInput.value = '';
+                    if (priceLabelInput && !priceLabelManuallyEdited) {
+                        priceLabelInput.value = '';
+                    }
+                }
+            }
+        }
+
+        function setSelectedFreebieIds(ids, syncPrices = false) {
+            const idSet = new Set((ids || []).map(id => String(id)));
+            freebieCheckboxes.forEach(cb => {
+                cb.checked = idSet.has(String(cb.value));
+            });
+            closeFreebieDropdown(true);
+            renderSelectedFreebiesStrip(syncPrices);
+        }
+
+        freebieTriggerBar?.addEventListener('click', (e) => {
+            if (e.target.closest('#moFreebieToggleBtn') || e.target.closest('#moFreebieSearchClear')) return;
+            openFreebieDropdown();
+            freebieSearchInput?.focus();
+        });
+        freebieToggleBtn?.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            if (isFreebieDropdownOpen()) {
+                closeFreebieDropdown(false);
+            } else {
+                openFreebieDropdown();
+                freebieSearchInput?.focus();
+            }
+        });
+        freebieSearchInput?.addEventListener('focus', openFreebieDropdown);
+        freebieSearchInput?.addEventListener('keydown', (e) => { if (e.key === 'Enter') e.preventDefault(); });
+        freebieSearchInput?.addEventListener('input', () => {
+            openFreebieDropdown();
+            filterFreebiePackages();
+        });
+        freebieSearchClear?.addEventListener('click', (e) => {
+            e.stopPropagation();
+            if (!freebieSearchInput) return;
+            freebieSearchInput.value = '';
+            filterFreebiePackages();
+            freebieSearchInput.focus();
+        });
+        freebieDoneBtn?.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            closeFreebieDropdown(false);
+        });
+        freebieCheckboxes.forEach(cb => cb.addEventListener('change', () => renderSelectedFreebiesStrip(true)));
+        freebieSelectedPills?.addEventListener('click', (e) => {
+            const removeBtn = e.target.closest('[data-remove-freebie-id]');
+            if (!removeBtn) return;
+            e.stopPropagation();
+            const targetId = String(removeBtn.dataset.removeFreebieId);
+            const cb = freebieCheckboxes.find(el => String(el.value) === targetId);
+            if (cb) {
+                cb.checked = false;
+                renderSelectedFreebiesStrip(true);
+            }
+        });
+        freebieClearAllBtn?.addEventListener('click', (e) => {
+            e.stopPropagation();
+            freebieCheckboxes.forEach(cb => { cb.checked = false; });
+            renderSelectedFreebiesStrip(true);
+        });
+
+        // ---- Linked Combo Multi-Select Picker ----
+        function isComboDropdownOpen() {
+            return Boolean(comboDropdownPanel && !comboDropdownPanel.classList.contains('d-none'));
+        }
+
+        function openComboDropdown() {
+            if (!comboDropdownPanel || !comboPickerBox) return;
+            closeServiceDropdown(false);
+            closeFreebieDropdown(false);
+            comboDropdownPanel.classList.remove('d-none');
+            comboPickerBox.classList.add('is-open');
+            comboToggleBtn?.setAttribute('aria-expanded', 'true');
+        }
+
+        function closeComboDropdown(clearQuery = false) {
+            if (!comboDropdownPanel || !comboPickerBox) return;
+            comboDropdownPanel.classList.add('d-none');
+            comboPickerBox.classList.remove('is-open');
+            comboToggleBtn?.setAttribute('aria-expanded', 'false');
+            if (clearQuery && comboSearchInput) {
+                comboSearchInput.value = '';
+                filterCombosList();
+            }
+        }
+
+        function filterCombosList() {
+            if (!comboSearchInput) return;
+            const q = comboSearchInput.value.trim().toLowerCase();
+            comboSearchClear?.classList.toggle('d-none', q === '');
+            let visible = 0;
+            comboRows.forEach(row => {
+                const haystack = row.dataset.comboSearch || '';
+                const show = !q || haystack.includes(q);
+                row.style.display = show ? '' : 'none';
+                if (show) visible++;
+            });
+            if (comboEmptySearch) {
+                comboEmptySearch.classList.toggle('d-none', comboRows.length === 0 || visible > 0);
+            }
+        }
+
+        function renderSelectedCombosStrip(syncPrices = false) {
+            const selected = comboCheckboxes.filter(cb => cb.checked);
+            comboRows.forEach(row => {
+                const cb = row.querySelector('.js-mo-combo-check');
+                row.classList.toggle('is-selected', Boolean(cb && cb.checked));
+            });
+
+            if (comboDoneBtn) {
+                comboDoneBtn.textContent = selected.length > 0 ? `Done (${selected.length})` : 'Done';
+            }
+            if (comboFooterHint) {
+                comboFooterHint.textContent = selected.length > 0
+                    ? `${selected.length} ${selected.length === 1 ? 'combo' : 'combos'} selected`
+                    : 'Select one or more combos';
+            }
+
+            if (comboSelectedStrip && comboSelectedPills && comboSelectedCount) {
+                if (selected.length === 0) {
+                    comboSelectedStrip.classList.add('d-none');
+                    comboSelectedPills.innerHTML = '';
+                    comboClearAllBtn?.classList.add('d-none');
+                } else {
+                    comboSelectedStrip.classList.remove('d-none');
+                    comboSelectedCount.textContent = `${selected.length} ${selected.length === 1 ? 'combo' : 'combos'} selected`;
+                    comboClearAllBtn?.classList.toggle('d-none', selected.length <= 1);
+                    comboSelectedPills.innerHTML = buildCompactTierPillsHtml(selected, 'data-remove-combo-id');
+                }
+            }
+
+            const summary = computeTieredSummaryJs(selected.map(cb => Number(cb.dataset.pkgPrice || 0)));
+
+            if (comboSyncPreview) {
+                if (selected.length === 0) {
+                    comboSyncPreview.classList.add('d-none');
+                    comboSyncPreview.innerHTML = '';
+                } else {
+                    const svcSet = new Set();
+                    selected.forEach(cb => {
+                        try {
+                            const arr = JSON.parse(cb.dataset.pkgServices || '[]');
+                            if (Array.isArray(arr)) arr.forEach(n => { if (n) svcSet.add(String(n)); });
+                        } catch (e) {}
+                    });
+                    const svcArr = Array.from(svcSet);
+                    const tierText = selected.length === 1
+                        ? `1 combo (<strong>${escapeHtml(summary.priceLabel)}</strong>)`
+                        : `${selected.length} combos (<strong>${escapeHtml(summary.distinct.map(formatQarNumJs).join(' / '))} QAR</strong> &rarr; ${escapeHtml(summary.priceLabel)})`;
+                    const svcText = svcArr.length > 0
+                        ? ` &middot; Services: ${escapeHtml(svcArr.slice(0, 4).join(', '))}${svcArr.length > 4 ? ` +${svcArr.length - 4}` : ''}`
+                        : '';
+                    comboSyncPreview.innerHTML = `Synced: ${tierText}${svcText}`;
+                    comboSyncPreview.classList.remove('d-none');
+                }
+            }
+
+            if (syncPrices && typeSelect?.value === 'combo') {
+                comboPickerBox?.classList.remove('is-field-invalid');
+                if (selected.length > 0 && summary.minPrice !== null) {
+                    if (promoPriceInput) promoPriceInput.value = String(summary.minPrice);
+                    if (priceLabelInput && !priceLabelManuallyEdited) {
+                        priceLabelInput.value = summary.priceLabel;
+                    }
+                } else {
+                    if (promoPriceInput) promoPriceInput.value = '';
+                    if (priceLabelInput && !priceLabelManuallyEdited) {
+                        priceLabelInput.value = '';
+                    }
+                }
+            }
+        }
+
+        function setSelectedComboIds(ids, syncPrices = false) {
+            const idSet = new Set((ids || []).map(id => String(id)));
+            comboCheckboxes.forEach(cb => {
+                cb.checked = idSet.has(String(cb.value));
+            });
+            closeComboDropdown(true);
+            renderSelectedCombosStrip(syncPrices);
+        }
+
+        comboTriggerBar?.addEventListener('click', (e) => {
+            if (e.target.closest('#moComboToggleBtn') || e.target.closest('#moComboSearchClear')) return;
+            openComboDropdown();
+            comboSearchInput?.focus();
+        });
+        comboToggleBtn?.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            if (isComboDropdownOpen()) {
+                closeComboDropdown(false);
+            } else {
+                openComboDropdown();
+                comboSearchInput?.focus();
+            }
+        });
+        comboSearchInput?.addEventListener('focus', openComboDropdown);
+        comboSearchInput?.addEventListener('keydown', (e) => { if (e.key === 'Enter') e.preventDefault(); });
+        comboSearchInput?.addEventListener('input', () => {
+            openComboDropdown();
+            filterCombosList();
+        });
+        comboSearchClear?.addEventListener('click', (e) => {
+            e.stopPropagation();
+            if (!comboSearchInput) return;
+            comboSearchInput.value = '';
+            filterCombosList();
+            comboSearchInput.focus();
+        });
+        comboDoneBtn?.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            closeComboDropdown(false);
+        });
+        comboCheckboxes.forEach(cb => cb.addEventListener('change', () => renderSelectedCombosStrip(true)));
+        comboSelectedPills?.addEventListener('click', (e) => {
+            const removeBtn = e.target.closest('[data-remove-combo-id]');
+            if (!removeBtn) return;
+            e.stopPropagation();
+            const targetId = String(removeBtn.dataset.removeComboId);
+            const cb = comboCheckboxes.find(el => String(el.value) === targetId);
+            if (cb) {
+                cb.checked = false;
+                renderSelectedCombosStrip(true);
+            }
+        });
+        comboClearAllBtn?.addEventListener('click', (e) => {
+            e.stopPropagation();
+            comboCheckboxes.forEach(cb => { cb.checked = false; });
+            renderSelectedCombosStrip(true);
+        });
+
+        // Close any open picker dropdown when clicking outside it inside the modal
         modalEl?.addEventListener('click', (e) => {
             if (isServiceDropdownOpen() && svcPickerBox && !svcPickerBox.contains(e.target)) {
                 closeServiceDropdown(false);
             }
+            if (isFreebieDropdownOpen() && freebiePickerBox && !freebiePickerBox.contains(e.target)) {
+                closeFreebieDropdown(false);
+            }
+            if (isComboDropdownOpen() && comboPickerBox && !comboPickerBox.contains(e.target)) {
+                closeComboDropdown(false);
+            }
         });
 
-        // Capture Escape at window level BEFORE Bootstrap modal dismisses so Escape closes ONLY the service dropdown
+        // Capture Escape at window level BEFORE Bootstrap modal dismisses so Escape closes ONLY an open picker dropdown
         let lastSvcEscClosedAt = 0;
         window.addEventListener('keydown', (e) => {
             const isEsc = e.key === 'Escape' || e.key === 'Esc' || e.keyCode === 27;
-            if (isEsc && isServiceDropdownOpen()) {
+            if (!isEsc) return;
+            if (isServiceDropdownOpen()) {
                 e.preventDefault();
                 e.stopPropagation();
                 e.stopImmediatePropagation();
                 lastSvcEscClosedAt = Date.now();
                 closeServiceDropdown(false);
                 svcToggleBtn?.focus();
+            } else if (isFreebieDropdownOpen()) {
+                e.preventDefault();
+                e.stopPropagation();
+                e.stopImmediatePropagation();
+                lastSvcEscClosedAt = Date.now();
+                closeFreebieDropdown(false);
+                freebieToggleBtn?.focus();
+            } else if (isComboDropdownOpen()) {
+                e.preventDefault();
+                e.stopPropagation();
+                e.stopImmediatePropagation();
+                lastSvcEscClosedAt = Date.now();
+                closeComboDropdown(false);
+                comboToggleBtn?.focus();
             }
         }, true);
 
@@ -5466,6 +6274,8 @@
 
         modalEl?.addEventListener('hidden.bs.modal', () => {
             closeServiceDropdown(true);
+            closeFreebieDropdown(true);
+            closeComboDropdown(true);
         });
 
         svcCheckboxes.forEach(cb => cb.addEventListener('change', renderSelectedServicesStrip));
@@ -5575,14 +6385,25 @@
             freebieWrap?.classList.toggle('d-none', t !== 'service_freebie');
             servicePickerWrap?.classList.toggle('d-none', t !== 'standalone');
             priceReqStar?.classList.toggle('d-none', t !== 'standalone');
+            comboCheckboxes.forEach(cb => { cb.disabled = t !== 'combo'; });
+            freebieCheckboxes.forEach(cb => { cb.disabled = t !== 'service_freebie'; });
             svcCheckboxes.forEach(cb => { cb.disabled = t !== 'standalone'; });
             closeServiceDropdown(true);
+            closeFreebieDropdown(true);
+            closeComboDropdown(true);
             if (promoPriceInput) {
                 promoPriceInput.placeholder = t === 'standalone' ? 'e.g. 299' : 'Auto-synced';
             }
         }
 
-        typeSelect?.addEventListener('change', syncOfferTypeFields);
+        typeSelect?.addEventListener('change', () => {
+            syncOfferTypeFields();
+            if (typeSelect.value === 'service_freebie') {
+                renderSelectedFreebiesStrip(freebieCheckboxes.some(cb => cb.checked));
+            } else if (typeSelect.value === 'combo') {
+                renderSelectedCombosStrip(comboCheckboxes.some(cb => cb.checked));
+            }
+        });
 
         // Client-side validation across all 3 tabs before submit so hidden tabs never silently fail
         formEl?.addEventListener('submit', (e) => {
@@ -5590,10 +6411,10 @@
             const missingByStep = { 1: [], 2: [], 3: [] };
             let firstInvalidEl = null;
 
-            const markInvalid = (step, el, label) => {
+            const markInvalid = (step, el, label, focusTarget = null) => {
                 missingByStep[step].push(label);
                 el?.classList.add('is-field-invalid');
-                if (!firstInvalidEl && el) firstInvalidEl = el;
+                if (!firstInvalidEl) firstInvalidEl = focusTarget || el;
             };
 
             // Step 1 checks
@@ -5604,11 +6425,11 @@
                 }
             });
             const t = typeSelect?.value;
-            if (t === 'combo' && (!comboSelect || !comboSelect.value)) {
-                markInvalid(1, comboSelect, 'Linked Combo');
-            } else if (t === 'service_freebie' && (!freebieSelect || !freebieSelect.value)) {
-                markInvalid(1, freebieSelect, 'Linked Service + Freebies');
-            } else if (t === 'standalone' && (!promoPriceInput || String(promoPriceInput.value).trim() === '') && (!document.getElementById('moPriceLabel') || String(document.getElementById('moPriceLabel').value).trim() === '')) {
+            if (t === 'combo' && !comboCheckboxes.some(cb => cb.checked)) {
+                markInvalid(1, comboPickerBox, 'Linked Combo', comboSearchInput);
+            } else if (t === 'service_freebie' && !freebieCheckboxes.some(cb => cb.checked)) {
+                markInvalid(1, freebiePickerBox, 'Linked Service + Freebies', freebieSearchInput);
+            } else if (t === 'standalone' && (!promoPriceInput || String(promoPriceInput.value).trim() === '') && (!priceLabelInput || String(priceLabelInput.value).trim() === '')) {
                 markInvalid(1, promoPriceInput, 'Promo Price (QAR) or Price Label');
             }
 
@@ -5826,12 +6647,13 @@
                 categorySelect.value = (activeCategory !== 'all' && activeCategory !== 'uncategorized') ? activeCategory : '';
             }
             typeSelect.value = 'combo';
-            if (comboSelect) comboSelect.value = '';
-            if (freebieSelect) freebieSelect.value = '';
+            priceLabelManuallyEdited = false;
+            setSelectedComboIds([], false);
+            setSelectedFreebieIds([], false);
             setSelectedServiceIds([]);
             renderModalServiceItems([]);
             promoPriceInput.value = '';
-            if (document.getElementById('moPriceLabel')) document.getElementById('moPriceLabel').value = '';
+            if (priceLabelInput) priceLabelInput.value = '';
             if (document.getElementById('moFunnelRole')) document.getElementById('moFunnelRole').value = '';
             setModalChannels(['Organic']);
             if (document.getElementById('moModalGpStatus')) document.getElementById('moModalGpStatus').value = 'to_design';
@@ -5851,6 +6673,8 @@
             document.getElementById('moVideoScript').value = '';
             syncOfferTypeFields();
             renderSelectedServicesStrip();
+            renderSelectedFreebiesStrip(false);
+            renderSelectedCombosStrip(false);
             setModalStep(1);
             bootstrap.Modal.getOrCreateInstance(modalEl).show();
         };
@@ -5878,12 +6702,31 @@
                 categorySelect.value = offer.category || '';
             }
             typeSelect.value = offer.offer_type || 'standalone';
-            if (comboSelect) comboSelect.value = offer.combo_id || '';
-            if (freebieSelect) freebieSelect.value = offer.service_freebie_id || '';
+            const linkedComboIds = Array.isArray(offer.combo_ids) && offer.combo_ids.length > 0
+                ? offer.combo_ids
+                : (offer.combo_id ? [offer.combo_id] : []);
+            const linkedFreebieIds = Array.isArray(offer.service_freebie_package_ids) && offer.service_freebie_package_ids.length > 0
+                ? offer.service_freebie_package_ids
+                : (offer.service_freebie_id ? [offer.service_freebie_id] : []);
+            setSelectedComboIds(linkedComboIds, false);
+            setSelectedFreebieIds(linkedFreebieIds, false);
             setSelectedServiceIds(offer.service_ids || []);
             renderModalServiceItems(offer.service_items || []);
             promoPriceInput.value = offer.promo_price_qar ?? '';
-            if (document.getElementById('moPriceLabel')) document.getElementById('moPriceLabel').value = offer.price_label || '';
+            if (priceLabelInput) priceLabelInput.value = offer.price_label || '';
+
+            // Preserve custom manual Price Label overrides on already-linked offers while keeping auto-sync active otherwise
+            priceLabelManuallyEdited = false;
+            if ((offer.offer_type === 'service_freebie' || offer.offer_type === 'combo') && String(offer.price_label || '').trim() !== '') {
+                const activeBoxes = offer.offer_type === 'service_freebie'
+                    ? freebieCheckboxes.filter(cb => cb.checked)
+                    : comboCheckboxes.filter(cb => cb.checked);
+                const autoSummary = computeTieredSummaryJs(activeBoxes.map(cb => Number(cb.dataset.pkgPrice || 0)));
+                if (autoSummary.priceLabel && String(offer.price_label).trim() !== autoSummary.priceLabel) {
+                    priceLabelManuallyEdited = true;
+                }
+            }
+
             if (document.getElementById('moFunnelRole')) document.getElementById('moFunnelRole').value = offer.funnel_role || '';
             setModalChannels(offer.channels || ['Organic']);
             const gpStatusEl = document.getElementById('moModalGpStatus');
@@ -5908,6 +6751,8 @@
             document.getElementById('moVideoScript').value = offer.video_shooting_script || '';
             syncOfferTypeFields();
             renderSelectedServicesStrip();
+            renderSelectedFreebiesStrip(false);
+            renderSelectedCombosStrip(false);
             setModalStep(initialStep);
             bootstrap.Modal.getOrCreateInstance(modalEl).show();
             if (focusFieldId) {
@@ -5961,6 +6806,8 @@
 
         syncOfferTypeFields();
         renderSelectedServicesStrip();
+        renderSelectedFreebiesStrip(false);
+        renderSelectedCombosStrip(false);
 
         @if ($hasAnyOfferValidationErr && $canEditOffers)
             // Re-open modal automatically on server-side validation error at the first tab with errors

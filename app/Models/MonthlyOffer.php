@@ -269,9 +269,128 @@ class MonthlyOffer extends Model
         return $this->belongsTo(Combo::class, 'combo_id');
     }
 
+    public function combos(): BelongsToMany
+    {
+        return $this->belongsToMany(
+            Combo::class,
+            'monthly_offer_combo',
+            'monthly_offer_id',
+            'combo_id'
+        )
+            ->withPivot('sort_order')
+            ->withTimestamps()
+            ->orderBy('combos.price')
+            ->orderBy('monthly_offer_combo.sort_order')
+            ->orderBy('combos.name');
+    }
+
     public function freebiePackage(): BelongsTo
     {
         return $this->belongsTo(ServiceFreebiePackage::class, 'service_freebie_id');
+    }
+
+    public function serviceFreebiePackages(): BelongsToMany
+    {
+        return $this->belongsToMany(
+            ServiceFreebiePackage::class,
+            'monthly_offer_service_freebie_package',
+            'monthly_offer_id',
+            'service_freebie_package_id'
+        )
+            ->withPivot('sort_order')
+            ->withTimestamps()
+            ->orderBy('service_freebie_packages.price')
+            ->orderBy('monthly_offer_service_freebie_package.sort_order')
+            ->orderBy('service_freebie_packages.name');
+    }
+
+    /**
+     * All linked Service + Freebies packages sorted by price ascending (falls back to legacy `service_freebie_id`).
+     *
+     * @return \Illuminate\Support\Collection<int, ServiceFreebiePackage>
+     */
+    public function resolvedFreebiePackages(): \Illuminate\Support\Collection
+    {
+        $packages = $this->serviceFreebiePackages;
+        if ($packages->isEmpty() && $this->freebiePackage) {
+            $packages = collect([$this->freebiePackage]);
+        }
+
+        return $packages->sort(static function (ServiceFreebiePackage $a, ServiceFreebiePackage $b): int {
+            return [(float) ($a->price ?? 0), (int) ($a->pivot?->sort_order ?? 0), strtolower((string) $a->name), (int) $a->id]
+                <=> [(float) ($b->price ?? 0), (int) ($b->pivot?->sort_order ?? 0), strtolower((string) $b->name), (int) $b->id];
+        })->values();
+    }
+
+    /**
+     * All linked Combos sorted by price ascending (falls back to legacy `combo_id`).
+     *
+     * @return \Illuminate\Support\Collection<int, Combo>
+     */
+    public function resolvedCombos(): \Illuminate\Support\Collection
+    {
+        $combos = $this->combos;
+        if ($combos->isEmpty() && $this->combo) {
+            $combos = collect([$this->combo]);
+        }
+
+        return $combos->sort(static function (Combo $a, Combo $b): int {
+            return [(float) ($a->price ?? 0), (int) ($a->pivot?->sort_order ?? 0), strtolower((string) $a->name), (int) $a->id]
+                <=> [(float) ($b->price ?? 0), (int) ($b->pivot?->sort_order ?? 0), strtolower((string) $b->name), (int) $b->id];
+        })->values();
+    }
+
+    public static function formatQarNumber(float $amount): string
+    {
+        $rounded = round($amount, 2);
+        $decimals = abs($rounded - round($rounded)) < 0.005 ? 0 : 2;
+
+        return number_format($rounded, $decimals);
+    }
+
+    /**
+     * Compute minimum price and clean display label for 1 or more linked packages/combos:
+     * - 1 distinct price: "299 QAR"
+     * - 2 distinct prices: "149 / 199 QAR"
+     * - 3+ distinct prices: "299–450 QAR"
+     *
+     * @param  iterable<int, float|int|string>  $prices
+     * @return array{min_price: ?float, price_label: ?string, distinct_prices: list<float>}
+     */
+    public static function computeTieredPriceSummary(iterable $prices): array
+    {
+        $clean = [];
+        foreach ($prices as $p) {
+            if ($p === null || $p === '') {
+                continue;
+            }
+            $val = round((float) $p, 2);
+            $clean[(string) $val] = $val;
+        }
+
+        if (empty($clean)) {
+            return ['min_price' => null, 'price_label' => null, 'distinct_prices' => []];
+        }
+
+        $distinct = array_values($clean);
+        sort($distinct, SORT_NUMERIC);
+
+        $min = $distinct[0];
+        $max = $distinct[count($distinct) - 1];
+
+        if (count($distinct) === 1) {
+            $label = self::formatQarNumber($min) . ' QAR';
+        } elseif (count($distinct) === 2) {
+            $label = self::formatQarNumber($distinct[0]) . ' / ' . self::formatQarNumber($distinct[1]) . ' QAR';
+        } else {
+            $label = self::formatQarNumber($min) . '–' . self::formatQarNumber($max) . ' QAR';
+        }
+
+        return [
+            'min_price' => $min,
+            'price_label' => $label,
+            'distinct_prices' => $distinct,
+        ];
     }
 
     public function services(): BelongsToMany
@@ -474,8 +593,8 @@ class MonthlyOffer extends Model
     }
 
     /**
-     * Display-ready price string: respects explicit `price_label` (e.g. "299–399 QAR", "Free", "Price TBD")
-     * while preserving exact numeric QAR formatting for standard offers.
+     * Display-ready price string: respects explicit `price_label` (e.g. "299–399 QAR", "Free", "Price TBD"),
+     * auto-formats multi-linked package/combo price ranges, and preserves exact numeric QAR formatting.
      */
     public function displayPriceLabel(): string
     {
@@ -484,7 +603,25 @@ class MonthlyOffer extends Model
             return $custom;
         }
 
-        return number_format($this->effectivePrice(), 0) . ' QAR';
+        if ($this->offer_type === self::TYPE_SERVICE_FREEBIE) {
+            $packages = $this->resolvedFreebiePackages();
+            if ($packages->count() >= 2) {
+                $summary = self::computeTieredPriceSummary($packages->pluck('price'));
+                if (! empty($summary['price_label'])) {
+                    return $summary['price_label'];
+                }
+            }
+        } elseif ($this->offer_type === self::TYPE_COMBO) {
+            $combos = $this->resolvedCombos();
+            if ($combos->count() >= 2) {
+                $summary = self::computeTieredPriceSummary($combos->pluck('price'));
+                if (! empty($summary['price_label'])) {
+                    return $summary['price_label'];
+                }
+            }
+        }
+
+        return self::formatQarNumber($this->effectivePrice()) . ' QAR';
     }
 
     /**
@@ -634,24 +771,142 @@ class MonthlyOffer extends Model
     }
 
     /**
-     * Live promo price: pulls live price from linked Combo or Service+Freebie when linked,
+     * Live promo price: pulls live minimum price from linked Combo(s) or Service+Freebie package(s),
      * falling back to `promo_price_qar`.
      */
     public function effectivePrice(): float
     {
-        if ($this->offer_type === self::TYPE_COMBO && $this->combo) {
-            return round((float) $this->combo->price, 2);
+        if ($this->offer_type === self::TYPE_COMBO) {
+            $combos = $this->resolvedCombos();
+            if ($combos->isNotEmpty()) {
+                return round((float) $combos->min('price'), 2);
+            }
         }
 
-        if ($this->offer_type === self::TYPE_SERVICE_FREEBIE && $this->freebiePackage) {
-            return round((float) $this->freebiePackage->price, 2);
+        if ($this->offer_type === self::TYPE_SERVICE_FREEBIE) {
+            $packages = $this->resolvedFreebiePackages();
+            if ($packages->isNotEmpty()) {
+                return round((float) $packages->min('price'), 2);
+            }
         }
 
         return round((float) ($this->promo_price_qar ?? 0), 2);
     }
 
     /**
-     * Structured list of included services (live-synced from Combo, Service + Freebies, or attached Catalog Services).
+     * Structured list of linked Service + Freebies packages or Combos ordered by price ascending.
+     *
+     * @return list<array{id: int, kind: string, name: string, price: float, price_label: string, anchor_service: ?string, free_choices_count: int, quantity_included: ?int, eligible_services: list<string>}>
+     */
+    public function linkedTiersList(): array
+    {
+        if ($this->offer_type === self::TYPE_SERVICE_FREEBIE) {
+            return $this->resolvedFreebiePackages()->map(function (ServiceFreebiePackage $pkg): array {
+                $price = round((float) $pkg->price, 2);
+
+                return [
+                    'id' => (int) $pkg->id,
+                    'kind' => self::TYPE_SERVICE_FREEBIE,
+                    'name' => (string) $pkg->name,
+                    'price' => $price,
+                    'price_label' => self::formatQarNumber($price) . ' QAR',
+                    'anchor_service' => $pkg->anchorService?->name ? (string) $pkg->anchorService->name : null,
+                    'free_choices_count' => (int) $pkg->effective_choices_count,
+                    'quantity_included' => null,
+                    'eligible_services' => $pkg->eligibleServices->pluck('name')->map(fn ($n) => (string) $n)->values()->all(),
+                ];
+            })->values()->all();
+        }
+
+        if ($this->offer_type === self::TYPE_COMBO) {
+            return $this->resolvedCombos()->map(function (Combo $combo): array {
+                $price = round((float) $combo->price, 2);
+
+                return [
+                    'id' => (int) $combo->id,
+                    'kind' => self::TYPE_COMBO,
+                    'name' => (string) $combo->name,
+                    'price' => $price,
+                    'price_label' => self::formatQarNumber($price) . ' QAR',
+                    'anchor_service' => null,
+                    'free_choices_count' => 0,
+                    'quantity_included' => $combo->quantity_included ? (int) $combo->quantity_included : null,
+                    'eligible_services' => $combo->services->pluck('name')->map(fn ($n) => (string) $n)->values()->all(),
+                ];
+            })->values()->all();
+        }
+
+        return [];
+    }
+
+    /**
+     * Crisp single-line summary for Cards View when an offer links 2+ Service+Freebies tiers or Combos.
+     */
+    public function linkedTiersSummaryLine(): ?string
+    {
+        $tiers = $this->linkedTiersList();
+        $count = count($tiers);
+        if ($count < 2) {
+            return null;
+        }
+
+        $priceTokens = [];
+        foreach ($tiers as $tier) {
+            $token = self::formatQarNumber((float) $tier['price']);
+            if (! in_array($token, $priceTokens, true)) {
+                $priceTokens[] = $token;
+            }
+        }
+        $shownPrices = array_slice($priceTokens, 0, 4);
+        $pricePart = implode(' / ', $shownPrices)
+            . (count($priceTokens) > 4 ? '+' : '')
+            . ' QAR';
+
+        if ($this->offer_type === self::TYPE_SERVICE_FREEBIE) {
+            $choiceCounts = array_values(array_unique(array_filter(
+                array_map(fn ($t) => (int) ($t['free_choices_count'] ?? 0), $tiers),
+                fn ($c) => $c > 0
+            )));
+            sort($choiceCounts, SORT_NUMERIC);
+
+            $freebies = [];
+            foreach ($tiers as $tier) {
+                foreach ($tier['eligible_services'] as $svcName) {
+                    if ($svcName !== '' && ! in_array($svcName, $freebies, true)) {
+                        $freebies[] = $svcName;
+                    }
+                }
+            }
+
+            $parts = ["{$count} tiers ({$pricePart})"];
+            if (! empty($choiceCounts)) {
+                $choiceLabel = count($choiceCounts) === 1
+                    ? "+{$choiceCounts[0]} free"
+                    : '+' . $choiceCounts[0] . '–' . $choiceCounts[count($choiceCounts) - 1] . ' free';
+                $parts[] = $choiceLabel;
+            }
+            if (! empty($freebies)) {
+                $shownFreebies = array_slice($freebies, 0, 2);
+                $extra = max(0, count($freebies) - 2);
+                $parts[] = implode(', ', $shownFreebies) . ($extra > 0 ? " +{$extra}" : '');
+            }
+
+            return implode(' · ', $parts);
+        }
+
+        $comboNames = array_values(array_unique(array_filter(array_map(fn ($t) => trim((string) $t['name']), $tiers))));
+        $shownNames = array_slice($comboNames, 0, 2);
+        $extra = max(0, count($comboNames) - 2);
+        $parts = ["{$count} combos ({$pricePart})"];
+        if (! empty($shownNames)) {
+            $parts[] = implode(', ', $shownNames) . ($extra > 0 ? " +{$extra}" : '');
+        }
+
+        return implode(' · ', $parts);
+    }
+
+    /**
+     * Structured list of included services (live-synced from Combo(s), Service + Freebies, or attached Catalog Services).
      *
      * @return list<array{name: string, is_free: bool, meta: ?string}>
      */
@@ -659,45 +914,111 @@ class MonthlyOffer extends Model
     {
         $items = [];
 
-        if ($this->offer_type === self::TYPE_COMBO && $this->combo) {
-            $poolSize = $this->combo->services->count();
-            foreach ($this->combo->services as $svc) {
-                $items[] = [
-                    'name' => $svc->name,
-                    'is_free' => false,
-                    'meta' => $svc->duration ? ($svc->duration . ' min') : null,
-                ];
-            }
-            if ($this->combo->quantity_included && $this->combo->quantity_included < $poolSize) {
-                array_unshift($items, [
-                    'name' => "Choose any {$this->combo->quantity_included} of {$poolSize} services:",
-                    'is_free' => false,
-                    'meta' => 'Combo Pool',
-                ]);
+        if ($this->offer_type === self::TYPE_COMBO) {
+            $combos = $this->resolvedCombos();
+            if ($combos->count() === 1) {
+                $combo = $combos->first();
+                $poolSize = $combo->services->count();
+                foreach ($combo->services as $svc) {
+                    $items[] = [
+                        'name' => $svc->name,
+                        'is_free' => false,
+                        'meta' => $svc->duration ? ($svc->duration . ' min') : null,
+                    ];
+                }
+                if ($combo->quantity_included && $combo->quantity_included < $poolSize) {
+                    array_unshift($items, [
+                        'name' => "Choose any {$combo->quantity_included} of {$poolSize} services:",
+                        'is_free' => false,
+                        'meta' => 'Combo Pool',
+                    ]);
+                }
+
+                return $items;
             }
 
-            return $items;
+            if ($combos->count() >= 2) {
+                $seen = [];
+                foreach ($combos as $combo) {
+                    foreach ($combo->services as $svc) {
+                        $key = strtolower(trim((string) $svc->name));
+                        if ($key === '' || isset($seen[$key])) {
+                            continue;
+                        }
+                        $seen[$key] = true;
+                        $items[] = [
+                            'name' => $svc->name,
+                            'is_free' => false,
+                            'meta' => $svc->duration ? ($svc->duration . ' min') : null,
+                        ];
+                    }
+                }
+
+                return $items;
+            }
         }
 
-        if ($this->offer_type === self::TYPE_SERVICE_FREEBIE && $this->freebiePackage) {
-            $pkg = $this->freebiePackage;
-            if ($pkg->anchorService) {
-                $items[] = [
-                    'name' => $pkg->anchorService->name,
-                    'is_free' => false,
-                    'meta' => 'Paid Anchor Service',
-                ];
-            }
-            $choices = $pkg->effective_choices_count;
-            foreach ($pkg->eligibleServices as $svc) {
-                $items[] = [
-                    'name' => $svc->name,
-                    'is_free' => true,
-                    'meta' => $choices > 0 ? "Choose {$choices} Free" : 'FREE',
-                ];
+        if ($this->offer_type === self::TYPE_SERVICE_FREEBIE) {
+            $packages = $this->resolvedFreebiePackages();
+            if ($packages->count() === 1) {
+                $pkg = $packages->first();
+                if ($pkg->anchorService) {
+                    $items[] = [
+                        'name' => $pkg->anchorService->name,
+                        'is_free' => false,
+                        'meta' => 'Paid Anchor Service',
+                    ];
+                }
+                $choices = $pkg->effective_choices_count;
+                foreach ($pkg->eligibleServices as $svc) {
+                    $items[] = [
+                        'name' => $svc->name,
+                        'is_free' => true,
+                        'meta' => $choices > 0 ? "Choose {$choices} Free" : 'FREE',
+                    ];
+                }
+
+                return $items;
             }
 
-            return $items;
+            if ($packages->count() >= 2) {
+                $seenAnchors = [];
+                $seenFreebies = [];
+                $maxChoices = 0;
+
+                foreach ($packages as $pkg) {
+                    $maxChoices = max($maxChoices, (int) $pkg->effective_choices_count);
+                    if ($pkg->anchorService) {
+                        $anchorName = trim((string) $pkg->anchorService->name);
+                        $anchorKey = strtolower($anchorName);
+                        if ($anchorName !== '' && ! isset($seenAnchors[$anchorKey])) {
+                            $seenAnchors[$anchorKey] = true;
+                            $items[] = [
+                                'name' => $anchorName,
+                                'is_free' => false,
+                                'meta' => self::formatQarNumber((float) $pkg->price) . ' QAR · Paid Anchor',
+                            ];
+                        }
+                    }
+                }
+
+                foreach ($packages as $pkg) {
+                    foreach ($pkg->eligibleServices as $svc) {
+                        $freeName = trim((string) $svc->name);
+                        $freeKey = strtolower($freeName);
+                        if ($freeName !== '' && ! isset($seenFreebies[$freeKey])) {
+                            $seenFreebies[$freeKey] = true;
+                            $items[] = [
+                                'name' => $freeName,
+                                'is_free' => true,
+                                'meta' => $maxChoices > 0 ? "Choose {$maxChoices} Free" : 'FREE',
+                            ];
+                        }
+                    }
+                }
+
+                return $items;
+            }
         }
 
         if ($this->services->isNotEmpty()) {
@@ -799,16 +1120,22 @@ class MonthlyOffer extends Model
     public function catalogComparisonPricing(): array
     {
         $regularSum = 0.0;
-        if ($this->offer_type === self::TYPE_COMBO && $this->combo) {
-            $regularSum = (float) $this->combo->services->sum('price');
-        } elseif ($this->offer_type === self::TYPE_SERVICE_FREEBIE && $this->freebiePackage) {
-            $anchorPrice = (float) ($this->freebiePackage->anchorService?->price ?? 0);
-            $freeChoiceCount = max(1, (int) ($this->freebiePackage->effective_choices_count ?? 1));
-            $topFreebieSum = (float) $this->freebiePackage->eligibleServices
-                ->sortByDesc('price')
-                ->take($freeChoiceCount)
-                ->sum('price');
-            $regularSum = $anchorPrice + $topFreebieSum;
+        if ($this->offer_type === self::TYPE_COMBO) {
+            $primaryCombo = $this->resolvedCombos()->first();
+            if ($primaryCombo) {
+                $regularSum = (float) $primaryCombo->services->sum('price');
+            }
+        } elseif ($this->offer_type === self::TYPE_SERVICE_FREEBIE) {
+            $primaryPkg = $this->resolvedFreebiePackages()->first();
+            if ($primaryPkg) {
+                $anchorPrice = (float) ($primaryPkg->anchorService?->price ?? 0);
+                $freeChoiceCount = max(1, (int) ($primaryPkg->effective_choices_count ?? 1));
+                $topFreebieSum = (float) $primaryPkg->eligibleServices
+                    ->sortByDesc('price')
+                    ->take($freeChoiceCount)
+                    ->sum('price');
+                $regularSum = $anchorPrice + $topFreebieSum;
+            }
         } elseif ($this->services->isNotEmpty()) {
             $regularSum = (float) $this->services->sum('price');
         }
@@ -976,13 +1303,58 @@ class MonthlyOffer extends Model
             $lines[] = '🌟 ' . trim((string) $this->dream_outcome);
         }
 
-        $included = $this->includedServicesList();
-        if (!empty($included)) {
+        $linkedTiers = $this->linkedTiersList();
+        if (count($linkedTiers) >= 2) {
             $lines[] = '';
-            $lines[] = '💆‍♀️ *Includes:*';
-            foreach ($included as $inc) {
-                $suffix = $inc['is_free'] ? ' (FREE)' : '';
-                $lines[] = '• ' . $inc['name'] . $suffix;
+            $lines[] = $this->offer_type === self::TYPE_COMBO ? '🏷️ *Package Options:*' : '🏷️ *Available Options & Pricing:*';
+            foreach ($linkedTiers as $tier) {
+                $tierTitle = $tier['name'];
+                $anchor = trim((string) ($tier['anchor_service'] ?? ''));
+                if ($anchor !== '' && strcasecmp($anchor, $tierTitle) !== 0) {
+                    $tierTitle .= " ({$anchor})";
+                }
+                $freeNote = '';
+                if (($tier['kind'] ?? '') === self::TYPE_SERVICE_FREEBIE && (int) ($tier['free_choices_count'] ?? 0) > 0) {
+                    $freeNote = ' (+' . (int) $tier['free_choices_count'] . ' Free)';
+                }
+                $lines[] = "• {$tierTitle} — *{$tier['price_label']}*{$freeNote}";
+            }
+
+            if ($this->offer_type === self::TYPE_SERVICE_FREEBIE) {
+                $freebieNames = [];
+                foreach ($linkedTiers as $tier) {
+                    foreach ($tier['eligible_services'] as $svcName) {
+                        if ($svcName !== '' && ! in_array($svcName, $freebieNames, true)) {
+                            $freebieNames[] = $svcName;
+                        }
+                    }
+                }
+                if (! empty($freebieNames)) {
+                    $lines[] = '';
+                    $lines[] = '🎁 *Complimentary Free Service Choices:*';
+                    foreach ($freebieNames as $fname) {
+                        $lines[] = '• ' . $fname . ' (FREE)';
+                    }
+                }
+            } else {
+                $included = $this->includedServicesList();
+                if (! empty($included)) {
+                    $lines[] = '';
+                    $lines[] = '💆‍♀️ *Includes:*';
+                    foreach ($included as $inc) {
+                        $lines[] = '• ' . $inc['name'];
+                    }
+                }
+            }
+        } else {
+            $included = $this->includedServicesList();
+            if (!empty($included)) {
+                $lines[] = '';
+                $lines[] = '💆‍♀️ *Includes:*';
+                foreach ($included as $inc) {
+                    $suffix = $inc['is_free'] ? ' (FREE)' : '';
+                    $lines[] = '• ' . $inc['name'] . $suffix;
+                }
             }
         }
 
@@ -1050,7 +1422,15 @@ class MonthlyOffer extends Model
             'category_label' => $this->categoryLabel(),
             'type_label' => $this->typeBadgeLabel(),
             'combo_id' => $this->combo_id,
+            'combo_ids' => $this->offer_type === self::TYPE_COMBO
+                ? $this->resolvedCombos()->pluck('id')->map(fn ($id) => (int) $id)->values()->all()
+                : [],
             'service_freebie_id' => $this->service_freebie_id,
+            'service_freebie_package_ids' => $this->offer_type === self::TYPE_SERVICE_FREEBIE
+                ? $this->resolvedFreebiePackages()->pluck('id')->map(fn ($id) => (int) $id)->values()->all()
+                : [],
+            'linked_tiers' => $this->linkedTiersList(),
+            'linked_tiers_summary' => $this->linkedTiersSummaryLine(),
             'service_ids' => $this->services->pluck('id')->map(fn ($id) => (int) $id)->values()->all(),
             'promo_price_qar' => $this->promo_price_qar,
             'price_label' => $this->price_label,

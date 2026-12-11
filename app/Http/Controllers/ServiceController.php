@@ -42,17 +42,20 @@ class ServiceController extends Controller
 
         // Flat master Services catalog (not grouped) for the Combos & Service + Freebies tabs' pickers.
         $allServices = Service::with(['category', 'staff'])->orderBy('name')->get();
-        $combos = Combo::with('services')->orderBy('name')->get();
+        $combos = Combo::with('services')->orderBy('name')->orderBy('price')->orderBy('id')->get();
         $freebiePackages = ServiceFreebiePackage::with([
             'anchorService.category',
             'anchorService.staff',
             'eligibleServices.category',
-        ])->orderBy('name')->get();
+        ])->orderBy('name')->orderBy('price')->orderBy('id')->get();
 
         $monthlyOffers = MonthlyOffer::with([
             'combo.services:id,name,price,duration',
+            'combos.services:id,name,price,duration',
             'freebiePackage.anchorService:id,name,price,duration',
             'freebiePackage.eligibleServices:id,name,price,duration',
+            'serviceFreebiePackages.anchorService:id,name,price,duration',
+            'serviceFreebiePackages.eligibleServices:id,name,price,duration',
             'services:id,name,category_id,price,duration',
             'services.category:id,name',
             'creator:id,name',

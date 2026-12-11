@@ -19,6 +19,24 @@ use Illuminate\Validation\Rule;
 class MonthlyOfferController extends Controller
 {
     /**
+     * Canonical eager-load relations for MonthlyOffer views and JSON payloads.
+     *
+     * @var list<string>
+     */
+    private const OFFER_RELATIONS = [
+        'combo.services:id,name,price,duration',
+        'combos.services:id,name,price,duration',
+        'freebiePackage.anchorService:id,name,price,duration',
+        'freebiePackage.eligibleServices:id,name,price,duration',
+        'serviceFreebiePackages.anchorService:id,name,price,duration',
+        'serviceFreebiePackages.eligibleServices:id,name,price,duration',
+        'services:id,name,category_id,price,duration',
+        'services.category:id,name',
+        'creator:id,name',
+        'quotaParent:id,title,campaign_group',
+    ];
+
+    /**
      * Universal Read-Only Monthly Offers Board accessible to ALL operational roles
      * (Admin, Salon Manager, Salon Staff, Ops Lead, Sales Coordinator, Chat Agent,
      * Marketing Specialist, Social Media Editor). Strictly HTTP 403 for Legal Team.
@@ -30,15 +48,7 @@ class MonthlyOfferController extends Controller
         abort_unless($user && $user->canViewMonthlyOffers(), 403, 'You do not have permission to view Monthly Offers.');
 
         $todayQatar = Carbon::now('Asia/Qatar');
-        $monthlyOffers = MonthlyOffer::with([
-            'combo.services:id,name,price,duration',
-            'freebiePackage.anchorService:id,name,price,duration',
-            'freebiePackage.eligibleServices:id,name,price,duration',
-            'services:id,name,category_id,price,duration',
-            'services.category:id,name',
-            'creator:id,name',
-            'quotaParent:id,title,campaign_group',
-        ])
+        $monthlyOffers = MonthlyOffer::with(self::OFFER_RELATIONS)
             ->orderByDesc('is_active')
             ->orderBy('valid_until')
             ->orderByDesc('id')
@@ -47,9 +57,11 @@ class MonthlyOfferController extends Controller
         $canEditOffers = $user->canEdit('services');
         $canManageOfferGraphics = $user->canManageMonthlyOfferGraphics();
         $canManageOfferPlan = $user->canManageMonthlyOfferPlan();
-        $combos = $canEditOffers ? Combo::with('services')->orderBy('name')->get() : collect();
+        $combos = $canEditOffers
+            ? Combo::with('services')->orderBy('name')->orderBy('price')->orderBy('id')->get()
+            : collect();
         $freebiePackages = $canEditOffers
-            ? ServiceFreebiePackage::with(['anchorService', 'eligibleServices'])->orderBy('name')->get()
+            ? ServiceFreebiePackage::with(['anchorService', 'eligibleServices'])->orderBy('name')->orderBy('price')->orderBy('id')->get()
             : collect();
         $catalogServices = $canEditOffers
             ? Service::with('category:id,name')->orderBy('name')->get(['id', 'name', 'category_id', 'price', 'duration'])
@@ -74,7 +86,7 @@ class MonthlyOfferController extends Controller
     {
         abort_unless($request->user()?->canEdit('services'), 403, 'You do not have permission to create monthly offers.');
 
-        [$attributes, $serviceIds] = $this->validateOffer($request);
+        [$attributes, $serviceIds, $freebieSyncMap, $comboSyncMap] = $this->validateOffer($request);
         $attributes['created_by'] = Auth::id();
         $attributes['is_active'] = $request->boolean('is_active', true);
 
@@ -94,9 +106,11 @@ class MonthlyOfferController extends Controller
         }
 
         try {
-            DB::transaction(function () use ($attributes, $serviceIds) {
+            DB::transaction(function () use ($attributes, $serviceIds, $freebieSyncMap, $comboSyncMap) {
                 $offer = MonthlyOffer::create($attributes);
                 $offer->services()->sync($serviceIds);
+                $offer->serviceFreebiePackages()->sync($freebieSyncMap);
+                $offer->combos()->sync($comboSyncMap);
             });
         } catch (\Throwable $e) {
             if ($storedGraphicPath) {
@@ -116,7 +130,7 @@ class MonthlyOfferController extends Controller
     {
         abort_unless($request->user()?->canEdit('services'), 403, 'You do not have permission to edit monthly offers.');
 
-        [$attributes, $serviceIds] = $this->validateOffer($request, $monthlyOffer);
+        [$attributes, $serviceIds, $freebieSyncMap, $comboSyncMap] = $this->validateOffer($request, $monthlyOffer);
         $attributes['is_active'] = $request->boolean('is_active', $monthlyOffer->is_active);
 
         $oldGraphicPath = $monthlyOffer->graphic_post_path;
@@ -152,9 +166,11 @@ class MonthlyOfferController extends Controller
         }
 
         try {
-            DB::transaction(function () use ($monthlyOffer, $attributes, $serviceIds) {
+            DB::transaction(function () use ($monthlyOffer, $attributes, $serviceIds, $freebieSyncMap, $comboSyncMap) {
                 $monthlyOffer->update($attributes);
                 $monthlyOffer->services()->sync($serviceIds);
+                $monthlyOffer->serviceFreebiePackages()->sync($freebieSyncMap);
+                $monthlyOffer->combos()->sync($comboSyncMap);
             });
         } catch (\Throwable $e) {
             if ($newGraphicPath) {
@@ -353,14 +369,7 @@ class MonthlyOfferController extends Controller
         }
 
         $monthlyOffer->update($validated);
-        $monthlyOffer->refresh()->load([
-            'combo.services:id,name,price,duration',
-            'freebiePackage.anchorService:id,name,price,duration',
-            'freebiePackage.eligibleServices:id,name,price,duration',
-            'services:id,name,category_id,price,duration',
-            'services.category:id,name',
-            'quotaParent:id,title,campaign_group',
-        ]);
+        $monthlyOffer->refresh()->load(self::OFFER_RELATIONS);
 
         $payload = $monthlyOffer->toPlaybookPayload(Carbon::now('Asia/Qatar'));
 
@@ -410,14 +419,7 @@ class MonthlyOfferController extends Controller
             $monthlyOffer->deleteStoredFlyerFile($oldPath);
         }
 
-        $monthlyOffer->refresh()->load([
-            'combo.services:id,name,price,duration',
-            'freebiePackage.anchorService:id,name,price,duration',
-            'freebiePackage.eligibleServices:id,name,price,duration',
-            'services:id,name,category_id,price,duration',
-            'services.category:id,name',
-            'quotaParent:id,title,campaign_group',
-        ]);
+        $monthlyOffer->refresh()->load(self::OFFER_RELATIONS);
 
         $payload = $monthlyOffer->toPlaybookPayload(Carbon::now('Asia/Qatar'));
 
@@ -492,14 +494,7 @@ class MonthlyOfferController extends Controller
             $monthlyOffer->deleteStoredFlyerFile($oldPath);
         }
 
-        $monthlyOffer->refresh()->load([
-            'combo.services:id,name,price,duration',
-            'freebiePackage.anchorService:id,name,price,duration',
-            'freebiePackage.eligibleServices:id,name,price,duration',
-            'services:id,name,category_id,price,duration',
-            'services.category:id,name',
-            'quotaParent:id,title,campaign_group',
-        ]);
+        $monthlyOffer->refresh()->load(self::OFFER_RELATIONS);
 
         $payload = $monthlyOffer->toPlaybookPayload(Carbon::now('Asia/Qatar'));
 
@@ -558,7 +553,7 @@ class MonthlyOfferController extends Controller
     }
 
     /**
-     * @return array{0: array<string, mixed>, 1: list<int>}
+     * @return array{0: array<string, mixed>, 1: list<int>, 2: array<int, array{sort_order: int}>, 3: array<int, array{sort_order: int}>}
      */
     private function validateOffer(Request $request, ?MonthlyOffer $existingOffer = null): array
     {
@@ -569,17 +564,37 @@ class MonthlyOfferController extends Controller
             $request->merge(['branch_scope' => 'home_service']);
         }
 
+        // Backward-compatible promotion of legacy single-ID fields into multi-ID arrays
+        $offerTypeInput = (string) $request->input('offer_type', '');
+        if ($offerTypeInput === MonthlyOffer::TYPE_SERVICE_FREEBIE && ! $request->has('service_freebie_package_ids') && $request->filled('service_freebie_id')) {
+            $request->merge(['service_freebie_package_ids' => [$request->input('service_freebie_id')]]);
+        }
+        if ($offerTypeInput === MonthlyOffer::TYPE_COMBO && ! $request->has('combo_ids') && $request->filled('combo_id')) {
+            $request->merge(['combo_ids' => [$request->input('combo_id')]]);
+        }
+
         $quotaParentRules = ['nullable', 'integer', 'exists:monthly_offers,id'];
         if ($existingOffer) {
             $quotaParentRules[] = Rule::notIn([$existingOffer->id]);
         }
 
+        $comboIdsRule = $offerTypeInput === MonthlyOffer::TYPE_COMBO
+            ? ['required', 'array', 'min:1']
+            : ['nullable', 'array'];
+        $freebieIdsRule = $offerTypeInput === MonthlyOffer::TYPE_SERVICE_FREEBIE
+            ? ['required', 'array', 'min:1']
+            : ['nullable', 'array'];
+
         $validated = $request->validate([
             'title' => ['required', 'string', 'max:255'],
             'offer_type' => ['required', Rule::in(array_keys(MonthlyOffer::OFFER_TYPES))],
             'category' => ['required', 'string', Rule::in(array_keys(MonthlyOffer::CATEGORIES))],
-            'combo_id' => ['nullable', 'required_if:offer_type,combo', 'integer', 'exists:combos,id'],
-            'service_freebie_id' => ['nullable', 'required_if:offer_type,service_freebie', 'integer', 'exists:service_freebie_packages,id'],
+            'combo_id' => ['nullable', 'integer', 'exists:combos,id'],
+            'combo_ids' => $comboIdsRule,
+            'combo_ids.*' => ['required', 'integer', 'exists:combos,id'],
+            'service_freebie_id' => ['nullable', 'integer', 'exists:service_freebie_packages,id'],
+            'service_freebie_package_ids' => $freebieIdsRule,
+            'service_freebie_package_ids.*' => ['required', 'integer', 'exists:service_freebie_packages,id'],
             'service_ids' => ['nullable', 'array'],
             'service_ids.*' => ['required', 'integer', 'exists:services,id'],
             'promo_price_qar' => ['nullable', 'numeric', 'min:0', 'max:999999.99'],
@@ -629,6 +644,11 @@ class MonthlyOfferController extends Controller
             'remove_graphic_post' => ['nullable', 'boolean'],
             'flyer_file' => ['nullable', 'file', 'mimes:pdf,png,jpg,jpeg,webp,svg', 'max:20480'],
             'remove_flyer_file' => ['nullable', 'boolean'],
+        ], [
+            'service_freebie_package_ids.required' => 'Please select at least one Service + Freebies package.',
+            'service_freebie_package_ids.min' => 'Please select at least one Service + Freebies package.',
+            'combo_ids.required' => 'Please select at least one Combo package.',
+            'combo_ids.min' => 'Please select at least one Combo package.',
         ]);
 
         $offerType = $validated['offer_type'];
@@ -673,6 +693,56 @@ class MonthlyOfferController extends Controller
             : [];
 
         $hasNumericPromo = isset($validated['promo_price_qar']) && $validated['promo_price_qar'] !== '' && $validated['promo_price_qar'] !== null;
+        $resolvedPromoPrice = $hasNumericPromo ? round((float) $validated['promo_price_qar'], 2) : null;
+        $resolvedPriceLabel = $priceLabelClean;
+
+        $primaryComboId = null;
+        $comboSyncMap = [];
+        if ($offerType === MonthlyOffer::TYPE_COMBO) {
+            $rawComboIds = array_values(array_unique(array_map('intval', $validated['combo_ids'] ?? [])));
+            $orderedCombos = Combo::whereIn('id', $rawComboIds)
+                ->orderBy('price')
+                ->orderBy('name')
+                ->orderBy('id')
+                ->get(['id', 'price', 'name']);
+
+            foreach ($orderedCombos->values() as $idx => $cb) {
+                $comboSyncMap[(int) $cb->id] = ['sort_order' => $idx];
+            }
+            $primaryComboId = $orderedCombos->first() ? (int) $orderedCombos->first()->id : null;
+
+            $tierSummary = MonthlyOffer::computeTieredPriceSummary($orderedCombos->pluck('price'));
+            if ($resolvedPromoPrice === null && $tierSummary['min_price'] !== null) {
+                $resolvedPromoPrice = $tierSummary['min_price'];
+            }
+            if ($resolvedPriceLabel === null && $orderedCombos->count() >= 2 && $tierSummary['price_label'] !== null) {
+                $resolvedPriceLabel = $tierSummary['price_label'];
+            }
+        }
+
+        $primaryFreebieId = null;
+        $freebieSyncMap = [];
+        if ($offerType === MonthlyOffer::TYPE_SERVICE_FREEBIE) {
+            $rawFreebieIds = array_values(array_unique(array_map('intval', $validated['service_freebie_package_ids'] ?? [])));
+            $orderedPackages = ServiceFreebiePackage::whereIn('id', $rawFreebieIds)
+                ->orderBy('price')
+                ->orderBy('name')
+                ->orderBy('id')
+                ->get(['id', 'price', 'name']);
+
+            foreach ($orderedPackages->values() as $idx => $pkg) {
+                $freebieSyncMap[(int) $pkg->id] = ['sort_order' => $idx];
+            }
+            $primaryFreebieId = $orderedPackages->first() ? (int) $orderedPackages->first()->id : null;
+
+            $tierSummary = MonthlyOffer::computeTieredPriceSummary($orderedPackages->pluck('price'));
+            if ($resolvedPromoPrice === null && $tierSummary['min_price'] !== null) {
+                $resolvedPromoPrice = $tierSummary['min_price'];
+            }
+            if ($resolvedPriceLabel === null && $orderedPackages->count() >= 2 && $tierSummary['price_label'] !== null) {
+                $resolvedPriceLabel = $tierSummary['price_label'];
+            }
+        }
 
         if (! empty($validated['channels'])) {
             $resolvedChannels = MonthlyOffer::normalizeChannels($validated['channels']);
@@ -699,10 +769,10 @@ class MonthlyOfferController extends Controller
             'title' => trim((string) $validated['title']),
             'offer_type' => $offerType,
             'category' => $validated['category'],
-            'combo_id' => $offerType === MonthlyOffer::TYPE_COMBO ? (int) $validated['combo_id'] : null,
-            'service_freebie_id' => $offerType === MonthlyOffer::TYPE_SERVICE_FREEBIE ? (int) $validated['service_freebie_id'] : null,
-            'promo_price_qar' => $hasNumericPromo ? round((float) $validated['promo_price_qar'], 2) : null,
-            'price_label' => $priceLabelClean,
+            'combo_id' => $primaryComboId,
+            'service_freebie_id' => $primaryFreebieId,
+            'promo_price_qar' => $resolvedPromoPrice,
+            'price_label' => $resolvedPriceLabel,
             'branch_scope' => $validated['branch_scope'],
             'valid_from' => Carbon::parse($validated['valid_from'], 'Asia/Qatar')->toDateString(),
             'valid_until' => Carbon::parse($validated['valid_until'], 'Asia/Qatar')->toDateString(),
@@ -734,6 +804,6 @@ class MonthlyOfferController extends Controller
             'video_shooting_script' => $cleanOpt('video_shooting_script'),
         ], $cleanedPillars);
 
-        return [$attributes, $serviceIds];
+        return [$attributes, $serviceIds, $freebieSyncMap, $comboSyncMap];
     }
 }
