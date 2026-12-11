@@ -28,6 +28,7 @@
         'monthlyOffers' => $monthlyOffers,
         'todayQatar' => $todayQatar,
         'canEditOffers' => $canEditOffers,
+        'canDeleteOffers' => $canDeleteOffers ?? false,
         'canManageOfferGraphics' => $canManageOfferGraphics ?? false,
         'canManageOfferPlan' => $canManageOfferPlan ?? false,
         'combos' => $combos,

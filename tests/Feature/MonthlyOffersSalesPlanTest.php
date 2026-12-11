@@ -531,4 +531,155 @@ class MonthlyOffersSalesPlanTest extends TestCase
         $this->assertStringContainsString('7613 2353', (string) $highlights->flyer_audit_note);
         $this->assertStringContainsString('7713 2353', (string) $highlights->flyer_audit_note);
     }
+
+    public function test_deleting_monthly_offers_is_strictly_admin_only_with_full_cleanup_and_ui_hiding(): void
+    {
+        Storage::fake('local');
+        Storage::fake('public');
+
+        $svc = Service::create(['name' => 'Bridal Trial', 'price' => 300, 'duration' => 90]);
+        $freebiePkg = \App\Models\ServiceFreebiePackage::create([
+            'name' => 'Bridal Freebie Tier',
+            'anchor_service_id' => $svc->id,
+            'price' => 299,
+            'free_choices_count' => 1,
+            'validity_days' => 7,
+            'is_active' => true,
+        ]);
+
+        $flyerPath = 'offer-flyers/admin-delete-test.png';
+        $publicGraphicPath = 'monthly-offers/graphics/admin-delete-test.png';
+        Storage::disk('local')->put($flyerPath, 'fake-private-flyer');
+        Storage::disk('public')->put($publicGraphicPath, 'fake-public-graphic');
+
+        $parentOffer = MonthlyOffer::create([
+            'title' => 'Parent Bridal Umbrella Offer',
+            'offer_type' => MonthlyOffer::TYPE_SERVICE_FREEBIE,
+            'category' => MonthlyOffer::CATEGORY_MAKEUP,
+            'service_freebie_id' => $freebiePkg->id,
+            'promo_price_qar' => 1100,
+            'branch_scope' => 'all',
+            'valid_from' => '2026-12-01',
+            'valid_until' => '2026-12-31',
+            'terms_and_conditions' => 'Advance booking required.',
+            'dream_outcome' => 'Red-carpet bridal perfection.',
+            'problem_solved' => 'Long-wear humid-proof finish.',
+            'core_value_additions' => 'Full prep and styling.',
+            'value_stack_bonuses' => 'Complimentary touch-up kit.',
+            'conditional_guarantee' => 'All-night hold guarantee.',
+            'transparent_pricing' => '1,100 QAR all-inclusive.',
+            'capacity_scarcity' => '5 bridal slots per week.',
+            'flyer_path' => $flyerPath,
+            'flyer_name' => 'bridal-flyer.png',
+            'flyer_mime' => 'image/png',
+            'graphic_post_path' => $publicGraphicPath,
+            'is_active' => true,
+            'created_by' => $this->admin->id,
+        ]);
+        $parentOffer->serviceFreebiePackages()->sync([$freebiePkg->id => ['sort_order' => 0]]);
+        $parentOffer->services()->sync([$svc->id]);
+
+        $childOffer = MonthlyOffer::create([
+            'title' => 'Child Bridal Tier Offer',
+            'offer_type' => MonthlyOffer::TYPE_STANDALONE,
+            'category' => MonthlyOffer::CATEGORY_MAKEUP,
+            'promo_price_qar' => 650,
+            'branch_scope' => 'all',
+            'valid_from' => '2026-12-01',
+            'valid_until' => '2026-12-31',
+            'terms_and_conditions' => 'Advance booking required.',
+            'dream_outcome' => 'Soft nikah elegance.',
+            'problem_solved' => 'Natural glowing finish.',
+            'core_value_additions' => 'Hair + makeup combo.',
+            'value_stack_bonuses' => 'Free lashes.',
+            'conditional_guarantee' => 'Satisfaction guaranteed.',
+            'transparent_pricing' => '650 QAR.',
+            'capacity_scarcity' => '10 slots per week.',
+            'quota_shared_with_offer_id' => $parentOffer->id,
+            'is_active' => true,
+            'created_by' => $this->admin->id,
+        ]);
+
+        // Even when non-admin roles explicitly hold `services => 'edit'`, DELETE MUST return 403 (web & JSON)
+        $nonAdminRoles = [
+            $this->opsLead,
+            $this->salesCoordinator,
+            $this->marketing,
+            $this->socialEditor,
+            $this->salonManager,
+            $this->chatAgent,
+        ];
+
+        foreach ($nonAdminRoles as $nonAdmin) {
+            $perms = is_array($nonAdmin->permissions) ? $nonAdmin->permissions : [];
+            $perms['services'] = 'edit';
+            $nonAdmin->update(['permissions' => $perms]);
+
+            $this->actingAs($nonAdmin)
+                ->delete(route('offers.destroy', $parentOffer))
+                ->assertStatus(403);
+
+            $this->actingAs($nonAdmin)
+                ->deleteJson(route('offers.destroy', $parentOffer))
+                ->assertStatus(403);
+
+            $this->assertDatabaseHas('monthly_offers', ['id' => $parentOffer->id]);
+        }
+
+        // Non-destructive actions remain intact for non-admin editors (e.g., Ops Lead updating Plan Board status)
+        $this->actingAs($this->opsLead)
+            ->patchJson(route('offers.plan.update', $parentOffer), ['workflow_status' => MonthlyOffer::WORKFLOW_LIVE])
+            ->assertOk()
+            ->assertJsonPath('ok', true);
+
+        // UI Verification: Admin sees Delete controls in Card menu & Playbook drawer header
+        $this->actingAs($this->admin)
+            ->get(route('services.index', ['tab' => 'offers']))
+            ->assertOk()
+            ->assertSee('id="moDrawerDeleteBtn"', false)
+            ->assertSee('id="moDrawerDeleteForm"', false)
+            ->assertSee('action="' . route('offers.destroy', $parentOffer) . '"', false)
+            ->assertSee('<span>Delete</span>', false);
+
+        // UI Verification: Non-admin editor (Ops Lead with services=edit) sees Edit/Archive, ZERO Delete controls
+        $this->actingAs($this->opsLead)
+            ->get(route('services.index', ['tab' => 'offers']))
+            ->assertOk()
+            ->assertSee('Edit Offer')
+            ->assertSee('id="moDrawerEditBtn"', false)
+            ->assertDontSee('id="moDrawerDeleteBtn"', false)
+            ->assertDontSee('id="moDrawerDeleteForm"', false)
+            ->assertDontSee('action="' . route('offers.destroy', $parentOffer) . '"', false)
+            ->assertDontSee('<span>Delete</span>', false);
+
+        // UI Verification: Read-only viewer (reset Chat Agent to view-only) has NO empty `...` trigger rendered
+        $agentPerms = User::defaultPermissionsForRole('agent');
+        $this->chatAgent->update(['permissions' => $agentPerms]);
+        $this->actingAs($this->chatAgent)
+            ->get(route('offers.index'))
+            ->assertOk()
+            ->assertDontSee('class="mo-menu-trigger js-mo-menu-trigger"', false)
+            ->assertDontSee('id="moDrawerDeleteBtn"', false);
+
+        // Admin deletes parent offer -> record removed, both graphics cleaned up, pivot rows cleaned, child quota_shared nulled
+        $this->actingAs($this->admin)
+            ->delete(route('offers.destroy', $parentOffer))
+            ->assertRedirect(route('services.index', ['tab' => 'offers']));
+
+        $this->assertDatabaseMissing('monthly_offers', ['id' => $parentOffer->id]);
+        $this->assertDatabaseMissing('monthly_offer_service_freebie_package', ['monthly_offer_id' => $parentOffer->id]);
+        $this->assertDatabaseMissing('monthly_offer_service', ['monthly_offer_id' => $parentOffer->id]);
+        Storage::disk('local')->assertMissing($flyerPath);
+        Storage::disk('public')->assertMissing($publicGraphicPath);
+        $this->assertNull($childOffer->fresh()->quota_shared_with_offer_id);
+
+        // Admin JSON delete also returns clean 200 JSON
+        $this->actingAs($this->admin)
+            ->deleteJson(route('offers.destroy', $childOffer))
+            ->assertOk()
+            ->assertJsonPath('ok', true)
+            ->assertJsonPath('deleted_id', $childOffer->id);
+
+        $this->assertDatabaseMissing('monthly_offers', ['id' => $childOffer->id]);
+    }
 }

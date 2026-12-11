@@ -347,4 +347,76 @@ class MonthlyOffersMultiLinkedPackagesTest extends TestCase
         $this->assertNull($offer->combo_id);
         $this->assertCount(0, $offer->combos);
     }
+
+    public function test_drawer_renders_collapsible_see_more_show_less_controls_for_over_three_tiers_and_untruncated_for_three_or_fewer(): void
+    {
+        $freeBlowdry = Service::create(['name' => 'Signature Blowdry', 'price' => 80, 'duration' => 30]);
+        $tierIds = [];
+        for ($i = 1; $i <= 11; $i++) {
+            $anchor = Service::create([
+                'name' => "Hair Treatment Tier {$i}",
+                'price' => 250 + ($i * 25),
+                'duration' => 90,
+            ]);
+            $pkg = ServiceFreebiePackage::create([
+                'name' => "Botox / Protein Treatment + 2 Free",
+                'anchor_service_id' => $anchor->id,
+                'price' => 199 + ($i * 25),
+                'free_choices_count' => 2,
+                'validity_days' => 7,
+                'is_active' => true,
+            ]);
+            $pkg->eligibleServices()->sync([$freeBlowdry->id]);
+            $tierIds[] = $pkg->id;
+        }
+
+        // Offer with 11 linked tiers (>3 -> collapsible)
+        $this->actingAs($this->admin)
+            ->post(route('offers.store'), $this->baseOfferPayload([
+                'title' => 'Hair Treatment 11 Tiers',
+                'service_freebie_package_ids' => $tierIds,
+            ]))
+            ->assertRedirect(route('services.index', ['tab' => 'offers']));
+
+        // Offer with 3 linked tiers (<=3 -> renders all without truncation)
+        $this->actingAs($this->admin)
+            ->post(route('offers.store'), $this->baseOfferPayload([
+                'title' => 'Hair Treatment 3 Tiers',
+                'service_freebie_package_ids' => array_slice($tierIds, 0, 3),
+            ]))
+            ->assertRedirect(route('services.index', ['tab' => 'offers']));
+
+        $offer11 = MonthlyOffer::where('title', 'Hair Treatment 11 Tiers')
+            ->with(['serviceFreebiePackages.anchorService', 'serviceFreebiePackages.eligibleServices'])
+            ->firstOrFail();
+        $offer3 = MonthlyOffer::where('title', 'Hair Treatment 3 Tiers')
+            ->with(['serviceFreebiePackages.anchorService', 'serviceFreebiePackages.eligibleServices'])
+            ->firstOrFail();
+
+        $this->assertCount(11, $offer11->toPlaybookPayload()['linked_tiers']);
+        $this->assertCount(3, $offer3->toPlaybookPayload()['linked_tiers']);
+
+        $response = $this->actingAs($this->admin)
+            ->get(route('services.index', ['tab' => 'offers']))
+            ->assertOk()
+            ->assertSee('id="moDetailsLinkedTiersTopCollapse"', false)
+            ->assertSee('id="moDetailsServicesTopCollapse"', false)
+            ->assertSee('id="moDrawerLinkedTiersTopCollapse"', false)
+            ->assertSee('id="moDrawerIncludedTopCollapse"', false)
+            ->assertSee('const MO_DRAWER_COLLAPSE_LIMIT = 3;', false)
+            ->assertSee('renderCollapsibleDrawerList', false)
+            ->assertSee('See more (+${hiddenCount} ${unitWord})', false)
+            ->assertSee('Show less', false)
+            ->assertSee('aria-expanded="false"', false);
+
+        // Verify both offers' embedded drawer payloads carry their exact full tier counts
+        $html = $response->getContent();
+        preg_match('/<script type="application\/json" id="moOfferData-' . $offer11->id . '">(.*?)<\/script>/s', $html, $m11);
+        preg_match('/<script type="application\/json" id="moOfferData-' . $offer3->id . '">(.*?)<\/script>/s', $html, $m3);
+        $payload11 = json_decode($m11[1] ?? '{}', true);
+        $payload3 = json_decode($m3[1] ?? '{}', true);
+
+        $this->assertCount(11, $payload11['linked_tiers'] ?? []);
+        $this->assertCount(3, $payload3['linked_tiers'] ?? []);
+    }
 }

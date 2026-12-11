@@ -244,6 +244,11 @@ class MonthlyOffer extends Model
         static::deleting(function (self $offer): void {
             $offer->deleteStoredGraphicFile();
             $offer->deleteStoredFlyerFile();
+            static::where('quota_shared_with_offer_id', $offer->id)
+                ->update(['quota_shared_with_offer_id' => null]);
+            $offer->services()->detach();
+            $offer->serviceFreebiePackages()->detach();
+            $offer->combos()->detach();
         });
     }
 

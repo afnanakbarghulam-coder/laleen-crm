@@ -55,6 +55,7 @@ class MonthlyOfferController extends Controller
             ->get();
 
         $canEditOffers = $user->canEdit('services');
+        $canDeleteOffers = $user->isAdmin();
         $canManageOfferGraphics = $user->canManageMonthlyOfferGraphics();
         $canManageOfferPlan = $user->canManageMonthlyOfferPlan();
         $combos = $canEditOffers
@@ -73,6 +74,7 @@ class MonthlyOfferController extends Controller
             'monthlyOffers',
             'todayQatar',
             'canEditOffers',
+            'canDeleteOffers',
             'canManageOfferGraphics',
             'canManageOfferPlan',
             'combos',
@@ -544,9 +546,26 @@ class MonthlyOfferController extends Controller
 
     public function destroy(Request $request, MonthlyOffer $monthlyOffer)
     {
-        abort_unless($request->user()?->canEdit('services'), 403, 'You do not have permission to delete monthly offers.');
+        if (! $request->user()?->isAdmin()) {
+            if ($request->expectsJson()) {
+                return response()->json([
+                    'message' => 'Only Admin users can delete monthly offers.',
+                ], 403);
+            }
 
+            abort(403, 'Only Admin users can delete monthly offers.');
+        }
+
+        $deletedId = $monthlyOffer->id;
         $monthlyOffer->delete();
+
+        if ($request->expectsJson()) {
+            return response()->json([
+                'ok' => true,
+                'deleted_id' => $deletedId,
+                'message' => 'Monthly offer deleted.',
+            ]);
+        }
 
         return redirect()->route('services.index', ['tab' => 'offers'])
             ->with('success', 'Monthly offer deleted.');

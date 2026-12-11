@@ -419,6 +419,7 @@ Route::middleware(['auth', 'active', 'portal-isolated'])->group(function () {
             ->whereNumber('monthlyOffer')
             ->name('offers.move-category');
         Route::delete('/monthly-offers/{monthlyOffer}', [MonthlyOfferController::class, 'destroy'])
+            ->middleware('role:admin')
             ->whereNumber('monthlyOffer')
             ->name('offers.destroy');
     });

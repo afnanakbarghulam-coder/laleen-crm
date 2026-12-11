@@ -1,6 +1,7 @@
 @php
     $todayQatar = $todayQatar ?? \Illuminate\Support\Carbon::now('Asia/Qatar');
     $canEditOffers = isset($canEditOffers) ? (bool) $canEditOffers : (bool) (auth()->user()?->canEdit('services'));
+    $canDeleteOffers = isset($canDeleteOffers) ? (bool) $canDeleteOffers : (bool) (auth()->user()?->isAdmin());
     $canManageOfferGraphics = isset($canManageOfferGraphics)
         ? (bool) $canManageOfferGraphics
         : (bool) (auth()->user()?->canManageMonthlyOfferGraphics());
@@ -1176,6 +1177,17 @@
         color: #fce7bc;
     }
 
+    .mo-drawer-icon-btn.is-danger {
+        color: rgba(248, 165, 165, 0.78);
+        border-color: rgba(248, 113, 113, 0.22);
+    }
+
+    .mo-drawer-icon-btn.is-danger:hover {
+        background: rgba(248, 113, 113, 0.14);
+        border-color: rgba(248, 113, 113, 0.46);
+        color: #fca5a5;
+    }
+
     .mo-drawer-tabs {
         display: flex;
         align-items: center;
@@ -2252,6 +2264,87 @@
         font-weight: 500;
     }
 
+    /* Minimalist Hairline Collapsible Drawer List (>3 items) */
+    .mo-collapsible-extra {
+        display: grid;
+        grid-template-rows: 0fr;
+        opacity: 0;
+        visibility: hidden;
+        transition: grid-template-rows 0.24s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease, visibility 0s linear 0.24s;
+    }
+
+    .mo-collapsible-extra > .mo-collapsible-extra-inner {
+        overflow: hidden;
+    }
+
+    .mo-collapsible-extra.is-expanded {
+        grid-template-rows: 1fr;
+        opacity: 1;
+        visibility: visible;
+        transition: grid-template-rows 0.24s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.22s ease, visibility 0s linear 0s;
+    }
+
+    .mo-collapsible-extra.is-expanded > .mo-collapsible-extra-inner > :first-child {
+        border-top: 1px solid rgba(255, 255, 255, 0.055);
+    }
+
+    .mo-collapse-toggle {
+        width: 100%;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        margin-top: 4px;
+        padding: 9px 10px;
+        background: transparent;
+        border: none;
+        border-top: 1px solid rgba(255, 255, 255, 0.065);
+        color: rgba(255, 255, 255, 0.62);
+        font-size: 12px;
+        font-weight: 500;
+        letter-spacing: 0.01em;
+        cursor: pointer;
+        border-radius: 0 0 8px 8px;
+        transition: color 0.16s ease, border-color 0.16s ease, background-color 0.16s ease;
+    }
+
+    .mo-collapse-toggle:hover,
+    .mo-collapse-toggle:focus-visible {
+        color: #e5b8a8;
+        border-top-color: rgba(217, 143, 131, 0.28);
+        background: rgba(217, 143, 131, 0.045);
+        outline: none;
+    }
+
+    .mo-collapse-toggle .mo-collapse-chevron {
+        font-size: 15px;
+        line-height: 1;
+        transition: transform 0.22s ease;
+    }
+
+    .mo-collapse-toggle[aria-expanded="true"] .mo-collapse-chevron {
+        transform: rotate(180deg);
+    }
+
+    .mo-collapse-header-btn {
+        background: transparent;
+        border: none;
+        padding: 0;
+        color: #e5b8a8;
+        font-size: 11px;
+        font-weight: 600;
+        cursor: pointer;
+        line-height: 1.2;
+        transition: color 0.14s ease;
+    }
+
+    .mo-collapse-header-btn:hover,
+    .mo-collapse-header-btn:focus-visible {
+        color: #f8efe6;
+        text-decoration: underline;
+        outline: none;
+    }
+
     .mo-details-price-hero {
         padding: 14px 16px;
         border-radius: 12px;
@@ -2625,7 +2718,7 @@
                                         <span>Playbook &rarr;</span>
                                     </button>
 
-                                    @if ($canEditOffers || $canManageOfferGraphics)
+                                    @if ($canEditOffers || $canManageOfferGraphics || $canDeleteOffers)
                                         <div class="mo-card-menu js-mo-card-menu js-mo-stop-prop">
                                             <button type="button"
                                                 class="mo-menu-trigger js-mo-menu-trigger"
@@ -2681,7 +2774,11 @@
                                                             <span>{{ $offer->is_active ? 'Archive / Unpublish' : 'Activate Offer' }}</span>
                                                         </button>
                                                     </form>
-                                                    <div class="mo-menu-divider"></div>
+                                                @endif
+                                                @if ($canDeleteOffers)
+                                                    @if ($canEditOffers || $canManageOfferGraphics)
+                                                        <div class="mo-menu-divider"></div>
+                                                    @endif
                                                     <form method="POST" action="{{ route('offers.destroy', $offer) }}"
                                                           onsubmit="return confirm('Delete monthly offer {{ addslashes($offer->title) }}?')">
                                                         @csrf
@@ -2932,6 +3029,11 @@
                         <i class="bi bi-pencil-square"></i>
                     </button>
                 @endif
+                @if ($canDeleteOffers)
+                    <button type="button" id="moDrawerDeleteBtn" class="mo-drawer-icon-btn is-danger" title="Delete Offer" aria-label="Delete Offer">
+                        <i class="bi bi-trash"></i>
+                    </button>
+                @endif
                 <button type="button" id="moDrawerCloseBtn" class="mo-drawer-icon-btn" title="Close Playbook" aria-label="Close Playbook">
                     <i class="bx bx-x" style="font-size:18px;"></i>
                 </button>
@@ -2983,14 +3085,25 @@
                 <div id="moDrawerLinkedTiersWrap" class="mo-drawer-section-divider d-none">
                     <div class="d-flex align-items-center justify-content-between gap-2 mb-2">
                         <div id="moDrawerLinkedTiersEyebrow" class="mo-drawer-eyebrow mb-0">Linked Tiers &amp; Freebies</div>
-                        <span id="moDrawerLinkedTiersCount" class="small mo-num" style="font-size:11px; color:rgba(255,255,255,0.45);"></span>
+                        <div class="d-inline-flex align-items-center gap-2 flex-shrink-0">
+                            <span id="moDrawerLinkedTiersCount" class="small mo-num" style="font-size:11px; color:rgba(255,255,255,0.45);"></span>
+                            <span id="moDrawerLinkedTiersTopSep" class="d-none" style="color:rgba(255,255,255,0.22); font-size:11px;" aria-hidden="true">&middot;</span>
+                            <button type="button" id="moDrawerLinkedTiersTopCollapse" class="mo-collapse-header-btn d-none" aria-expanded="false">Show less</button>
+                        </div>
                     </div>
                     <div id="moDrawerLinkedTiersList"></div>
                 </div>
 
                 <div id="moDrawerIncludedWrap" class="mo-drawer-section-divider d-none">
-                    <div class="mo-drawer-eyebrow">Included Services</div>
-                    <div id="moDrawerIncludedList" class="d-flex flex-column gap-1"></div>
+                    <div class="d-flex align-items-center justify-content-between gap-2 mb-2">
+                        <div class="mo-drawer-eyebrow mb-0">Included Services</div>
+                        <div class="d-inline-flex align-items-center gap-2 flex-shrink-0">
+                            <span id="moDrawerIncludedCount" class="small mo-num d-none" style="font-size:11px; color:rgba(255,255,255,0.45);"></span>
+                            <span id="moDrawerIncludedTopSep" class="d-none" style="color:rgba(255,255,255,0.22); font-size:11px;" aria-hidden="true">&middot;</span>
+                            <button type="button" id="moDrawerIncludedTopCollapse" class="mo-collapse-header-btn d-none" aria-expanded="false">Show less</button>
+                        </div>
+                    </div>
+                    <div id="moDrawerIncludedList"></div>
                 </div>
 
                 <div id="moDrawerWorkflowWrap" class="mo-drawer-section-divider d-none">
@@ -3137,7 +3250,11 @@
             <div id="moDetailsLinkedTiersWrap" class="d-none mb-3">
                 <div class="d-flex align-items-center justify-content-between gap-2 mb-2">
                     <div id="moDetailsLinkedTiersEyebrow" class="mo-drawer-eyebrow mb-0">Linked Tiers &amp; Freebies</div>
-                    <span id="moDetailsLinkedTiersCount" class="small mo-num" style="font-size:11px; color:rgba(255,255,255,0.45);"></span>
+                    <div class="d-inline-flex align-items-center gap-2 flex-shrink-0">
+                        <span id="moDetailsLinkedTiersCount" class="small mo-num" style="font-size:11px; color:rgba(255,255,255,0.45);"></span>
+                        <span id="moDetailsLinkedTiersTopSep" class="d-none" style="color:rgba(255,255,255,0.22); font-size:11px;" aria-hidden="true">&middot;</span>
+                        <button type="button" id="moDetailsLinkedTiersTopCollapse" class="mo-collapse-header-btn d-none" aria-expanded="false">Show less</button>
+                    </div>
                 </div>
                 <div id="moDetailsLinkedTiersList"></div>
             </div>
@@ -3146,11 +3263,16 @@
             <div id="moDetailsServicesSection">
                 <div class="d-flex align-items-center justify-content-between gap-2 mb-2">
                     <div id="moDetailsServicesEyebrow" class="mo-drawer-eyebrow mb-0">Services Included</div>
-                    @if ($canEditOffers)
-                        <button type="button" id="moDetailsEditServicesBtn" class="btn btn-link p-0" style="font-size:11.5px; color:#e5b8a8; text-decoration:none; font-weight:600;">
-                            Edit Items &rarr;
-                        </button>
-                    @endif
+                    <div class="d-inline-flex align-items-center gap-2 flex-shrink-0">
+                        <span id="moDetailsServicesCount" class="small mo-num d-none" style="font-size:11px; color:rgba(255,255,255,0.45);"></span>
+                        <span id="moDetailsServicesTopSep" class="d-none" style="color:rgba(255,255,255,0.22); font-size:11px;" aria-hidden="true">&middot;</span>
+                        <button type="button" id="moDetailsServicesTopCollapse" class="mo-collapse-header-btn d-none" aria-expanded="false">Show less</button>
+                        @if ($canEditOffers)
+                            <button type="button" id="moDetailsEditServicesBtn" class="btn btn-link p-0" style="font-size:11.5px; color:#e5b8a8; text-decoration:none; font-weight:600;">
+                                Edit Items &rarr;
+                            </button>
+                        @endif
+                    </div>
                 </div>
                 <div id="moDetailsServicesList"></div>
                 <div id="moDetailsServicesEmpty" class="small py-2 d-none" style="color:#8f7a73;">
@@ -3271,6 +3393,13 @@
         </div>
     </div>
 </div>
+
+@if ($canDeleteOffers)
+    <form id="moDrawerDeleteForm" method="POST" class="d-none">
+        @csrf
+        @method('DELETE')
+    </form>
+@endif
 
 @if ($canManageOfferPlan)
     <input type="file" id="moQuickFlyerFileInput" class="d-none" accept=".pdf,.png,.jpg,.jpeg,.webp,.svg,application/pdf,image/png,image/jpeg,image/webp,image/svg+xml">
@@ -4362,43 +4491,150 @@
                 .replace(/"/g, '&quot;');
         }
 
-        function renderLinkedTiersListHtml(tiers) {
-            return (tiers || []).map(tier => {
-                const isFreebie = tier.kind === 'service_freebie';
-                const anchor = String(tier.anchor_service || '').trim();
-                const showAnchor = anchor !== '' && anchor.toLowerCase() !== String(tier.name || '').trim().toLowerCase();
-                const elig = Array.isArray(tier.eligible_services) ? tier.eligible_services.filter(Boolean) : [];
-                const metaBits = [];
-                if (showAnchor) {
-                    metaBits.push(`<span>${escapeHtml(anchor)}</span>`);
-                }
-                if (isFreebie) {
-                    const freeCount = Number(tier.free_choices_count || 0);
-                    if (freeCount > 0) {
-                        const eligSummary = elig.length > 0
-                            ? `: ${escapeHtml(elig.slice(0, 4).join(', '))}${elig.length > 4 ? ` +${elig.length - 4}` : ''}`
-                            : '';
-                        metaBits.push(`<span class="mo-tier-drawer-free">Choose ${freeCount} Free${eligSummary}</span>`);
-                    }
-                } else {
-                    if (tier.quantity_included && tier.quantity_included < elig.length) {
-                        metaBits.push(`<span>Choose ${tier.quantity_included} of ${elig.length}</span>`);
-                    }
-                    if (elig.length > 0) {
-                        metaBits.push(`<span>${escapeHtml(elig.slice(0, 4).join(', '))}${elig.length > 4 ? ` +${elig.length - 4}` : ''}</span>`);
-                    }
-                }
+        const MO_DRAWER_COLLAPSE_LIMIT = 3;
+        const drawerBodyEl = drawerEl?.querySelector('.mo-drawer-body');
 
-                return `
-                    <div class="mo-tier-drawer-row">
-                        <div class="mo-tier-drawer-head">
-                            <span class="mo-tier-drawer-name">${escapeHtml(tier.name || '')}</span>
-                            <span class="mo-tier-drawer-price mo-num">${escapeHtml(tier.price_label || '')}</span>
-                        </div>
-                        ${metaBits.length > 0 ? `<div class="mo-tier-drawer-meta">${metaBits.join(' &middot; ')}</div>` : ''}
+        function renderCollapsibleDrawerList({
+            containerEl,
+            sectionEl,
+            topBtnEl = null,
+            topSepEl = null,
+            items = [],
+            renderItemHtml,
+            singular = 'item',
+            plural = 'items',
+            idPrefix = 'moCollapse',
+        }) {
+            if (!containerEl) return;
+
+            const resetTopControls = () => {
+                if (topBtnEl) {
+                    topBtnEl.classList.add('d-none');
+                    topBtnEl.setAttribute('aria-expanded', 'false');
+                    topBtnEl.onclick = null;
+                }
+                topSepEl?.classList.add('d-none');
+            };
+
+            if (!Array.isArray(items) || items.length === 0) {
+                containerEl.innerHTML = '';
+                resetTopControls();
+                return;
+            }
+
+            if (items.length <= MO_DRAWER_COLLAPSE_LIMIT) {
+                containerEl.innerHTML = items.map(renderItemHtml).join('');
+                resetTopControls();
+                return;
+            }
+
+            const visibleItems = items.slice(0, MO_DRAWER_COLLAPSE_LIMIT);
+            const hiddenItems = items.slice(MO_DRAWER_COLLAPSE_LIMIT);
+            const hiddenCount = hiddenItems.length;
+            const unitWord = hiddenCount === 1 ? singular : plural;
+            const extraId = `${idPrefix}Extra`;
+            const seeMoreLabel = `See more (+${hiddenCount} ${unitWord})`;
+
+            containerEl.innerHTML = `
+                <div class="mo-collapsible-primary">${visibleItems.map(renderItemHtml).join('')}</div>
+                <div id="${extraId}" class="mo-collapsible-extra" aria-hidden="true">
+                    <div class="mo-collapsible-extra-inner">${hiddenItems.map(renderItemHtml).join('')}</div>
+                </div>
+                <button type="button"
+                        class="mo-collapse-toggle js-mo-collapse-toggle"
+                        aria-expanded="false"
+                        aria-controls="${extraId}">
+                    <span class="js-mo-collapse-label">${escapeHtml(seeMoreLabel)}</span>
+                    <i class="bx bx-chevron-down mo-collapse-chevron" aria-hidden="true"></i>
+                </button>
+            `;
+
+            const extraEl = containerEl.querySelector(`#${extraId}`);
+            const bottomBtn = containerEl.querySelector('.js-mo-collapse-toggle');
+            const bottomLabel = bottomBtn?.querySelector('.js-mo-collapse-label');
+            let isExpanded = false;
+
+            const keepSectionHeaderInView = () => {
+                if (!sectionEl || !drawerBodyEl) return;
+                const bodyRect = drawerBodyEl.getBoundingClientRect();
+                const secRect = sectionEl.getBoundingClientRect();
+                if (secRect.top < bodyRect.top + 8 || secRect.top > bodyRect.bottom - 60) {
+                    const targetTop = Math.max(0, drawerBodyEl.scrollTop + (secRect.top - bodyRect.top) - 12);
+                    drawerBodyEl.scrollTo({ top: targetTop, behavior: 'smooth' });
+                }
+            };
+
+            const applyExpandedState = (nextExpanded, triggeredFromBottom = false) => {
+                isExpanded = Boolean(nextExpanded);
+                extraEl?.classList.toggle('is-expanded', isExpanded);
+                extraEl?.setAttribute('aria-hidden', isExpanded ? 'false' : 'true');
+
+                if (bottomBtn) {
+                    bottomBtn.setAttribute('aria-expanded', isExpanded ? 'true' : 'false');
+                }
+                if (bottomLabel) {
+                    bottomLabel.textContent = isExpanded ? 'Show less' : seeMoreLabel;
+                }
+                if (topBtnEl) {
+                    topBtnEl.classList.toggle('d-none', !isExpanded);
+                    topBtnEl.setAttribute('aria-expanded', isExpanded ? 'true' : 'false');
+                    topBtnEl.setAttribute('aria-controls', extraId);
+                }
+                topSepEl?.classList.toggle('d-none', !isExpanded);
+
+                if (!isExpanded && triggeredFromBottom) {
+                    requestAnimationFrame(keepSectionHeaderInView);
+                }
+            };
+
+            resetTopControls();
+
+            bottomBtn?.addEventListener('click', () => {
+                applyExpandedState(!isExpanded, true);
+            });
+
+            if (topBtnEl) {
+                topBtnEl.onclick = () => {
+                    applyExpandedState(false, false);
+                };
+            }
+        }
+
+        function renderSingleLinkedTierHtml(tier) {
+            const isFreebie = tier.kind === 'service_freebie';
+            const anchor = String(tier.anchor_service || '').trim();
+            const showAnchor = anchor !== '' && anchor.toLowerCase() !== String(tier.name || '').trim().toLowerCase();
+            const elig = Array.isArray(tier.eligible_services) ? tier.eligible_services.filter(Boolean) : [];
+            const metaBits = [];
+            if (showAnchor) {
+                metaBits.push(`<span>${escapeHtml(anchor)}</span>`);
+            }
+            if (isFreebie) {
+                const freeCount = Number(tier.free_choices_count || 0);
+                if (freeCount > 0) {
+                    const eligSummary = elig.length > 0
+                        ? `: ${escapeHtml(elig.slice(0, 4).join(', '))}${elig.length > 4 ? ` +${elig.length - 4}` : ''}`
+                        : '';
+                    metaBits.push(`<span class="mo-tier-drawer-free">Choose ${freeCount} Free${eligSummary}</span>`);
+                }
+            } else {
+                if (tier.quantity_included && tier.quantity_included < elig.length) {
+                    metaBits.push(`<span>Choose ${tier.quantity_included} of ${elig.length}</span>`);
+                }
+                if (elig.length > 0) {
+                    metaBits.push(`<span>${escapeHtml(elig.slice(0, 4).join(', '))}${elig.length > 4 ? ` +${elig.length - 4}` : ''}</span>`);
+                }
+            }
+
+            return `
+                <div class="mo-tier-drawer-row">
+                    <div class="mo-tier-drawer-head">
+                        <span class="mo-tier-drawer-name">${escapeHtml(tier.name || '')}</span>
+                        <span class="mo-tier-drawer-price mo-num">${escapeHtml(tier.price_label || '')}</span>
                     </div>
-                `;
-            }).join('');
+                    ${metaBits.length > 0 ? `<div class="mo-tier-drawer-meta">${metaBits.join(' &middot; ')}</div>` : ''}
+                </div>
+            `;
         }
 
         function renderDrawerOfferDetails(offer) {
@@ -4408,62 +4644,124 @@
             const tiersWrap = document.getElementById('moDetailsLinkedTiersWrap');
             const tiersEyebrow = document.getElementById('moDetailsLinkedTiersEyebrow');
             const tiersCount = document.getElementById('moDetailsLinkedTiersCount');
+            const tiersTopSep = document.getElementById('moDetailsLinkedTiersTopSep');
+            const tiersTopBtn = document.getElementById('moDetailsLinkedTiersTopCollapse');
             const tiersListEl = document.getElementById('moDetailsLinkedTiersList');
             const linkedTiers = Array.isArray(offer.linked_tiers) ? offer.linked_tiers : [];
             const hasLinkedTiers = linkedTiers.length > 0;
             if (tiersWrap && tiersListEl) {
                 if (hasLinkedTiers) {
+                    const isComboOffer = offer.offer_type === 'combo';
                     tiersWrap.classList.remove('d-none');
                     if (tiersEyebrow) {
-                        tiersEyebrow.textContent = offer.offer_type === 'combo'
+                        tiersEyebrow.textContent = isComboOffer
                             ? (linkedTiers.length > 1 ? 'Linked Combos' : 'Linked Combo')
                             : 'Linked Tiers & Freebies';
                     }
                     if (tiersCount) {
                         tiersCount.textContent = linkedTiers.length > 1
-                            ? `${linkedTiers.length} ${offer.offer_type === 'combo' ? 'combos' : 'tiers'}`
+                            ? `${linkedTiers.length} ${isComboOffer ? 'combos' : 'tiers'}`
                             : '1 package';
                     }
-                    tiersListEl.innerHTML = renderLinkedTiersListHtml(linkedTiers);
+                    renderCollapsibleDrawerList({
+                        containerEl: tiersListEl,
+                        sectionEl: tiersWrap,
+                        topBtnEl: tiersTopBtn,
+                        topSepEl: tiersTopSep,
+                        items: linkedTiers,
+                        renderItemHtml: renderSingleLinkedTierHtml,
+                        singular: isComboOffer ? 'combo' : 'tier',
+                        plural: isComboOffer ? 'combos' : 'tiers',
+                        idPrefix: 'moDetailsLinkedTiers',
+                    });
                 } else {
                     tiersWrap.classList.add('d-none');
-                    tiersListEl.innerHTML = '';
+                    renderCollapsibleDrawerList({
+                        containerEl: tiersListEl,
+                        sectionEl: tiersWrap,
+                        topBtnEl: tiersTopBtn,
+                        topSepEl: tiersTopSep,
+                        items: [],
+                        renderItemHtml: renderSingleLinkedTierHtml,
+                        idPrefix: 'moDetailsLinkedTiers',
+                    });
                 }
             }
 
             // 1B. Services Included (avoid repeating linked catalog tiers when already rendered above)
             const svcSection = document.getElementById('moDetailsServicesSection');
             const svcEyebrow = document.getElementById('moDetailsServicesEyebrow');
+            const svcCount = document.getElementById('moDetailsServicesCount');
+            const svcTopSep = document.getElementById('moDetailsServicesTopSep');
+            const svcTopBtn = document.getElementById('moDetailsServicesTopCollapse');
             const svcListEl = document.getElementById('moDetailsServicesList');
             const svcEmptyEl = document.getElementById('moDetailsServicesEmpty');
             const allDetailsServices = Array.isArray(offer.offer_details_services) ? offer.offer_details_services : [];
             const detailsServices = hasLinkedTiers
                 ? allDetailsServices.filter(item => item.source === 'custom')
                 : allDetailsServices;
+            const renderDetailsServiceRow = item => `
+                <div class="mo-details-service-row">
+                    <span class="d-flex align-items-start gap-2 min-w-0">
+                        <i class="bx ${item.is_free ? 'bx-gift' : 'bx-check'}" style="color:${item.is_free ? '#6ee7b7' : '#d98f83'}; margin-top:2px; flex-shrink:0;"></i>
+                        <span style="line-height:1.45;">${escapeHtml(item.name)}</span>
+                    </span>
+                    ${item.is_free
+                        ? '<span class="mo-badge flex-shrink-0" style="background:rgba(52,211,153,0.14); border:1px solid rgba(52,211,153,0.30); color:#6ee7b7; font-size:10px; padding:1px 7px;">FREE</span>'
+                        : (item.meta ? `<span class="mo-num flex-shrink-0" style="color:rgba(255,255,255,0.45); font-size:11.5px;">${escapeHtml(item.meta)}</span>` : '')}
+                </div>
+            `;
             if (svcSection && svcListEl && svcEmptyEl) {
                 if (hasLinkedTiers && detailsServices.length === 0) {
                     svcSection.classList.add('d-none');
+                    svcCount?.classList.add('d-none');
+                    renderCollapsibleDrawerList({
+                        containerEl: svcListEl,
+                        sectionEl: svcSection,
+                        topBtnEl: svcTopBtn,
+                        topSepEl: svcTopSep,
+                        items: [],
+                        renderItemHtml: renderDetailsServiceRow,
+                        idPrefix: 'moDetailsServices',
+                    });
                 } else {
                     svcSection.classList.remove('d-none');
                     svcSection.classList.toggle('mo-drawer-section-divider', hasLinkedTiers);
                     if (svcEyebrow) {
                         svcEyebrow.textContent = hasLinkedTiers ? 'Additional Offer Items' : 'Services Included';
                     }
+                    if (svcCount) {
+                        if (detailsServices.length > MO_DRAWER_COLLAPSE_LIMIT) {
+                            svcCount.textContent = `${detailsServices.length} ${hasLinkedTiers ? 'items' : 'services'}`;
+                            svcCount.classList.remove('d-none');
+                        } else {
+                            svcCount.textContent = '';
+                            svcCount.classList.add('d-none');
+                        }
+                    }
                     if (detailsServices.length > 0) {
                         svcEmptyEl.classList.add('d-none');
-                        svcListEl.innerHTML = detailsServices.map(item => `
-                            <div class="mo-details-service-row">
-                                <span class="d-flex align-items-start gap-2 min-w-0">
-                                    <i class="bx ${item.is_free ? 'bx-gift' : 'bx-check'}" style="color:${item.is_free ? '#6ee7b7' : '#d98f83'}; margin-top:2px; flex-shrink:0;"></i>
-                                    <span style="line-height:1.45;">${escapeHtml(item.name)}</span>
-                                </span>
-                                ${item.is_free
-                                    ? '<span class="mo-badge flex-shrink-0" style="background:rgba(52,211,153,0.14); border:1px solid rgba(52,211,153,0.30); color:#6ee7b7; font-size:10px; padding:1px 7px;">FREE</span>'
-                                    : (item.meta ? `<span class="mo-num flex-shrink-0" style="color:rgba(255,255,255,0.45); font-size:11.5px;">${escapeHtml(item.meta)}</span>` : '')}
-                            </div>
-                        `).join('');
+                        renderCollapsibleDrawerList({
+                            containerEl: svcListEl,
+                            sectionEl: svcSection,
+                            topBtnEl: svcTopBtn,
+                            topSepEl: svcTopSep,
+                            items: detailsServices,
+                            renderItemHtml: renderDetailsServiceRow,
+                            singular: hasLinkedTiers ? 'item' : 'service',
+                            plural: hasLinkedTiers ? 'items' : 'services',
+                            idPrefix: 'moDetailsServices',
+                        });
                     } else {
-                        svcListEl.innerHTML = '';
+                        renderCollapsibleDrawerList({
+                            containerEl: svcListEl,
+                            sectionEl: svcSection,
+                            topBtnEl: svcTopBtn,
+                            topSepEl: svcTopSep,
+                            items: [],
+                            renderItemHtml: renderDetailsServiceRow,
+                            idPrefix: 'moDetailsServices',
+                        });
                         svcEmptyEl.classList.remove('d-none');
                     }
                 }
@@ -4635,40 +4933,104 @@
             const drawerTiersWrap = document.getElementById('moDrawerLinkedTiersWrap');
             const drawerTiersEyebrow = document.getElementById('moDrawerLinkedTiersEyebrow');
             const drawerTiersCount = document.getElementById('moDrawerLinkedTiersCount');
+            const drawerTiersTopSep = document.getElementById('moDrawerLinkedTiersTopSep');
+            const drawerTiersTopBtn = document.getElementById('moDrawerLinkedTiersTopCollapse');
             const drawerTiersList = document.getElementById('moDrawerLinkedTiersList');
             const incWrap = document.getElementById('moDrawerIncludedWrap');
+            const incCount = document.getElementById('moDrawerIncludedCount');
+            const incTopSep = document.getElementById('moDrawerIncludedTopSep');
+            const incTopBtn = document.getElementById('moDrawerIncludedTopCollapse');
             const incList = document.getElementById('moDrawerIncludedList');
             const linkedTiers = Array.isArray(offer.linked_tiers) ? offer.linked_tiers : [];
+            const renderPlaybookIncludedRow = inc => `
+                <div class="d-flex align-items-center justify-content-between gap-2 py-1" style="border-bottom:1px solid rgba(255,255,255,0.04); font-size:12.5px;">
+                    <span class="d-flex align-items-center gap-2">
+                        <i class="bx ${inc.is_free ? 'bx-gift' : 'bx-check'}" style="color:${inc.is_free ? '#6ee7b7' : '#d98f83'};"></i>
+                        <span>${escapeHtml(inc.name)}</span>
+                    </span>
+                    ${inc.is_free
+                        ? '<span class="mo-badge" style="background:rgba(52,211,153,0.14); border:1px solid rgba(52,211,153,0.34); color:#6ee7b7; font-size:10px; padding:1px 7px;">FREE</span>'
+                        : (inc.meta ? `<span class="mo-num" style="color:rgba(255,255,255,0.45); font-size:11.5px;">${escapeHtml(inc.meta)}</span>` : '')}
+                </div>
+            `;
             if (linkedTiers.length >= 2 && drawerTiersWrap && drawerTiersList) {
+                const isComboOffer = offer.offer_type === 'combo';
                 drawerTiersWrap.classList.remove('d-none');
                 if (drawerTiersEyebrow) {
-                    drawerTiersEyebrow.textContent = offer.offer_type === 'combo' ? 'Linked Combos' : 'Linked Tiers & Freebies';
+                    drawerTiersEyebrow.textContent = isComboOffer ? 'Linked Combos' : 'Linked Tiers & Freebies';
                 }
                 if (drawerTiersCount) {
-                    drawerTiersCount.textContent = `${linkedTiers.length} ${offer.offer_type === 'combo' ? 'combos' : 'tiers'}`;
+                    drawerTiersCount.textContent = `${linkedTiers.length} ${isComboOffer ? 'combos' : 'tiers'}`;
                 }
-                drawerTiersList.innerHTML = renderLinkedTiersListHtml(linkedTiers);
+                renderCollapsibleDrawerList({
+                    containerEl: drawerTiersList,
+                    sectionEl: drawerTiersWrap,
+                    topBtnEl: drawerTiersTopBtn,
+                    topSepEl: drawerTiersTopSep,
+                    items: linkedTiers,
+                    renderItemHtml: renderSingleLinkedTierHtml,
+                    singular: isComboOffer ? 'combo' : 'tier',
+                    plural: isComboOffer ? 'combos' : 'tiers',
+                    idPrefix: 'moPlaybookLinkedTiers',
+                });
                 incWrap?.classList.add('d-none');
+                incCount?.classList.add('d-none');
+                renderCollapsibleDrawerList({
+                    containerEl: incList,
+                    sectionEl: incWrap,
+                    topBtnEl: incTopBtn,
+                    topSepEl: incTopSep,
+                    items: [],
+                    renderItemHtml: renderPlaybookIncludedRow,
+                    idPrefix: 'moPlaybookIncluded',
+                });
             } else {
                 drawerTiersWrap?.classList.add('d-none');
-                if (drawerTiersList) drawerTiersList.innerHTML = '';
+                renderCollapsibleDrawerList({
+                    containerEl: drawerTiersList,
+                    sectionEl: drawerTiersWrap,
+                    topBtnEl: drawerTiersTopBtn,
+                    topSepEl: drawerTiersTopSep,
+                    items: [],
+                    renderItemHtml: renderSingleLinkedTierHtml,
+                    idPrefix: 'moPlaybookLinkedTiers',
+                });
                 if (incWrap && incList) {
                     const items = offer.included_services || [];
                     if (items.length > 0) {
                         incWrap.classList.remove('d-none');
-                        incList.innerHTML = items.map(inc => `
-                            <div class="d-flex align-items-center justify-content-between gap-2 py-1" style="border-bottom:1px solid rgba(255,255,255,0.04); font-size:12.5px;">
-                                <span class="d-flex align-items-center gap-2">
-                                    <i class="bx ${inc.is_free ? 'bx-gift' : 'bx-check'}" style="color:${inc.is_free ? '#6ee7b7' : '#d98f83'};"></i>
-                                    <span>${escapeHtml(inc.name)}</span>
-                                </span>
-                                ${inc.is_free
-                                    ? '<span class="mo-badge" style="background:rgba(52,211,153,0.14); border:1px solid rgba(52,211,153,0.34); color:#6ee7b7; font-size:10px; padding:1px 7px;">FREE</span>'
-                                    : (inc.meta ? `<span class="mo-num" style="color:rgba(255,255,255,0.45); font-size:11.5px;">${escapeHtml(inc.meta)}</span>` : '')}
-                            </div>
-                        `).join('');
+                        if (incCount) {
+                            if (items.length > MO_DRAWER_COLLAPSE_LIMIT) {
+                                incCount.textContent = `${items.length} services`;
+                                incCount.classList.remove('d-none');
+                            } else {
+                                incCount.textContent = '';
+                                incCount.classList.add('d-none');
+                            }
+                        }
+                        renderCollapsibleDrawerList({
+                            containerEl: incList,
+                            sectionEl: incWrap,
+                            topBtnEl: incTopBtn,
+                            topSepEl: incTopSep,
+                            items,
+                            renderItemHtml: renderPlaybookIncludedRow,
+                            singular: 'service',
+                            plural: 'services',
+                            idPrefix: 'moPlaybookIncluded',
+                        });
                     } else {
                         incWrap.classList.add('d-none');
+                        incCount?.classList.add('d-none');
+                        renderCollapsibleDrawerList({
+                            containerEl: incList,
+                            sectionEl: incWrap,
+                            topBtnEl: incTopBtn,
+                            topSepEl: incTopSep,
+                            items: [],
+                            renderItemHtml: renderPlaybookIncludedRow,
+                            idPrefix: 'moPlaybookIncluded',
+                        });
                     }
                 }
             }
@@ -4718,6 +5080,9 @@
 
             setDrawerPrimaryTab(initialPrimary);
             setDrawerTab(initialTab);
+            if (drawerBodyEl) {
+                drawerBodyEl.scrollTop = 0;
+            }
             drawerBackdrop?.classList.add('is-open');
             drawerEl.classList.add('is-open');
             drawerBackdrop?.setAttribute('aria-hidden', 'false');
@@ -6779,6 +7144,17 @@
             closePlaybookDrawer();
             openMonthlyOfferEditModal(target, 1);
         });
+        @if ($canDeleteOffers)
+        document.getElementById('moDrawerDeleteBtn')?.addEventListener('click', () => {
+            if (!activeDrawerOffer || !activeDrawerOffer.id) return;
+            const title = activeDrawerOffer.title || 'this offer';
+            if (!window.confirm(`Delete monthly offer "${title}"?`)) return;
+            const form = document.getElementById('moDrawerDeleteForm');
+            if (!form) return;
+            form.action = `/monthly-offers/${activeDrawerOffer.id}`;
+            form.submit();
+        });
+        @endif
         document.getElementById('moDetailsEditServicesBtn')?.addEventListener('click', () => {
             if (!activeDrawerOffer) return;
             const target = activeDrawerOffer;
