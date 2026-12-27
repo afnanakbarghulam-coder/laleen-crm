@@ -329,7 +329,7 @@ class StaffAccessRolesAndModulePermissionsTest extends TestCase
         $guideResp = $this->actingAs($editor)->get(route('guide.index'))->assertOk();
         $guideResp->assertSee('data-active-role="social_media_editor"', false);
         $guideResp->assertSee('Social Media Editor');
-        $guideResp->assertSee('Weekly Content Calendar');
+        $guideResp->assertSee('Monthly Content Calendar');
 
         $contractProfile = StaffContract::resolveUserContractProfile($editor);
         $this->assertSame('Social Media Editor', $contractProfile['tag']);
@@ -413,13 +413,15 @@ class StaffAccessRolesAndModulePermissionsTest extends TestCase
         $contentHub = $this->actingAs($agent)
             ->get(route('kpi.social-media.index'))
             ->assertOk()
-            ->assertSee('Weekly Content Calendar')
-            ->assertSee('Graphic Posts')
-            ->assertSee('Asset Management')
+            ->assertSee('Monthly Content Calendar')
+            ->assertSee('Laleen Beauty Salon')
+            ->assertSee('Laleen Rituals')
+            ->assertDontSee('Graphic Posts')
+            ->assertDontSee('Asset Management')
             ->assertDontSee('Influencer Collaborations')
             ->assertDontSee('DM &amp; Comment Management', false)
             ->assertDontSee('Qualified Inbound Queries');
-        $this->assertSame(3, substr_count($contentHub->getContent(), 'sm-ws-card"'));
+        $this->assertSame(1, substr_count($contentHub->getContent(), 'class="sm-ws-card sm-ws-featured"'));
 
         $smmHub = $this->actingAs($agent)
             ->get(route('marketing.social-media-management.index'))

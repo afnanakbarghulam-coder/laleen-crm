@@ -306,6 +306,260 @@
         border-radius: 10px;
     }
 
+    /* ---------------- ENHANCED CALENDAR SEARCH BAR & JUMP HIGHLIGHT ---------------- */
+    .cal-search-wrap {
+        position: relative;
+        width: 248px;
+        max-width: 100%;
+    }
+
+    .cal-search-input-box {
+        position: relative;
+        display: flex;
+        align-items: center;
+    }
+
+    .cal-search-icon {
+        position: absolute;
+        left: 11px;
+        font-size: 15px;
+        color: var(--cal-muted);
+        pointer-events: none;
+    }
+
+    .cal-search-input {
+        width: 100%;
+        height: 38px;
+        padding: 0 32px 0 34px;
+        border-radius: 9px;
+        border: 1px solid var(--cal-border-strong);
+        background: #241e1c;
+        color: #f8efe6;
+        font-size: 13px;
+        font-weight: 500;
+        transition: border-color .15s ease, box-shadow .15s ease, background .15s ease;
+    }
+
+    .cal-search-input::placeholder {
+        color: #9e8780;
+    }
+
+    .cal-search-input:focus {
+        outline: none;
+        border-color: var(--cal-today);
+        box-shadow: 0 0 0 3px rgba(217, 143, 131, .16);
+        background: #1f1816;
+    }
+
+    .cal-search-clear {
+        position: absolute;
+        right: 7px;
+        width: 22px;
+        height: 22px;
+        border: none;
+        border-radius: 50%;
+        background: rgba(255, 255, 255, 0.06);
+        color: #c9a39a;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 14px;
+        line-height: 1;
+        cursor: pointer;
+        padding: 0;
+        transition: background .14s ease, color .14s ease;
+    }
+
+    .cal-search-clear:hover {
+        background: rgba(217, 143, 131, 0.22);
+        color: #f8efe6;
+    }
+
+    .cal-search-dropdown {
+        position: absolute;
+        top: calc(100% + 8px);
+        left: 0;
+        right: auto;
+        width: 380px;
+        max-width: min(92vw, 400px);
+        max-height: 410px;
+        overflow-y: auto;
+        border-radius: 14px;
+        background: linear-gradient(180deg, #24191c 0%, #171113 100%);
+        border: 1px solid rgba(229, 184, 168, 0.26);
+        box-shadow: 0 22px 50px rgba(0, 0, 0, 0.72);
+        z-index: 1080;
+        padding: 6px 0;
+    }
+
+    .cal-search-item {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        width: 100%;
+        text-align: left;
+        border: none;
+        background: transparent;
+        padding: 10px 14px;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+        cursor: pointer;
+        transition: background .14s ease;
+    }
+
+    .cal-search-item:last-child {
+        border-bottom: none;
+    }
+
+    .cal-search-item:hover,
+    .cal-search-item:focus-visible {
+        background: rgba(217, 143, 131, 0.12);
+        outline: none;
+    }
+
+    .cal-search-item-top {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+    }
+
+    .cal-search-client {
+        font-size: 13px;
+        font-weight: 700;
+        color: #f8efe6;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    .cal-search-phone {
+        font-size: 11.5px;
+        font-weight: 500;
+        color: #b8a29a;
+        margin-left: 6px;
+    }
+
+    .cal-search-meta {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 6px;
+        font-size: 11.5px;
+        color: #d6c1b9;
+    }
+
+    .cal-search-branch-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 3px;
+        padding: 1px 7px;
+        border-radius: 999px;
+        font-size: 10.5px;
+        font-weight: 700;
+        background: rgba(255, 255, 255, 0.06);
+        color: #d6c1b9;
+        border: 1px solid rgba(255, 255, 255, 0.1);
+    }
+
+    .cal-search-branch-pill.is-other-branch {
+        background: rgba(212, 163, 115, 0.2);
+        border-color: rgba(212, 163, 115, 0.55);
+        color: #f5d29c;
+    }
+
+    .cal-search-unsched-pill {
+        display: inline-flex;
+        align-items: center;
+        padding: 1px 7px;
+        border-radius: 999px;
+        font-size: 10.5px;
+        font-weight: 700;
+        background: rgba(217, 143, 131, 0.16);
+        border: 1px solid rgba(217, 143, 131, 0.42);
+        color: #f3c4bc;
+    }
+
+    .cal-search-status-pill {
+        display: inline-flex;
+        align-items: center;
+        padding: 1px 7px;
+        border-radius: 999px;
+        font-size: 10px;
+        font-weight: 700;
+        text-transform: capitalize;
+        flex-shrink: 0;
+        background: rgba(255, 255, 255, 0.08);
+        color: #f8efe6;
+    }
+
+    .cal-search-services {
+        font-size: 11.5px;
+        color: #a9938b;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    .cal-search-empty {
+        padding: 18px 14px;
+        text-align: center;
+        font-size: 12.5px;
+        color: #a9938b;
+    }
+
+    @keyframes calSearchPulse {
+        0%, 100% {
+            box-shadow: 0 0 0 2px #e5b8a8, 0 0 0 6px rgba(217, 143, 131, 0.36), 0 8px 26px rgba(217, 143, 131, 0.34);
+            transform: scale(1);
+        }
+        50% {
+            box-shadow: 0 0 0 3px #f5d29c, 0 0 0 11px rgba(212, 163, 115, 0.22), 0 12px 32px rgba(212, 163, 115, 0.42);
+            transform: scale(1.015);
+        }
+    }
+
+    .cal-appt.cal-search-found,
+    .cal-unscheduled-card.cal-search-found {
+        z-index: 9 !important;
+        overflow: visible !important;
+        outline: 2px solid #f5d29c;
+        outline-offset: 1px;
+        animation: calSearchPulse 1.05s ease-in-out 4;
+    }
+
+    .cal-search-found-pill {
+        position: absolute;
+        top: -10px;
+        right: 6px;
+        z-index: 12;
+        pointer-events: none;
+        display: inline-flex;
+        align-items: center;
+        gap: 3px;
+        padding: 1px 7px;
+        border-radius: 999px;
+        background: linear-gradient(90deg, #d98f83 0%, #d4a373 100%);
+        color: #1c1215;
+        font-size: 9.5px;
+        font-weight: 800;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+        box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
+    }
+
+    @media (max-width: 768px) {
+        .cal-search-wrap {
+            width: 100%;
+            order: -1;
+        }
+        .cal-search-dropdown {
+            left: 0;
+            right: 0;
+            width: 100%;
+            max-width: 100%;
+        }
+    }
+
     .cal-toast-action {
         margin-left: 6px;
         padding: 3px 9px;
@@ -2530,6 +2784,22 @@
             </div>
 
             <div class="cal-toolbar-right">
+                <div class="cal-search-wrap" id="calSearchWrap">
+                    <div class="cal-search-input-box">
+                        <i class="bx bx-search cal-search-icon" aria-hidden="true"></i>
+                        <input type="text"
+                            id="calBookingSearchInput"
+                            class="cal-search-input"
+                            placeholder="Search client name or phone..."
+                            autocomplete="off"
+                            aria-label="Search bookings by client name or phone"
+                            aria-expanded="false"
+                            aria-controls="calSearchDropdown">
+                        <button type="button" id="calBookingSearchClear" class="cal-search-clear d-none" title="Clear search" aria-label="Clear search">&times;</button>
+                    </div>
+                    <div id="calSearchDropdown" class="cal-search-dropdown d-none" role="listbox" aria-label="Matching bookings"></div>
+                </div>
+
                 <div class="cal-zoom" id="zoomControl">
                     <button type="button" id="zoomOutBtn" title="Zoom out"><i class="bx bx-minus"></i></button>
                     <button type="button" id="zoomInBtn" title="Zoom in"><i class="bx bx-plus"></i></button>
@@ -2936,21 +3206,32 @@
                 </div>
 
                 <div id="drawerRescheduleForm" class="d-none p-2 mb-2 cal-drawer-reschedule-box">
-                    <input type="hidden" id="drawerRescheduleBranch" value="old_airport">
+                    <div class="mb-2">
+                        <label for="drawerRescheduleBranch" class="form-label small text-muted mb-1" style="font-size: 11px;">Branch</label>
+                        <select id="drawerRescheduleBranch" class="form-select form-select-sm">
+                            <option value="old_airport">Old Airport</option>
+                            <option value="wakrah">Al Wakrah</option>
+                        </select>
+                    </div>
                     <div class="row g-2">
                         <div class="col-7">
+                            <label for="drawerRescheduleDate" class="form-label small text-muted mb-1" style="font-size: 11px;">Date</label>
                             <input type="date" id="drawerRescheduleDate" class="form-control form-control-sm">
                         </div>
                         <div class="col-5">
+                            <label for="drawerRescheduleTime" class="form-label small text-muted mb-1" style="font-size: 11px;">Time</label>
                             <input type="time" id="drawerRescheduleTime" class="form-control form-control-sm">
                         </div>
                     </div>
-                    <select id="drawerRescheduleStaff" class="form-select form-select-sm mt-2">
-                        <option value="">Unassigned</option>
-                        @foreach ($staffs as $staff)
-                            <option value="{{ $staff->id }}" data-branch="{{ $staff->branch_key }}" data-base-name="{{ $staff->name }}">{{ $staff->name }}</option>
-                        @endforeach
-                    </select>
+                    <div class="mt-2">
+                        <label for="drawerRescheduleStaff" class="form-label small text-muted mb-1" style="font-size: 11px;">Specialist</label>
+                        <select id="drawerRescheduleStaff" class="form-select form-select-sm">
+                            <option value="">Unassigned</option>
+                            @foreach ($staffs as $staff)
+                                <option value="{{ $staff->id }}" data-branch="{{ $staff->branch_key }}" data-base-name="{{ $staff->name }}">{{ $staff->name }}</option>
+                            @endforeach
+                        </select>
+                    </div>
                     <div id="drawerRescheduleAvailHint" class="small text-muted mt-1 d-none" style="font-size: 11px;"></div>
                     <div class="d-flex gap-2 mt-2">
                         <button type="button" class="btn btn-sm btn-outline-secondary flex-grow-1" id="drawerCancelRescheduleBtn">Cancel</button>
@@ -3144,13 +3425,13 @@
                 const slices = [];
                 let groupStartOffset = 0;
                 let runningMaxEndOffset = 0;
+                let groupStaffIds = new Set();
 
                 indexed.forEach((entry, idx) => {
                     const raw = entry.item;
                     const dur = Math.max(5, Number(raw.duration) || 30);
                     const curStaff = raw.staff_id ? String(raw.staff_id) : '';
-                    const prevStaff = idx > 0 && slices[idx - 1].staff_id ? String(slices[idx - 1].staff_id) : '';
-                    const canParallel = idx > 0 && curStaff !== '' && prevStaff !== '' && curStaff !== prevStaff;
+                    const canParallel = idx > 0 && curStaff !== '' && groupStaffIds.size > 0 && !groupStaffIds.has(curStaff);
                     const effectiveParallel = canParallel && Boolean(raw.is_parallel);
 
                     let offsetStart = 0;
@@ -3160,17 +3441,20 @@
                         offsetEnd = dur;
                         groupStartOffset = 0;
                         runningMaxEndOffset = dur;
+                        groupStaffIds = new Set(curStaff ? [curStaff] : []);
                     } else if (effectiveParallel) {
                         offsetStart = groupStartOffset;
                         offsetEnd = offsetStart + dur;
                         if (offsetEnd > runningMaxEndOffset) {
                             runningMaxEndOffset = offsetEnd;
                         }
+                        if (curStaff) groupStaffIds.add(curStaff);
                     } else {
                         offsetStart = runningMaxEndOffset;
                         offsetEnd = offsetStart + dur;
                         groupStartOffset = offsetStart;
                         runningMaxEndOffset = offsetEnd;
+                        groupStaffIds = new Set(curStaff ? [curStaff] : []);
                     }
 
                     const startMin = baseMin !== null ? baseMin + offsetStart : null;
@@ -4388,8 +4672,271 @@
                         dateLabelTextEl.textContent = fmtDateLabel(data.date);
                         renderDay(data);
                     }
+
+                    applyPendingSearchHighlight();
                 });
         }
+
+        /* ---------------- ENHANCED CALENDAR SEARCH & JUMP-TO-DATE HIGHLIGHT ---------------- */
+        let pendingSearchHighlight = null;
+        let activeHighlightTimer = null;
+
+        function clearExistingSearchHighlights() {
+            if (activeHighlightTimer) {
+                clearTimeout(activeHighlightTimer);
+                activeHighlightTimer = null;
+            }
+            document.querySelectorAll('.cal-search-found').forEach(el => {
+                el.classList.remove('cal-search-found');
+                el.querySelectorAll('.cal-search-found-pill').forEach(p => p.remove());
+            });
+        }
+
+        function applyPendingSearchHighlight() {
+            if (!pendingSearchHighlight) return;
+            const target = pendingSearchHighlight;
+            pendingSearchHighlight = null;
+
+            clearExistingSearchHighlights();
+
+            const apptIdStr = String(target.appointmentId);
+            let cards = Array.from(document.querySelectorAll(`.cal-appt[data-id="${apptIdStr}"]`));
+
+            if (!cards.length) {
+                const unschedCards = Array.from(document.querySelectorAll(`.cal-unscheduled-card[data-id="${apptIdStr}"]`));
+                if (unschedCards.length) {
+                    setUnscheduledSidebarCollapsed(false);
+                    cards = unschedCards;
+                }
+            }
+
+            if (!cards.length) {
+                // Cancelled / no-show bookings aren't rendered on active grid — open drawer directly
+                openDrawer(target.appointmentId);
+                if (target.status === 'cancelled' || target.status === 'no_show') {
+                    showCalToast(`Opened ${target.status.replace('_', ' ')} booking for ${target.clientName || 'client'}.`);
+                }
+                return;
+            }
+
+            cards.forEach((card, idx) => {
+                card.classList.add('cal-search-found');
+                if (idx === 0) {
+                    const pill = document.createElement('span');
+                    pill.className = 'cal-search-found-pill';
+                    pill.textContent = 'Found';
+                    card.appendChild(pill);
+                }
+            });
+
+            const firstCard = cards[0];
+            requestAnimationFrame(() => {
+                // Horizontally center staff column inside .cal-scroll if applicable
+                const calScroll = document.querySelector('.cal-scroll');
+                if (calScroll && calScroll.contains(firstCard)) {
+                    const cardRect = firstCard.getBoundingClientRect();
+                    const scrollRect = calScroll.getBoundingClientRect();
+                    const desiredLeft = calScroll.scrollLeft + (cardRect.left - scrollRect.left) - (calScroll.clientWidth / 2) + (cardRect.width / 2);
+                    calScroll.scrollTo({ left: Math.max(0, desiredLeft), behavior: 'smooth' });
+                }
+                firstCard.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'center' });
+            });
+
+            activeHighlightTimer = setTimeout(() => {
+                clearExistingSearchHighlights();
+            }, 4200);
+        }
+
+        function jumpToSearchResult(item) {
+            if (!item || !item.appointment_id) return;
+
+            const targetBranch = normalizeCalendarBranch(item.branch_id || item.branch) || state.branch;
+            if (targetBranch && targetBranch !== state.branch) {
+                state.branch = targetBranch;
+            }
+
+            // Clear staff filter if it would hide the jumped-to booking
+            if (state.staff_id && (!item.primary_staff_id || String(state.staff_id) !== String(item.primary_staff_id))) {
+                state.staff_id = '';
+            }
+
+            if (item.date && /^\d{4}-\d{2}-\d{2}$/.test(item.date)) {
+                state.date = item.date;
+            }
+            state.view = 'day';
+
+            pendingSearchHighlight = {
+                appointmentId: Number(item.appointment_id),
+                isUnscheduled: Boolean(item.is_unscheduled || item.in_unscheduled_queue),
+                staffId: item.primary_staff_id ? Number(item.primary_staff_id) : null,
+                clientName: item.client_name || '',
+                status: item.status || '',
+            };
+
+            saveFilters();
+            syncToolbar();
+            loadCalendar();
+        }
+
+        (function initCalendarBookingSearch() {
+            const wrap = document.getElementById('calSearchWrap');
+            const input = document.getElementById('calBookingSearchInput');
+            const clearBtn = document.getElementById('calBookingSearchClear');
+            const dropdown = document.getElementById('calSearchDropdown');
+            if (!wrap || !input || !dropdown) return;
+
+            let debounceTimer = null;
+            let searchSeq = 0;
+
+            function hideDropdown() {
+                dropdown.classList.add('d-none');
+                input.setAttribute('aria-expanded', 'false');
+            }
+
+            function showDropdown() {
+                dropdown.classList.remove('d-none');
+                input.setAttribute('aria-expanded', 'true');
+                // Viewport-safe horizontal alignment so the dropdown never clips past left or right edges
+                if (window.innerWidth > 768) {
+                    const rect = wrap.getBoundingClientRect();
+                    const dropWidth = Math.min(380, window.innerWidth - 32);
+                    if (rect.left + dropWidth <= window.innerWidth - 16) {
+                        dropdown.style.left = '0';
+                        dropdown.style.right = 'auto';
+                    } else if (rect.right - dropWidth >= 16) {
+                        dropdown.style.left = 'auto';
+                        dropdown.style.right = '0';
+                    } else {
+                        const shiftLeft = Math.max(16 - rect.left, window.innerWidth - 16 - dropWidth - rect.left);
+                        dropdown.style.left = `${Math.round(shiftLeft)}px`;
+                        dropdown.style.right = 'auto';
+                    }
+                } else {
+                    dropdown.style.left = '0';
+                    dropdown.style.right = '0';
+                }
+            }
+
+            function renderResults(items) {
+                if (!Array.isArray(items) || !items.length) {
+                    dropdown.innerHTML = `<div class="cal-search-empty">No bookings found</div>`;
+                    showDropdown();
+                    return;
+                }
+
+                const statusColors = (latestData && latestData.status_colors) || {
+                    pending: '#c9a66b', arrived: '#b98ea3', in_progress: '#c97b4a',
+                    completed: '#8ea88a', no_show: '#8a7d76', cancelled: '#a8524a'
+                };
+
+                dropdown.innerHTML = items.map((item, idx) => {
+                    const isOtherBranch = normalizeCalendarBranch(item.branch_id) !== normalizeCalendarBranch(state.branch);
+                    const statusColor = statusColors[item.status] || '#c9a39a';
+                    const statusLabel = STATUS_LABELS[item.status] || String(item.status || 'pending').replace('_', ' ');
+                    const timePart = item.is_unscheduled
+                        ? `<span class="cal-search-unsched-pill">Unscheduled</span>`
+                        : `<span>${escapeHtml(item.time_label || item.start_time || '')}</span>`;
+
+                    return `
+                        <button type="button" class="cal-search-item" role="option" data-search-idx="${idx}">
+                            <div class="cal-search-item-top">
+                                <div class="min-w-0 text-truncate">
+                                    <span class="cal-search-client">${escapeHtml(item.client_name || 'Walk-in')}</span>
+                                    ${item.client_phone ? `<span class="cal-search-phone">${escapeHtml(item.client_phone)}</span>` : ''}
+                                </div>
+                                <span class="cal-search-status-pill" style="background:${tint(statusColor, 0.2)}; color:${statusColor}; border:1px solid ${tint(statusColor, 0.4)};">${escapeHtml(statusLabel)}</span>
+                            </div>
+                            <div class="cal-search-meta">
+                                <span><i class="bx bx-calendar"></i> ${escapeHtml(item.date_label || item.date)}</span>
+                                ${timePart}
+                                <span class="cal-search-branch-pill ${isOtherBranch ? 'is-other-branch' : ''}">${escapeHtml(item.branch_name || '')}</span>
+                                <span>&middot; ${escapeHtml(item.primary_staff_name || 'Unassigned')}</span>
+                            </div>
+                            <div class="cal-search-services">${escapeHtml(item.service_summary || '')}</div>
+                        </button>
+                    `;
+                }).join('');
+
+                dropdown.querySelectorAll('.cal-search-item').forEach(btn => {
+                    btn.addEventListener('click', () => {
+                        const chosen = items[Number(btn.dataset.searchIdx)];
+                        hideDropdown();
+                        if (chosen) jumpToSearchResult(chosen);
+                    });
+                });
+
+                showDropdown();
+            }
+
+            function executeSearch(q) {
+                const trimmed = String(q || '').trim();
+                if (!trimmed) {
+                    hideDropdown();
+                    return;
+                }
+
+                const seq = ++searchSeq;
+                dropdown.innerHTML = `<div class="cal-search-empty">Searching…</div>`;
+                showDropdown();
+
+                fetch(`{{ route('appointments.calendar_search') }}?q=${encodeURIComponent(trimmed)}`, {
+                    headers: { 'Accept': 'application/json' }
+                })
+                .then(r => r.ok ? r.json() : { results: [] })
+                .then(data => {
+                    if (seq !== searchSeq) return;
+                    renderResults((data && data.results) || []);
+                })
+                .catch(() => {
+                    if (seq !== searchSeq) return;
+                    dropdown.innerHTML = `<div class="cal-search-empty">Could not search bookings right now.</div>`;
+                    showDropdown();
+                });
+            }
+
+            input.addEventListener('input', () => {
+                const val = input.value;
+                if (clearBtn) clearBtn.classList.toggle('d-none', !val.length);
+                clearTimeout(debounceTimer);
+                if (!val.trim()) {
+                    hideDropdown();
+                    return;
+                }
+                debounceTimer = setTimeout(() => executeSearch(val), 250);
+            });
+
+            input.addEventListener('focus', () => {
+                if (input.value.trim() && dropdown.innerHTML.trim()) {
+                    showDropdown();
+                }
+            });
+
+            input.addEventListener('keydown', (e) => {
+                if (e.key === 'Escape') {
+                    e.stopPropagation();
+                    hideDropdown();
+                    input.blur();
+                } else if (e.key === 'Enter') {
+                    e.preventDefault();
+                    clearTimeout(debounceTimer);
+                    executeSearch(input.value);
+                }
+            });
+
+            clearBtn?.addEventListener('click', () => {
+                input.value = '';
+                clearBtn.classList.add('d-none');
+                dropdown.innerHTML = '';
+                hideDropdown();
+                input.focus();
+            });
+
+            document.addEventListener('mousedown', (e) => {
+                if (!wrap.contains(e.target)) {
+                    hideDropdown();
+                }
+            });
+        })();
 
         function setView(view) {
             state.view = view;
@@ -5623,7 +6170,20 @@
                     })))
                     : { slices: [] };
 
+                const drawerNameTotals = new Map();
+                standaloneServices.forEach(item => {
+                    const k = String(item.name || '').trim().toLowerCase();
+                    drawerNameTotals.set(k, (drawerNameTotals.get(k) || 0) + 1);
+                });
+                const drawerNameSeen = new Map();
+
                 el.innerHTML = standaloneServices.map((s, idx) => {
+                    const nKey = String(s.name || '').trim().toLowerCase();
+                    const occNum = (drawerNameSeen.get(nKey) || 0) + 1;
+                    drawerNameSeen.set(nKey, occNum);
+                    const occPill = (drawerNameTotals.get(nKey) || 0) > 1
+                        ? `<span style="display:inline-flex;align-items:center;padding:0 5px;border-radius:999px;font-size:10px;font-weight:700;color:#e5b8a8;background:rgba(229,184,168,0.14);border:1px solid rgba(229,184,168,0.3);margin-left:4px;">#${occNum}</span>`
+                        : '';
                     const sl = tl.slices[idx] || null;
                     const priorSlices = tl.slices.slice(0, idx);
                     const hasDiscount = !s.is_package_redemption && Number(s.discount_amount) > 0;
@@ -5674,7 +6234,7 @@
                             <div class="d-flex align-items-center gap-1 min-w-0">
                                 ${reorderBtns}
                                 <div class="min-w-0">
-                                    <div class="name text-truncate">${escapeHtml(s.name)}${comboBadge}${s.is_overtime ? ' <span class="cal-ot-badge" title="Overtime service">OT</span>' : ''}</div>
+                                    <div class="name text-truncate">${escapeHtml(s.name)}${occPill}${comboBadge}${s.is_overtime ? ' <span class="cal-ot-badge" title="Overtime service">OT</span>' : ''}</div>
                                     <div class="laleen-slice-sub mt-1">
                                         <span class="laleen-time-pill">${escapeHtml(timeBadgeText)}</span>
                                         ${meta.unmappedFallback ? '<span class="laleen-unmapped-hint">Unmapped skill</span>' : ''}
@@ -6270,14 +6830,28 @@
 
         /* ---------------- RESCHEDULE (drawer form + drag-and-drop + duration resize) ---------------- */
         let drawerAvailRequestSeq = 0;
+        let drawerRescheduleNeedsAutoStaff = false;
 
-        function loadDrawerRescheduleAvailableStaff() {
+        function loadDrawerRescheduleAvailableStaff(options) {
+            const opts = options || {};
             const date = document.getElementById('drawerRescheduleDate')?.value || '';
             const time = document.getElementById('drawerRescheduleTime')?.value || '';
             const branch = normalizeCalendarBranch(document.getElementById('drawerRescheduleBranch')?.value) || state.branch;
             const staffSelect = document.getElementById('drawerRescheduleStaff');
             const hintEl = document.getElementById('drawerRescheduleAvailHint');
-            if (!staffSelect || !date || !time) return;
+            if (!staffSelect) return;
+
+            if (opts.autoSelectFirstAvailable) {
+                drawerRescheduleNeedsAutoStaff = true;
+            }
+
+            const keepStaffId = opts.clearPreviousStaff ? null : (staffSelect.value || null);
+            scopeSelectOptionsToBranch(staffSelect, branch, keepStaffId);
+            if (opts.clearPreviousStaff) {
+                staffSelect.value = '';
+            }
+
+            if (!date || !time) return;
 
             const reqSeq = ++drawerAvailRequestSeq;
             const params = new URLSearchParams({
@@ -6302,8 +6876,9 @@
             } else {
                 params.append('decide_in_salon', '1');
             }
-            if (lastDrawerData && lastDrawerData.duration) {
-                params.append('duration', String(lastDrawerData.duration));
+            const spanDur = lastDrawerData && (lastDrawerData.visit_span_minutes || lastDrawerData.duration);
+            if (spanDur) {
+                params.append('duration', String(spanDur));
             }
 
             if (hintEl) {
@@ -6322,8 +6897,10 @@
                     list.forEach(s => byId.set(String(s.id), s));
 
                     let availCount = 0;
+                    let firstInShiftId = '';
+                    let firstOvertimeId = '';
                     Array.from(staffSelect.options).forEach(opt => {
-                        if (!opt.value) return;
+                        if (!opt.value || opt.hidden || opt.disabled) return;
                         const baseName = opt.dataset.baseName || opt.textContent.replace(/\s*\([^)]*\)\s*$/, '').trim();
                         opt.dataset.baseName = baseName;
                         const meta = byId.get(String(opt.value));
@@ -6333,19 +6910,31 @@
                         }
                         if (meta.available) {
                             availCount++;
+                            if (!meta.is_overtime && !firstInShiftId) {
+                                firstInShiftId = String(opt.value);
+                            } else if (meta.is_overtime && !firstOvertimeId) {
+                                firstOvertimeId = String(opt.value);
+                            }
                             opt.textContent = meta.is_overtime
                                 ? `${baseName} (Overtime)`
                                 : `${baseName} (Available)`;
                         } else {
-                            const reason = meta.status_label || meta.reason || 'Unavailable';
+                            const reason = meta.reason_label || meta.status_label || meta.reason || 'Unavailable';
                             opt.textContent = `${baseName} (${reason})`;
                         }
                     });
 
+                    if ((opts.autoSelectFirstAvailable || drawerRescheduleNeedsAutoStaff) && !staffSelect.value) {
+                        const chosenAutoId = firstInShiftId || firstOvertimeId || '';
+                        staffSelect.value = chosenAutoId;
+                        drawerRescheduleNeedsAutoStaff = false;
+                    }
+
+                    const branchLabel = CAL_BRANCH_LABELS[branch] || branch;
                     if (hintEl) {
                         hintEl.textContent = availCount > 0
                             ? `${availCount} available specialist${availCount === 1 ? '' : 's'} for ${fmtShortDate(date)}`
-                            : `No open skilled staff for ${fmtShortDate(date)} — you may still leave Unassigned or pick any stylist.`;
+                            : `0 available specialists for ${fmtShortDate(date)} in ${branchLabel} — leave Unassigned or pick another slot.`;
                         hintEl.classList.remove('d-none');
                     }
                 })
@@ -6362,6 +6951,14 @@
             return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
         }
 
+        document.getElementById('drawerRescheduleBranch')?.addEventListener('change', () => {
+            clearDrawerConflict();
+            loadDrawerRescheduleAvailableStaff({
+                clearPreviousStaff: true,
+                autoSelectFirstAvailable: true
+            });
+        });
+
         ['drawerRescheduleDate', 'drawerRescheduleTime'].forEach(id => {
             const el = document.getElementById(id);
             if (el) {
@@ -6371,7 +6968,10 @@
                 });
             }
         });
-        document.getElementById('drawerRescheduleStaff')?.addEventListener('change', clearDrawerConflict);
+        document.getElementById('drawerRescheduleStaff')?.addEventListener('change', () => {
+            drawerRescheduleNeedsAutoStaff = false;
+            clearDrawerConflict();
+        });
 
         function openDrawerFullEdit() {
             if (!lastDrawerData || !CAN_EDIT_BOOKINGS) return;
@@ -6404,6 +7004,16 @@
         document.getElementById('drawerRescheduleBtn').addEventListener('click', function(e) {
             e.preventDefault();
             clearDrawerConflict();
+            drawerRescheduleNeedsAutoStaff = false;
+            if (lastDrawerData) {
+                const origBranch = normalizeCalendarBranch(lastDrawerData.branch_raw) || state.branch;
+                document.getElementById('drawerRescheduleBranch').value = origBranch;
+                document.getElementById('drawerRescheduleDate').value = lastDrawerData.date || '';
+                document.getElementById('drawerRescheduleTime').value = lastDrawerData.time || '';
+                const staffSel = document.getElementById('drawerRescheduleStaff');
+                scopeSelectOptionsToBranch(staffSel, origBranch, lastDrawerData.staff_id);
+                staffSel.value = lastDrawerData.staff_id ? String(lastDrawerData.staff_id) : '';
+            }
             document.getElementById('drawerRescheduleForm').classList.remove('d-none');
             loadDrawerRescheduleAvailableStaff();
         });
@@ -6438,7 +7048,8 @@
             const payload = {
                 appointment_datetime: datetime,
                 staff_id: staffId ? Number(staffId) : null,
-                branch: branch || null
+                branch: branch || null,
+                branch_id: branch || null
             };
             if (opts.duration) {
                 payload.duration = Number(opts.duration);
@@ -6466,18 +7077,36 @@
                 .then(({ ok, data }) => {
                     if (ok && data.success) {
                         const movedDate = opts.targetDate || (typeof datetime === 'string' && datetime.includes('T') ? datetime.slice(0, 10) : '');
+                        const movedBranch = normalizeCalendarBranch((data.appointment && data.appointment.branch) || branch) || state.branch;
+                        const branchMovedAway = isDrawer && movedBranch && movedBranch !== state.branch;
                         const currentMonth = (state.date || '').slice(0, 7);
                         const movedMonth = movedDate ? movedDate.slice(0, 7) : '';
-                        const needsJumpAction = isDrawer && movedDate && (
+                        const needsDateJump = isDrawer && movedDate && (
                             (state.view === 'month' && movedMonth !== currentMonth)
                             || (state.view !== 'month' && movedDate !== state.date)
                         );
-                        const toastAction = needsJumpAction
-                            ? {
+                        let toastAction = null;
+                        if (branchMovedAway) {
+                            const bLabel = CAL_BRANCH_LABELS[movedBranch] || movedBranch;
+                            toastAction = {
+                                label: `View ${bLabel} →`,
+                                onClick: () => {
+                                    state.branch = movedBranch;
+                                    state.staff_id = '';
+                                    if (movedDate) state.date = movedDate;
+                                    state.view = 'day';
+                                    pendingSearchHighlight = { appointmentId: Number(appointmentId) };
+                                    saveFilters();
+                                    syncToolbar();
+                                    loadCalendar();
+                                },
+                            };
+                        } else if (needsDateJump) {
+                            toastAction = {
                                 label: `Jump to ${fmtShortDate(movedDate)} →`,
                                 onClick: () => jumpToCalendarDate(movedDate),
-                            }
-                            : null;
+                            };
+                        }
                         showCalToast(data.message || 'Appointment rescheduled', 'success', '', toastAction);
                         loadCalendar();
                         if (callback) callback(true, data);

@@ -46,7 +46,7 @@ class WeeklyContentCalendarPdfImportTest extends TestCase
             ->get(route('kpi.content-calendar.index', ['week' => '2026-11-16']));
 
         $response->assertOk()
-            ->assertSee('Weekly Content Calendar')
+            ->assertSee('Monthly Content Calendar')
             ->assertSee('Upload PDF')
             ->assertSee('16 Nov – 22 Nov, 2026')
             ->assertSee('0</strong>/7 Posted (<span id="wccExecutionPct">0%</span>)', false)

@@ -99,7 +99,7 @@
             </form>
 
             <a href="{{ route('kpi.content-calendar.index', ['month' => $selectedMonth]) }}" class="sm-btn-ghost">
-                Weekly Content Calendar <i class="bx bx-right-arrow-alt"></i>
+                Monthly Content Calendar <i class="bx bx-right-arrow-alt"></i>
             </a>
 
             @if ($canManage)

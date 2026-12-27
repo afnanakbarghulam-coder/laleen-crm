@@ -1401,6 +1401,13 @@
                         <span class="fb-edit-mode-pill"><i class="bx bx-edit-alt"></i> Editing Booking</span>
                         <span class="fb-edit-mode-hint">Swap combos, change services, or update specialists</span>
                     </div>
+                    <div id="fbEditBranchWrap" class="d-none mt-2">
+                        <label for="bookEditBranchSelect" class="form-label small text-muted mb-1" style="font-size: 11px; letter-spacing: .04em; text-transform: uppercase;">Branch</label>
+                        <select id="bookEditBranchSelect" class="form-select form-select-sm">
+                            <option value="old_airport">Old Airport</option>
+                            <option value="wakrah">Al Wakrah</option>
+                        </select>
+                    </div>
                     <div class="fb-date-label" id="fbDateLabel">&nbsp;</div>
                     <div class="fb-date-sub" id="fbDateSub"></div>
 
@@ -1931,6 +1938,7 @@
         let editingAppointmentId = null;
         const FB_STORE_URL = "{{ route('appointments.store') }}";
         let selectedServices = [];
+        let serviceRowSeq = 0;
         let decideInSalon = false;
         let selectedCombos = [];
         let fbActiveComboDraft = null;
@@ -1977,8 +1985,10 @@
             const rawItems = [];
 
             selectedServices.forEach((s, idx) => {
+                if (!s.row_uid) s.row_uid = ++serviceRowSeq;
                 rawItems.push({
-                    uid: `svc:${idx}`,
+                    uid: `svc:${s.row_uid}`,
+                    rowUid: s.row_uid,
                     kind: 'standalone',
                     idx,
                     service_id: s.id || null,
@@ -2076,8 +2086,9 @@
             const byUid = new Map();
             tl.slices.forEach(sl => {
                 byUid.set(sl.uid, sl);
-                if (sl.kind === 'standalone' && selectedServices[sl.idx]) {
-                    selectedServices[sl.idx].is_parallel = Boolean(sl.is_parallel);
+                if (sl.kind === 'standalone') {
+                    const targetSvc = selectedServices.find(item => Number(item.row_uid) === Number(sl.rowUid)) || selectedServices[sl.idx];
+                    if (targetSvc) targetSvc.is_parallel = Boolean(sl.is_parallel);
                 } else if (sl.kind === 'redemption') {
                     redeemParallelMap[sl.token] = Boolean(sl.is_parallel);
                 } else if (sl.kind === 'combo') {
@@ -2112,7 +2123,7 @@
             pass.timeline.slices.forEach((sl, pos) => {
                 const prior = pass.timeline.slices.slice(0, pos);
                 if (sl.kind === 'standalone') {
-                    const item = selectedServices[sl.idx];
+                    const item = selectedServices.find(row => Number(row.row_uid) === Number(sl.rowUid)) || selectedServices[sl.idx];
                     if (item && !item.manualStaff && !item.staff_id) {
                         const picked = window.LaleenSliceEngine.pickAutoSpecialist({
                             branch,
@@ -2274,6 +2285,7 @@
             const form = document.getElementById('calendarBookForm');
             const methodInput = document.getElementById('bookMethodHidden');
             const editBanner = document.getElementById('fbEditModeBanner');
+            const editBranchWrap = document.getElementById('fbEditBranchWrap');
             const saveBtn = document.getElementById('fbSaveBtn');
 
             if (appointmentId) {
@@ -2284,6 +2296,7 @@
                     methodInput.disabled = false;
                 }
                 if (editBanner) editBanner.classList.remove('d-none');
+                if (editBranchWrap) editBranchWrap.classList.remove('d-none');
                 if (saveBtn) saveBtn.textContent = 'Save Changes';
             } else {
                 editingAppointmentId = null;
@@ -2293,6 +2306,7 @@
                     methodInput.disabled = true;
                 }
                 if (editBanner) editBanner.classList.add('d-none');
+                if (editBranchWrap) editBranchWrap.classList.add('d-none');
                 if (saveBtn) saveBtn.textContent = 'Save';
             }
         }
@@ -2373,25 +2387,33 @@
                 : [];
 
             if (wantedIds.length || wantedNames.length) {
-                ALL_SERVICES.forEach(svc => {
-                    const matchId = svc.id && wantedIds.includes(Number(svc.id));
-                    const matchName = svc.name && wantedNames.includes(svc.name.trim().toLowerCase());
-                    if ((matchId || matchName) && !selectedServices.some(s => s.name === svc.name)) {
-                        selectedServices.push(Object.assign({}, svc, {
-                            catalog_price: Number(svc.price) || 0,
-                            original_price: Number(svc.price) || 0,
-                            price: Number(svc.price) || 0,
-                            discount_type: 'fixed',
-                            discount_value: 0,
-                            discount_amount: 0,
-                            discount_reason: '',
-                            discountOpen: false,
-                            staff_id: '',
-                            is_parallel: false,
-                            manualStaff: false
-                        }));
-                    }
-                });
+                const addPrefillService = (svc) => {
+                    if (!svc) return;
+                    selectedServices.push(Object.assign({}, svc, {
+                        row_uid: ++serviceRowSeq,
+                        pivot_id: null,
+                        catalog_price: Number(svc.price) || 0,
+                        original_price: Number(svc.price) || 0,
+                        price: Number(svc.price) || 0,
+                        discount_type: 'fixed',
+                        discount_value: 0,
+                        discount_amount: 0,
+                        discount_reason: '',
+                        discountOpen: false,
+                        staff_id: '',
+                        is_parallel: false,
+                        manualStaff: false
+                    }));
+                };
+                if (wantedIds.length) {
+                    wantedIds.forEach(wid => {
+                        addPrefillService(ALL_SERVICES.find(svc => Number(svc.id) === Number(wid)));
+                    });
+                } else {
+                    wantedNames.forEach(wname => {
+                        addPrefillService(ALL_SERVICES.find(svc => svc.name && svc.name.trim().toLowerCase() === wname));
+                    });
+                }
             }
 
             if (prefill.datetime) {
@@ -2514,6 +2536,8 @@
 
             const resolvedBranch = fbNormalizeBranch(appt.branch_raw) || fbResolveActiveCalendarBranch();
             document.getElementById('bookBranch').value = resolvedBranch;
+            const editBranchSel = document.getElementById('bookEditBranchSelect');
+            if (editBranchSel) editBranchSel.value = resolvedBranch;
             document.getElementById('bookDateInput').value = appt.date || '';
             const isUnsched = Boolean(appt.is_unscheduled) || !appt.time;
             document.getElementById('bookUnscheduledToggle').checked = isUnsched;
@@ -2694,6 +2718,8 @@
                 const discVal = Number(s.discount_value !== undefined ? s.discount_value : (discType === 'fixed' ? discAmt : 0)) || 0;
 
                 selectedServices.push({
+                    row_uid: ++serviceRowSeq,
+                    pivot_id: s.id ? Number(s.id) : null,
                     id: catalogMatch ? Number(catalogMatch.id) : (s.service_id ? Number(s.service_id) : null),
                     name: s.name,
                     duration: Number(s.duration || (catalogMatch ? catalogMatch.duration : 30)),
@@ -2815,6 +2841,69 @@
                 loadAvailableStaff();
             }
         };
+
+        document.getElementById('bookEditBranchSelect')?.addEventListener('change', function() {
+            const newBranch = fbNormalizeBranch(this.value) || 'old_airport';
+            document.getElementById('bookBranch').value = newBranch;
+            fbClearBookingError();
+
+            const staffMatchesNewBranch = (staffId) => {
+                if (!staffId) return false;
+                const st = ALL_STAFFS.find(s => String(s.id) === String(staffId));
+                if (!st || !st.branch || st.branch === 'remote') return false;
+                return st.branch === 'both' || fbNormalizeBranch(st.branch) === newBranch;
+            };
+
+            if (pendingStaffId && !staffMatchesNewBranch(pendingStaffId)) {
+                pendingStaffId = null;
+            }
+            const bookStaffEl = document.getElementById('bookStaffSelect');
+            if (bookStaffEl && bookStaffEl.value && !staffMatchesNewBranch(bookStaffEl.value)) {
+                bookStaffEl.value = '';
+            }
+
+            selectedServices.forEach(s => {
+                if (s.staff_id && !staffMatchesNewBranch(s.staff_id)) {
+                    s.staff_id = '';
+                    s.manualStaff = false;
+                }
+            });
+            selectedCombos.forEach(row => {
+                if (row.serviceStaff) {
+                    Object.keys(row.serviceStaff).forEach(sid => {
+                        if (!staffMatchesNewBranch(row.serviceStaff[sid])) {
+                            delete row.serviceStaff[sid];
+                        }
+                    });
+                }
+            });
+            selectedFreebiePackages.forEach(fp => {
+                if (fp.anchorStaffId && !staffMatchesNewBranch(fp.anchorStaffId)) {
+                    fp.anchorStaffId = '';
+                }
+                (fp.slots || []).forEach(sl => {
+                    if (sl.staffId && !staffMatchesNewBranch(sl.staffId)) {
+                        sl.staffId = '';
+                    }
+                });
+            });
+            selectedFreebieRedemptions.forEach(fr => {
+                if (fr.staff_id && !staffMatchesNewBranch(fr.staff_id)) {
+                    fr.staff_id = '';
+                }
+            });
+            Object.keys(redeemStaffMap).forEach(tok => {
+                if (!staffMatchesNewBranch(redeemStaffMap[tok])) {
+                    delete redeemStaffMap[tok];
+                }
+            });
+
+            fbUpdateDateLabel();
+            fbAutoAssignUnpickedTodaySlices();
+            fbRenderAllListsWithoutRecursion();
+            fbEnsureDaySnapshotAndRefresh();
+            loadAvailableStaff();
+        });
 
         document.getElementById('bookDateInput').addEventListener('change', () => {
             fbClearBookingError();
@@ -3819,9 +3908,25 @@
             const daySnap = fbCurrentDaySnapshot();
             const { timeline, byUid } = fbComputeUnifiedTimeline();
 
+            const nameTotals = new Map();
+            selectedServices.forEach(item => {
+                const key = String(item.name || '').trim().toLowerCase();
+                nameTotals.set(key, (nameTotals.get(key) || 0) + 1);
+            });
+            const nameSeen = new Map();
+
             list.innerHTML = selectedServices.map((s, i) => {
+                if (!s.row_uid) s.row_uid = ++serviceRowSeq;
+                const rowUid = s.row_uid;
+                const nameKey = String(s.name || '').trim().toLowerCase();
+                const occIndex = (nameSeen.get(nameKey) || 0) + 1;
+                nameSeen.set(nameKey, occIndex);
+                const occBadge = (nameTotals.get(nameKey) || 0) > 1
+                    ? `<span style="display:inline-flex;align-items:center;padding:0 6px;border-radius:999px;font-size:10px;font-weight:700;color:#e5b8a8;background:rgba(229,184,168,0.14);border:1px solid rgba(229,184,168,0.3);margin-left:5px;">#${occIndex}</span>`
+                    : '';
+
                 const discount = fbServiceDiscount(s);
-                const sl = byUid.get(`svc:${i}`);
+                const sl = byUid.get(`svc:${rowUid}`);
                 const slicePos = sl ? timeline.slices.indexOf(sl) : 0;
                 const priorSlices = slicePos > 0 ? timeline.slices.slice(0, slicePos) : [];
                 const meta = window.LaleenSliceEngine
@@ -3841,22 +3946,22 @@
 
                 const reorderBtns = selectedServices.length > 1 ? `
                     <div class="laleen-reorder-group me-1">
-                        <button type="button" class="laleen-reorder-btn fb-svc-move-btn" data-idx="${i}" data-dir="-1" ${i === 0 ? 'disabled' : ''} title="Move earlier">↑</button>
-                        <button type="button" class="laleen-reorder-btn fb-svc-move-btn" data-idx="${i}" data-dir="1" ${i === selectedServices.length - 1 ? 'disabled' : ''} title="Move later">↓</button>
+                        <button type="button" class="laleen-reorder-btn fb-svc-move-btn" data-row-uid="${rowUid}" data-dir="-1" ${i === 0 ? 'disabled' : ''} title="Move earlier">↑</button>
+                        <button type="button" class="laleen-reorder-btn fb-svc-move-btn" data-row-uid="${rowUid}" data-dir="1" ${i === selectedServices.length - 1 ? 'disabled' : ''} title="Move later">↓</button>
                     </div>` : '';
 
                 const parallelBtn = (sl && sl.can_parallel) ? `
-                    <button type="button" class="laleen-parallel-pill fb-svc-parallel-btn ${sl.is_parallel ? 'is-active' : ''}" data-idx="${i}">
+                    <button type="button" class="laleen-parallel-pill fb-svc-parallel-btn ${sl.is_parallel ? 'is-active' : ''}" data-row-uid="${rowUid}">
                         ${sl.is_parallel ? '⇉ Same time' : 'Same time'}
                     </button>` : '';
 
                 return `
-                <div class="fb-svc-row" data-svc-idx="${i}">
+                <div class="fb-svc-row" data-row-uid="${rowUid}" data-pivot-id="${s.pivot_id || ''}" data-svc-idx="${i}">
                     <div class="fb-svc-row-main">
                         <div class="d-flex align-items-center gap-1 min-w-0">
                             ${reorderBtns}
                             <div class="min-w-0">
-                                <div class="name">${fbEscHtml(s.name)}</div>
+                                <div class="name">${fbEscHtml(s.name)}${occBadge}</div>
                                 <div class="laleen-slice-sub mt-1">
                                     <span class="laleen-time-pill">${fbEscHtml(sl ? sl.timeBadge : `${s.duration}m`)}</span>
                                     ${meta.unmappedFallback ? '<span class="laleen-unmapped-hint">Unmapped skill</span>' : ''}
@@ -3867,23 +3972,23 @@
                             <span class="fb-orig-strike ${discount > 0 ? '' : 'd-none'}">${Number(s.original_price || fbItemCatalogPrice(s)).toFixed(2)}</span>
                             <div class="fb-price-edit">
                                 <span class="currency">QAR</span>
-                                <input type="number" step="0.01" min="0" inputmode="decimal" class="price-input" data-idx="${i}" data-disc-kind="svc" data-disc-key="${i}" value="${Number(s.price || 0).toFixed(2)}" aria-label="Final price for ${fbEscHtml(s.name)}">
+                                <input type="number" step="0.01" min="0" inputmode="decimal" class="price-input" data-row-uid="${rowUid}" data-disc-kind="svc" data-disc-key="${rowUid}" value="${Number(s.price || 0).toFixed(2)}" aria-label="Final price for ${fbEscHtml(s.name)}">
                             </div>
-                            <button type="button" class="remove-btn fb-svc-remove-btn" data-idx="${i}"><i class="bx bx-x"></i></button>
+                            <button type="button" class="remove-btn fb-svc-remove-btn" data-row-uid="${rowUid}" title="Remove this row"><i class="bx bx-x"></i></button>
                         </div>
                     </div>
                     <div class="d-flex align-items-center justify-content-between gap-2 pt-1 flex-wrap">
-                        <button type="button" class="fb-discount-toggle-btn ${discount > 0 ? 'has-discount' : ''}" data-disc-kind="svc" data-disc-key="${i}">
+                        <button type="button" class="fb-discount-toggle-btn ${discount > 0 ? 'has-discount' : ''}" data-disc-kind="svc" data-disc-key="${rowUid}">
                             ${fbDiscountPillText(s)}
                         </button>
                         <div class="d-flex align-items-center gap-2 ms-auto">
                             ${parallelBtn}
-                            <select class="form-select form-select-sm laleen-specialist-pill fb-svc-staff-select ${meta.needsSelection ? 'is-needs-specialist' : ''} ${meta.isOvertime ? 'is-overtime' : ''} ${meta.hasConflict ? 'is-conflict' : ''}" data-idx="${i}">
+                            <select class="form-select form-select-sm laleen-specialist-pill fb-svc-staff-select ${meta.needsSelection ? 'is-needs-specialist' : ''} ${meta.isOvertime ? 'is-overtime' : ''} ${meta.hasConflict ? 'is-conflict' : ''}" data-row-uid="${rowUid}">
                                 ${meta.html}
                             </select>
                         </div>
                     </div>
-                    ${fbRenderDiscountEditorHtml(s, 'svc', i)}
+                    ${fbRenderDiscountEditorHtml(s, 'svc', rowUid)}
                     ${window.LaleenSliceEngine ? window.LaleenSliceEngine.renderOvertimeAlert(meta) : ''}
                 </div>
             `;
@@ -3891,7 +3996,9 @@
 
             list.querySelectorAll('.fb-svc-remove-btn').forEach(btn => {
                 btn.addEventListener('click', () => {
-                    selectedServices.splice(Number(btn.dataset.idx), 1);
+                    const targetUid = Number(btn.dataset.rowUid);
+                    const idx = selectedServices.findIndex(item => Number(item.row_uid) === targetUid);
+                    if (idx >= 0) selectedServices.splice(idx, 1);
                     fbRenderAllListsWithoutRecursion();
                     loadAvailableStaff();
                 });
@@ -3899,7 +4006,8 @@
 
             list.querySelectorAll('.fb-svc-move-btn').forEach(btn => {
                 btn.addEventListener('click', () => {
-                    const idx = Number(btn.dataset.idx);
+                    const targetUid = Number(btn.dataset.rowUid);
+                    const idx = selectedServices.findIndex(item => Number(item.row_uid) === targetUid);
                     const nextIdx = idx + Number(btn.dataset.dir);
                     if (idx < 0 || nextIdx < 0 || nextIdx >= selectedServices.length) return;
                     [selectedServices[idx], selectedServices[nextIdx]] = [selectedServices[nextIdx], selectedServices[idx]];
@@ -3909,23 +4017,27 @@
 
             list.querySelectorAll('.fb-svc-parallel-btn').forEach(btn => {
                 btn.addEventListener('click', () => {
-                    const idx = Number(btn.dataset.idx);
-                    selectedServices[idx].is_parallel = !selectedServices[idx].is_parallel;
+                    const targetUid = Number(btn.dataset.rowUid);
+                    const item = selectedServices.find(row => Number(row.row_uid) === targetUid);
+                    if (!item) return;
+                    item.is_parallel = !item.is_parallel;
                     fbRenderAllListsWithoutRecursion();
                 });
             });
 
             list.querySelectorAll('.fb-svc-staff-select').forEach(sel => {
                 sel.addEventListener('change', () => {
-                    const idx = Number(sel.dataset.idx);
-                    selectedServices[idx].staff_id = sel.value || '';
-                    selectedServices[idx].manualStaff = true;
+                    const targetUid = Number(sel.dataset.rowUid);
+                    const item = selectedServices.find(row => Number(row.row_uid) === targetUid);
+                    if (!item) return;
+                    item.staff_id = sel.value || '';
+                    item.manualStaff = true;
                     fbRenderAllListsWithoutRecursion();
                     loadAvailableStaff();
                 });
             });
 
-            fbBindDiscountEvents(list, 'svc', key => selectedServices[Number(key)]);
+            fbBindDiscountEvents(list, 'svc', key => selectedServices.find(item => Number(item.row_uid) === Number(key)));
 
             if (!skipSync) {
                 fbUpdateTeamMemberVisibility();
@@ -3956,13 +4068,16 @@
 
             const hidden = document.getElementById('svcHiddenInputs');
             hidden.innerHTML = selectedServices.map((s, idx) => {
-                const sl = byUid.get(`svc:${idx}`);
+                if (!s.row_uid) s.row_uid = ++serviceRowSeq;
+                const sl = byUid.get(`svc:${s.row_uid}`);
                 const sortOrd = sl ? sl.sort_order : idx;
                 const isPar = sl && sl.is_parallel ? '1' : '0';
                 const discAmt = fbServiceDiscount(s);
                 const discType = discAmt > 0 ? (s.discount_type === 'percent' ? 'percent' : 'fixed') : '';
                 const discVal = discAmt > 0 ? Number(s.discount_value || discAmt).toFixed(2) : '0';
                 return `
+                <input type="hidden" name="service_line_id[]" value="${s.pivot_id || ''}">
+                <input type="hidden" name="service_id[]" value="${s.id || ''}">
                 <input type="hidden" name="service_name[]" value="${s.name.replace(/"/g,'&quot;')}">
                 <input type="hidden" name="service_price[]" value="${Number(s.price || 0).toFixed(2)}">
                 <input type="hidden" name="service_discount_type[]" value="${discType}">
@@ -5611,12 +5726,11 @@
             box.querySelectorAll('.fb-service-row').forEach(row => {
                 row.addEventListener('click', () => {
                     const svc = ALL_SERVICES[Number(row.dataset.idx)];
-                    if (selectedServices.some(s => s.name === svc.name)) {
-                        fbShowPanel('main');
-                        return;
-                    }
+                    if (!svc) return;
                     decideInSalon = false;
                     selectedServices.push(Object.assign({}, svc, {
+                        row_uid: ++serviceRowSeq,
+                        pivot_id: null,
                         catalog_price: Number(svc.price) || 0,
                         original_price: Number(svc.price) || 0,
                         price: Number(svc.price) || 0,

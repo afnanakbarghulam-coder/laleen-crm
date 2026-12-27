@@ -424,16 +424,16 @@ class RoleManualBuilder
 
         return [
             'mission' => 'Plans, edits, and publishes luxury short-form videos and daily Stories across Instagram, TikTok, and Facebook while keeping Google Drive assets and requested graphic creatives on time (6 days/week · 1 weekly off).',
-            'crm_hub' => 'Marketing → Content (Weekly Content Calendar, Graphic Posts, Asset Management) · Services → Monthly Offers',
+            'crm_hub' => 'Marketing → Content (Monthly Content Calendar) · Services → Monthly Offers',
             'routine' => [
                 'daily' => [
-                    "Publish {$storiesTarget} Stories every day (7 days/week, pre-scheduled for your weekly off day), update the [[Stories Plan]] text, and tap [[1]]–[[{$storiesTarget}]] in Weekly Content Calendar.",
+                    "Publish {$storiesTarget} Stories every day (7 days/week, pre-scheduled for your weekly off day), update the [[Stories Plan]] text, and tap [[1]]–[[{$storiesTarget}]] in Monthly Content Calendar.",
                     'Edit and post scheduled short-form videos (Reels/TikToks) on time with strong opening hooks, clean captions, balanced lighting & color, and a clear call-to-action to book.',
                     'Paste live Proof URLs to mark posts [[Posted]] (or select [[No Reel (Stories Only)]] on story-only days).',
                     'Collect new raw photos/videos from Old Airport and Al Wakrah, rename them clearly, and sort both Raw and Final files in Google Drive ([[Branch → Month → Raw / Final]]) within 48 hours.',
                 ],
                 'weekly' => [
-                    'Research winning salon trends and hooks, and update the Weekly Content Calendar directly on the CRM (no approval bottleneck) for Instagram, TikTok, and Facebook—keeping all pages aligned with Laleen\'s luxury brand moodboard.',
+                    'Research winning salon trends and hooks, and update the Monthly Content Calendar directly on the CRM (no approval bottleneck) for Instagram, TikTok, and Facebook—keeping all pages aligned with Laleen\'s luxury brand moodboard.',
                     'Verify 0 unfiled or unnamed clips ahead of Friday Google Drive Audits.',
                     'Coordinate with management, Ops Lead, and both branch teams for raw footage, offers, service details, and revisions.',
                 ],
@@ -445,8 +445,8 @@ class RoleManualBuilder
                 [
                     'id' => 'sme-calendar',
                     'icon' => 'bx-calendar-edit',
-                    'title' => 'Weekly Content Calendar',
-                    'crm_path' => 'Marketing → Content → Weekly Content Calendar',
+                    'title' => 'Monthly Content Calendar',
+                    'crm_path' => 'Marketing → Content → Monthly Content Calendar',
                     'target' => "{$videosTarget} Videos/Mo · {$storiesTarget} Stories/Day",
                     'steps' => [
                         ['title' => 'Plan Directly On The Grid', 'desc' => 'Update your Instagram, TikTok, and Facebook schedule directly on the CRM with no approval bottleneck; select [[No Reel (Stories Only)]] on story-only days.'],

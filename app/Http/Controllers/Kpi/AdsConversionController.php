@@ -14,7 +14,7 @@ use Illuminate\Support\Facades\Schema;
 
 class AdsConversionController extends Controller
 {
-    public const FIXED_MARKETING_FEE_QAR = 1530.00;
+    public const FIXED_MARKETING_FEE_QAR = 800.00;
     public function index(Request $request)
     {
         $requestedTab = (string) $request->query('tab', '');
@@ -171,7 +171,7 @@ class AdsConversionController extends Controller
 
     /**
      * Compute QAR Ad Spend (from `ad_campaign_metrics` actual or CPM-derived spend),
-     * Fixed Marketing Fee (`1,530 QAR`), Total Marketing Cost, Net Profit, ROAS, and ROI.
+     * Fixed Marketing Fee (`800 QAR`), Total Marketing Cost, Net Profit, ROAS, and ROI.
      */
     public static function computeAnalyticsFinancials(
         Collection $matchedMetrics,

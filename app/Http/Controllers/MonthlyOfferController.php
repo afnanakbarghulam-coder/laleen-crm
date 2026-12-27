@@ -244,15 +244,18 @@ class MonthlyOfferController extends Controller
         $oldPath = $monthlyOffer->graphic_post_path;
         $newPath = $request->file('graphic_post')->store('monthly-offers/graphics', 'public');
 
-        $monthlyOffer->update([
-            'graphic_post_path' => $newPath,
-        ]);
+        $updates = ['graphic_post_path' => $newPath];
+        if (($monthlyOffer->flyer_status ?: MonthlyOffer::FLYER_TO_DESIGN) === MonthlyOffer::FLYER_TO_DESIGN) {
+            $updates['flyer_status'] = MonthlyOffer::FLYER_READY;
+        }
+
+        $monthlyOffer->update($updates);
 
         if (filled($oldPath) && $oldPath !== $newPath) {
             $monthlyOffer->deleteStoredGraphicFile($oldPath);
         }
 
-        $monthlyOffer->refresh();
+        $monthlyOffer->refresh()->load(self::OFFER_RELATIONS);
 
         return response()->json([
             'ok' => true,
@@ -260,6 +263,7 @@ class MonthlyOfferController extends Controller
             'graphic_post_url' => $monthlyOffer->graphic_post_url,
             'download_url' => route('offers.graphic.download', $monthlyOffer),
             'graphic_filename' => $monthlyOffer->graphicDownloadFilename(),
+            'offer' => $monthlyOffer->toPlaybookPayload(Carbon::now('Asia/Qatar')),
         ]);
     }
 
@@ -280,12 +284,15 @@ class MonthlyOfferController extends Controller
             $monthlyOffer->deleteStoredGraphicFile($oldPath);
         }
 
+        $monthlyOffer->refresh()->load(self::OFFER_RELATIONS);
+
         return response()->json([
             'ok' => true,
             'id' => $monthlyOffer->id,
             'graphic_post_url' => null,
             'download_url' => null,
             'graphic_filename' => null,
+            'offer' => $monthlyOffer->toPlaybookPayload(Carbon::now('Asia/Qatar')),
         ]);
     }
 

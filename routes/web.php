@@ -239,6 +239,7 @@ Route::middleware(['auth', 'active', 'portal-isolated'])->group(function () {
     Route::middleware('module:calendar')->group(function () {
         Route::get('/appointments-calendar', [AppointmentController::class, 'calendar'])->name('appointments.calendar');
         Route::get('/appointments-calendar-data', [AppointmentController::class, 'calendarData'])->name('appointments.calendar_data');
+        Route::get('/appointments-calendar/search', [AppointmentController::class, 'calendarSearch'])->name('appointments.calendar_search');
     });
     Route::middleware('module:bookings|calendar')->group(function () {
         Route::get('/appointments/customer-profile/{phone}', [AppointmentController::class, 'customerProfile'])->name('appointments.customerProfile');
@@ -743,6 +744,14 @@ Route::middleware(['auth', 'active', 'portal-isolated'])->group(function () {
         Route::middleware('module:operations|kpis,edit')->post('/content-calendar', [ContentCalendarController::class, 'updateWeek'])->name('content-calendar.update');
         Route::middleware('module:operations|kpis,edit')->delete('/content-calendar', [ContentCalendarController::class, 'destroyWeek'])->name('content-calendar.destroy-week');
         Route::middleware('module:operations|kpis,edit')->post('/content-calendar/import-pdf', [ContentCalendarController::class, 'importPdf'])->name('content-calendar.import-pdf');
+        Route::middleware('module:operations|kpis,edit')->post('/content-calendar/pdf/analyze', [ContentCalendarController::class, 'analyzePlanPdf'])->name('content-calendar.pdf.analyze');
+        Route::middleware('module:operations|kpis,edit')->post('/content-calendar/pdf/import', [ContentCalendarController::class, 'applyPlanPdf'])->name('content-calendar.pdf.import');
+        Route::middleware('module:operations|kpis,edit')->post('/content-calendar/monthly/stories', [ContentCalendarController::class, 'storeStorySlot'])->name('content-calendar.monthly.stories.store');
+        Route::middleware('module:operations|kpis,edit')->patch('/content-calendar/monthly/stories/{slot}', [ContentCalendarController::class, 'updateStorySlot'])->whereNumber('slot')->name('content-calendar.monthly.stories.update');
+        Route::middleware('module:operations|kpis,edit')->delete('/content-calendar/monthly/stories/{slot}', [ContentCalendarController::class, 'destroyStorySlot'])->whereNumber('slot')->name('content-calendar.monthly.stories.destroy');
+        Route::middleware('module:operations|kpis,edit')->post('/content-calendar/monthly/reels', [ContentCalendarController::class, 'storeReelItem'])->name('content-calendar.monthly.reels.store');
+        Route::middleware('module:operations|kpis,edit')->patch('/content-calendar/monthly/reels/{reel}', [ContentCalendarController::class, 'updateReelItem'])->whereNumber('reel')->name('content-calendar.monthly.reels.update');
+        Route::middleware('module:operations|kpis,edit')->delete('/content-calendar/monthly/reels/{reel}', [ContentCalendarController::class, 'destroyReelItem'])->whereNumber('reel')->name('content-calendar.monthly.reels.destroy');
         Route::middleware('module:operations|kpis,edit')->patch('/content-calendar/week-meta', [ContentCalendarController::class, 'updateWeekMeta'])->name('content-calendar.update-meta');
         Route::middleware('module:operations|kpis,edit')->patch('/content-calendar/daily-stories', [ContentCalendarController::class, 'updateDailyStories'])->name('content-calendar.daily-stories');
         Route::middleware('module:operations|kpis,edit')->post('/content-calendar/add-item', [ContentCalendarController::class, 'addDayItem'])->name('content-calendar.add-item');

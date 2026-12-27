@@ -8,6 +8,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 class SocialContentWeek extends Model
 {
     protected $fillable = [
+        'brand',
         'week_start_date',
         'strategy_objective',
         'pro_tips',

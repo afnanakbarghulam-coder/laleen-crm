@@ -75,7 +75,7 @@ class MarketingSocialMediaManagementSplitTest extends TestCase
                 $resp = $this->actingAs($leader)->get($url)->assertOk();
                 $resp->assertSee('Manage content production, social media management, and paid advertising campaigns.')
                     ->assertSeeInOrder(['Content', 'Social Media Management', 'Ads'])
-                    ->assertSee('Weekly content calendar, graphic posts, and Google Drive asset management.')
+                    ->assertSee('Monthly content calendar for Laleen Beauty Salon and Laleen Rituals.')
                     ->assertSee('Influencer collaborations, DM &amp; comment checks, and qualified inbound queries.', false)
                     ->assertSee('Paid ad conversion reports and monthly creative testing plans.')
                     ->assertSee(route('kpi.social-media.index'), false)
@@ -112,15 +112,19 @@ class MarketingSocialMediaManagementSplitTest extends TestCase
             ->assertOk();
 
         $resp->assertSee('<h1 class="sm-display-title">Content</h1>', false)
-            ->assertSee('Manage weekly schedules, graphic posts, and Drive assets.')
-            ->assertSeeInOrder(['Weekly Content Calendar', 'Graphic Posts', 'Asset Management'])
+            ->assertSee('Manage 30-day Reels and Story schedules for Laleen Beauty Salon and Laleen Rituals.')
+            ->assertSee('Monthly Content Calendar')
+            ->assertSee('Laleen Beauty Salon')
+            ->assertSee('Laleen Rituals')
+            ->assertDontSee('Graphic Posts')
+            ->assertDontSee('Asset Management')
             ->assertDontSee('Influencer Collaborations')
             ->assertDontSee('DM &amp; Comment Management', false)
             ->assertDontSee('Qualified Inbound Queries')
             ->assertSee('Sana Editor')
             ->assertSee(route('kpi.hub', ['month' => $month, 'specialist' => $this->editor->id]));
 
-        $this->assertSame(3, substr_count($resp->getContent(), 'sm-ws-card"'));
+        $this->assertSame(1, substr_count($resp->getContent(), 'class="sm-ws-card sm-ws-featured"'));
     }
 
     public function test_social_media_management_hub_renders_live_metrics_filters_by_agent_and_month_and_saves_settings_back(): void

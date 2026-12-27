@@ -550,7 +550,7 @@ class AdMetricsScreenshotImportTest extends TestCase
             ->assertSee('Overall Conversion')
             ->assertSee('Profitability & Return')
             ->assertSee('Ad Revenue')
-            ->assertSee('All-In (+1,530 QAR Fee)')
+            ->assertSee('All-In (+800 QAR Fee)')
             ->assertSee('Ad Spend Only')
             ->assertSee('Old Airport')
             ->assertSee('Al Wakrah')
@@ -739,14 +739,14 @@ class AdMetricsScreenshotImportTest extends TestCase
         $emptyRes->assertOk()
             ->assertSee('Profitability & Return')
             ->assertSee('Meta Ad Spend:')
-            ->assertSee('1,530')
+            ->assertSee('800.00 QAR')
             ->assertSee('Net Profit')
             ->assertSee('ROAS')
             ->assertSee('Net ROI');
 
         $emptyFin = $emptyRes->viewData('analyticsFinancials');
         $this->assertEquals(0.00, $emptyFin['ad_spend_qar']);
-        $this->assertEquals(1530.00, $emptyFin['marketing_fee_qar']);
+        $this->assertEquals(800.00, $emptyFin['marketing_fee_qar']);
         $this->assertNull($emptyFin['roas']);
         $this->assertNull($emptyFin['roi_percent']);
 
@@ -816,19 +816,19 @@ class AdMetricsScreenshotImportTest extends TestCase
         $fin = $alignedRes->viewData('analyticsFinancials');
         $this->assertEquals(7100.00, $fin['ad_revenue_qar']);
         $this->assertEquals(1836.63, $fin['ad_spend_qar']);
-        $this->assertEquals(1530.00, $fin['marketing_fee_qar']);
-        $this->assertEquals(3366.63, $fin['total_marketing_cost_qar']);
-        $this->assertEquals(3733.37, $fin['net_profit_qar']);
+        $this->assertEquals(800.00, $fin['marketing_fee_qar']);
+        $this->assertEquals(2636.63, $fin['total_marketing_cost_qar']);
+        $this->assertEquals(4463.37, $fin['net_profit_qar']);
         $this->assertEquals(3.87, $fin['roas']);
-        $this->assertEquals(110.9, $fin['roi_percent']);
+        $this->assertEquals(169.3, $fin['roi_percent']);
 
         $alignedRes->assertSee('01 Nov 2026 – 16 Nov 2026')
             ->assertSee('7,100')
             ->assertSee('1,836.63')
-            ->assertSee('1,530')
-            ->assertSee('3,366.63')
-            ->assertSee('+3,733.37')
+            ->assertSee('800.00 QAR')
+            ->assertSee('2,636.63')
+            ->assertSee('+4,463.37')
             ->assertSee('3.87x')
-            ->assertSee('+110.9%');
+            ->assertSee('+169.3%');
     }
 }

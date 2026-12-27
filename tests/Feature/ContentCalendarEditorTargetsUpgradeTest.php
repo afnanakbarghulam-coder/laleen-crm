@@ -889,13 +889,12 @@ class ContentCalendarEditorTargetsUpgradeTest extends TestCase
         ]);
         $this->assertSame(1, SocialContentPlan::where('week_start_date', '2026-11-30')->count());
 
-        // Content Hub card for December 2026 (while today is Nov 20, 2026) links to week=2026-12-01 (NEVER week=2026-11-30)
+        // Content Hub card for December 2026 links directly to Monthly Content Calendar with month=2026-12 (NEVER week=2026-11-30)
         $hubResp = $this->actingAs($this->admin)
             ->get(route('kpi.social-media.index', ['month' => '2026-12', 'specialist' => $this->editor->id]))
             ->assertOk();
 
         $hubResp->assertSee('month=2026-12', false)
-            ->assertSee('week=2026-12-01', false)
             ->assertDontSee('week=2026-11-30', false);
     }
 }

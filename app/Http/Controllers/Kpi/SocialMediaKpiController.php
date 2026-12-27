@@ -3,7 +3,11 @@
 namespace App\Http\Controllers\Kpi;
 
 use App\Http\Controllers\Controller;
+use App\Models\ContentPlanImport;
 use App\Models\MonthlyOffer;
+use App\Models\MonthlyReelItem;
+use App\Models\MonthlyStoryDay;
+use App\Models\MonthlyStorySlot;
 use App\Models\Service;
 use App\Models\SocialContentPlan;
 use App\Models\SocialMediaContentLog;
@@ -14,6 +18,7 @@ use App\Models\SocialMediaInboundQuery;
 use App\Models\SocialMediaInfluencerCollab;
 use App\Models\SocialMediaKpiSetting;
 use App\Models\User;
+use App\Support\ContentCalendarBrand;
 use App\Support\SocialMediaKpiScoreService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -1636,6 +1641,7 @@ class SocialMediaKpiController extends Controller
             'selectedSpecialist' => $selectedSpecialist,
             'scorecard' => $scorecard,
             'weeklyCalendar' => $this->buildWeeklyCalendarSummary($selectedMonth, $scorecard['editor_scorecard'] ?? []),
+            'monthlyBrandProgress' => $this->buildMonthlyBrandProgress($selectedMonth),
             'isAdmin' => (bool) ($user && $user->isAdmin()),
             'canManage' => $canManage,
             'canUploadGraphics' => $this->canExecuteEditorWork($user),
@@ -1740,6 +1746,90 @@ class SocialMediaKpiController extends Controller
             'stories_pct' => $storiesPct,
             'meta_label' => $metaLabel,
         ];
+    }
+
+    /**
+     * Live Monthly Content Calendar progress for both brands (Laleen Beauty Salon & Laleen Rituals)
+     * displayed on the Marketing -> Content hub card.
+     *
+     * @return array<string, array<string, mixed>>
+     */
+    private function buildMonthlyBrandProgress(string $selectedMonth): array
+    {
+        $monthStart = Carbon::createFromFormat('Y-m-d', $selectedMonth . '-01', 'Asia/Qatar')->startOfMonth()->toDateString();
+        $monthEnd = Carbon::createFromFormat('Y-m-d', $selectedMonth . '-01', 'Asia/Qatar')->endOfMonth()->toDateString();
+
+        $hasStoryDays = Schema::hasTable('monthly_story_days');
+        $hasStorySlots = Schema::hasTable('monthly_story_slots');
+        $hasReels = Schema::hasTable('monthly_reel_items');
+        $hasImports = Schema::hasTable('content_plan_imports');
+
+        $out = [];
+        foreach (ContentCalendarBrand::DEFINITIONS as $brandKey => $meta) {
+            $storyDaysCount = 0;
+            $storiesTotal = 0;
+            $storiesPublished = 0;
+            $reelsTotal = 0;
+            $reelsPublished = 0;
+            $lastImport = null;
+
+            if ($hasStoryDays) {
+                $storyDaysCount = MonthlyStoryDay::where('brand', $brandKey)
+                    ->whereBetween('scheduled_date', [$monthStart, $monthEnd])
+                    ->count();
+                if ($storyDaysCount === 0) {
+                    $storyDaysCount = MonthlyStoryDay::where('brand', $brandKey)->count();
+                }
+            }
+
+            if ($hasStorySlots) {
+                $inMonthSlots = MonthlyStorySlot::where('brand', $brandKey)
+                    ->whereBetween('scheduled_date', [$monthStart, $monthEnd]);
+                $storiesTotal = (clone $inMonthSlots)->count();
+                if ($storiesTotal > 0) {
+                    $storiesPublished = (clone $inMonthSlots)->where('status', MonthlyStorySlot::STATUS_PUBLISHED)->count();
+                } else {
+                    $allSlots = MonthlyStorySlot::where('brand', $brandKey);
+                    $storiesTotal = (clone $allSlots)->count();
+                    $storiesPublished = (clone $allSlots)->where('status', MonthlyStorySlot::STATUS_PUBLISHED)->count();
+                }
+            }
+
+            if ($hasReels) {
+                $inMonthReels = MonthlyReelItem::where('brand', $brandKey)
+                    ->whereBetween('scheduled_date', [$monthStart, $monthEnd]);
+                $reelsTotal = (clone $inMonthReels)->count();
+                if ($reelsTotal > 0) {
+                    $reelsPublished = (clone $inMonthReels)->where('status', MonthlyReelItem::STATUS_PUBLISHED)->count();
+                } else {
+                    $allReels = MonthlyReelItem::where('brand', $brandKey);
+                    $reelsTotal = (clone $allReels)->count();
+                    $reelsPublished = (clone $allReels)->where('status', MonthlyReelItem::STATUS_PUBLISHED)->count();
+                }
+            }
+
+            if ($hasImports) {
+                $lastImport = ContentPlanImport::where('brand', $brandKey)
+                    ->orderByDesc('created_at')
+                    ->first();
+            }
+
+            $out[$brandKey] = [
+                'key' => $brandKey,
+                'label' => $meta['label'],
+                'subtitle' => $meta['subtitle'],
+                'stories_per_day' => $meta['stories_per_day'],
+                'story_days_count' => $storyDaysCount,
+                'stories_total' => $storiesTotal,
+                'stories_published' => $storiesPublished,
+                'reels_total' => $reelsTotal,
+                'reels_published' => $reelsPublished,
+                'last_import_at' => $lastImport?->created_at?->diffForHumans(),
+                'last_import_type' => $lastImport?->plan_type,
+            ];
+        }
+
+        return $out;
     }
 
     private function isManager(?User $user): bool

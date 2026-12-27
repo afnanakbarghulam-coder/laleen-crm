@@ -150,8 +150,8 @@ class CrmGuideModuleTest extends TestCase
         $this->actingAs($chatAgent)
             ->get(route('guide.index', ['role' => 'social_media_editor']))
             ->assertOk()
-            ->assertSee('Weekly Content Calendar')
-            ->assertSee('Marketing → Content → Weekly Content Calendar')
+            ->assertSee('Monthly Content Calendar')
+            ->assertSee('Marketing → Content → Monthly Content Calendar')
             ->assertDontSee('Open Content Calendar ↗')
             ->assertDontSee('Open Graphic Posts ↗')
             ->assertDontSee('Open Asset Management ↗');

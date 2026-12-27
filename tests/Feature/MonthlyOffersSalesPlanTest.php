@@ -87,7 +87,7 @@ class MonthlyOffersSalesPlanTest extends TestCase
         $this->assertSame(0, $metrics['videos_done']);
         $this->assertSame(0, $metrics['ad_creatives_done']);
 
-        // Plan Board view & 5 columns visible to all 5 authorized plan-management roles; ZERO Organic & Open or Execution & Assets
+        // Plan Board completely removed; Cards + Channel Filter + Sales Playbook + Offer Details + Drawer Assets visible to all 5 authorized plan-management roles
         foreach ([$this->admin, $this->opsLead, $this->marketing, $this->socialEditor, $this->salesCoordinator] as $planner) {
             $res = $this->actingAs($planner)
                 ->get(route('offers.index', ['view' => 'plan']))
@@ -98,14 +98,11 @@ class MonthlyOffersSalesPlanTest extends TestCase
                 ->assertSee('Stories')
                 ->assertSee('Social Media Post/Reel')
                 ->assertSee('Home Service')
-                ->assertSee('id="moPlanBoardWrap"', false)
-                ->assertSee('id="moPlanMetricsStrip"', false)
-                ->assertSee('Paid Ads')
-                ->assertSee('Graphic Post')
-                ->assertSee('Graphic Posts &middot; Vid', false)
-                ->assertSee('asset fixes needed')
-                ->assertSee('id="moChannelPopover"', false)
-                ->assertSee('id="moAssetNotePopover"', false)
+                ->assertDontSee('id="moViewToggle"', false)
+                ->assertDontSee('id="moPlanBoardWrap"', false)
+                ->assertDontSee('id="moPlanMetricsStrip"', false)
+                ->assertDontSee('id="moChannelPopover"', false)
+                ->assertDontSee('id="moAssetNotePopover"', false)
                 ->assertSee('id="moDetailsAssetsSection"', false)
                 ->assertDontSee('Shared &middot; Bridal &amp; Glam', false)
                 ->assertDontSee('mo-shared-quota-pill', false)
@@ -837,24 +834,19 @@ class MonthlyOffersSalesPlanTest extends TestCase
         $this->assertSame(5, $makeupMetrics['videos_applicable']);
         $this->assertSame(5, $makeupMetrics['ad_creatives_applicable']);
 
-        // 6. Rendered Plan Board + Cards + Drawer + Modal expose independent controls on every Makeup row and ZERO Shared pills
+        // 6. Rendered Cards + Drawer + Modal expose independent Video & Ad Creative controls and ZERO Plan Board / Shared pills
         $this->actingAs($this->admin)
-            ->get(route('services.index', ['tab' => 'offers', 'view' => 'plan']))
+            ->get(route('services.index', ['tab' => 'offers']))
             ->assertOk()
             ->assertSee('data-field="video_status"', false)
             ->assertSee('data-field="ad_creative_status"', false)
-            ->assertSee('data-note-field="video_audit_note"', false)
-            ->assertSee('data-note-field="ad_creative_audit_note"', false)
-            ->assertSee('aria-label="Video status for Simple Makeup Finish"', false)
-            ->assertSee('aria-label="Ad Creative status for Simple Makeup Finish"', false)
-            ->assertSee('aria-label="Video status for Signature Nikah Makeup &amp; Bridal Hairstyle"', false)
-            ->assertSee('aria-label="Ad Creative status for Signature Nikah Makeup &amp; Bridal Hairstyle"', false)
             ->assertSee('id="moModalVideoStatus"', false)
             ->assertSee('id="moModalAdStatus"', false)
             ->assertSee('id="moDrawerVideoStatus"', false)
             ->assertSee('id="moDrawerAdStatus"', false)
             ->assertSee('Video Fix')
             ->assertSee('Ad Fix')
+            ->assertDontSee('id="moPlanBoardWrap"', false)
             ->assertDontSee('Shared &middot; Bridal &amp; Glam', false)
             ->assertDontSee('mo-shared-quota-pill', false);
 

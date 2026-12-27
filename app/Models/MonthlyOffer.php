@@ -1286,6 +1286,106 @@ class MonthlyOffer extends Model
         return ['key' => 'active', 'label' => 'Active · Ends ' . $until->format('d M'), 'tone' => 'emerald'];
     }
 
+    /**
+     * Evaluate offer readiness across 4 required operational checks:
+     *   1. Graphic Post (uploaded / status ready — NOT missing, To Design, or Fix Needed)
+     *   2. Workflows (Live / N/A — NOT To Setup or empty)
+     *   3. T&Cs (Sales Playbook Terms & Conditions filled in)
+     *   4. 7 Pillars (all 7 Sales Playbook pillars complete, 7/7)
+     *
+     * Rules for active/upcoming offers:
+     *   - 'red':   2+ required items missing OR Graphic Post flagged 'fix_needed'
+     *   - 'amber': exactly 1 required item missing
+     *   - 'ok':    all 4 complete (or offer is expired/archived)
+     *
+     * @return array{
+     *   applicable: bool,
+     *   level: string,
+     *   needs_update: bool,
+     *   missing_items: list<string>,
+     *   missing_count: int,
+     *   graphic_fix_needed: bool,
+     *   summary_text: ?string,
+     *   checks: array{graphic_post: bool, workflows: bool, terms: bool, seven_pillars: bool}
+     * }
+     */
+    public function readinessSummary(?Carbon $todayQatar = null): array
+    {
+        $statusKey = $this->liveStatus($todayQatar)['key'];
+        $applicable = in_array($statusKey, ['active', 'upcoming'], true);
+
+        $gpStatus = strtolower(trim((string) ($this->flyer_status ?: self::FLYER_TO_DESIGN)));
+        $graphicFixNeeded = ($gpStatus === self::FLYER_FIX_NEEDED);
+        $graphicOk = match ($gpStatus) {
+            self::FLYER_FIX_NEEDED => false,
+            self::FLYER_NA, self::FLYER_READY => true,
+            default => $this->hasGraphicPost() || $this->hasFlyerFile(),
+        };
+
+        $wfStatus = strtolower(trim((string) ($this->workflow_status ?: self::WORKFLOW_TO_SETUP)));
+        $workflowOk = in_array($wfStatus, [self::WORKFLOW_LIVE, self::WORKFLOW_NA], true);
+
+        $termsOk = filled(trim((string) ($this->terms_and_conditions ?? '')));
+        $pillarsOk = $this->filledPillarsCount() >= count(self::PILLAR_DEFINITIONS);
+
+        $missing = [];
+        if (! $graphicOk) {
+            $missing[] = 'Graphic Post';
+        }
+        if (! $workflowOk) {
+            $missing[] = 'Workflows';
+        }
+        if (! $termsOk) {
+            $missing[] = 'T&Cs';
+        }
+        if (! $pillarsOk) {
+            $missing[] = '7 Pillars';
+        }
+
+        if (! $applicable) {
+            return [
+                'applicable' => false,
+                'level' => 'ok',
+                'needs_update' => false,
+                'missing_items' => [],
+                'missing_count' => 0,
+                'graphic_fix_needed' => false,
+                'summary_text' => null,
+                'checks' => [
+                    'graphic_post' => $graphicOk,
+                    'workflows' => $workflowOk,
+                    'terms' => $termsOk,
+                    'seven_pillars' => $pillarsOk,
+                ],
+            ];
+        }
+
+        $missingCount = count($missing);
+        if ($missingCount >= 2 || $graphicFixNeeded) {
+            $level = 'red';
+        } elseif ($missingCount === 1) {
+            $level = 'amber';
+        } else {
+            $level = 'ok';
+        }
+
+        return [
+            'applicable' => true,
+            'level' => $level,
+            'needs_update' => $level !== 'ok',
+            'missing_items' => $missing,
+            'missing_count' => $missingCount,
+            'graphic_fix_needed' => $graphicFixNeeded,
+            'summary_text' => $missingCount > 0 ? ('Needs update: ' . implode(', ', $missing)) : null,
+            'checks' => [
+                'graphic_post' => $graphicOk,
+                'workflows' => $workflowOk,
+                'terms' => $termsOk,
+                'seven_pillars' => $pillarsOk,
+            ],
+        ];
+    }
+
     public function filledPillarsCount(): int
     {
         $count = 0;
@@ -1598,6 +1698,7 @@ class MonthlyOffer extends Model
             'graphic_upload_url' => route('offers.graphic.upload', $this),
             'graphic_delete_url' => route('offers.graphic.destroy', $this),
             'graphic_filename' => $this->hasGraphicPost() ? $this->graphicDownloadFilename() : null,
+            'readiness' => $this->readinessSummary($todayQatar),
         ];
     }
 }

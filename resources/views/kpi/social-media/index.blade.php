@@ -3,62 +3,43 @@
 
 @section('content')
 @php
-    $pillars = $scorecard['pillars'];
-    $pDrive = $pillars['drive_audits'];
-    $pContent = $pillars['content_execution'];
     $setting = $scorecard['editor_scorecard']['setting'] ?? $scorecard['setting'];
 
     $staffOptions = $editors->isNotEmpty() ? $editors : $specialists;
     $staffIdVal = $selectedEditor?->id ?? $selectedSpecialist?->id;
-    $cardQuery = $contentBaseQuery ?? $baseQuery;
 
-    $calUrl = route('kpi.content-calendar.index', array_filter([
+    $calBaseParams = array_filter([
         'month' => $selectedMonth,
         'specialist' => ($canManage && $staffIdVal) ? $staffIdVal : null,
-        'week' => $weeklyCalendar['is_current_week'] ? null : $weeklyCalendar['week_start'],
-    ], fn ($v) => $v !== null && $v !== ''));
+    ], fn ($v) => $v !== null && $v !== '');
+
+    $calUrl = route('kpi.content-calendar.index', $calBaseParams);
+    $salonCalUrl = route('kpi.content-calendar.index', array_merge($calBaseParams, ['brand' => \App\Support\ContentCalendarBrand::SALON]));
+    $ritualsCalUrl = route('kpi.content-calendar.index', array_merge($calBaseParams, ['brand' => \App\Support\ContentCalendarBrand::RITUALS]));
 
     $kpiHubUrl = route('kpi.hub', array_filter([
         'month' => $selectedMonth,
         'specialist' => ($canManage && $staffIdVal) ? $staffIdVal : null,
     ], fn ($v) => $v !== null && $v !== ''));
 
-    $reqTotal = (int) ($pContent['graphic_requests_total'] ?? 0);
-    $reqCompleted = (int) ($pContent['graphic_requests_completed'] ?? 0);
-    $reqPending = (int) ($pContent['graphic_requests_pending'] ?? 0);
-    $gfxRequested = (int) ($pContent['graphics_requested'] ?? 0);
-    $gfxDelivered = (int) ($pContent['graphics_on_time'] ?? 0);
-    $gfxMeta = $reqTotal > 0
-        ? ($reqPending > 0 ? "{$reqPending} pending · {$reqCompleted} completed" : "{$reqCompleted} / {$reqTotal} completed")
-        : ($gfxRequested > 0 ? "{$gfxDelivered} / {$gfxRequested} delivered" : '0 requests this month');
-
-    $driveCount = (int) ($pDrive['total_audits'] ?? 0);
-    $driveMeta = $driveCount > 0
-        ? ($driveCount . ' Drive ' . \Illuminate\Support\Str::plural('check', $driveCount))
-        : 'No checks yet';
-
-    $workspaceCards = [
-        [
-            'icon' => 'bx-calendar',
-            'title' => 'Weekly Content Calendar',
-            'desc' => 'Schedule and publish daily Reels and Stories across Instagram, TikTok, and Facebook.',
-            'meta' => $weeklyCalendar['meta_label'] ?? ($weeklyCalendar['completed_count'] . ' / ' . $weeklyCalendar['total_days'] . ' posted ' . ($weeklyCalendar['is_current_week'] ? 'this week' : 'that week')),
-            'url' => $calUrl,
-        ],
-        [
-            'icon' => 'bx-image-alt',
-            'title' => 'Graphic Posts',
-            'desc' => 'Track on-demand offer flyers, story cards, and CRM offer graphics.',
-            'meta' => $gfxMeta,
-            'url' => route('kpi.social-media.content-execution', $cardQuery),
-        ],
-        [
-            'icon' => 'bx-folder-open',
-            'title' => 'Asset Management',
-            'desc' => 'Organize raw branch footage and finalized content in Google Drive.',
-            'meta' => $driveMeta,
-            'url' => route('kpi.social-media.asset-management', $cardQuery),
-        ],
+    $brandProgress = $monthlyBrandProgress ?? [];
+    $salonProg = $brandProgress[\App\Support\ContentCalendarBrand::SALON] ?? [
+        'label' => 'Laleen Beauty Salon',
+        'subtitle' => 'Doha — Old Airport & Al Wakrah',
+        'stories_per_day' => 5,
+        'stories_published' => 0,
+        'stories_total' => 0,
+        'reels_published' => 0,
+        'reels_total' => 0,
+    ];
+    $ritualsProg = $brandProgress[\App\Support\ContentCalendarBrand::RITUALS] ?? [
+        'label' => 'Laleen Rituals',
+        'subtitle' => 'Pakistan E-Commerce',
+        'stories_per_day' => 4,
+        'stories_published' => 0,
+        'stories_total' => 0,
+        'reels_published' => 0,
+        'reels_total' => 0,
     ];
 @endphp
 
@@ -79,7 +60,7 @@
             @endif
             <h1 class="sm-display-title">Content</h1>
             <p class="sm-subtitle">
-                Manage weekly schedules, graphic posts, and Drive assets.
+                Manage 30-day Reels and Story schedules for Laleen Beauty Salon and Laleen Rituals.
             </p>
         </div>
 
@@ -114,25 +95,69 @@
     </header>
 
     {{-- =====================================================================
-         2. 3 EQUAL-HEIGHT CONTENT PRODUCTION CARDS (Balanced 3-Column Grid)
+         2. MONTHLY CONTENT CALENDAR HUB CARD (TWO-BRAND LIVE PROGRESS)
          ===================================================================== --}}
-    <section class="sm-hub-grid" aria-label="Content Workspace Modules">
-        @foreach ($workspaceCards as $card)
-            <a href="{{ $card['url'] }}" class="sm-ws-card">
-                <div>
-                    <div class="sm-ws-icon">
-                        <i class="bx {{ $card['icon'] }}"></i>
+    <section aria-label="Content Workspace Modules">
+        <div class="sm-ws-card sm-ws-featured">
+            <div class="sm-ws-featured-head">
+                <div class="d-flex align-items-start gap-3">
+                    <div class="sm-ws-icon mb-0 flex-shrink-0">
+                        <i class="bx bx-calendar"></i>
                     </div>
-                    <h2 class="sm-ws-title">{{ $card['title'] }}</h2>
-                    <p class="sm-ws-desc">{{ $card['desc'] }}</p>
+                    <div>
+                        <h2 class="sm-ws-title">Monthly Content Calendar</h2>
+                        <p class="sm-ws-desc">
+                            Schedule and track 30-day Story stacks and Reels plans across both brands with automatic PDF sync.
+                        </p>
+                    </div>
                 </div>
+                <a href="{{ $calUrl }}" class="sm-btn-primary flex-shrink-0">
+                    Open Calendar <i class="bx bx-right-arrow-alt"></i>
+                </a>
+            </div>
 
-                <div class="sm-ws-footer">
-                    <span class="sm-num">{{ $card['meta'] }}</span>
-                    <span class="sm-card-open">Open <i class="bx bx-right-arrow-alt"></i></span>
-                </div>
-            </a>
-        @endforeach
+            {{-- Hairline-separated 2-Brand Progress Track (Zero nested boxes) --}}
+            <div class="sm-brand-progress-grid">
+                <a href="{{ $salonCalUrl }}" class="sm-brand-row">
+                    <div>
+                        <div class="sm-brand-name">Laleen Beauty Salon</div>
+                        <div class="sm-brand-sub">{{ $salonProg['subtitle'] }} &middot; {{ $salonProg['stories_per_day'] }} Stories/day</div>
+                    </div>
+                    <div class="sm-brand-metrics sm-num">
+                        <span>
+                            <strong>{{ $salonProg['reels_published'] }}</strong>/{{ $salonProg['reels_total'] }} Reels
+                        </span>
+                        <span class="sm-brand-dot">&middot;</span>
+                        <span>
+                            <strong>{{ $salonProg['stories_published'] }}</strong>/{{ $salonProg['stories_total'] }} Stories
+                        </span>
+                        <i class="bx bx-chevron-right sm-brand-arrow"></i>
+                    </div>
+                </a>
+
+                <a href="{{ $ritualsCalUrl }}" class="sm-brand-row">
+                    <div>
+                        <div class="sm-brand-name">Laleen Rituals</div>
+                        <div class="sm-brand-sub">{{ $ritualsProg['subtitle'] }} &middot; {{ $ritualsProg['stories_per_day'] }} Stories/day</div>
+                    </div>
+                    <div class="sm-brand-metrics sm-num">
+                        <span>
+                            <strong>{{ $ritualsProg['reels_published'] }}</strong>/{{ $ritualsProg['reels_total'] }} Reels
+                        </span>
+                        <span class="sm-brand-dot">&middot;</span>
+                        <span>
+                            <strong>{{ $ritualsProg['stories_published'] }}</strong>/{{ $ritualsProg['stories_total'] }} Stories
+                        </span>
+                        <i class="bx bx-chevron-right sm-brand-arrow"></i>
+                    </div>
+                </a>
+            </div>
+
+            <div class="sm-ws-footer">
+                <span class="sm-num">{{ $weeklyCalendar['meta_label'] ?? 'Ready for 30-day scheduling' }}</span>
+                <a href="{{ $calUrl }}" class="sm-card-open text-decoration-none">Open Monthly Content Calendar <i class="bx bx-right-arrow-alt"></i></a>
+            </div>
+        </div>
     </section>
 
     @include('kpi.social-media.partials._settings-modal', [
@@ -143,6 +168,80 @@
         'setting' => $setting,
     ])
 </div>
+
+<style>
+    .sm-ws-featured {
+        cursor: default;
+        padding: 28px 30px;
+    }
+    .sm-ws-featured:hover {
+        transform: none;
+    }
+    .sm-ws-featured-head {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 18px;
+    }
+    .sm-brand-progress-grid {
+        margin-top: 24px;
+        border-top: 1px solid rgba(255, 255, 255, 0.06);
+    }
+    .sm-brand-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 12px;
+        padding: 16px 4px;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+        text-decoration: none;
+        color: #f8efe6;
+        transition: color 0.16s ease, padding-left 0.16s ease;
+    }
+    .sm-brand-row:last-child {
+        border-bottom: none;
+        padding-bottom: 4px;
+    }
+    .sm-brand-row:hover {
+        color: #e5b8a8;
+        padding-left: 6px;
+    }
+    .sm-brand-name {
+        font-size: 0.94rem;
+        font-weight: 600;
+        color: inherit;
+    }
+    .sm-brand-sub {
+        font-size: 0.77rem;
+        color: #9c857d;
+        margin-top: 2px;
+    }
+    .sm-brand-metrics {
+        display: inline-flex;
+        align-items: center;
+        gap: 10px;
+        font-size: 0.82rem;
+        color: #cbb8b0;
+    }
+    .sm-brand-metrics strong {
+        color: #f8efe6;
+        font-weight: 600;
+    }
+    .sm-brand-dot {
+        color: rgba(255, 255, 255, 0.25);
+    }
+    .sm-brand-arrow {
+        font-size: 1.05rem;
+        color: #d98f83;
+    }
+    @media (max-width: 767px) {
+        .sm-ws-featured {
+            padding: 20px;
+        }
+    }
+</style>
 
 @include('kpi.social-media.partials._styles')
 @endsection

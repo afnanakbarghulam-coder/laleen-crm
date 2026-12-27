@@ -3206,8 +3206,8 @@ class StaffKpiScorecardService
                     'tag_label' => '45% · CALENDAR',
                     'tag_class' => !empty($pCal['passing']) ? 'tag-pass' : 'tag-sana',
                     'tag_url' => $calUrl,
-                    'tag_title' => 'Open Weekly Content Calendar',
-                    'label' => 'Weekly Content Calendar Execution',
+                    'tag_title' => 'Open Monthly Content Calendar',
+                    'label' => 'Monthly Content Calendar Execution',
                     'hero_main' => !empty($pCal['scored']) ? (number_format((float) $pCal['pct'], 1) . '%') : '—',
                     'hero_unit' => !empty($pCal['scored']) ? (number_format((float) $pCal['points'], 1) . '/45 pts') : null,
                     'delta_segments' => !empty($pCal['scored'])

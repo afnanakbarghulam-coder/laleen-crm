@@ -1359,21 +1359,32 @@ class BookingConflictValidator
 
     public function totalServiceDuration(array $serviceNames): int
     {
-        $concrete = $this->filterConcreteServiceNames($serviceNames);
-        if (empty($concrete)) {
+        // Preserve duplicate occurrences (e.g. 3 x Haircut = 3 x 30m = 90m)
+        // while skipping placeholder names ("Decide in Salon", etc.).
+        $occurrences = [];
+        foreach ($serviceNames as $raw) {
+            $clean = trim((string) $raw);
+            if ($clean === '' || in_array(strtolower($clean), self::PLACEHOLDER_SERVICE_NAMES, true)) {
+                continue;
+            }
+            $occurrences[] = $clean;
+        }
+
+        if (empty($occurrences)) {
             return 30;
         }
 
+        $uniqueConcrete = array_values(array_unique($occurrences));
         $lowerWanted = array_values(array_unique(array_map(
             static fn (string $n) => mb_strtolower($n),
-            $concrete
+            $uniqueConcrete
         )));
 
-        // Deduplicate by normalized service name so length-tiered catalog rows sharing the same
-        // name (e.g. 4 x "Botox Treatment" @ 210m = 840m) are NEVER summed together.
+        // Deduplicate catalog rows by normalized service name so length-tiered catalog rows sharing
+        // the same name (e.g. 4 x "Botox Treatment" @ 210m = 840m) are NEVER summed together for 1 line.
         $catalogRows = Service::query()
-            ->where(function ($q) use ($concrete, $lowerWanted) {
-                $q->whereIn('name', $concrete)
+            ->where(function ($q) use ($uniqueConcrete, $lowerWanted) {
+                $q->whereIn('name', $uniqueConcrete)
                     ->orWhereIn(\Illuminate\Support\Facades\DB::raw('LOWER(TRIM(name))'), $lowerWanted);
             })
             ->orderBy('id')
@@ -1389,7 +1400,7 @@ class BookingConflictValidator
         }
 
         $total = 0;
-        foreach ($concrete as $name) {
+        foreach ($occurrences as $name) {
             $key = mb_strtolower($name);
             $total += $durationByLower[$key] ?? 0;
         }

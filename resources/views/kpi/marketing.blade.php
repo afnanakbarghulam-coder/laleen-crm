@@ -35,7 +35,7 @@
             <a href="{{ route('kpi.social-media.index') }}" class="kpi-hub-card mkt-pillar-card">
                 <div class="kpi-hub-icon"><i class="bx bx-award"></i></div>
                 <h6 class="mb-2">Content</h6>
-                <p class="text-muted small mb-0">Weekly content calendar, graphic posts, and Google Drive asset management.</p>
+                <p class="text-muted small mb-0">Monthly content calendar for Laleen Beauty Salon and Laleen Rituals.</p>
             </a>
         @endif
 

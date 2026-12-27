@@ -3,18 +3,26 @@
 namespace App\Http\Controllers\Kpi;
 
 use App\Http\Controllers\Controller;
+use App\Models\ContentPlanImport;
+use App\Models\MonthlyReelItem;
+use App\Models\MonthlyStoryDay;
+use App\Models\MonthlyStorySlot;
 use App\Models\SocialContentPlan;
 use App\Models\SocialContentWeek;
 use App\Models\SocialDailyStoryLog;
 use App\Models\SocialLateReplyLog;
 use App\Models\User;
+use App\Services\ContentPlanPdfParser;
 use App\Services\WeeklyContentPlanPdfParser;
+use App\Support\ContentCalendarBrand;
 use App\Support\SocialMediaKpiScoreService;
 use Carbon\Carbon;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Throwable;
 
@@ -291,7 +299,28 @@ class ContentCalendarController extends Controller
             'specialist' => $requestedSpecialistParam,
         ], fn ($v) => $v !== null && $v !== ''));
 
+        $activeBrand = ContentCalendarBrand::normalize($request->query('brand'));
+        $rawTab = strtolower(trim((string) $request->query('tab', '')));
+        $isLegacyWeeklyView = $request->filled('week')
+            && ! $request->filled('brand')
+            && ($rawTab === '' || $rawTab === 'weekly');
+        $activeTab = in_array($rawTab, ['month', 'stories', 'reels', 'weekly'], true)
+            ? $rawTab
+            : ($isLegacyWeeklyView ? 'weekly' : 'month');
+
+        $monthlyCalendar = $this->buildMonthlyCalendarContext(
+            $activeBrand,
+            $activeMonth,
+            $activeTab,
+            $requestedSpecialistParam,
+            $selectedEditor
+        );
+
         return view('kpi.content-calendar.index', [
+            'calendarMode' => $activeTab === 'weekly' ? 'weekly' : 'monthly',
+            'activeBrand' => $activeBrand,
+            'activeTab' => $activeTab,
+            'monthlyCalendar' => $monthlyCalendar,
             'weekStart' => $displayStart,
             'weekEnd' => $displayEnd,
             'displayStart' => $displayStart,
@@ -567,7 +596,7 @@ class ContentCalendarController extends Controller
     private function requireCalendarEdit(Request $request): void
     {
         if ($request->user()?->isSocialMediaAgent()) {
-            abort(403, 'Social Media Agent has read-only access to the Weekly Content Calendar.');
+            abort(403, 'Social Media Agent has read-only access to the Monthly Content Calendar.');
         }
     }
 
@@ -1623,6 +1652,961 @@ class ContentCalendarController extends Controller
             'reels_posted' => $reelsPosted,
             'reels_skipped' => $reelsSkipped,
             'stories_posted' => $storiesPosted,
+        ];
+    }
+
+    // =========================================================================
+    // MONTHLY CONTENT CALENDAR — MULTI-BRAND (SALON + RITUALS) & PDF SYNC
+    // =========================================================================
+
+    /**
+     * Build the full Monthly Content Calendar payload for the active brand & month.
+     *
+     * @return array<string, mixed>
+     */
+    private function buildMonthlyCalendarContext(
+        string $brand,
+        string $activeMonth,
+        string $activeTab,
+        ?int $requestedSpecialistParam,
+        ?User $selectedEditor
+    ): array {
+        $brandMeta = ContentCalendarBrand::meta($brand);
+        $tz = $brandMeta['timezone'];
+        $todayBrand = Carbon::now($tz)->startOfDay();
+        $monthStart = Carbon::createFromFormat('Y-m-d', $activeMonth . '-01', $tz)->startOfMonth()->startOfDay();
+        $monthEnd = $monthStart->copy()->endOfMonth()->startOfDay();
+        $gridStart = $monthStart->copy()->startOfWeek(Carbon::MONDAY);
+        $gridEnd = $monthEnd->copy()->endOfWeek(Carbon::SUNDAY);
+
+        $hasStoryDays = Schema::hasTable('monthly_story_days');
+        $hasStorySlots = Schema::hasTable('monthly_story_slots');
+        $hasReels = Schema::hasTable('monthly_reel_items');
+        $hasImports = Schema::hasTable('content_plan_imports');
+
+        // Load story days & slots for this brand (ordered chronologically)
+        $allBrandStoryDays = $hasStoryDays
+            ? MonthlyStoryDay::with(['slots' => fn ($q) => $q->orderBy('slot_number')])
+                ->where('brand', $brand)
+                ->orderBy('scheduled_date')
+                ->orderBy('day_number')
+                ->get()
+            : collect();
+
+        $allBrandReels = $hasReels
+            ? MonthlyReelItem::where('brand', $brand)
+                ->orderBy('scheduled_date')
+                ->orderBy('day_number')
+                ->orderBy('id')
+                ->get()
+            : collect();
+
+        $storyDaysByDate = $allBrandStoryDays->keyBy(fn (MonthlyStoryDay $d) => $d->dateString());
+        $reelsByDate = $allBrandReels->groupBy(fn (MonthlyReelItem $r) => $r->dateString());
+
+        // Build full month grid cells (Mon..Sun)
+        $calendarWeeks = [];
+        $currentWeek = [];
+        for ($cursor = $gridStart->copy(); $cursor->lte($gridEnd); $cursor->addDay()) {
+            $dateStr = $cursor->toDateString();
+            /** @var MonthlyStoryDay|null $storyDay */
+            $storyDay = $storyDaysByDate->get($dateStr);
+            $dayReels = $reelsByDate->get($dateStr, collect());
+            $slots = $storyDay ? $storyDay->slots : collect();
+
+            $storiesPublished = $slots->where('status', MonthlyStorySlot::STATUS_PUBLISHED)->count();
+            $storiesTarget = $slots->count() > 0 ? $slots->count() : $brandMeta['stories_per_day'];
+
+            $currentWeek[] = [
+                'date' => $dateStr,
+                'day_num' => (int) $cursor->day,
+                'day_short' => $cursor->format('D'),
+                'date_label' => $cursor->format('D, j M Y'),
+                'in_month' => $cursor->format('Y-m') === $activeMonth,
+                'is_today' => $dateStr === $todayBrand->toDateString(),
+                'story_day' => $storyDay ? $this->serializeStoryDay($storyDay) : null,
+                'stories_published' => $storiesPublished,
+                'stories_scheduled' => $slots->count(),
+                'stories_target' => $storiesTarget,
+                'reels' => $dayReels->map(fn (MonthlyReelItem $r) => $this->serializeReelItem($r))->values()->all(),
+            ];
+
+            if (count($currentWeek) === 7) {
+                $calendarWeeks[] = $currentWeek;
+                $currentWeek = [];
+            }
+        }
+
+        // Map of ALL dates with content (plus visible month dates) for the clickable Day Drawer
+        $dayDetailsMap = [];
+        foreach ($calendarWeeks as $wk) {
+            foreach ($wk as $cell) {
+                $dayDetailsMap[$cell['date']] = $cell;
+            }
+        }
+        foreach ($allBrandStoryDays as $sd) {
+            $dStr = $sd->dateString();
+            if (! isset($dayDetailsMap[$dStr])) {
+                $c = Carbon::parse($dStr, $tz);
+                $dayReels = $reelsByDate->get($dStr, collect());
+                $slots = $sd->slots;
+                $dayDetailsMap[$dStr] = [
+                    'date' => $dStr,
+                    'day_num' => (int) $c->day,
+                    'day_short' => $c->format('D'),
+                    'date_label' => $c->format('D, j M Y'),
+                    'in_month' => $c->format('Y-m') === $activeMonth,
+                    'is_today' => $dStr === $todayBrand->toDateString(),
+                    'story_day' => $this->serializeStoryDay($sd),
+                    'stories_published' => $slots->where('status', MonthlyStorySlot::STATUS_PUBLISHED)->count(),
+                    'stories_scheduled' => $slots->count(),
+                    'stories_target' => $slots->count() > 0 ? $slots->count() : $brandMeta['stories_per_day'],
+                    'reels' => $dayReels->map(fn (MonthlyReelItem $r) => $this->serializeReelItem($r))->values()->all(),
+                ];
+            }
+        }
+        foreach ($reelsByDate as $dStr => $dayReels) {
+            if (! isset($dayDetailsMap[$dStr])) {
+                $c = Carbon::parse($dStr, $tz);
+                $dayDetailsMap[$dStr] = [
+                    'date' => $dStr,
+                    'day_num' => (int) $c->day,
+                    'day_short' => $c->format('D'),
+                    'date_label' => $c->format('D, j M Y'),
+                    'in_month' => $c->format('Y-m') === $activeMonth,
+                    'is_today' => $dStr === $todayBrand->toDateString(),
+                    'story_day' => null,
+                    'stories_published' => 0,
+                    'stories_scheduled' => 0,
+                    'stories_target' => $brandMeta['stories_per_day'],
+                    'reels' => $dayReels->map(fn (MonthlyReelItem $r) => $this->serializeReelItem($r))->values()->all(),
+                ];
+            }
+        }
+
+        // Brand summary counters (strictly isolated per brand)
+        $brandStats = [];
+        foreach (ContentCalendarBrand::DEFINITIONS as $bKey => $bMeta) {
+            $sTotal = $hasStorySlots ? MonthlyStorySlot::where('brand', $bKey)->count() : 0;
+            $sPub = $hasStorySlots ? MonthlyStorySlot::where('brand', $bKey)->where('status', MonthlyStorySlot::STATUS_PUBLISHED)->count() : 0;
+            $sDays = $hasStoryDays ? MonthlyStoryDay::where('brand', $bKey)->count() : 0;
+            $rTotal = $hasReels ? MonthlyReelItem::where('brand', $bKey)->count() : 0;
+            $rPub = $hasReels ? MonthlyReelItem::where('brand', $bKey)->where('status', MonthlyReelItem::STATUS_PUBLISHED)->count() : 0;
+            $brandStats[$bKey] = [
+                'key' => $bKey,
+                'label' => $bMeta['label'],
+                'subtitle' => $bMeta['subtitle'],
+                'timezone_short' => $bMeta['timezone_short'],
+                'stories_per_day' => $bMeta['stories_per_day'],
+                'story_days_count' => $sDays,
+                'stories_total' => $sTotal,
+                'stories_published' => $sPub,
+                'reels_total' => $rTotal,
+                'reels_published' => $rPub,
+            ];
+        }
+
+        $imports = $hasImports
+            ? ContentPlanImport::with('uploader:id,name')
+                ->where('brand', $brand)
+                ->orderByDesc('created_at')
+                ->limit(6)
+                ->get()
+            : collect();
+
+        $lastStoriesImport = $imports->firstWhere('plan_type', ContentCalendarBrand::PLAN_STORIES);
+        $lastReelsImport = $imports->firstWhere('plan_type', ContentCalendarBrand::PLAN_REELS);
+
+        $prevMonth = $monthStart->copy()->subMonth()->format('Y-m');
+        $nextMonth = $monthStart->copy()->addMonth()->format('Y-m');
+
+        $urlFor = fn (array $overrides = []) => route('kpi.content-calendar.index', array_filter(array_merge([
+            'brand' => $brand,
+            'month' => $activeMonth,
+            'tab' => $activeTab,
+            'specialist' => $requestedSpecialistParam,
+        ], $overrides), fn ($v) => $v !== null && $v !== ''));
+
+        $kpiHubUrl = route('kpi.hub', array_filter([
+            'month' => $activeMonth,
+            'specialist' => $requestedSpecialistParam ?? $selectedEditor?->id,
+        ], fn ($v) => $v !== null && $v !== ''));
+
+        // Suggested months that have imported content for this brand (helps jumping across Dec -> Jan rollover)
+        $availableMonths = collect()
+            ->merge($allBrandStoryDays->map(fn (MonthlyStoryDay $d) => substr($d->dateString(), 0, 7)))
+            ->merge($allBrandReels->map(fn (MonthlyReelItem $r) => substr($r->dateString(), 0, 7)))
+            ->filter(fn ($m) => preg_match('/^\d{4}-\d{2}$/', (string) $m))
+            ->unique()
+            ->sort()
+            ->values()
+            ->all();
+
+        return [
+            'brand' => $brand,
+            'brand_meta' => $brandMeta,
+            'brands' => ContentCalendarBrand::DEFINITIONS,
+            'brand_stats' => $brandStats,
+            'active_month' => $activeMonth,
+            'month_label' => $monthStart->format('F Y'),
+            'prev_month_url' => $urlFor(['month' => $prevMonth]),
+            'next_month_url' => $urlFor(['month' => $nextMonth]),
+            'current_month_url' => $urlFor(['month' => $todayBrand->format('Y-m')]),
+            'is_current_month' => $activeMonth === $todayBrand->format('Y-m'),
+            'available_months' => $availableMonths,
+            'calendar_weeks' => $calendarWeeks,
+            'day_details_map' => $dayDetailsMap,
+            'story_days' => $allBrandStoryDays->map(fn (MonthlyStoryDay $d) => $this->serializeStoryDay($d))->values()->all(),
+            'reels' => $allBrandReels->map(fn (MonthlyReelItem $r) => $this->serializeReelItem($r))->values()->all(),
+            'imports' => $imports,
+            'last_stories_import' => $lastStoriesImport,
+            'last_reels_import' => $lastReelsImport,
+            'kpi_hub_url' => $kpiHubUrl,
+            'default_year' => (int) $monthStart->year,
+            'tab_urls' => [
+                'month' => $urlFor(['tab' => 'month']),
+                'stories' => $urlFor(['tab' => 'stories']),
+                'reels' => $urlFor(['tab' => 'reels']),
+            ],
+            'brand_urls' => [
+                ContentCalendarBrand::SALON => $urlFor(['brand' => ContentCalendarBrand::SALON]),
+                ContentCalendarBrand::RITUALS => $urlFor(['brand' => ContentCalendarBrand::RITUALS]),
+            ],
+        ];
+    }
+
+    /**
+     * Step 2 of PDF Import Modal: Analyze uploaded PDF without writing to DB and return a structured preview.
+     */
+    public function analyzePlanPdf(Request $request, ContentPlanPdfParser $parser)
+    {
+        $this->requireCalendarEdit($request);
+
+        $validated = $request->validate([
+            'plan_pdf' => ['required_without:pdf', 'nullable', 'file', 'mimes:pdf', 'max:20480'],
+            'pdf' => ['required_without:plan_pdf', 'nullable', 'file', 'mimes:pdf', 'max:20480'],
+            'brand' => ['nullable', Rule::in(ContentCalendarBrand::keys())],
+            'plan_type' => ['nullable', Rule::in([ContentCalendarBrand::PLAN_STORIES, ContentCalendarBrand::PLAN_REELS])],
+            'start_year' => ['nullable', 'integer', 'min:2020', 'max:2040'],
+        ]);
+
+        $pdfFile = $request->file('plan_pdf') ?? $request->file('pdf');
+
+        try {
+            $parsed = $parser->parseFile($pdfFile, [
+                'brand' => $validated['brand'] ?? null,
+                'plan_type' => $validated['plan_type'] ?? null,
+                'start_year' => $validated['start_year'] ?? null,
+            ]);
+        } catch (Throwable $e) {
+            return response()->json([
+                'ok' => false,
+                'message' => $e->getMessage(),
+            ], 422);
+        }
+
+        $originalFilename = Str::limit((string) $pdfFile->getClientOriginalName(), 255, '');
+        $previewToken = Str::uuid()->toString();
+        $cacheKey = $this->pdfPreviewCacheKey((int) $request->user()->id, $previewToken);
+
+        $payloadToCache = array_merge($parsed, [
+            'original_filename' => $originalFilename,
+        ]);
+
+        Cache::put($cacheKey, $payloadToCache, now()->addMinutes(30));
+
+        return response()->json([
+            'ok' => true,
+            'preview_token' => $previewToken,
+            'original_filename' => $originalFilename,
+            'brand' => $parsed['brand'],
+            'brand_label' => $parsed['brand_label'],
+            'detected_brand' => $parsed['detected_brand'],
+            'plan_type' => $parsed['plan_type'],
+            'detected_plan_type' => $parsed['detected_plan_type'],
+            'start_year' => $parsed['start_year'],
+            'date_range_start' => $parsed['date_range_start'],
+            'date_range_end' => $parsed['date_range_end'],
+            'days_count' => $parsed['days_count'],
+            'items_count' => $parsed['items_count'],
+            'duplicates_skipped' => $parsed['duplicates_skipped'],
+            'notes' => $parsed['notes'],
+            'days' => $parsed['days'],
+            'reels' => $parsed['reels'],
+        ]);
+    }
+
+    /**
+     * Step 3 of PDF Import Modal: Persist analyzed (or directly uploaded) plan into MySQL in a transaction
+     * and record an entry in `content_plan_imports`.
+     */
+    public function applyPlanPdf(Request $request, ContentPlanPdfParser $parser)
+    {
+        $this->requireCalendarEdit($request);
+
+        $validated = $request->validate([
+            'preview_token' => ['nullable', 'string', 'max:100'],
+            'plan_pdf' => ['required_without_all:preview_token,pdf', 'nullable', 'file', 'mimes:pdf', 'max:20480'],
+            'pdf' => ['required_without_all:preview_token,plan_pdf', 'nullable', 'file', 'mimes:pdf', 'max:20480'],
+            'brand' => ['nullable', Rule::in(ContentCalendarBrand::keys())],
+            'plan_type' => ['nullable', Rule::in([ContentCalendarBrand::PLAN_STORIES, ContentCalendarBrand::PLAN_REELS])],
+            'start_year' => ['nullable', 'integer', 'min:2020', 'max:2040'],
+            'import_mode' => ['nullable', Rule::in(['merge', 'replace'])],
+        ]);
+
+        $importMode = $validated['import_mode'] ?? 'merge';
+        $userId = (int) $request->user()->id;
+        $parsed = null;
+        $originalFilename = 'content-plan.pdf';
+
+        if (! empty($validated['preview_token'])) {
+            $cacheKey = $this->pdfPreviewCacheKey($userId, (string) $validated['preview_token']);
+            $cached = Cache::get($cacheKey);
+            if (! is_array($cached)) {
+                return response()->json([
+                    'ok' => false,
+                    'message' => 'This PDF preview expired. Please click Analyze PDF again.',
+                ], 422);
+            }
+            $parsed = $cached;
+            $originalFilename = (string) ($cached['original_filename'] ?? $originalFilename);
+            Cache::forget($cacheKey);
+        } else {
+            $pdfFile = $request->file('plan_pdf') ?? $request->file('pdf');
+            $originalFilename = Str::limit((string) $pdfFile->getClientOriginalName(), 255, '');
+            try {
+                $parsed = $parser->parseFile($pdfFile, [
+                    'brand' => $validated['brand'] ?? null,
+                    'plan_type' => $validated['plan_type'] ?? null,
+                    'start_year' => $validated['start_year'] ?? null,
+                ]);
+            } catch (Throwable $e) {
+                return response()->json([
+                    'ok' => false,
+                    'message' => $e->getMessage(),
+                ], 422);
+            }
+        }
+
+        $brand = ! empty($validated['brand']) ? $validated['brand'] : (string) $parsed['brand'];
+        $planType = ! empty($validated['plan_type']) ? $validated['plan_type'] : (string) $parsed['plan_type'];
+        $days = is_array($parsed['days'] ?? null) ? $parsed['days'] : [];
+        $reels = is_array($parsed['reels'] ?? null) ? $parsed['reels'] : [];
+
+        if ($planType === ContentCalendarBrand::PLAN_STORIES && empty($days)) {
+            return response()->json([
+                'ok' => false,
+                'message' => 'No story days were found to import. Check that Brand and Plan Type match the PDF.',
+            ], 422);
+        }
+
+        if ($planType === ContentCalendarBrand::PLAN_REELS && empty($reels)) {
+            return response()->json([
+                'ok' => false,
+                'message' => 'No reels were found to import. Check that Brand and Plan Type match the PDF.',
+            ], 422);
+        }
+
+        $importRecord = null;
+        $daysImported = 0;
+        $itemsImported = 0;
+
+        DB::transaction(function () use (
+            $brand,
+            $planType,
+            $importMode,
+            $originalFilename,
+            $parsed,
+            $days,
+            $reels,
+            $userId,
+            &$importRecord,
+            &$daysImported,
+            &$itemsImported
+        ) {
+            $dateStart = $parsed['date_range_start'] ?? null;
+            $dateEnd = $parsed['date_range_end'] ?? null;
+
+            $importRecord = ContentPlanImport::create([
+                'brand' => $brand,
+                'plan_type' => $planType,
+                'original_filename' => $originalFilename,
+                'date_range_start' => $dateStart,
+                'date_range_end' => $dateEnd,
+                'days_imported' => 0,
+                'items_imported' => 0,
+                'import_mode' => $importMode,
+                'notes' => $parsed['notes'] ?? [],
+                'uploaded_by' => $userId,
+            ]);
+
+            if ($planType === ContentCalendarBrand::PLAN_STORIES) {
+                if ($importMode === 'replace' && $dateStart && $dateEnd) {
+                    MonthlyStoryDay::where('brand', $brand)
+                        ->whereBetween('scheduled_date', [$dateStart, $dateEnd])
+                        ->delete();
+                }
+
+                foreach ($days as $dayData) {
+                    $dateStr = substr((string) ($dayData['scheduled_date'] ?? ''), 0, 10);
+                    if ($dateStr === '') {
+                        continue;
+                    }
+
+                    $storyDay = MonthlyStoryDay::updateOrCreate(
+                        [
+                            'brand' => $brand,
+                            'scheduled_date' => $dateStr,
+                        ],
+                        [
+                            'day_number' => $dayData['day_number'] ?? null,
+                            'phase' => $dayData['phase'] ?? null,
+                            'theme' => $dayData['theme'] ?? null,
+                            'stack_code' => $dayData['stack_code'] ?? null,
+                            'dm_keyword' => $dayData['dm_keyword'] ?? null,
+                            'import_id' => $importRecord->id,
+                        ]
+                    );
+                    $daysImported++;
+
+                    foreach (($dayData['slots'] ?? []) as $slotData) {
+                        $slotNum = max(1, min(5, (int) ($slotData['slot_number'] ?? 1)));
+                        $existingSlot = MonthlyStorySlot::where('monthly_story_day_id', $storyDay->id)
+                            ->where('slot_number', $slotNum)
+                            ->first();
+
+                        $slotAttrs = [
+                            'brand' => $brand,
+                            'scheduled_date' => $dateStr,
+                            'scheduled_time' => $slotData['scheduled_time'] ?? null,
+                            'template_code' => $slotData['template_code'] ?? null,
+                            'footage_notes' => $slotData['footage_notes'] ?? null,
+                            'on_screen_copy' => $slotData['on_screen_copy'] ?? null,
+                            'review_or_proof' => $slotData['review_or_proof'] ?? null,
+                            'sticker_or_cta' => $slotData['sticker_or_cta'] ?? null,
+                            'dm_keyword' => $slotData['dm_keyword'] ?? ($dayData['dm_keyword'] ?? null),
+                            'phase' => $slotData['phase'] ?? ($dayData['phase'] ?? null),
+                            'updated_by' => $userId,
+                        ];
+
+                        if ($existingSlot) {
+                            if ($importMode === 'replace') {
+                                $slotAttrs['status'] = MonthlyStorySlot::STATUS_PENDING;
+                                $slotAttrs['published_at'] = null;
+                            }
+                            // In 'merge' mode, existing status & published_at are strictly preserved!
+                            $existingSlot->update($slotAttrs);
+                        } else {
+                            MonthlyStorySlot::create(array_merge($slotAttrs, [
+                                'monthly_story_day_id' => $storyDay->id,
+                                'slot_number' => $slotNum,
+                                'status' => MonthlyStorySlot::STATUS_PENDING,
+                                'published_at' => null,
+                            ]));
+                        }
+                        $itemsImported++;
+                    }
+                }
+            } else {
+                if ($importMode === 'replace' && $dateStart && $dateEnd) {
+                    MonthlyReelItem::where('brand', $brand)
+                        ->whereBetween('scheduled_date', [$dateStart, $dateEnd])
+                        ->delete();
+                }
+
+                foreach ($reels as $reelData) {
+                    $dateStr = substr((string) ($reelData['scheduled_date'] ?? ''), 0, 10);
+                    if ($dateStr === '') {
+                        continue;
+                    }
+
+                    $existingReel = MonthlyReelItem::where('brand', $brand)
+                        ->where('scheduled_date', $dateStr)
+                        ->orderBy('id')
+                        ->first();
+
+                    $reelAttrs = [
+                        'brand' => $brand,
+                        'day_number' => $reelData['day_number'] ?? null,
+                        'scheduled_date' => $dateStr,
+                        'pillar' => $reelData['pillar'] ?? null,
+                        'service_or_topic' => $reelData['service_or_topic'] ?? null,
+                        'hook_visual' => $reelData['hook_visual'] ?? null,
+                        'hook_text' => $reelData['hook_text'] ?? null,
+                        'asset_filename' => $reelData['asset_filename'] ?? null,
+                        'branch_scope' => $reelData['branch_scope'] ?? null,
+                        'caption' => $reelData['caption'] ?? null,
+                        'hashtags' => $reelData['hashtags'] ?? null,
+                        'dm_cta' => $reelData['dm_cta'] ?? null,
+                        'cover_image_notes' => $reelData['cover_image_notes'] ?? null,
+                        'cover_lockup_category' => $reelData['cover_lockup_category'] ?? null,
+                        'cover_lockup_title' => $reelData['cover_lockup_title'] ?? null,
+                        'import_id' => $importRecord->id,
+                        'updated_by' => $userId,
+                    ];
+
+                    if ($existingReel && $importMode === 'merge') {
+                        // Strictly preserve existing status, published_at, and live_url in merge mode
+                        $existingReel->update($reelAttrs);
+                    } elseif ($existingReel && $importMode === 'replace') {
+                        $existingReel->update(array_merge($reelAttrs, [
+                            'status' => MonthlyReelItem::STATUS_PENDING,
+                            'published_at' => null,
+                            'live_url' => null,
+                        ]));
+                    } else {
+                        MonthlyReelItem::create(array_merge($reelAttrs, [
+                            'status' => MonthlyReelItem::STATUS_PENDING,
+                            'published_at' => null,
+                        ]));
+                    }
+                    $daysImported++;
+                    $itemsImported++;
+                }
+            }
+
+            $importRecord->update([
+                'days_imported' => $daysImported,
+                'items_imported' => $itemsImported,
+            ]);
+        });
+
+        $brandLabel = ContentCalendarBrand::label($brand);
+        $targetMonth = ! empty($parsed['date_range_start'])
+            ? substr((string) $parsed['date_range_start'], 0, 7)
+            : Carbon::now(ContentCalendarBrand::timezone($brand))->format('Y-m');
+        $targetTab = $planType === ContentCalendarBrand::PLAN_REELS ? 'reels' : 'stories';
+
+        $message = $planType === ContentCalendarBrand::PLAN_REELS
+            ? "Imported {$itemsImported} Reels for {$brandLabel}."
+            : "Imported {$daysImported} days ({$itemsImported} Stories) for {$brandLabel}.";
+
+        return response()->json([
+            'ok' => true,
+            'message' => $message,
+            'brand' => $brand,
+            'plan_type' => $planType,
+            'days_imported' => $daysImported,
+            'items_imported' => $itemsImported,
+            'import_id' => $importRecord?->id,
+            'redirect_url' => route('kpi.content-calendar.index', [
+                'brand' => $brand,
+                'month' => $targetMonth,
+                'tab' => $targetTab,
+            ]),
+        ]);
+    }
+
+    /**
+     * Manual add/upsert of a Story slot inside the Monthly Content Calendar.
+     */
+    public function storeStorySlot(Request $request)
+    {
+        $this->requireCalendarEdit($request);
+
+        $validated = $request->validate([
+            'brand' => ['required', Rule::in(ContentCalendarBrand::keys())],
+            'scheduled_date' => ['required', 'date'],
+            'slot_number' => ['required', 'integer', 'min:1', 'max:5'],
+            'scheduled_time' => ['nullable', 'string', 'max:40'],
+            'template_code' => ['nullable', 'string', 'max:80'],
+            'theme' => ['nullable', 'string', 'max:255'],
+            'phase' => ['nullable', 'string', 'max:120'],
+            'stack_code' => ['nullable', 'string', 'max:120'],
+            'dm_keyword' => ['nullable', 'string', 'max:80'],
+            'footage_notes' => ['nullable', 'string', 'max:3000'],
+            'on_screen_copy' => ['nullable', 'string', 'max:5000'],
+            'review_or_proof' => ['nullable', 'string', 'max:3000'],
+            'sticker_or_cta' => ['nullable', 'string', 'max:2000'],
+            'status' => ['nullable', Rule::in(array_keys(MonthlyStorySlot::STATUSES))],
+        ]);
+
+        $brand = $validated['brand'];
+        $maxSlots = ContentCalendarBrand::storiesPerDay($brand);
+        $slotNum = min($maxSlots, (int) $validated['slot_number']);
+        $dateStr = Carbon::parse($validated['scheduled_date'])->toDateString();
+        $defaultTimes = ContentCalendarBrand::meta($brand)['default_slot_times'];
+
+        $storyDay = MonthlyStoryDay::firstOrCreate(
+            ['brand' => $brand, 'scheduled_date' => $dateStr],
+            [
+                'theme' => $validated['theme'] ?? null,
+                'phase' => $validated['phase'] ?? null,
+                'stack_code' => $validated['stack_code'] ?? null,
+                'dm_keyword' => $validated['dm_keyword'] ?? null,
+            ]
+        );
+
+        $dayUpdates = [];
+        foreach (['theme', 'phase', 'stack_code', 'dm_keyword'] as $f) {
+            if (array_key_exists($f, $validated) && filled($validated[$f])) {
+                $dayUpdates[$f] = trim((string) $validated[$f]);
+            }
+        }
+        if ($dayUpdates !== []) {
+            $storyDay->update($dayUpdates);
+        }
+
+        $status = $validated['status'] ?? MonthlyStorySlot::STATUS_PENDING;
+        $slot = MonthlyStorySlot::updateOrCreate(
+            [
+                'monthly_story_day_id' => $storyDay->id,
+                'slot_number' => $slotNum,
+            ],
+            [
+                'brand' => $brand,
+                'scheduled_date' => $dateStr,
+                'scheduled_time' => filled($validated['scheduled_time'] ?? null)
+                    ? trim((string) $validated['scheduled_time'])
+                    : ($defaultTimes[$slotNum] ?? null),
+                'template_code' => filled($validated['template_code'] ?? null) ? trim((string) $validated['template_code']) : null,
+                'footage_notes' => filled($validated['footage_notes'] ?? null) ? trim((string) $validated['footage_notes']) : null,
+                'on_screen_copy' => filled($validated['on_screen_copy'] ?? null) ? trim((string) $validated['on_screen_copy']) : null,
+                'review_or_proof' => filled($validated['review_or_proof'] ?? null) ? trim((string) $validated['review_or_proof']) : null,
+                'sticker_or_cta' => filled($validated['sticker_or_cta'] ?? null) ? trim((string) $validated['sticker_or_cta']) : null,
+                'dm_keyword' => filled($validated['dm_keyword'] ?? null) ? trim((string) $validated['dm_keyword']) : $storyDay->dm_keyword,
+                'phase' => filled($validated['phase'] ?? null) ? trim((string) $validated['phase']) : $storyDay->phase,
+                'status' => $status,
+                'published_at' => $status === MonthlyStorySlot::STATUS_PUBLISHED ? now(ContentCalendarBrand::timezone($brand)) : null,
+                'updated_by' => $request->user()?->id,
+            ]
+        );
+
+        $this->syncSalonDailyStoryKpi($storyDay, $request);
+
+        return response()->json([
+            'ok' => true,
+            'message' => 'Story slot saved.',
+            'slot' => $this->serializeStorySlot($slot),
+            'story_day' => $this->serializeStoryDay($storyDay->fresh('slots')),
+        ], 201);
+    }
+
+    /**
+     * Inline update / status toggle for a single Monthly Story Slot.
+     */
+    public function updateStorySlot(Request $request, MonthlyStorySlot $slot)
+    {
+        $this->requireCalendarEdit($request);
+
+        $validated = $request->validate([
+            'scheduled_time' => ['sometimes', 'nullable', 'string', 'max:40'],
+            'template_code' => ['sometimes', 'nullable', 'string', 'max:80'],
+            'footage_notes' => ['sometimes', 'nullable', 'string', 'max:3000'],
+            'on_screen_copy' => ['sometimes', 'nullable', 'string', 'max:5000'],
+            'review_or_proof' => ['sometimes', 'nullable', 'string', 'max:3000'],
+            'sticker_or_cta' => ['sometimes', 'nullable', 'string', 'max:2000'],
+            'dm_keyword' => ['sometimes', 'nullable', 'string', 'max:80'],
+            'status' => ['sometimes', Rule::in(array_keys(MonthlyStorySlot::STATUSES))],
+        ]);
+
+        $updates = ['updated_by' => $request->user()?->id];
+        foreach (['scheduled_time', 'template_code', 'footage_notes', 'on_screen_copy', 'review_or_proof', 'sticker_or_cta', 'dm_keyword'] as $field) {
+            if (array_key_exists($field, $validated)) {
+                $clean = trim((string) ($validated[$field] ?? ''));
+                $updates[$field] = $clean !== '' ? $clean : null;
+            }
+        }
+
+        if (array_key_exists('status', $validated)) {
+            $updates['status'] = $validated['status'];
+            $updates['published_at'] = $validated['status'] === MonthlyStorySlot::STATUS_PUBLISHED
+                ? ($slot->published_at ?? now(ContentCalendarBrand::timezone($slot->brand)))
+                : null;
+        }
+
+        $slot->update($updates);
+        $storyDay = $slot->storyDay()->with('slots')->first();
+        if ($storyDay) {
+            $this->syncSalonDailyStoryKpi($storyDay, $request);
+        }
+
+        return response()->json([
+            'ok' => true,
+            'message' => 'Story updated.',
+            'slot' => $this->serializeStorySlot($slot->fresh()),
+            'story_day' => $storyDay ? $this->serializeStoryDay($storyDay) : null,
+        ]);
+    }
+
+    public function destroyStorySlot(Request $request, MonthlyStorySlot $slot)
+    {
+        $this->requireCalendarEdit($request);
+
+        $storyDay = $slot->storyDay;
+        $deletedId = $slot->id;
+        $slot->delete();
+
+        if ($storyDay) {
+            $storyDay->load('slots');
+            $this->syncSalonDailyStoryKpi($storyDay, $request);
+            if ($storyDay->slots->isEmpty()) {
+                $storyDay->delete();
+            }
+        }
+
+        return response()->json([
+            'ok' => true,
+            'deleted_id' => $deletedId,
+            'message' => 'Story slot removed.',
+        ]);
+    }
+
+    /**
+     * Manual create for a Monthly Reel item.
+     */
+    public function storeReelItem(Request $request)
+    {
+        $this->requireCalendarEdit($request);
+
+        $validated = $request->validate([
+            'brand' => ['required', Rule::in(ContentCalendarBrand::keys())],
+            'scheduled_date' => ['required', 'date'],
+            'day_number' => ['nullable', 'integer', 'min:1', 'max:31'],
+            'pillar' => ['nullable', 'string', 'max:120'],
+            'service_or_topic' => ['required', 'string', 'max:255'],
+            'hook_visual' => ['nullable', 'string', 'max:3000'],
+            'hook_text' => ['nullable', 'string', 'max:3000'],
+            'asset_filename' => ['nullable', 'string', 'max:255'],
+            'branch_scope' => ['nullable', 'string', 'max:120'],
+            'caption' => ['nullable', 'string', 'max:6000'],
+            'hashtags' => ['nullable', 'string', 'max:3000'],
+            'dm_cta' => ['nullable', 'string', 'max:255'],
+            'cover_image_notes' => ['nullable', 'string', 'max:2000'],
+            'cover_lockup_category' => ['nullable', 'string', 'max:120'],
+            'cover_lockup_title' => ['nullable', 'string', 'max:255'],
+            'live_url' => ['nullable', 'string', 'max:2048'],
+            'status' => ['nullable', Rule::in(array_keys(MonthlyReelItem::STATUSES))],
+        ]);
+
+        $brand = $validated['brand'];
+        $status = $validated['status'] ?? MonthlyReelItem::STATUS_PENDING;
+        $liveUrl = filled($validated['live_url'] ?? null) ? $this->normalizeProofUrl((string) $validated['live_url']) : null;
+
+        $reel = MonthlyReelItem::create([
+            'brand' => $brand,
+            'day_number' => $validated['day_number'] ?? null,
+            'scheduled_date' => Carbon::parse($validated['scheduled_date'])->toDateString(),
+            'pillar' => filled($validated['pillar'] ?? null) ? trim((string) $validated['pillar']) : null,
+            'service_or_topic' => trim((string) $validated['service_or_topic']),
+            'hook_visual' => filled($validated['hook_visual'] ?? null) ? trim((string) $validated['hook_visual']) : null,
+            'hook_text' => filled($validated['hook_text'] ?? null) ? trim((string) $validated['hook_text']) : null,
+            'asset_filename' => filled($validated['asset_filename'] ?? null) ? trim((string) $validated['asset_filename']) : null,
+            'branch_scope' => filled($validated['branch_scope'] ?? null) ? trim((string) $validated['branch_scope']) : null,
+            'caption' => filled($validated['caption'] ?? null) ? trim((string) $validated['caption']) : null,
+            'hashtags' => filled($validated['hashtags'] ?? null) ? trim((string) $validated['hashtags']) : null,
+            'dm_cta' => filled($validated['dm_cta'] ?? null) ? trim((string) $validated['dm_cta']) : null,
+            'cover_image_notes' => filled($validated['cover_image_notes'] ?? null) ? trim((string) $validated['cover_image_notes']) : null,
+            'cover_lockup_category' => filled($validated['cover_lockup_category'] ?? null) ? trim((string) $validated['cover_lockup_category']) : null,
+            'cover_lockup_title' => filled($validated['cover_lockup_title'] ?? null) ? trim((string) $validated['cover_lockup_title']) : null,
+            'live_url' => $liveUrl,
+            'status' => $status,
+            'published_at' => $status === MonthlyReelItem::STATUS_PUBLISHED ? now(ContentCalendarBrand::timezone($brand)) : null,
+            'updated_by' => $request->user()?->id,
+        ]);
+
+        return response()->json([
+            'ok' => true,
+            'message' => 'Reel added to calendar.',
+            'reel' => $this->serializeReelItem($reel),
+        ], 201);
+    }
+
+    /**
+     * Inline update / status toggle for a Monthly Reel item.
+     */
+    public function updateReelItem(Request $request, MonthlyReelItem $reel)
+    {
+        $this->requireCalendarEdit($request);
+
+        $validated = $request->validate([
+            'scheduled_date' => ['sometimes', 'date'],
+            'pillar' => ['sometimes', 'nullable', 'string', 'max:120'],
+            'service_or_topic' => ['sometimes', 'nullable', 'string', 'max:255'],
+            'hook_visual' => ['sometimes', 'nullable', 'string', 'max:3000'],
+            'hook_text' => ['sometimes', 'nullable', 'string', 'max:3000'],
+            'asset_filename' => ['sometimes', 'nullable', 'string', 'max:255'],
+            'branch_scope' => ['sometimes', 'nullable', 'string', 'max:120'],
+            'caption' => ['sometimes', 'nullable', 'string', 'max:6000'],
+            'hashtags' => ['sometimes', 'nullable', 'string', 'max:3000'],
+            'dm_cta' => ['sometimes', 'nullable', 'string', 'max:255'],
+            'cover_image_notes' => ['sometimes', 'nullable', 'string', 'max:2000'],
+            'cover_lockup_category' => ['sometimes', 'nullable', 'string', 'max:120'],
+            'cover_lockup_title' => ['sometimes', 'nullable', 'string', 'max:255'],
+            'live_url' => ['sometimes', 'nullable', 'string', 'max:2048'],
+            'status' => ['sometimes', Rule::in(array_keys(MonthlyReelItem::STATUSES))],
+        ]);
+
+        $updates = ['updated_by' => $request->user()?->id];
+        if (array_key_exists('scheduled_date', $validated)) {
+            $updates['scheduled_date'] = Carbon::parse($validated['scheduled_date'])->toDateString();
+        }
+        foreach ([
+            'pillar', 'service_or_topic', 'hook_visual', 'hook_text', 'asset_filename',
+            'branch_scope', 'caption', 'hashtags', 'dm_cta',
+            'cover_image_notes', 'cover_lockup_category', 'cover_lockup_title',
+        ] as $field) {
+            if (array_key_exists($field, $validated)) {
+                $clean = trim((string) ($validated[$field] ?? ''));
+                $updates[$field] = $clean !== '' ? $clean : null;
+            }
+        }
+
+        if (array_key_exists('live_url', $validated)) {
+            $rawUrl = trim((string) ($validated['live_url'] ?? ''));
+            if ($rawUrl === '') {
+                $updates['live_url'] = null;
+            } else {
+                $norm = $this->normalizeProofUrl($rawUrl);
+                if ($norm === null) {
+                    return response()->json(['ok' => false, 'message' => 'Please enter a valid live URL.'], 422);
+                }
+                $updates['live_url'] = $norm;
+            }
+        }
+
+        if (array_key_exists('status', $validated)) {
+            $updates['status'] = $validated['status'];
+            $updates['published_at'] = $validated['status'] === MonthlyReelItem::STATUS_PUBLISHED
+                ? ($reel->published_at ?? now(ContentCalendarBrand::timezone($reel->brand)))
+                : null;
+        }
+
+        $reel->update($updates);
+
+        return response()->json([
+            'ok' => true,
+            'message' => 'Reel updated.',
+            'reel' => $this->serializeReelItem($reel->fresh()),
+        ]);
+    }
+
+    public function destroyReelItem(Request $request, MonthlyReelItem $reel)
+    {
+        $this->requireCalendarEdit($request);
+
+        $deletedId = $reel->id;
+        $reel->delete();
+
+        return response()->json([
+            'ok' => true,
+            'deleted_id' => $deletedId,
+            'message' => 'Reel removed.',
+        ]);
+    }
+
+    /**
+     * Keep the Salon daily story KPI log in sync whenever Salon story slots are marked published.
+     */
+    private function syncSalonDailyStoryKpi(MonthlyStoryDay $storyDay, Request $request): void
+    {
+        if ($storyDay->brand !== ContentCalendarBrand::SALON || ! Schema::hasTable('social_daily_story_logs')) {
+            return;
+        }
+
+        $publishedCount = $storyDay->slots()
+            ->where('status', MonthlyStorySlot::STATUS_PUBLISHED)
+            ->count();
+
+        $editor = $this->resolveTargetEditor($request);
+        SocialDailyStoryLog::upsertForDate(
+            date: $storyDay->dateString(),
+            userId: $editor?->id,
+            storiesCount: $publishedCount,
+            updatedBy: $request->user()?->id
+        );
+    }
+
+    private function pdfPreviewCacheKey(int $userId, string $token): string
+    {
+        return "monthly_content_pdf_preview:{$userId}:{$token}";
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function serializeStoryDay(MonthlyStoryDay $day): array
+    {
+        $slots = $day->relationLoaded('slots') ? $day->slots : $day->slots()->orderBy('slot_number')->get();
+        $dateStr = $day->dateString();
+        $c = Carbon::parse($dateStr, ContentCalendarBrand::timezone($day->brand));
+
+        return [
+            'id' => $day->id,
+            'brand' => $day->brand,
+            'day_number' => $day->day_number,
+            'scheduled_date' => $dateStr,
+            'date_label' => $c->format('D, j M Y'),
+            'date_short' => $c->format('j M'),
+            'phase' => $day->phase,
+            'theme' => $day->theme,
+            'stack_code' => $day->stack_code,
+            'dm_keyword' => $day->dm_keyword,
+            'published_count' => $slots->where('status', MonthlyStorySlot::STATUS_PUBLISHED)->count(),
+            'total_slots' => $slots->count(),
+            'slots' => $slots->map(fn (MonthlyStorySlot $s) => $this->serializeStorySlot($s))->values()->all(),
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function serializeStorySlot(MonthlyStorySlot $slot): array
+    {
+        return [
+            'id' => $slot->id,
+            'monthly_story_day_id' => $slot->monthly_story_day_id,
+            'brand' => $slot->brand,
+            'scheduled_date' => $slot->dateString(),
+            'slot_number' => (int) $slot->slot_number,
+            'scheduled_time' => $slot->scheduled_time,
+            'template_code' => $slot->template_code,
+            'footage_notes' => $slot->footage_notes,
+            'on_screen_copy' => $slot->on_screen_copy,
+            'review_or_proof' => $slot->review_or_proof,
+            'sticker_or_cta' => $slot->sticker_or_cta,
+            'dm_keyword' => $slot->dm_keyword,
+            'phase' => $slot->phase,
+            'status' => $slot->status ?: MonthlyStorySlot::STATUS_PENDING,
+            'published_at' => optional($slot->published_at)->toIso8601String(),
+            'update_url' => route('kpi.content-calendar.monthly.stories.update', $slot),
+            'destroy_url' => route('kpi.content-calendar.monthly.stories.destroy', $slot),
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function serializeReelItem(MonthlyReelItem $reel): array
+    {
+        $dateStr = $reel->dateString();
+        $c = Carbon::parse($dateStr, ContentCalendarBrand::timezone($reel->brand));
+
+        return [
+            'id' => $reel->id,
+            'brand' => $reel->brand,
+            'day_number' => $reel->day_number,
+            'scheduled_date' => $dateStr,
+            'date_label' => $c->format('D, j M Y'),
+            'date_short' => $c->format('j M'),
+            'pillar' => $reel->pillar,
+            'service_or_topic' => $reel->service_or_topic,
+            'hook_visual' => $reel->hook_visual,
+            'hook_text' => $reel->hook_text,
+            'asset_filename' => $reel->asset_filename,
+            'branch_scope' => $reel->branch_scope,
+            'caption' => $reel->caption,
+            'hashtags' => $reel->hashtags,
+            'full_caption' => $reel->fullCaptionWithHashtags(),
+            'dm_cta' => $reel->dm_cta,
+            'cover_image_notes' => $reel->cover_image_notes,
+            'cover_lockup_category' => $reel->cover_lockup_category,
+            'cover_lockup_title' => $reel->cover_lockup_title,
+            'live_url' => $reel->live_url,
+            'status' => $reel->status ?: MonthlyReelItem::STATUS_PENDING,
+            'published_at' => optional($reel->published_at)->toIso8601String(),
+            'update_url' => route('kpi.content-calendar.monthly.reels.update', $reel),
+            'destroy_url' => route('kpi.content-calendar.monthly.reels.destroy', $reel),
         ];
     }
 }

@@ -1124,14 +1124,14 @@
             });
         }
 
-        // Live Cost-Mode Segmented Toggle: All-In (+1,530 QAR Fee) vs Ad Spend Only
+        // Live Cost-Mode Segmented Toggle: All-In (+800 QAR Fee) vs Ad Spend Only
         const pnlPanel = document.getElementById('adsProfitabilityPanel');
         const costModeToggle = document.getElementById('adsCostModeToggle');
 
         if (pnlPanel && costModeToggle) {
             const rev = parseFloat(pnlPanel.dataset.revenue || '0');
             const adSpend = parseFloat(pnlPanel.dataset.adSpend || '0');
-            const fee = parseFloat(pnlPanel.dataset.fee || '1530');
+            const fee = parseFloat(pnlPanel.dataset.fee || '800');
 
             const totalCostEl = document.getElementById('adsPnlTotalCostVal');
             const feeLineEl = document.getElementById('adsPnlFeeLine');

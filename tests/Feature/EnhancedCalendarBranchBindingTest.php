@@ -72,14 +72,14 @@ class EnhancedCalendarBranchBindingTest extends TestCase
 
         $response->assertOk();
 
-        // Redundant "-- Select Branch --" dropdown is completely removed from the drawer
+        // Redundant "-- Select Branch --" dropdown is completely removed from new-booking drawer
         $response->assertDontSee('-- Select Branch --', false);
         $response->assertDontSee('<select id="bookBranch"', false);
-        $response->assertDontSee('<select id="drawerRescheduleBranch"', false);
 
-        // Hidden branch input is bound to normalized canonical 'wakrah' (Al Wakrah)
+        // New-booking hidden branch input is bound to normalized canonical 'wakrah' (Al Wakrah)
         $response->assertSee('type="hidden" name="branch" id="bookBranch" value="wakrah"', false);
-        $response->assertSee('type="hidden" id="drawerRescheduleBranch"', false);
+        // Quick actions -> Reschedule provides an explicit Branch selector to move bookings between branches
+        $response->assertSee('<select id="drawerRescheduleBranch"', false);
 
         // Top LOCATION filter and JS subheader label use canonical "Old Airport" and "Al Wakrah"
         $response->assertSee('<option value="old_airport">Old Airport</option>', false);

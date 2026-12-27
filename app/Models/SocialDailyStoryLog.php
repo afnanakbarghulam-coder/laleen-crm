@@ -13,6 +13,7 @@ class SocialDailyStoryLog extends Model
     protected $table = 'social_daily_story_logs';
 
     protected $fillable = [
+        'brand',
         'date',
         'user_id',
         'stories_count',

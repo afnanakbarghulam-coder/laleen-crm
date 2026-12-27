@@ -1632,7 +1632,7 @@ class EodCloseStockAndMonthlyOffersTest extends TestCase
             ->assertSee('<span>7 Pillars</span>', false)
             ->assertSee('<span>T&amp;Cs</span>', false)
             ->assertSee('<span>WhatsApp</span>', false)
-            ->assertSee('<span>Video</span>', false)
+            ->assertDontSee('data-drawer-tab="video"', false)
             ->assertSee('<span>Graphic</span>', false)
             ->assertDontSee('id="moDrawerBadges"', false)
             ->assertSee('Graphic Post')

@@ -78,6 +78,7 @@ class SocialContentPlan extends Model
     public const MAX_REEL_SKIP_DAYS = 3;
 
     protected $fillable = [
+        'brand',
         'week_start_date',
         'date',
         'day_of_week',
