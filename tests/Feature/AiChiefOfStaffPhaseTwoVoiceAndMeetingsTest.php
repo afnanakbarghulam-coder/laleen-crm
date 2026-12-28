@@ -1859,6 +1859,18 @@ class AiChiefOfStaffPhaseTwoVoiceAndMeetingsTest extends TestCase
         $this->assertStringContainsString('Branches: Old Airport (Manager: Ahana) and Al Wakrah (Manager: Rhea).', $fullPrompt);
         $this->assertStringContainsString(EaPreCallBriefBuilder::LEAD_IN_INSTRUCTION, $fullPrompt);
         $this->assertStringStartsWith(app(CrmOperationalBible::class)->meetStreamSystemPrompt(), $fullPrompt);
+        $this->assertStringContainsString('COO MENTAL MODELS:', $fullPrompt);
+        $this->assertStringContainsString('Broken SOP → Skill gap (train) → Will gap (enforce accountability).', $fullPrompt);
+        $this->assertStringContainsString('Remove the founder bottleneck: flag recurring tasks stuck on Afnan and push for an SOP or delegation.', $fullPrompt);
+
+        // Verify In-CRM Live Voice persona carries the same ultra-compact 5-line COO MENTAL MODELS block
+        $voicePersona = app(CrmOperationalBible::class)->inCrmVoicePersonaPrompt();
+        $this->assertStringContainsString('COO MENTAL MODELS:', $voicePersona);
+        $this->assertStringContainsString('Fix systems before blaming people: never scale ads or new offers into a leaky funnel—fix the constraint first.', $voicePersona);
+        $this->assertStringContainsString('For big decisions, move fast on reversible calls and challenge sunk-cost thinking on irreversible ones.', $voicePersona);
+        $this->assertStringNotContainsString('Sana', $voicePersona);
+        $this->assertStringNotContainsString('Arbab', $voicePersona);
+        $this->assertLessThan(3600, mb_strlen($voicePersona));
     }
 
     /**

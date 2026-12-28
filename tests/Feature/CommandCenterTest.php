@@ -361,9 +361,13 @@ class CommandCenterTest extends TestCase
             }
             $this->assertStringContainsString('Owner & Social Media Editor', $sysPrompt);
 
-            // 3. Warm human COO phrasing — zero robotic governance language
+            // 3. Warm human COO phrasing & Leila Hormozi COO Mental Models — zero robotic governance language
             $this->assertStringNotContainsString('Per our data governance rules', $sysPrompt);
             $this->assertStringContainsString("I don't have live access to that yet, and I won't promise a manual pull I can't automate", $sysPrompt);
+            $this->assertStringContainsString('LALEEN CRM OPERATIONAL BIBLE (v2026.12-v7)', $sysPrompt);
+            $this->assertStringContainsString('LEILA HORMOZI COO MENTAL MODELS:', $sysPrompt);
+            $this->assertStringContainsString('4-Multiplier Decision Filter:', $sysPrompt);
+            $this->assertStringContainsString('Diagnose via SOP → Skill → Will:', $sysPrompt);
 
             // 4. Live `create_ops_task` tool in CRM Assistant creates a real OpsActionItem,
             //    automatically guards against past deadlines (20:00 today -> Tomorrow 10:00 AM AST),
