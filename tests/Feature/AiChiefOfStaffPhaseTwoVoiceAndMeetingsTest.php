@@ -445,7 +445,7 @@ class AiChiefOfStaffPhaseTwoVoiceAndMeetingsTest extends TestCase
         $this->assertSame('ms_bot_001', $meeting->recall_bot_id);
         $this->assertSame('ms_tx_001', $meeting->transcript_id);
 
-        // Verify exact MeetStream API v1 contract: `Token` auth header, `Idempotency-Key`, `meeting_link` (NOT `meeting_url`), recording_config.transcript.provider = meetstream
+        // Verify exact MeetStream API v1 contract: `Token` auth header, `Idempotency-Key`, `meeting_link` (NOT `meeting_url`), recording_config.transcript.provider object
         Http::assertSent(function (HttpClientRequest $req) {
             if ($req->url() !== 'https://api.meetstream.ai/api/v1/bots/create_bot') {
                 return false;
@@ -459,7 +459,8 @@ class AiChiefOfStaffPhaseTwoVoiceAndMeetingsTest extends TestCase
                 && ($data['bot_name'] ?? null) === 'Laleen EA (Chief of Staff)'
                 && ($data['video_required'] ?? null) === false
                 && ($data['audio_separate_streams'] ?? null) === true
-                && data_get($data, 'recording_config.transcript.provider') === 'meetstream'
+                && data_get($data, 'recording_config.transcript.provider.meetstream.language') === 'auto'
+                && data_get($data, 'recording_config.transcript.provider.meetstream.translate') === false
                 && ! empty(data_get($data, 'custom_attributes.crm_meeting_id'));
         });
 

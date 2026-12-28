@@ -140,7 +140,12 @@ class MeetStreamService
             'callback_url' => $this->webhookUrl(),
             'recording_config' => [
                 'transcript' => [
-                    'provider' => 'meetstream',
+                    'provider' => [
+                        'meetstream' => [
+                            'language' => 'auto',
+                            'translate' => false,
+                        ],
+                    ],
                 ],
             ],
             'custom_attributes' => array_merge([
