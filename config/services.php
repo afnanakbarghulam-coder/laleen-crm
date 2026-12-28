@@ -59,6 +59,7 @@ return [
         'tools_token' => env('MEETSTREAM_TOOLS_TOKEN'),
         'bot_name' => env('MEETSTREAM_BOT_NAME', 'Laleen EA (Chief of Staff)'),
         'agent_config_id' => env('MEETSTREAM_AGENT_CONFIG_ID'),
+        'base_system_prompt' => env('MEETSTREAM_BASE_SYSTEM_PROMPT'),
         'base_url' => env('MEETSTREAM_BASE_URL', 'https://api.meetstream.ai/api/v1'),
         'verify_ssl' => env('MEETSTREAM_VERIFY_SSL', true),
     ],

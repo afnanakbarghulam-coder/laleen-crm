@@ -14,6 +14,7 @@ use App\Models\Staff;
 use App\Models\TelegramConfig;
 use App\Models\User;
 use App\Services\Ea\CrmOperationalBible;
+use App\Services\Ea\EaPreCallBriefBuilder;
 use App\Services\Ea\MeetStreamService;
 use App\Support\ContentCalendarBrand;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -1672,5 +1673,179 @@ class AiChiefOfStaffPhaseTwoVoiceAndMeetingsTest extends TestCase
         $this->assertSame('Ahana', $res['segments'][2]['speaker']);
         $this->assertSame('Closing both POS tickets now. Blind EOD by 9 PM.', $res['segments'][2]['text']);
         $this->assertSame('2026-12-28T19:00:12Z', $res['segments'][2]['timestamp']);
+    }
+
+    /**
+     * Test 13: Live Pre-Call Executive Brief (`EaPreCallBriefBuilder`) is compiled and injected
+     * via `agent_config_params.pre_call_brief` on MIA voice dispatch (omitted when voice is off),
+     * stays compact (~100–260 words), includes all 5 live CRM sections + exact lead-in instruction,
+     * degrades gracefully on empty tables, and never leaks salaries/PINs/phones.
+     */
+    public function test_pre_call_executive_brief_built_and_injected_on_meetstream_mia_dispatch(): void
+    {
+        config()->set('services.meetstream.api_key', 'test-meetstream-api-key-777');
+        config()->set('services.meetstream.base_url', 'https://api.meetstream.ai/api/v1');
+        config()->set('services.meetstream.agent_config_id', 'agent_mia_sulafat_001');
+
+        $now = Carbon::now('Asia/Qatar');
+        $todayStr = $now->toDateString();
+
+        // 1. Graceful degradation when CRM tables are completely empty
+        $emptyBrief = app(EaPreCallBriefBuilder::class)->build('Empty DB Standup', $now);
+        $this->assertStringContainsString(EaPreCallBriefBuilder::LEAD_IN_INSTRUCTION, $emptyBrief['brief']);
+        $this->assertStringContainsString('Old Airport (Ahana): 0 bookings', $emptyBrief['brief']);
+        $this->assertStringContainsString('Al Wakrah (Rhea): 0 bookings', $emptyBrief['brief']);
+        $this->assertStringContainsString('OVERDUE LEADS: 0', $emptyBrief['brief']);
+        $this->assertStringContainsString('OPEN OPS TASKS (OVERDUE / DUE TODAY): 0.', $emptyBrief['brief']);
+        $this->assertLessThanOrEqual(260, $emptyBrief['word_count']);
+
+        // 2. Populate live CRM data across all 4 sections + sensitive staff salary/PIN that MUST NOT leak
+        $zoya = User::factory()->create(['name' => 'Zoya', 'role' => 'agent']);
+        $areeba = User::factory()->create(['name' => 'Areeba', 'role' => 'agent']);
+
+        Staff::create([
+            'name' => 'Ahana Sharma',
+            'branch' => 'old_airport',
+            'employment_type' => 'Salon Manager',
+            'bookable' => false,
+            'base_salary' => 9444.00,
+            'contract_pin' => '6198',
+        ]);
+
+        // Today Old Airport: 1 unpaid booking (triggers POS GAP red flag) + 1 cancelled
+        Appointment::create([
+            'customer_name' => 'Mariam VIP',
+            'phone' => '+97455889900',
+            'booking_date' => $todayStr,
+            'appointment_datetime' => $now->copy()->setTime(11, 0),
+            'start_time' => '11:00',
+            'service_name' => 'Keratin Treatment',
+            'branch' => 'old_airport',
+            'price' => 850,
+            'status' => 'booked',
+            'paid_at' => null,
+        ]);
+        Appointment::create([
+            'customer_name' => 'Nora Cancel',
+            'phone' => '+97455889901',
+            'booking_date' => $todayStr,
+            'appointment_datetime' => $now->copy()->setTime(12, 0),
+            'start_time' => '12:00',
+            'service_name' => 'Blowdry',
+            'branch' => 'old_airport',
+            'price' => 120,
+            'status' => 'cancelled',
+        ]);
+
+        // Today Al Wakrah: 1 paid booking
+        Appointment::create([
+            'customer_name' => 'Reem Paid',
+            'phone' => '+97455889902',
+            'booking_date' => $todayStr,
+            'appointment_datetime' => $now->copy()->setTime(13, 0),
+            'start_time' => '13:00',
+            'service_name' => 'Gel Nails',
+            'branch' => 'wakrah',
+            'price' => 300,
+            'status' => 'paid',
+            'paid_at' => $now,
+        ]);
+
+        // Overdue leads: 1 Zoya, 1 Areeba, 1 Unassigned
+        $c1 = Customer::create(['name' => 'Lead One', 'phone' => '+97455770001']);
+        $c2 = Customer::create(['name' => 'Lead Two', 'phone' => '+97455770002']);
+        $c3 = Customer::create(['name' => 'Lead Three', 'phone' => '+97455770003']);
+        Lead::create(['customer_id' => $c1->id, 'phone' => '+97455770001', 'branch' => 'old_airport', 'assigned_agent_id' => $zoya->id, 'next_followup_date' => $now->copy()->subDays(2)->toDateString()]);
+        Lead::create(['customer_id' => $c2->id, 'phone' => '+97455770002', 'branch' => 'wakrah', 'assigned_agent_id' => $areeba->id, 'next_followup_date' => $now->copy()->subDay()->toDateString()]);
+        Lead::create(['customer_id' => $c3->id, 'phone' => '+97455770003', 'branch' => 'old_airport', 'assigned_agent_id' => null, 'next_followup_date' => $now->copy()->subDays(4)->toDateString()]);
+
+        // Open Ops Tasks: 1 overdue (Ahana) + 1 due today (Zoya)
+        OpsActionItem::create([
+            'title' => 'Close Old Airport unpaid POS checkouts',
+            'scope' => 'Old Airport',
+            'priority' => 'urgent',
+            'assigned_names' => ['Ahana'],
+            'pending_with_name' => 'Ahana',
+            'sla_hours' => 24,
+            'ball_assigned_at' => $now->copy()->subDays(2),
+            'due_at' => $now->copy()->subHours(5),
+            'week_start_date' => $now->copy()->startOfWeek(Carbon::MONDAY)->toDateString(),
+            'is_completed' => false,
+        ]);
+        OpsActionItem::create([
+            'title' => 'Clear all overdue WhatsApp leads',
+            'scope' => 'CRM & General',
+            'priority' => 'normal',
+            'assigned_names' => ['Zoya'],
+            'pending_with_name' => 'Zoya',
+            'sla_hours' => 24,
+            'ball_assigned_at' => $now->copy()->subHours(2),
+            'due_at' => $now->copy()->setTime(21, 0),
+            'week_start_date' => $now->copy()->startOfWeek(Carbon::MONDAY)->toDateString(),
+            'is_completed' => false,
+        ]);
+
+        Http::fake([
+            'api.meetstream.ai/api/v1/bots/create_bot' => Http::sequence()
+                ->push(['bot_id' => 'ms_brief_on_1', 'transcript_id' => 'ms_tx_brief_1'], 201)
+                ->push(['bot_id' => 'ms_brief_off_2', 'transcript_id' => 'ms_tx_brief_2'], 201),
+        ]);
+
+        // 3. Dispatch WITH MIA voice agent ON -> injects `agent_config_params.pre_call_brief`
+        $service = app(MeetStreamService::class);
+        $onRes = $service->dispatchBot('https://meet.google.com/brief-on-111', 'Daily Ops Huddle', [], enableVoiceAgent: true);
+        $this->assertTrue($onRes['ok']);
+        $this->assertTrue($onRes['voice_agent_attached']);
+        $this->assertTrue($onRes['pre_call_brief_injected']);
+        $this->assertGreaterThan(60, $onRes['pre_call_brief_words']);
+        $this->assertLessThanOrEqual(260, $onRes['pre_call_brief_words']);
+
+        // 4. Dispatch WITH MIA voice agent OFF -> omits `agent_config_params`
+        $offRes = $service->dispatchBot('https://meet.google.com/brief-off-222', 'Silent Sync', [], enableVoiceAgent: false);
+        $this->assertTrue($offRes['ok']);
+        $this->assertFalse($offRes['pre_call_brief_injected']);
+
+        Http::assertSent(function (HttpClientRequest $req) {
+            if ($req->url() !== 'https://api.meetstream.ai/api/v1/bots/create_bot') {
+                return false;
+            }
+            $d = $req->data();
+            if (($d['meeting_link'] ?? null) !== 'https://meet.google.com/brief-on-111') {
+                return false;
+            }
+            $brief = (string) data_get($d, 'agent_config_params.pre_call_brief', '');
+
+            return ($d['agent_config_id'] ?? null) === 'agent_mia_sulafat_001'
+                && data_get($d, 'agent_config_params.meeting_title') === 'Daily Ops Huddle'
+                && ! empty(data_get($d, 'agent_config_params.snapshot_time'))
+                && str_contains($brief, EaPreCallBriefBuilder::LEAD_IN_INSTRUCTION)
+                && str_contains($brief, 'Old Airport (Ahana): 1 bookings, 850 QAR booked vs 0 QAR paid (0 paid), 1 cancel/no-show. [POS GAP')
+                && str_contains($brief, 'Al Wakrah (Rhea): 1 bookings, 300 QAR booked vs 300 QAR paid (1 paid), 0 cancel/no-show.')
+                && str_contains($brief, 'OVERDUE LEADS: 3 total (Zoya: 1, Areeba: 1, Unassigned: 1).')
+                && str_contains($brief, 'OPEN OPS TASKS: 2 (1 overdue, 1 due today)')
+                && str_contains($brief, 'Ahana (Old Airport): 1 bookings')
+                && str_contains($brief, 'Rhea (Al Wakrah): 1 bookings')
+                && ! str_contains($brief, '9444')
+                && ! str_contains($brief, '6198')
+                && ! str_contains($brief, '55889900')
+                && ! array_key_exists('live_audio_required', $d)
+                && ! array_key_exists('socket_connection_url', $d);
+        });
+
+        Http::assertSent(function (HttpClientRequest $req) {
+            if ($req->url() !== 'https://api.meetstream.ai/api/v1/bots/create_bot') {
+                return false;
+            }
+            $d = $req->data();
+
+            return ($d['meeting_link'] ?? null) === 'https://meet.google.com/brief-off-222'
+                && ! array_key_exists('agent_config_id', $d)
+                && ! array_key_exists('agent_config_params', $d);
+        });
+
+        // 5. Verify full-prompt composer fallback helper appends Pre-Call Brief to COO persona cleanly
+        $fullPrompt = $service->composeFullSystemPrompt($emptyBrief['brief']);
+        $this->assertStringContainsString('Leila Hormozi COO Standard', $fullPrompt);
+        $this->assertStringContainsString(EaPreCallBriefBuilder::LEAD_IN_INSTRUCTION, $fullPrompt);
     }
 }

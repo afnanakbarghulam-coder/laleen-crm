@@ -45,8 +45,28 @@ class MeetStreamService
 
     public function __construct(
         private readonly GeminiEaService $geminiEa,
-        private readonly TelegramBotService $telegram
+        private readonly TelegramBotService $telegram,
+        private ?EaPreCallBriefBuilder $preCallBriefBuilder = null
     ) {
+    }
+
+    public function preCallBriefBuilder(): EaPreCallBriefBuilder
+    {
+        return $this->preCallBriefBuilder ??= app(EaPreCallBriefBuilder::class);
+    }
+
+    /**
+     * Compose a full COO system prompt with the Pre-Call Executive Brief appended,
+     * using `MEETSTREAM_BASE_SYSTEM_PROMPT` (or `CrmOperationalBible::personaOperatingSystem()`).
+     */
+    public function composeFullSystemPrompt(string $preCallBrief): string
+    {
+        $base = trim((string) config('services.meetstream.base_system_prompt', ''));
+        if ($base === '') {
+            $base = app(CrmOperationalBible::class)->personaOperatingSystem();
+        }
+
+        return trim($base) . "\n\n" . trim($preCallBrief);
     }
 
     public function isConfigured(): bool
@@ -134,12 +154,15 @@ class MeetStreamService
     /**
      * Dispatch a MeetStream.ai bot into a Google Meet call via `POST /bots/create_bot`.
      *
-     * When `$enableVoiceAgent` is true and `MEETSTREAM_AGENT_CONFIG_ID` is configured,
-     * attaches `agent_config_id` for the hosted MeetStream MIA Realtime Voice Agent and
-     * strictly omits `live_audio_required` and `socket_connection_url` (per MeetStream MIA rules).
+     * When `$enableVoiceAgent` is true and `MEETSTREAM_AGENT_CONFIG_ID` is configured:
+     *  - Attaches `agent_config_id` for the hosted MeetStream MIA Realtime Voice Agent.
+     *  - Compiles a live Pre-Call Executive Brief via `EaPreCallBriefBuilder` and injects it
+     *    via MeetStream's official `agent_config_params` (`{{pre_call_brief}}`, `{{meeting_title}}`,
+     *    `{{snapshot_time}}`) so it appends cleanly to the MeetStream Model tab prompt without overwriting it.
+     *  - Strictly omits `live_audio_required` and `socket_connection_url` (per MeetStream MIA rules).
      *
      * @param  array<string, mixed>  $customAttributes
-     * @return array{ok: bool, bot_id: string|null, transcript_id: string|null, status: string, voice_agent_attached: bool, error: string|null, raw: array<string, mixed>|null}
+     * @return array{ok: bool, bot_id: string|null, transcript_id: string|null, status: string, voice_agent_attached: bool, pre_call_brief_injected: bool, pre_call_brief_words: int, error: string|null, raw: array<string, mixed>|null}
      */
     public function dispatchBot(string $meetUrl, string $title, array $customAttributes = [], bool $enableVoiceAgent = false): array
     {
@@ -150,6 +173,8 @@ class MeetStreamService
                 'transcript_id' => null,
                 'status' => AiEaMeeting::STATUS_FAILED,
                 'voice_agent_attached' => false,
+                'pre_call_brief_injected' => false,
+                'pre_call_brief_words' => 0,
                 'error' => 'MEETSTREAM_API_KEY is not configured in server environment.',
                 'raw' => null,
             ];
@@ -179,18 +204,57 @@ class MeetStreamService
 
         $agentConfigId = $this->agentConfigId();
         $voiceAgentAttached = false;
+        $preCallBriefInjected = false;
+        $preCallBriefWords = 0;
+
         if ($enableVoiceAgent && $agentConfigId !== '') {
             $payload['agent_config_id'] = $agentConfigId;
             // Per MeetStream MIA API contract: never send live_audio_required or socket_connection_url
             // alongside agent_config_id, or the hosted MIA voice agent stays silent.
             unset($payload['live_audio_required'], $payload['socket_connection_url']);
             $voiceAgentAttached = true;
+
+            try {
+                $briefBundle = $this->preCallBriefBuilder()->build($title);
+                if (! empty($briefBundle['brief'])) {
+                    $payload['agent_config_params'] = [
+                        'pre_call_brief' => $briefBundle['brief'],
+                        'meeting_title' => $title,
+                        'snapshot_time' => $briefBundle['snapshot_time'],
+                    ];
+                    $preCallBriefInjected = true;
+                    $preCallBriefWords = (int) ($briefBundle['word_count'] ?? 0);
+                }
+            } catch (Throwable $e) {
+                Log::warning('EaPreCallBriefBuilder failed during dispatchBot; continuing without pre-call brief.', [
+                    'title' => $title,
+                    'error' => $e->getMessage(),
+                ]);
+            }
         }
 
         try {
             $resp = $this->httpClient()
                 ->withHeaders(['Idempotency-Key' => $idempotencyKey])
                 ->post($this->baseUrl() . '/bots/create_bot', $payload);
+
+            // Graceful fallback: if MeetStream rejects `agent_config_params` on HTTP 400/422, retry once without it so dispatch never breaks
+            if ($preCallBriefInjected
+                && in_array($resp->status(), [400, 422], true)
+                && str_contains(strtolower($resp->body()), 'agent_config_params')
+            ) {
+                Log::warning('MeetStream rejected agent_config_params; retrying create_bot without dynamic params.', [
+                    'status' => $resp->status(),
+                    'body' => Str::limit($resp->body(), 240),
+                ]);
+                unset($payload['agent_config_params']);
+                $preCallBriefInjected = false;
+                $preCallBriefWords = 0;
+
+                $resp = $this->httpClient()
+                    ->withHeaders(['Idempotency-Key' => (string) Str::uuid()])
+                    ->post($this->baseUrl() . '/bots/create_bot', $payload);
+            }
 
             // Per MeetStream docs: 201 Created, 200 OK, and 507 (idempotency replay) all return the bot payload
             if (! $resp->successful() && $resp->status() !== 507) {
@@ -203,6 +267,8 @@ class MeetStreamService
                     'transcript_id' => null,
                     'status' => AiEaMeeting::STATUS_FAILED,
                     'voice_agent_attached' => $voiceAgentAttached,
+                    'pre_call_brief_injected' => $preCallBriefInjected,
+                    'pre_call_brief_words' => $preCallBriefWords,
                     'error' => $err,
                     'raw' => null,
                 ];
@@ -218,6 +284,8 @@ class MeetStreamService
                 'transcript_id' => $transcriptId !== '' ? $transcriptId : null,
                 'status' => AiEaMeeting::STATUS_JOINING,
                 'voice_agent_attached' => $voiceAgentAttached,
+                'pre_call_brief_injected' => $preCallBriefInjected,
+                'pre_call_brief_words' => $preCallBriefWords,
                 'error' => null,
                 'raw' => $json,
             ];
@@ -230,6 +298,8 @@ class MeetStreamService
                 'transcript_id' => null,
                 'status' => AiEaMeeting::STATUS_FAILED,
                 'voice_agent_attached' => $voiceAgentAttached,
+                'pre_call_brief_injected' => $preCallBriefInjected,
+                'pre_call_brief_words' => $preCallBriefWords,
                 'error' => 'MeetStream connection error: ' . $e->getMessage(),
                 'raw' => null,
             ];
@@ -290,7 +360,9 @@ class MeetStreamService
             promptSummary: "Dispatched MeetStream bot to {$meeting->title} ({$meeting->meet_url})",
             responseSummary: 'Bot ID: ' . ($res['bot_id'] ?? 'n/a')
                 . ' · Transcript ID: ' . ($res['transcript_id'] ?? 'pending')
-                . ($res['voice_agent_attached'] ? ' · MIA Voice Agent attached' : ' · Transcript-only')
+                . ($res['voice_agent_attached']
+                    ? (' · MIA Voice Agent attached' . ($res['pre_call_brief_injected'] ? " (Pre-Call Brief: {$res['pre_call_brief_words']}w)" : ''))
+                    : ' · Transcript-only')
         );
 
         return [
@@ -299,6 +371,7 @@ class MeetStreamService
             'transcript_id' => $res['transcript_id'],
             'status' => AiEaMeeting::STATUS_JOINING,
             'voice_agent_attached' => (bool) $res['voice_agent_attached'],
+            'pre_call_brief_injected' => (bool) ($res['pre_call_brief_injected'] ?? false),
             'error' => null,
         ];
     }
