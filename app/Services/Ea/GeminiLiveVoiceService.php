@@ -469,7 +469,8 @@ SYS;
             title: 'Live Voice Session #' . $session->id,
             summary: $summary,
             actionItems: is_array($session->action_items_json) ? $session->action_items_json : [],
-            metaLine: $metaLine
+            metaLine: $metaLine,
+            transcript: is_array($session->transcript_json) ? $session->transcript_json : []
         );
 
         $res = $this->telegram->sendMessage($config->owner_chat_id, $html);

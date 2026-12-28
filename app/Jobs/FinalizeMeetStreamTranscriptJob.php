@@ -10,9 +10,11 @@ use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
 
 /**
- * Delayed fallback check (45s after `bot.done`) to finalize a MeetStream.ai meeting
- * transcript + Gemini Executive Brief if `transcription.processed` / `bot.transcriptionready`
- * webhook never arrived.
+ * Retry/backoff job for MeetStream.ai post-call transcripts.
+ *
+ * Schedule when a completed bot initially has no transcript lines:
+ *  - Attempt 1: +30s after call completion webhook
+ *  - Attempt 2: +60s after Attempt 1 (+90s total) before ever finalizing an empty-transcript brief.
  */
 class FinalizeMeetStreamTranscriptJob implements ShouldQueue
 {

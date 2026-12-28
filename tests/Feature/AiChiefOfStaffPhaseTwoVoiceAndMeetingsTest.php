@@ -931,6 +931,11 @@ class AiChiefOfStaffPhaseTwoVoiceAndMeetingsTest extends TestCase
         ]);
 
         Http::fake([
+            'api.meetstream.ai/api/v1/bots/ms_bot_shape_001/detail' => Http::response([
+                'bot_id' => 'ms_bot_shape_001',
+                'transcript_id' => 'ms_tx_shape_001',
+            ], 200),
+            'api.meetstream.ai/api/v1/transcript/ms_tx_shape_001/get_transcript?raw=true' => Http::response([], 200),
             'api.meetstream.ai/api/v1/transcript/ms_tx_shape_001/get_transcript' => Http::sequence()
                 ->push([
                     'unexpected_envelope' => [
@@ -1047,6 +1052,7 @@ class AiChiefOfStaffPhaseTwoVoiceAndMeetingsTest extends TestCase
                 'transcript_id' => 'ms_tx_sync_001',
                 'status' => 'done',
             ], 200),
+            'api.meetstream.ai/api/v1/transcript/ms_tx_sync_001/get_transcript?raw=true' => Http::response([], 200),
             'api.meetstream.ai/api/v1/transcript/ms_tx_sync_001/get_transcript' => Http::sequence()
                 ->push(['segments' => []], 200) // empty on `bot.done`
                 ->push([
@@ -1299,5 +1305,304 @@ class AiChiefOfStaffPhaseTwoVoiceAndMeetingsTest extends TestCase
         $bibleText = app(CrmOperationalBible::class)->forExecutivePrompt();
         $this->assertStringContainsString('Ahana', $bibleText);
         $this->assertStringNotContainsString('Faye', $bibleText);
+    }
+
+    /**
+     * Test 9: Retry/backoff (+30s Attempt 1 -> +60s/+90s total Attempt 2) on empty `transcription.processed`,
+     * automatic `?raw=true` Deepgram/MIA transcript fallback, raw response key logging, AND full clean
+     * transcript delivery chunked safely under Telegram's 4096-character limit.
+     */
+    public function test_meetstream_retry_backoff_30s_90s_raw_fallback_and_full_chunked_telegram_transcript(): void
+    {
+        Queue::fake();
+        Log::spy();
+
+        config()->set('services.meetstream.api_key', 'test-meetstream-api-key-777');
+        config()->set('services.meetstream.webhook_secret', '');
+        config()->set('services.meetstream.base_url', 'https://api.meetstream.ai/api/v1');
+        config()->set('services.telegram.bot_token', '999999:FAKE_TOKEN');
+        config()->set('services.gemini.key', 'test-gemini-key-123');
+        config()->set('services.gemini.api_key', 'test-gemini-key-123');
+
+        TelegramConfig::create([
+            'owner_chat_id' => 9171548773,
+            'bot_enabled' => true,
+        ]);
+
+        $meeting = AiEaMeeting::create([
+            'created_by' => $this->admin->id,
+            'meet_url' => 'https://meet.google.com/whx-ccgb-dtu',
+            'title' => 'MIA Executive Sync whx-ccgb-dtu',
+            'status' => AiEaMeeting::STATUS_IN_CALL,
+            'provider' => 'meetstream',
+            'recall_bot_id' => 'ms_bot_mia_whx',
+            'transcript_id' => 'ms_tx_mia_whx',
+            'voice_enabled' => true,
+        ]);
+
+        // Build a long >4500 char diarized transcript returned via `?raw=true` on Attempt 2 (+90s)
+        $longParagraphs = [];
+        for ($i = 1; $i <= 18; $i++) {
+            $longParagraphs[] = [
+                'speaker' => $i % 2 === 1 ? 0 : 1,
+                'start' => $i * 12.0,
+                'sentences' => [[
+                    'text' => "Turn #{$i}: Reviewing Old Airport and Al Wakrah daily bookings, overdue chat leads, unpaid POS checkout reconciliation, and Laleen Rituals daily story execution metrics in full detail so we leave zero bottlenecks unowned.",
+                ]],
+            ];
+        }
+
+        Http::fake([
+            'api.meetstream.ai/api/v1/bots/ms_bot_mia_whx/detail' => Http::response([
+                'bot_id' => 'ms_bot_mia_whx',
+                'transcript_id' => 'ms_tx_mia_whx',
+                'TranscriptStatus' => 'processing',
+            ], 200),
+            'api.meetstream.ai/api/v1/transcript/ms_tx_mia_whx/get_transcript?raw=true' => Http::sequence()
+                ->push([], 200) // webhook
+                ->push([], 200) // Attempt 1 (+30s)
+                ->push([
+                    'results' => [
+                        'channels' => [[
+                            'alternatives' => [[
+                                'paragraphs' => [
+                                    'paragraphs' => $longParagraphs,
+                                ],
+                            ]],
+                        ]],
+                    ],
+                ], 200), // Attempt 2 (+90s total) succeeds via ?raw=true Deepgram schema!
+            'api.meetstream.ai/api/v1/transcript/ms_tx_mia_whx/get_transcript' => Http::response([], 200),
+            'api.telegram.org/*' => Http::response(['ok' => true, 'result' => ['message_id' => 999]], 200),
+            'generativelanguage.googleapis.com/v1beta/models/gemini-4-neon:generateContent*' => Http::response([
+                'candidates' => [[
+                    'content' => ['parts' => [[
+                        'text' => json_encode([
+                            'summary' => 'Bottom line: Old Airport and Al Wakrah bookings were audited across all 18 turns with clear POS and lead ownership assigned.',
+                            'decisions' => ['Zero unpaid POS tickets after 9 PM close'],
+                            'action_items' => [
+                                ['title' => 'Close unpaid POS tickets by 9 PM AST', 'owner' => 'Ahana', 'scope' => 'Old Airport', 'priority' => 'urgent'],
+                            ],
+                        ]),
+                    ]]],
+                ]],
+                'usageMetadata' => ['promptTokenCount' => 600, 'candidatesTokenCount' => 110],
+            ], 200),
+        ]);
+
+        // 1. Even on `transcription.processed`, if MeetStream returns 0 lines, DO NOT send empty brief — schedule Attempt 1 (+30s)
+        $this->postJson('/api/webhooks/meetstream', [
+            'event' => 'transcription.processed',
+            'bot_id' => 'ms_bot_mia_whx',
+        ])
+            ->assertOk()
+            ->assertJsonPath('summarized', false)
+            ->assertJsonPath('owner_notified', false)
+            ->assertJsonPath('retry_scheduled', true)
+            ->assertJsonPath('retry_in_seconds', 30);
+
+        $meeting->refresh();
+        $this->assertNull($meeting->summary);
+        $this->assertNull($meeting->summary_sent_to_owner_at);
+        Queue::assertPushed(FinalizeMeetStreamTranscriptJob::class, fn ($job) => $job->meetingId === $meeting->id && $job->attempt === 1);
+        Http::assertNotSent(fn (HttpClientRequest $req) => str_contains($req->url(), 'api.telegram.org'));
+
+        // 2. Attempt 1 (+30s) runs, still empty -> schedules Attempt 2 (+60s -> +90s total) and STILL sends NO empty brief
+        $service = app(MeetStreamService::class);
+        $attempt1 = $service->finalizePendingMeetingTranscript($meeting->id, attempt: 1);
+        $this->assertTrue($attempt1['retry_scheduled']);
+        $this->assertFalse($attempt1['summarized']);
+        $this->assertFalse($attempt1['owner_notified']);
+        Queue::assertPushed(FinalizeMeetStreamTranscriptJob::class, fn ($job) => $job->meetingId === $meeting->id && $job->attempt === 2);
+        Http::assertNotSent(fn (HttpClientRequest $req) => str_contains($req->url(), 'api.telegram.org'));
+
+        // 3. Attempt 2 (+90s total) runs -> rescues full 18-turn transcript via `?raw=true`, generates Gemini brief,
+        //    and sends Executive Summary + Full Clean Transcript split cleanly across >= 2 Telegram chunks (each <= 4096 chars)!
+        $attempt2 = $service->finalizePendingMeetingTranscript($meeting->id, attempt: 2);
+        $this->assertTrue($attempt2['summarized']);
+        $this->assertTrue($attempt2['owner_notified']);
+
+        $meeting->refresh();
+        $this->assertCount(18, $meeting->transcript_json ?? []);
+        $this->assertNotNull($meeting->summary_sent_to_owner_at);
+
+        // Verify Telegram received multiple chunks, each strictly under 4096 chars, containing Summary + Full Transcript (Turn #1 through Turn #18)
+        $telegramChunks = [];
+        Http::recorded(function (HttpClientRequest $req) use (&$telegramChunks) {
+            if (str_contains($req->url(), '/sendMessage')) {
+                $telegramChunks[] = (string) ($req->data()['text'] ?? '');
+            }
+        });
+
+        $this->assertGreaterThanOrEqual(2, count($telegramChunks));
+        foreach ($telegramChunks as $chunk) {
+            $this->assertLessThanOrEqual(4096, mb_strlen($chunk));
+        }
+
+        $combinedTelegram = implode("\n", $telegramChunks);
+        $this->assertStringContainsString('<b>Executive Summary</b>', $combinedTelegram);
+        $this->assertStringContainsString('<b>Full Transcript (18 turns)</b>', $combinedTelegram);
+        $this->assertStringContainsString('<b>Speaker 1:</b> Turn #1:', $combinedTelegram);
+        $this->assertStringContainsString('<b>Speaker 2:</b> Turn #18:', $combinedTelegram);
+    }
+
+    /**
+     * Test 10: Live `transcript.data` webhook utterances accumulate on `$meeting->transcript_json`
+     * and feed the Executive Summary + Full Transcript cleanly if post-call `get_transcript` lags.
+     */
+    public function test_meetstream_live_transcript_data_webhook_captures_conversation_for_brief(): void
+    {
+        config()->set('services.meetstream.api_key', 'test-meetstream-api-key-777');
+        config()->set('services.meetstream.webhook_secret', '');
+        config()->set('services.meetstream.base_url', 'https://api.meetstream.ai/api/v1');
+        config()->set('services.telegram.bot_token', '999999:FAKE_TOKEN');
+        config()->set('services.gemini.key', 'test-gemini-key-123');
+        config()->set('services.gemini.api_key', 'test-gemini-key-123');
+
+        TelegramConfig::create([
+            'owner_chat_id' => 9171548773,
+            'bot_enabled' => true,
+        ]);
+
+        $meeting = AiEaMeeting::create([
+            'created_by' => $this->admin->id,
+            'meet_url' => 'https://meet.google.com/live-turns-123',
+            'title' => 'Live Utterance Capture Sync',
+            'status' => AiEaMeeting::STATUS_IN_CALL,
+            'provider' => 'meetstream',
+            'recall_bot_id' => 'ms_bot_live_cap',
+            'transcript_id' => 'ms_tx_live_cap',
+        ]);
+
+        Http::fake([
+            'api.meetstream.ai/api/v1/bots/ms_bot_live_cap/detail' => Http::response(['bot_id' => 'ms_bot_live_cap'], 200),
+            'api.meetstream.ai/api/v1/transcript/ms_tx_live_cap/get_transcript*' => Http::response([], 200),
+            'api.telegram.org/*' => Http::response(['ok' => true, 'result' => ['message_id' => 1001]], 200),
+            'generativelanguage.googleapis.com/v1beta/models/gemini-4-neon:generateContent*' => Http::response([
+                'candidates' => [[
+                    'content' => ['parts' => [[
+                        'text' => json_encode([
+                            'summary' => 'Live utterance capture preserved the Old Airport booking update from Afnan and Laleen EA.',
+                            'decisions' => [],
+                            'action_items' => [],
+                        ]),
+                    ]]],
+                ]],
+                'usageMetadata' => ['promptTokenCount' => 190, 'candidatesTokenCount' => 55],
+            ], 200),
+        ]);
+
+        $this->postJson('/api/webhooks/meetstream', [
+            'event' => 'transcript.data',
+            'bot_id' => 'ms_bot_live_cap',
+            'data' => [
+                'speaker' => 'Afnan',
+                'transcript' => 'Give me Old Airport booking count for today.',
+            ],
+        ])->assertOk()->assertJsonPath('appended_turns', 1);
+
+        $this->postJson('/api/webhooks/meetstream', [
+            'event' => 'transcript.data',
+            'bot_id' => 'ms_bot_live_cap',
+            'data' => [
+                'role' => 'assistant',
+                'content' => 'Old Airport has 12 bookings totaling 4,800 QAR with 3 unpaid checkouts pending.',
+            ],
+        ])->assertOk()->assertJsonPath('appended_turns', 1);
+
+        // Now `bot.done` arrives while `get_transcript` returns [] -> uses captured live transcript instead of failing empty!
+        $this->postJson('/api/webhooks/meetstream', [
+            'event' => 'bot.done',
+            'bot_id' => 'ms_bot_live_cap',
+        ])
+            ->assertOk()
+            ->assertJsonPath('summarized', true)
+            ->assertJsonPath('owner_notified', true)
+            ->assertJsonPath('transcript_turns', 2);
+
+        Http::assertSent(fn (HttpClientRequest $req) => str_contains($req->url(), '/sendMessage')
+            && str_contains((string) ($req->data()['text'] ?? ''), '<b>Full Transcript (2 turns)</b>')
+            && str_contains((string) ($req->data()['text'] ?? ''), '<b>Afnan:</b> Give me Old Airport booking count for today.')
+            && str_contains((string) ($req->data()['text'] ?? ''), '<b>Laleen EA:</b> Old Airport has 12 bookings'));
+    }
+
+    /**
+     * Test 11: Pre-signed transcript URL wrapper + `--pending` cron safety-net sweep
+     * (`ea:sync-meetstream-transcript --pending`) recovers transcripts even without a queue worker.
+     */
+    public function test_meetstream_presigned_url_and_pending_cron_sweep_recover_transcript(): void
+    {
+        config()->set('services.meetstream.api_key', 'test-meetstream-api-key-777');
+        config()->set('services.meetstream.base_url', 'https://api.meetstream.ai/api/v1');
+        config()->set('services.telegram.bot_token', '999999:FAKE_TOKEN');
+        config()->set('services.gemini.key', 'test-gemini-key-123');
+        config()->set('services.gemini.api_key', 'test-gemini-key-123');
+
+        TelegramConfig::create([
+            'owner_chat_id' => 9171548773,
+            'bot_enabled' => true,
+        ]);
+
+        // Ended 45 seconds ago with no summary yet (inside the +30s..+90s retry window)
+        $meeting = AiEaMeeting::create([
+            'created_by' => $this->admin->id,
+            'meet_url' => 'https://meet.google.com/whx-cron-sweep',
+            'title' => 'Cron Safety Net Sync',
+            'status' => AiEaMeeting::STATUS_DONE,
+            'provider' => 'meetstream',
+            'recall_bot_id' => 'ms_bot_cron_001',
+            'transcript_id' => null,
+            'ended_at' => now()->subSeconds(45),
+        ]);
+
+        Http::fake([
+            'api.meetstream.ai/api/v1/bots/ms_bot_cron_001/detail' => Http::response([
+                'bot_id' => 'ms_bot_cron_001',
+                'recording' => ['transcription_id' => 'ms_tx_cron_001'],
+            ], 200),
+            'api.meetstream.ai/api/v1/transcript/ms_tx_cron_001/get_transcript' => Http::response([
+                'download_url' => 'https://cdn.meetstream.ai/signed/ms_tx_cron_001.json',
+            ], 200),
+            'cdn.meetstream.ai/signed/ms_tx_cron_001.json' => Http::response([
+                [
+                    'speaker' => 'Afnan',
+                    'words' => [
+                        ['punctuated_word' => 'Confirm'],
+                        ['punctuated_word' => 'Al'],
+                        ['punctuated_word' => 'Wakrah'],
+                        ['punctuated_word' => 'close.'],
+                    ],
+                    'start_time' => 1.2,
+                ],
+                [
+                    'speaker' => 'Rhea',
+                    'transcript' => 'All Al Wakrah POS checkouts are reconciled.',
+                    'start_time' => 4.8,
+                ],
+            ], 200),
+            'api.telegram.org/*' => Http::response(['ok' => true, 'result' => ['message_id' => 1012]], 200),
+            'generativelanguage.googleapis.com/v1beta/models/gemini-4-neon:generateContent*' => Http::response([
+                'candidates' => [[
+                    'content' => ['parts' => [[
+                        'text' => json_encode([
+                            'summary' => 'Rhea confirmed all Al Wakrah POS checkouts are reconciled.',
+                            'decisions' => [],
+                            'action_items' => [],
+                        ]),
+                    ]]],
+                ]],
+                'usageMetadata' => ['promptTokenCount' => 180, 'candidatesTokenCount' => 45],
+            ], 200),
+        ]);
+
+        $this->artisan('ea:sync-meetstream-transcript', ['--pending' => true])
+            ->expectsOutputToContain('summarized=yes, owner_notified=yes')
+            ->assertExitCode(0);
+
+        $meeting->refresh();
+        $this->assertSame('ms_tx_cron_001', $meeting->transcript_id);
+        $this->assertCount(2, $meeting->transcript_json ?? []);
+        $this->assertSame('Confirm Al Wakrah close.', $meeting->transcript_json[0]['text']);
+        $this->assertNotNull($meeting->summary_sent_to_owner_at);
     }
 }

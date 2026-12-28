@@ -603,16 +603,19 @@ SYS;
     }
 
     /**
-     * Format a Voice Call or Google Meet summary + action items into clean Telegram HTML.
+     * Format a Voice Call or Google Meet summary, action items, and full clean transcript
+     * into Telegram HTML (auto-chunked cleanly under Telegram's 4096-char limit by TelegramBotService).
      *
      * @param  list<array<string, mixed>>  $actionItems
+     * @param  list<array<string, mixed>>  $transcript
      */
     public function formatSummaryForTelegramHtml(
         string $kind,
         string $title,
         string $summary,
         array $actionItems = [],
-        ?string $metaLine = null
+        ?string $metaLine = null,
+        array $transcript = []
     ): string {
         $icon = $kind === 'meeting' ? '🎥' : '🎙️';
         $label = $kind === 'meeting' ? 'Google Meet Brief' : 'Live Voice Call Brief';
@@ -637,6 +640,45 @@ SYS;
                 $urgentTag = (($item['priority'] ?? 'normal') === 'urgent') ? ' 🔥' : '';
                 $opsRef = ! empty($item['ops_task_id']) ? ' <code>[Ops #' . (int) $item['ops_task_id'] . ']</code>' : '';
                 $lines[] = "• {$t}{$urgentTag} — <b>{$owner}</b> ({$scope}){$opsRef}";
+            }
+        }
+
+        // Collapse consecutive micro-turns by the same speaker into clean, readable transcript paragraphs
+        $cleanTurns = [];
+        foreach ($transcript as $turn) {
+            if (! is_array($turn)) {
+                continue;
+            }
+            $speaker = trim((string) ($turn['speaker'] ?? $turn['source'] ?? 'Participant'));
+            if ($speaker === 'model') {
+                $speaker = 'Laleen EA';
+            } elseif ($speaker === 'user') {
+                $speaker = 'Afnan';
+            } elseif ($speaker === '') {
+                $speaker = 'Participant';
+            }
+
+            $text = trim(preg_replace('/\s+/', ' ', (string) ($turn['text'] ?? $turn['transcript'] ?? '')) ?? '');
+            if ($text === '') {
+                continue;
+            }
+
+            $lastIdx = count($cleanTurns) - 1;
+            if ($lastIdx >= 0 && strcasecmp($cleanTurns[$lastIdx]['speaker'], $speaker) === 0) {
+                $cleanTurns[$lastIdx]['text'] .= ' ' . $text;
+            } else {
+                $cleanTurns[] = [
+                    'speaker' => $speaker,
+                    'text' => $text,
+                ];
+            }
+        }
+
+        if (! empty($cleanTurns)) {
+            $lines[] = '';
+            $lines[] = '<b>Full Transcript (' . count($cleanTurns) . ' ' . (count($cleanTurns) === 1 ? 'turn' : 'turns') . ')</b>';
+            foreach ($cleanTurns as $ct) {
+                $lines[] = '<b>' . e($ct['speaker']) . ':</b> ' . e($ct['text']);
             }
         }
 

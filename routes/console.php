@@ -34,3 +34,8 @@ Schedule::command('ea:run-brief evening')
     ->dailyAt('21:30')
     ->timezone('Asia/Qatar')
     ->withoutOverlapping();
+
+// Safety-net sweep for pending MeetStream post-call transcripts (+30s / +90s retry window)
+Schedule::command('ea:sync-meetstream-transcript --pending')
+    ->everyMinute()
+    ->withoutOverlapping();
