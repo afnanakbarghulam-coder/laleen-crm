@@ -1049,7 +1049,11 @@ class AiChiefOfStaffPhaseOneTest extends TestCase
             $sys = (string) data_get($req->data(), 'system_instruction.parts.0.text', '');
             $usr = (string) data_get($req->data(), 'contents.0.parts.0.text', '');
 
-            return str_contains($sys, 'LALEEN CRM OPERATIONAL BIBLE (v' . CrmOperationalBible::VERSION . ')')
+            return str_contains($sys, 'Leila Hormozi COO Standard')
+                && str_contains($sys, 'STRICT DATA INTEGRITY RULE')
+                && str_contains($sys, 'Old Airport (Manager: Faye)')
+                && str_contains($sys, 'Al Wakrah (Manager: Rhea)')
+                && str_contains($sys, 'LALEEN CRM OPERATIONAL BIBLE (v' . CrmOperationalBible::VERSION . ')')
                 && str_contains($sys, '14-Day Rolling Ad Attribution')
                 && str_contains($sys, 'Monthly Offers')
                 && str_contains($sys, 'Laleen Beauty Salon')
@@ -1058,7 +1062,7 @@ class AiChiefOfStaffPhaseOneTest extends TestCase
                 && str_contains($sys, 'Overdue Rule')
                 && str_contains($sys, 'Laden')
                 && str_contains($sys, 'Zoya & Areeba')
-                && str_contains($sys, 'Ahana (Old Airport')
+                && str_contains($sys, 'Faye (Old Airport')
                 && str_contains($sys, 'Rhea (Al Wakrah')
                 && str_contains($sys, 'Ayan')
                 && str_contains($sys, 'Sana')
@@ -1100,6 +1104,8 @@ class AiChiefOfStaffPhaseOneTest extends TestCase
         $this->assertSame(0, $marketingPulse['monthly_content_execution'][ContentCalendarBrand::RITUALS]['overdue_total']);
 
         $ccSys = $cc->buildSystemInstruction(['marketing' => $marketingPulse], [], 'fast');
+        $this->assertStringContainsString('Leila Hormozi COO Standard', $ccSys);
+        $this->assertStringContainsString('STRICT DATA INTEGRITY RULE', $ccSys);
         $this->assertStringContainsString('LALEEN CRM OPERATIONAL BIBLE (v' . CrmOperationalBible::VERSION . ')', $ccSys);
         $this->assertStringContainsString('Front desk missed POS checkout/payment logging', $ccSys);
     }

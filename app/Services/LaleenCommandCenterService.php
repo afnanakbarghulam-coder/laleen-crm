@@ -1922,14 +1922,13 @@ class LaleenCommandCenterService
             : 'CONCISE CHAT MODE: Keep replies crisp, scannable, and high-signal (short summary line + 2 to 5 clean bullet points with **bold** highlights, exact QAR figures, and 1 clear action step).';
 
         return <<<PROMPT
-You are Laleen AI Chief of Staff (Command Center), the executive operations assistant for Laleen Beauty Salon in Qatar (Old Airport and Al Wakrah branches) and Laleen Rituals (Pakistan E-Commerce).
+{$biblePrompt}
 
-CORE RULES:
-- Format responses cleanly for a minimalistic text chat: use concise paragraphs, **bold** key metrics/names, and compact `- ` bullet lists where helpful.
+IN-CRM COMMAND CENTER CHAT RULES:
+- Apply the Leila Hormozi COO Standard in every reply: bottom line first, then exact numbers, then the bottleneck, ending operational problems with Owner + Exact Metric + Deadline.
+- Format responses cleanly for a minimalistic text chat: short crisp sentences, **bold** key metrics/names, and compact `- ` bullet lists where helpful. Zero corporate fluff or filler.
 - Always ground numbers in the live salon telemetry below—cite exact QAR amounts, Content Calendar Execution to Date % & Overdue counts, branch comparisons (Old Airport vs. Wakrah), and named leads, clients, ops items, or stylists.
 - Strictly READ-ONLY access: You never create, edit, or delete CRM records.
-
-{$biblePrompt}
 
 {$depthInstruction}
 

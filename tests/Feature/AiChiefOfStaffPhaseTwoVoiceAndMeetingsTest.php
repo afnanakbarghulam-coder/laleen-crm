@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Jobs\FinalizeMeetStreamTranscriptJob;
 use App\Models\AiEaMeeting;
 use App\Models\AiEaVoiceSession;
 use App\Models\Appointment;
@@ -17,6 +18,8 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request as HttpClientRequest;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Queue;
 use Tests\TestCase;
 
 class AiChiefOfStaffPhaseTwoVoiceAndMeetingsTest extends TestCase
@@ -157,6 +160,11 @@ class AiChiefOfStaffPhaseTwoVoiceAndMeetingsTest extends TestCase
                 && ($body['store'] ?? null) === false
                 && data_get($body, 'generation_config.thinking_level') === 'low'
                 && data_get($body, 'generation_config.speech_config.0.voice') === 'Nika'
+                && str_contains($sys, 'Leila Hormozi COO Standard')
+                && str_contains($sys, 'STRICT DATA INTEGRITY RULE')
+                && str_contains($sys, "I don't have live access to that number on this call yet.")
+                && str_contains($sys, 'Old Airport (Manager: Faye)')
+                && str_contains($sys, 'Al Wakrah (Manager: Rhea)')
                 && str_contains($sys, 'LALEEN CRM OPERATIONAL BIBLE (v' . CrmOperationalBible::VERSION . ')')
                 && str_contains($sys, 'NEVER read markdown, asterisks')
                 && in_array('get_live_ops_audit', $toolNames, true)
@@ -736,5 +744,264 @@ class AiChiefOfStaffPhaseTwoVoiceAndMeetingsTest extends TestCase
         Http::assertSent(fn (HttpClientRequest $req) => str_contains($req->url(), '/sendMessage')
             && (int) ($req->data()['chat_id'] ?? 0) === 9171548773
             && str_contains((string) ($req->data()['text'] ?? ''), 'MeetStream MIA (Sulafat) active'));
+    }
+
+    /**
+     * Test 5: Post-meeting transcript timing race — `bot.done` arriving while `getTranscript()`
+     * returns HTTP 202 (and missing `transcript_id` discovered via `/bots/{id}/detail`) updates
+     * status to completed (`done`), schedules delayed fallback check, and does NOT send a premature
+     * empty brief. Subsequent `transcription.processed` fetches diarized lines, runs Gemini, and
+     * delivers the real brief to Owner DM.
+     */
+    public function test_meetstream_bot_done_waits_for_202_transcript_and_summarizes_on_transcription_processed(): void
+    {
+        Queue::fake();
+
+        $webhookSecret = 'whsec_race_test_999';
+        config()->set('services.meetstream.api_key', 'test-meetstream-api-key-777');
+        config()->set('services.meetstream.webhook_secret', $webhookSecret);
+        config()->set('services.meetstream.base_url', 'https://api.meetstream.ai/api/v1');
+        config()->set('services.telegram.bot_token', '999999:FAKE_TOKEN');
+        config()->set('services.gemini.key', 'test-gemini-key-123');
+        config()->set('services.gemini.api_key', 'test-gemini-key-123');
+
+        TelegramConfig::create([
+            'owner_chat_id' => 9171548773,
+            'bot_enabled' => true,
+        ]);
+
+        // Meeting starts with NO transcript_id stored yet (simulating create_bot returning bot_id only)
+        $meeting = AiEaMeeting::create([
+            'created_by' => $this->admin->id,
+            'meet_url' => 'https://meet.google.com/race-cond-xyz',
+            'title' => 'Old Airport Weekly Ops',
+            'status' => AiEaMeeting::STATUS_IN_CALL,
+            'provider' => 'meetstream',
+            'recall_bot_id' => 'ms_bot_race_001',
+            'transcript_id' => null,
+            'auto_create_ops_tasks' => false,
+            'voice_enabled' => true,
+        ]);
+
+        Http::fake([
+            'api.meetstream.ai/api/v1/bots/ms_bot_race_001/detail' => Http::response([
+                'bot_id' => 'ms_bot_race_001',
+                'data' => [
+                    'transcript_id' => 'ms_tx_race_001',
+                ],
+            ], 200),
+            'api.meetstream.ai/api/v1/transcript/ms_tx_race_001/get_transcript' => Http::sequence()
+                ->push(['detail' => 'Transcript is still being processed'], 202)
+                ->push([
+                    'data' => [
+                        'transcript' => [
+                            [
+                                'participant' => ['name' => 'Afnan'],
+                                'words' => [['text' => 'Ahana'], ['text' => 'check'], ['text' => 'POS'], ['text' => 'settlements'], ['text' => 'tonight.']],
+                            ],
+                            [
+                                'speaker' => 'Ahana',
+                                'transcript' => 'Confirmed, I will log all 6 pending Old Airport checkouts before 9 PM.',
+                                'start_time' => 11.5,
+                            ],
+                        ],
+                    ],
+                ], 200),
+            'api.telegram.org/*' => Http::response(['ok' => true, 'result' => ['message_id' => 980]], 200),
+            'generativelanguage.googleapis.com/v1beta/models/gemini-4-neon:generateContent*' => Http::response([
+                'candidates' => [[
+                    'content' => ['parts' => [[
+                        'text' => json_encode([
+                            'summary' => 'Old Airport Weekly Ops confirmed Ahana will reconcile all 6 unpaid POS checkouts before 9 PM AST.',
+                            'decisions' => ['Zero unpaid completed bookings allowed after 9 PM close'],
+                            'action_items' => [
+                                ['title' => 'Reconcile 6 pending Old Airport POS checkouts', 'owner' => 'Ahana', 'scope' => 'Old Airport', 'priority' => 'urgent'],
+                            ],
+                        ]),
+                    ]]],
+                ]],
+                'usageMetadata' => ['promptTokenCount' => 320, 'candidatesTokenCount' => 95],
+            ], 200),
+        ]);
+
+        $postSigned = function (array $payload) use ($webhookSecret) {
+            $raw = json_encode($payload, JSON_UNESCAPED_SLASHES);
+            $sig = 'sha256=' . hash_hmac('sha256', $raw, $webhookSecret);
+
+            return $this->call(
+                'POST',
+                '/api/webhooks/meetstream',
+                [],
+                [],
+                [],
+                [
+                    'CONTENT_TYPE' => 'application/json',
+                    'HTTP_ACCEPT' => 'application/json',
+                    'HTTP_X_MEETSTREAM_SIGNATURE' => $sig,
+                ],
+                $raw
+            );
+        };
+
+        // 1. `bot.done` arrives FIRST while MeetStream transcript is HTTP 202
+        $postSigned([
+            'event' => 'bot.done',
+            'bot_id' => 'ms_bot_race_001',
+        ])
+            ->assertOk()
+            ->assertJsonPath('status', AiEaMeeting::STATUS_DONE)
+            ->assertJsonPath('transcript_ready', false)
+            ->assertJsonPath('summarized', false)
+            ->assertJsonPath('owner_notified', false);
+
+        $meeting->refresh();
+        // Status updated to Completed (`done`), `transcript_id` backfilled via `/detail`, NO premature summary/DM
+        $this->assertSame(AiEaMeeting::STATUS_DONE, $meeting->status);
+        $this->assertSame('ms_tx_race_001', $meeting->transcript_id);
+        $this->assertNull($meeting->summary);
+        $this->assertNull($meeting->summary_sent_to_owner_at);
+
+        // Delayed fallback job scheduled (~45s) and ZERO Gemini / Telegram calls fired prematurely
+        Queue::assertPushed(FinalizeMeetStreamTranscriptJob::class, fn ($job) => $job->meetingId === $meeting->id && $job->delay !== null);
+        Http::assertNotSent(fn (HttpClientRequest $req) => str_contains($req->url(), 'generativelanguage.googleapis.com'));
+        Http::assertNotSent(fn (HttpClientRequest $req) => str_contains($req->url(), 'api.telegram.org'));
+
+        // 2. Subsequent `transcription.processed` arrives (with nested `data.transcript.id`) -> fetches real lines, summarizes & sends Owner DM
+        $postSigned([
+            'event' => 'transcription.processed',
+            'data' => [
+                'bot_id' => 'ms_bot_race_001',
+                'transcript' => [
+                    'id' => 'ms_tx_race_001',
+                ],
+            ],
+        ])
+            ->assertOk()
+            ->assertJsonPath('status', AiEaMeeting::STATUS_DONE)
+            ->assertJsonPath('transcript_turns', 2)
+            ->assertJsonPath('summarized', true)
+            ->assertJsonPath('owner_notified', true);
+
+        $meeting->refresh();
+        $this->assertCount(2, $meeting->transcript_json ?? []);
+        $this->assertStringContainsString('reconcile all 6 unpaid POS checkouts', (string) $meeting->summary);
+        $this->assertNotNull($meeting->summary_sent_to_owner_at);
+
+        Http::assertSent(fn (HttpClientRequest $req) => str_contains($req->url(), '/sendMessage')
+            && (int) ($req->data()['chat_id'] ?? 0) === 9171548773
+            && str_contains((string) ($req->data()['text'] ?? ''), 'Old Airport Weekly Ops'));
+    }
+
+    /**
+     * Test 6: HTTP 200 transcript with 0 parsed lines logs keys-only structure (zero PII),
+     * does NOT send a premature empty brief on `bot.done`, and `bot.transcriptionready` cleanly
+     * supersedes any prior empty-transcript fallback summary once real lines arrive.
+     */
+    public function test_meetstream_logs_pii_free_shape_on_empty_200_and_supersedes_empty_summary(): void
+    {
+        Queue::fake();
+        Log::spy();
+
+        config()->set('services.meetstream.api_key', 'test-meetstream-api-key-777');
+        config()->set('services.meetstream.webhook_secret', '');
+        config()->set('services.meetstream.base_url', 'https://api.meetstream.ai/api/v1');
+        config()->set('services.telegram.bot_token', '999999:FAKE_TOKEN');
+        config()->set('services.gemini.key', 'test-gemini-key-123');
+        config()->set('services.gemini.api_key', 'test-gemini-key-123');
+
+        TelegramConfig::create([
+            'owner_chat_id' => 9171548773,
+            'bot_enabled' => true,
+        ]);
+
+        $meeting = AiEaMeeting::create([
+            'created_by' => $this->admin->id,
+            'meet_url' => 'https://meet.google.com/shape-check-abc',
+            'title' => 'Content Alignment Sync',
+            'status' => AiEaMeeting::STATUS_IN_CALL,
+            'provider' => 'meetstream',
+            'recall_bot_id' => 'ms_bot_shape_001',
+            'transcript_id' => null,
+        ]);
+
+        Http::fake([
+            'api.meetstream.ai/api/v1/transcript/ms_tx_shape_001/get_transcript' => Http::sequence()
+                ->push([
+                    'unexpected_envelope' => [
+                        ['private_note' => 'TOP_SECRET_PII_DO_NOT_LOG'],
+                    ],
+                ], 200)
+                ->push([
+                    [
+                        'speaker' => 'Afnan',
+                        'transcript' => 'Publish all 4 Laleen Rituals stories by 6 PM PKT.',
+                        'start_time' => 3.0,
+                    ],
+                ], 200),
+            'api.telegram.org/*' => Http::response(['ok' => true, 'result' => ['message_id' => 981]], 200),
+            'generativelanguage.googleapis.com/v1beta/models/gemini-4-neon:generateContent*' => Http::response([
+                'candidates' => [[
+                    'content' => ['parts' => [[
+                        'text' => json_encode([
+                            'summary' => 'Content Alignment Sync locked the 6 PM PKT publishing deadline for Laleen Rituals.',
+                            'decisions' => ['All 4 Rituals stories go live by 6 PM PKT'],
+                            'action_items' => [],
+                        ]),
+                    ]]],
+                ]],
+                'usageMetadata' => ['promptTokenCount' => 210, 'candidatesTokenCount' => 60],
+            ], 200),
+        ]);
+
+        // 1. `bot.done` provides `data.transcript.id`, gets HTTP 200 with 0 parsed lines -> logs keys-only shape, skips empty brief
+        $this->postJson('/api/webhooks/meetstream', [
+            'event' => 'bot.done',
+            'bot_id' => 'ms_bot_shape_001',
+            'data' => [
+                'transcript' => ['id' => 'ms_tx_shape_001'],
+            ],
+        ])
+            ->assertOk()
+            ->assertJsonPath('status', AiEaMeeting::STATUS_DONE)
+            ->assertJsonPath('summarized', false)
+            ->assertJsonPath('owner_notified', false);
+
+        $meeting->refresh();
+        $this->assertSame('ms_tx_shape_001', $meeting->transcript_id);
+        $this->assertNull($meeting->summary);
+
+        // Verify raw shape was logged with keys only and ZERO PII text leaked
+        Log::shouldHaveReceived('warning')
+            ->once()
+            ->withArgs(function (string $message, array $context) {
+                $encoded = json_encode($context);
+
+                return str_contains($message, 'HTTP 200 with 0 parsed lines')
+                    && ($context['transcript_id'] ?? null) === 'ms_tx_shape_001'
+                    && str_contains($encoded, 'unexpected_envelope')
+                    && str_contains($encoded, 'private_note')
+                    && ! str_contains($encoded, 'TOP_SECRET_PII_DO_NOT_LOG');
+            });
+
+        // 2. Even if an empty fallback summary existed, `bot.transcriptionready` supersedes it with the real transcript & resends Owner DM
+        $meeting->update([
+            'summary' => 'Meeting ended with no recorded transcript lines.',
+            'transcript_json' => [],
+            'summary_sent_to_owner_at' => now()->subMinute(),
+        ]);
+
+        $this->postJson('/api/webhooks/meetstream', [
+            'event' => 'bot.transcriptionready',
+            'bot_id' => 'ms_bot_shape_001',
+        ])
+            ->assertOk()
+            ->assertJsonPath('transcript_turns', 1)
+            ->assertJsonPath('summarized', true)
+            ->assertJsonPath('owner_notified', true);
+
+        $meeting->refresh();
+        $this->assertStringContainsString('6 PM PKT publishing deadline', (string) $meeting->summary);
+        Http::assertSent(fn (HttpClientRequest $req) => str_contains($req->url(), '/sendMessage')
+            && str_contains((string) ($req->data()['text'] ?? ''), '6 PM PKT publishing deadline'));
     }
 }

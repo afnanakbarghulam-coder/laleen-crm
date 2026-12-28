@@ -2,6 +2,7 @@
 
 namespace App\Services\Ea;
 
+use App\Jobs\FinalizeMeetStreamTranscriptJob;
 use App\Models\AiEaLog;
 use App\Models\AiEaMeeting;
 use App\Models\OpsActionItem;
@@ -343,7 +344,15 @@ class MeetStreamService
             }
 
             $json = is_array($resp->json()) ? $resp->json() : [];
-            $tid = trim((string) ($json['transcript_id'] ?? data_get($json, 'data.transcript_id', '')));
+            $tid = trim((string) (
+                data_get($json, 'data.transcript_id')
+                ?? ($json['transcript_id'] ?? null)
+                ?? data_get($json, 'data.transcript.id')
+                ?? data_get($json, 'transcript.id')
+                ?? data_get($json, 'recording.transcript_id')
+                ?? data_get($json, 'data.recording.transcript_id')
+                ?? ''
+            ));
 
             return [
                 'ok' => true,
@@ -358,38 +367,49 @@ class MeetStreamService
     /**
      * Fetch diarized transcript by `transcript_id` (`GET /transcript/{transcript_id}/get_transcript`).
      * HTTP `202` means still processing (not an error); HTTP `200` returns normalized turns.
+     * Logs the raw JSON key structure (no PII/values) whenever HTTP `200` yields 0 parsed lines.
      *
-     * @return array{ok: bool, ready: bool, segments: list<array{speaker: string, text: string, timestamp: string|null}>, error: string|null}
+     * @return array{ok: bool, ready: bool, http_status: int|null, segments: list<array{speaker: string, text: string, timestamp: string|null}>, error: string|null}
      */
     public function getTranscript(string $transcriptId): array
     {
         if (! $this->isConfigured() || trim($transcriptId) === '') {
-            return ['ok' => false, 'ready' => false, 'segments' => [], 'error' => 'MeetStream API key or transcript_id missing.'];
+            return ['ok' => false, 'ready' => false, 'http_status' => null, 'segments' => [], 'error' => 'MeetStream API key or transcript_id missing.'];
         }
 
         try {
             $resp = $this->httpClient()->get($this->baseUrl() . '/transcript/' . urlencode($transcriptId) . '/get_transcript');
 
             if ($resp->status() === 202) {
-                return ['ok' => true, 'ready' => false, 'segments' => [], 'error' => null];
+                return ['ok' => true, 'ready' => false, 'http_status' => 202, 'segments' => [], 'error' => null];
             }
 
             if (! $resp->successful()) {
-                return ['ok' => false, 'ready' => false, 'segments' => [], 'error' => 'HTTP ' . $resp->status()];
+                return ['ok' => false, 'ready' => false, 'http_status' => $resp->status(), 'segments' => [], 'error' => 'HTTP ' . $resp->status()];
             }
 
-            $segments = $this->normalizeTranscriptPayload($resp->json());
+            $rawJson = $resp->json();
+            $segments = $this->normalizeTranscriptPayload($rawJson);
+
+            if (empty($segments)) {
+                Log::warning('MeetStream get_transcript returned HTTP 200 with 0 parsed lines.', [
+                    'transcript_id' => $transcriptId,
+                    'http_status' => $resp->status(),
+                    'response_shape' => $this->describeJsonShape($rawJson),
+                ]);
+            }
 
             return [
                 'ok' => true,
                 'ready' => true,
+                'http_status' => $resp->status(),
                 'segments' => $segments,
                 'error' => null,
             ];
         } catch (Throwable $e) {
             Log::warning('MeetStreamService get_transcript failed.', ['transcript_id' => $transcriptId, 'error' => $e->getMessage()]);
 
-            return ['ok' => false, 'ready' => false, 'segments' => [], 'error' => $e->getMessage()];
+            return ['ok' => false, 'ready' => false, 'http_status' => null, 'segments' => [], 'error' => $e->getMessage()];
         }
     }
 
@@ -462,11 +482,7 @@ class MeetStreamService
             ?? data_get($payload, 'data.bot.id')
             ?? ''
         ));
-        $transcriptId = trim((string) (
-            $payload['transcript_id']
-            ?? data_get($payload, 'data.transcript_id')
-            ?? ''
-        ));
+        $transcriptId = self::extractTranscriptId($payload);
         $crmMeetingId = data_get($payload, 'custom_attributes.crm_meeting_id')
             ?? data_get($payload, 'data.custom_attributes.crm_meeting_id')
             ?? ($payload['meeting_id'] ?? null);
@@ -495,7 +511,7 @@ class MeetStreamService
         if ($botId !== '' && ! $meeting->recall_bot_id) {
             $meeting->recall_bot_id = $botId;
         }
-        if ($transcriptId !== '' && Schema::hasColumn('ai_ea_meetings', 'transcript_id')) {
+        if ($transcriptId !== '' && Schema::hasColumn('ai_ea_meetings', 'transcript_id') && empty($meeting->transcript_id)) {
             $meeting->transcript_id = $transcriptId;
         }
 
@@ -534,27 +550,28 @@ class MeetStreamService
 
         $meeting->save();
 
-        // Trigger post-meeting transcript fetch + Gemini brief + Owner DM ONCE when ready
-        $isTerminalReady = in_array($eventName, ['transcription.processed', 'bot.transcriptionready', 'bot.done'], true);
+        // Trigger post-meeting transcript fetch + Gemini brief + Owner DM safely without premature empty briefs
+        $isTranscriptionEvent = in_array($eventName, ['transcription.processed', 'bot.transcriptionready'], true);
+        $isBotDoneEvent = $eventName === 'bot.done';
+        $isTerminalReady = $isTranscriptionEvent || $isBotDoneEvent;
+
+        $existingTranscript = is_array($meeting->transcript_json) ? $meeting->transcript_json : [];
+        $hasPriorEmptySummary = ! empty($meeting->summary) && empty($existingTranscript);
+        $shouldAttemptSummary = $isTerminalReady && (
+            empty($meeting->summary)
+            || ($isTranscriptionEvent && $hasPriorEmptySummary)
+        );
+
         $summarized = false;
         $ownerNotified = false;
         $createdTasksCount = 0;
 
-        if ($isTerminalReady && empty($meeting->summary)) {
+        if ($shouldAttemptSummary) {
             $meeting->update(['ended_at' => $meeting->ended_at ?: now()]);
 
-            $resolvedTranscriptId = $meeting->transcript_id ?: ($transcriptId !== '' ? $transcriptId : null);
-            if (! $resolvedTranscriptId && $meeting->recall_bot_id) {
-                $detail = $this->getBotDetail($meeting->recall_bot_id);
-                if (! empty($detail['transcript_id'])) {
-                    $resolvedTranscriptId = $detail['transcript_id'];
-                    if (Schema::hasColumn('ai_ea_meetings', 'transcript_id')) {
-                        $meeting->update(['transcript_id' => $resolvedTranscriptId]);
-                    }
-                }
-            }
-
-            $transcript = is_array($meeting->transcript_json) ? $meeting->transcript_json : [];
+            $resolvedTranscriptId = $this->resolveTranscriptIdForMeeting($meeting, $transcriptId);
+            $transcript = $existingTranscript;
+            $transcriptStillProcessing = false;
 
             // Prefer fresh diarized transcript fetched from MeetStream API
             if ($resolvedTranscriptId) {
@@ -562,20 +579,9 @@ class MeetStreamService
                 if ($txRes['ok'] && $txRes['ready'] && ! empty($txRes['segments'])) {
                     $transcript = $txRes['segments'];
                     $meeting->update(['transcript_json' => $transcript]);
-                } elseif ($txRes['ok'] && ! $txRes['ready'] && $eventName === 'bot.done') {
-                    // HTTP 202: transcript still processing — keep status `processing` so `transcription.processed` summarizes cleanly
-                    $meeting->update(['status' => AiEaMeeting::STATUS_PROCESSING]);
-
-                    return [
-                        'ok' => true,
-                        'meeting_id' => $meeting->id,
-                        'event' => $eventName,
-                        'status' => AiEaMeeting::STATUS_PROCESSING,
-                        'transcript_ready' => false,
-                        'summarized' => false,
-                        'owner_notified' => false,
-                        'created_ops_tasks' => 0,
-                    ];
+                } elseif ($txRes['ok'] && ! $txRes['ready']) {
+                    // HTTP 202: MeetStream is still processing the transcript
+                    $transcriptStillProcessing = true;
                 }
             }
 
@@ -590,28 +596,51 @@ class MeetStreamService
                 }
             }
 
-            $summaryRes = $this->geminiEa->generateCallOrMeetingSummary(
-                kind: 'meeting',
-                title: $meeting->title,
-                transcript: $transcript,
-                channel: AiEaLog::CHANNEL_DM
-            );
+            // Never generate or send a premature "no recorded transcript lines" brief on `bot.done`
+            // (or whenever MeetStream explicitly reports HTTP 202 still processing).
+            // Leave `summary` & `summary_sent_to_owner_at` unset so `transcription.processed` /
+            // `bot.transcriptionready` (or the 45s delayed fallback check) delivers the real brief.
+            if (empty($transcript) && ($isBotDoneEvent || $transcriptStillProcessing)) {
+                $this->scheduleDelayedTranscriptFallback($meeting);
 
-            $meeting->update([
-                'status' => AiEaMeeting::STATUS_DONE,
-                'summary' => $summaryRes['summary'],
-                'action_items_json' => $summaryRes['action_items'],
-                'ended_at' => $meeting->ended_at ?: now(),
-            ]);
-            $summarized = true;
-
-            if ($meeting->auto_create_ops_tasks && ! empty($summaryRes['action_items'])) {
-                $opsRes = $this->createOpsTasksFromMeeting($meeting->fresh());
-                $createdTasksCount = $opsRes['created_count'];
+                return [
+                    'ok' => true,
+                    'meeting_id' => $meeting->id,
+                    'event' => $eventName,
+                    'status' => $meeting->status,
+                    'transcript_ready' => false,
+                    'transcript_turns' => 0,
+                    'summarized' => false,
+                    'owner_notified' => false,
+                    'created_ops_tasks' => 0,
+                ];
             }
 
-            $tgRes = $this->sendSummaryToTelegram($meeting->fresh());
-            $ownerNotified = $tgRes['owner_sent'];
+            // If we already had an empty-transcript fallback summary and `transcription.processed`
+            // still produced 0 lines, avoid resending a duplicate empty brief.
+            if (empty($transcript) && $hasPriorEmptySummary) {
+                return [
+                    'ok' => true,
+                    'meeting_id' => $meeting->id,
+                    'event' => $eventName,
+                    'status' => $meeting->status,
+                    'transcript_ready' => true,
+                    'transcript_turns' => 0,
+                    'summarized' => false,
+                    'owner_notified' => false,
+                    'created_ops_tasks' => 0,
+                ];
+            }
+
+            $finalized = $this->generateAndDeliverMeetingBrief(
+                meeting: $meeting,
+                transcript: $transcript,
+                forceRedeliver: $hasPriorEmptySummary && ! empty($transcript)
+            );
+
+            $summarized = $finalized['summarized'];
+            $ownerNotified = $finalized['owner_notified'];
+            $createdTasksCount = $finalized['created_ops_tasks'];
         }
 
         return [
@@ -619,9 +648,162 @@ class MeetStreamService
             'meeting_id' => $meeting->id,
             'event' => $eventName,
             'status' => $meeting->status,
-            'transcript_turns' => count(is_array($meeting->transcript_json) ? $meeting->transcript_json : []),
+            'transcript_turns' => count(is_array($meeting->fresh()?->transcript_json) ? $meeting->fresh()->transcript_json : []),
             'summarized' => $summarized,
             'owner_notified' => $ownerNotified,
+            'created_ops_tasks' => $createdTasksCount,
+        ];
+    }
+
+    /**
+     * Extract `transcript_id` from any MeetStream webhook payload shape
+     * (`data.transcript_id ?? transcript_id ?? data.transcript.id ?? transcript.id`).
+     *
+     * @param  array<string, mixed>  $payload
+     */
+    public static function extractTranscriptId(array $payload): string
+    {
+        return trim((string) (
+            data_get($payload, 'data.transcript_id')
+            ?? ($payload['transcript_id'] ?? null)
+            ?? data_get($payload, 'data.transcript.id')
+            ?? data_get($payload, 'transcript.id')
+            ?? ''
+        ));
+    }
+
+    /**
+     * Resolve `transcript_id` from meeting record, webhook payload, or `GET /bots/{bot_id}/detail` fallback,
+     * persisting it onto `$meeting->transcript_id` whenever discovered.
+     */
+    protected function resolveTranscriptIdForMeeting(AiEaMeeting $meeting, string $webhookTranscriptId = ''): ?string
+    {
+        $resolved = trim((string) ($meeting->transcript_id ?: $webhookTranscriptId));
+
+        if ($resolved === '' && $meeting->recall_bot_id) {
+            $detail = $this->getBotDetail($meeting->recall_bot_id);
+            if (! empty($detail['transcript_id'])) {
+                $resolved = trim((string) $detail['transcript_id']);
+            }
+        }
+
+        if ($resolved !== '' && Schema::hasColumn('ai_ea_meetings', 'transcript_id') && empty($meeting->transcript_id)) {
+            $meeting->update(['transcript_id' => $resolved]);
+        }
+
+        return $resolved !== '' ? $resolved : null;
+    }
+
+    /**
+     * Delayed fallback check (45s after `bot.done`) run by `FinalizeMeetStreamTranscriptJob`.
+     * No-ops if `transcription.processed` already summarized the meeting with a real transcript.
+     *
+     * @return array{ok: bool, skipped: bool, summarized: bool, owner_notified: bool, created_ops_tasks: int}
+     */
+    public function finalizePendingMeetingTranscript(int $meetingId, int $attempt = 1): array
+    {
+        $meeting = AiEaMeeting::find($meetingId);
+        if (! $meeting) {
+            return ['ok' => true, 'skipped' => true, 'summarized' => false, 'owner_notified' => false, 'created_ops_tasks' => 0];
+        }
+
+        $existingTranscript = is_array($meeting->transcript_json) ? $meeting->transcript_json : [];
+        if (! empty($meeting->summary) && ! empty($existingTranscript)) {
+            return ['ok' => true, 'skipped' => true, 'summarized' => false, 'owner_notified' => false, 'created_ops_tasks' => 0];
+        }
+
+        $resolvedTranscriptId = $this->resolveTranscriptIdForMeeting($meeting);
+        $transcript = $existingTranscript;
+        $stillProcessing = false;
+
+        if ($resolvedTranscriptId) {
+            $txRes = $this->getTranscript($resolvedTranscriptId);
+            if ($txRes['ok'] && $txRes['ready'] && ! empty($txRes['segments'])) {
+                $transcript = $txRes['segments'];
+                $meeting->update(['transcript_json' => $transcript]);
+            } elseif ($txRes['ok'] && ! $txRes['ready']) {
+                $stillProcessing = true;
+            }
+        }
+
+        // If MeetStream still reports HTTP 202 on first delayed attempt, wait one more 45s cycle
+        if (empty($transcript) && $stillProcessing && $attempt < 2) {
+            $this->scheduleDelayedTranscriptFallback($meeting, $attempt + 1);
+
+            return ['ok' => true, 'skipped' => true, 'summarized' => false, 'owner_notified' => false, 'created_ops_tasks' => 0];
+        }
+
+        if (empty($transcript) && ! empty($meeting->summary)) {
+            return ['ok' => true, 'skipped' => true, 'summarized' => false, 'owner_notified' => false, 'created_ops_tasks' => 0];
+        }
+
+        $res = $this->generateAndDeliverMeetingBrief(
+            meeting: $meeting,
+            transcript: $transcript,
+            forceRedeliver: ! empty($meeting->summary) && ! empty($transcript)
+        );
+
+        return array_merge(['ok' => true, 'skipped' => false], $res);
+    }
+
+    /**
+     * Dispatch a 45-second delayed fallback check when an async queue connection is active
+     * (never executes synchronously inline during `bot.done` when `QUEUE_CONNECTION=sync`).
+     */
+    protected function scheduleDelayedTranscriptFallback(AiEaMeeting $meeting, int $attempt = 1): void
+    {
+        $queueDriver = (string) config('queue.default', 'sync');
+        $isFakeQueue = app()->bound('queue') && app('queue') instanceof \Illuminate\Support\Testing\Fakes\QueueFake;
+
+        if ($queueDriver === 'sync' && ! $isFakeQueue) {
+            return;
+        }
+
+        try {
+            FinalizeMeetStreamTranscriptJob::dispatch($meeting->id, $attempt)
+                ->delay(now()->addSeconds(45));
+        } catch (Throwable $e) {
+            Log::warning('Could not schedule MeetStream delayed transcript fallback job.', [
+                'meeting_id' => $meeting->id,
+                'error' => $e->getMessage(),
+            ]);
+        }
+    }
+
+    /**
+     * Generate the Gemini Executive Meeting Brief, save summary/action items, optionally create Ops tasks,
+     * and deliver to Owner DM (+ optional HQ topic).
+     *
+     * @param  list<array{speaker: string, text: string, timestamp: string|null}>  $transcript
+     * @return array{summarized: bool, owner_notified: bool, created_ops_tasks: int}
+     */
+    protected function generateAndDeliverMeetingBrief(AiEaMeeting $meeting, array $transcript, bool $forceRedeliver = false): array
+    {
+        $summaryRes = $this->geminiEa->generateCallOrMeetingSummary(
+            kind: 'meeting',
+            title: $meeting->title,
+            transcript: $transcript,
+            channel: AiEaLog::CHANNEL_DM
+        );
+
+        $meeting->update([
+            'status' => AiEaMeeting::STATUS_DONE,
+            'summary' => $summaryRes['summary'],
+            'action_items_json' => $summaryRes['action_items'],
+            'ended_at' => $meeting->ended_at ?: now(),
+        ]);
+
+        $createdTasksCount = 0;
+        if ($meeting->auto_create_ops_tasks && ! empty($summaryRes['action_items'])) {
+            $opsRes = $this->createOpsTasksFromMeeting($meeting->fresh());
+            $createdTasksCount = $opsRes['created_count'];
+        }
+
+        $tgRes = $this->sendSummaryToTelegram($meeting->fresh(), force: $forceRedeliver);
+
+        return [
+            'summarized' => true,
+            'owner_notified' => $tgRes['owner_sent'],
             'created_ops_tasks' => $createdTasksCount,
         ];
     }
@@ -762,7 +944,7 @@ class MeetStreamService
 
     /**
      * Normalize MeetStream diarized transcript payload into `{speaker, text, timestamp}` turns.
-     * Supports BOTH MeetStream formats:
+     * Supports BOTH MeetStream formats and nested wrapper envelopes:
      *  - Modern: `participant.name` + `words[].text` joined
      *  - Legacy: `{speaker, transcript, start_time}` or `{speaker, text}`
      *
@@ -775,13 +957,27 @@ class MeetStreamService
             return [];
         }
 
-        // Unwrap envelope keys (`transcript`, `segments`, `results`, `data`) if present
+        // Unwrap up to 3 layers of envelope keys (`data`, `transcript`, `segments`, `utterances`, `results`, `items`, `captions`, `lines`)
         $list = $raw;
-        foreach (['transcript', 'segments', 'results', 'data'] as $wrapper) {
-            if (isset($raw[$wrapper]) && is_array($raw[$wrapper]) && array_is_list($raw[$wrapper])) {
-                $list = $raw[$wrapper];
+        for ($depth = 0; $depth < 3; $depth++) {
+            if (! is_array($list) || array_is_list($list)) {
                 break;
             }
+            $unwrapped = false;
+            foreach (['transcript', 'segments', 'utterances', 'results', 'items', 'captions', 'lines', 'data'] as $wrapper) {
+                if (isset($list[$wrapper]) && is_array($list[$wrapper])) {
+                    $list = $list[$wrapper];
+                    $unwrapped = true;
+                    break;
+                }
+            }
+            if (! $unwrapped) {
+                break;
+            }
+        }
+
+        if (! is_array($list) || ! array_is_list($list)) {
+            return [];
         }
 
         $out = [];
@@ -792,10 +988,17 @@ class MeetStreamService
 
             $speaker = trim((string) (
                 data_get($entry, 'participant.name')
-                ?? ($entry['speaker'] ?? $entry['speaker_name'] ?? 'Participant')
+                ?? ($entry['speaker'] ?? $entry['speaker_name'] ?? $entry['speaker_label'] ?? $entry['participant_name'] ?? 'Participant')
             ));
 
-            $text = trim((string) ($entry['transcript'] ?? $entry['text'] ?? ''));
+            $text = trim((string) (
+                $entry['transcript']
+                ?? $entry['text']
+                ?? $entry['utterance']
+                ?? $entry['content']
+                ?? $entry['sentence']
+                ?? ''
+            ));
             if ($text === '' && is_array($entry['words'] ?? null)) {
                 $words = array_map(
                     static fn ($w) => is_array($w) ? trim((string) ($w['text'] ?? $w['word'] ?? '')) : trim((string) $w),
@@ -818,5 +1021,50 @@ class MeetStreamService
         }
 
         return $out;
+    }
+
+    /**
+     * Build a PII-free structural summary (keys and types only — never raw values/transcript text)
+     * for diagnostic logging when `getTranscript()` returns HTTP 200 with 0 parsed lines.
+     */
+    protected function describeJsonShape(mixed $value, int $depth = 0): mixed
+    {
+        if ($value === null) {
+            return 'null';
+        }
+        if (is_bool($value)) {
+            return 'bool';
+        }
+        if (is_int($value) || is_float($value)) {
+            return 'number';
+        }
+        if (is_string($value)) {
+            return 'string(len=' . strlen($value) . ')';
+        }
+        if (! is_array($value)) {
+            return gettype($value);
+        }
+        if ($depth >= 3) {
+            return array_is_list($value) ? ('list(' . count($value) . ')') : ('object(' . count($value) . ' keys)');
+        }
+        if (array_is_list($value)) {
+            $count = count($value);
+            if ($count === 0) {
+                return 'list(0)';
+            }
+
+            return [
+                '__type' => 'list',
+                '__count' => $count,
+                '__first_item' => $this->describeJsonShape($value[0], $depth + 1),
+            ];
+        }
+
+        $shape = [];
+        foreach (array_slice($value, 0, 20, true) as $k => $v) {
+            $shape[(string) $k] = $this->describeJsonShape($v, $depth + 1);
+        }
+
+        return $shape;
     }
 }

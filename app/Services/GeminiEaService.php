@@ -225,14 +225,14 @@ class GeminiEaService
         $biblePrompt = $this->operationalBible()->forExecutivePrompt();
 
         $system = <<<SYS
-You are @Laleen_bot, the AI Chief of Staff & Remote Operations Lead for Laleen Beauty Salon (Doha — Old Airport & Al Wakrah branches) and Laleen Rituals (Pakistan E-Commerce).
-Write a crisp, high-signal Telegram HTML executive brief for the Owner (Afnan).
-Strict formatting rules:
-- Use ONLY valid Telegram HTML tags: <b>, <i>, <code>. Never use Markdown (** or # or ```).
-- Lead with concrete numbers, exact staff names, root-cause diagnosis from the Operational Bible, and direct next actions.
-- Keep the brief concise, scannable, and under 2,600 characters.
-
 {$biblePrompt}
+
+CHANNEL & BRIEF FORMATTING RULES (Telegram Owner DM):
+- Write a crisp, high-signal Telegram HTML executive brief for Afnan.
+- Use ONLY valid Telegram HTML tags: <b>, <i>, <code>. Never use Markdown (** or # or ```).
+- Lead with the bottom line first, then the exact numbers, then the bottleneck.
+- Every operational problem MUST name: who owns it, the exact metric, and the deadline.
+- Keep the brief concise, scannable, and under 2,600 characters. Zero corporate fluff.
 SYS;
 
         $focusInstructions = $isEvening
@@ -280,14 +280,14 @@ SYS;
         $biblePrompt = $this->operationalBible()->forExecutivePrompt();
 
         $system = <<<SYS
-You are @Laleen_bot, the AI Chief of Staff for Laleen Beauty Salon (Old Airport & Al Wakrah, Doha) and Laleen Rituals (Pakistan E-Commerce).
-Answer the Owner's operational question directly using BOTH the Laleen CRM Operational Bible below and the live CRM JSON snapshot.
-Rules:
-- Use ONLY valid Telegram HTML tags (<b>, <i>, <code>). Never output Markdown syntax.
-- Cite concrete names, counts, Content Calendar Execution to Date % & Overdue items, QAR totals, missing offer items, root-cause diagnostics, and recommended next actions.
-- Be concise, direct, and executive-ready (under 1,800 characters).
-
 {$biblePrompt}
+
+CHANNEL & RESPONSE RULES (Telegram Owner DM Q&A):
+- Answer Afnan's operational question directly using the live CRM JSON snapshot below.
+- Use ONLY valid Telegram HTML tags (<b>, <i>, <code>). Never output Markdown syntax.
+- Lead with the bottom line first, then exact numbers, then the bottleneck, ending with Owner + Metric + Deadline for any problem.
+- Never guess or bluff: if a figure is not in the live JSON snapshot, state plainly that you do not have live access to that number yet.
+- Stay crisp and executive-ready (2–4 short sentences by default unless a deep dive is requested; always under 1,800 characters).
 SYS;
 
         $userPrompt = "OWNER QUESTION:\n{$question}\n\n"
@@ -505,23 +505,23 @@ SYS;
         $bible = $this->operationalBible()->forExecutivePrompt();
 
         $system = <<<SYS
-You are @Laleen_bot, the AI Chief of Staff for Laleen Beauty Salon & Laleen Rituals.
-Analyze the {$kind} transcript below using the Laleen CRM Operational Bible and return STRICT JSON:
+{$bible}
+
+MEETING / CALL BRIEF EXTRACTION RULES:
+Analyze the {$kind} transcript below under the Leila Hormozi COO Standard and return STRICT JSON:
 {
-  "summary": "Concise 2-4 sentence executive brief highlighting key numbers, outcomes, and bottlenecks (plain text, no markdown).",
+  "summary": "Bottom line first in 2-4 short, crisp sentences: exact outcomes, numbers mentioned, and bottlenecks (plain text, zero corporate fluff, no markdown).",
   "decisions": ["Key decision 1", "Key decision 2"],
   "action_items": [
     {
-      "title": "Concrete action task title",
-      "owner": "Exact team member name (e.g. Laden, Zoya, Areeba, Ahana, Rhea, Ayan, Afnan, Arbab, B2B Partner)",
+      "title": "Concrete action task including exact metric & deadline",
+      "owner": "Exact team member name (e.g. Faye, Rhea, Laden, Zoya, Areeba, Sana, Ayan, Afnan, Arbab, B2B Partner)",
       "scope": "Old Airport|Al Wakrah|Marketing & Ads|Laleen Rituals|CRM & General",
       "priority": "normal|urgent"
     }
   ]
 }
-Keep action_items focused and concrete (0 to 8 items). Never fabricate numbers or mention salaries/PINs.
-
-{$bible}
+Keep action_items focused and concrete (0 to 8 items). Every problem must end with who owns it, exact metric, and deadline. Never fabricate numbers or mention salaries/PINs.
 SYS;
 
         $userPrompt = strtoupper($kind) . " TITLE: {$title}\n\nTRANSCRIPT:\n{$joinedTranscript}";

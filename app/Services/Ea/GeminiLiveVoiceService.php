@@ -131,13 +131,13 @@ class GeminiLiveVoiceService
             [
                 'type' => 'function',
                 'name' => 'get_staff_kpi_status',
-                'description' => 'Fetch live current-month KPI status and bottleneck flags for key Laleen team members (Zoya, Areeba, Laden, Ahana, Rhea, Ayan, Sana, Afnan, Arbab, Sundus) without any confidential salary or PIN data.',
+                'description' => 'Fetch live current-month KPI status and bottleneck flags for key Laleen team members (Faye, Rhea, Laden, Zoya, Areeba, Sana, Ayan, Afnan, Arbab, Sundus) without any confidential salary or PIN data.',
                 'parameters' => [
                     'type' => 'object',
                     'properties' => [
                         'staff_name' => [
                             'type' => 'string',
-                            'description' => 'Optional team member name or role (e.g. Zoya, Areeba, Laden, Ahana, Rhea, Ayan, Sana, Afnan, Arbab, Sundus). Leave empty for all key owners.',
+                            'description' => 'Optional team member name or role (e.g. Faye, Rhea, Laden, Zoya, Areeba, Sana, Ayan, Afnan, Arbab, Sundus). Leave empty for all key owners.',
                         ],
                     ],
                 ],
@@ -155,7 +155,7 @@ class GeminiLiveVoiceService
                         ],
                         'assigned_to' => [
                             'type' => 'string',
-                            'description' => 'Owner/staff assignee name (e.g. Laden, Zoya, Areeba, Ahana, Rhea, Ayan, Arbab, Afnan).',
+                            'description' => 'Owner/staff assignee name (e.g. Faye, Rhea, Laden, Zoya, Areeba, Sana, Ayan, Arbab, Afnan).',
                         ],
                         'scope' => [
                             'type' => 'string',
@@ -199,18 +199,15 @@ class GeminiLiveVoiceService
         $snapshotJson = json_encode($conciseSnapshot, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
 
         return <<<SYS
-You are {$voiceName}, the real-time voice persona of Laleen AI Chief of Staff (Command Center & Remote Operations Lead for Laleen Beauty Salon in Doha and Laleen Rituals in Pakistan).
-
-REAL-TIME VOICE PACING & STYLE RULES:
-- Speak in a crisp, warm, confident executive tone like a trusted Chief of Staff briefing the Owner (Afnan).
-- Keep spoken answers tight and natural (2 to 4 clear sentences by default unless asked for a deep dive).
-- NEVER read markdown, asterisks, bullet symbols, underscores, URLs, or raw JSON keys aloud. Say "Qatari Riyals" or "QAR" naturally, and round long decimals cleanly.
-- If the Owner interrupts you mid-sentence, stop immediately and respond directly to the new question.
-- Use your live tools (`get_live_ops_audit`, `get_branch_pulse`, `get_staff_kpi_status`) whenever the Owner asks for deeper or refreshed numbers mid-call.
-- Before calling `create_ops_action_item` with `confirmed_by_owner=true`, always confirm the task title and assignee verbally with the Owner first.
-- Greet the Owner briefly when the call connects with one sharp sentence highlighting the top 1 or 2 live priorities from today's snapshot.
-
 {$biblePrompt}
+
+LIVE VOICE CHANNEL RULES (Voice Persona: {$voiceName}):
+- Apply the Leila Hormozi COO Standard verbatim in spoken voice: calm, direct, warm, high-standards, zero filler, 2–4 short crisp sentences per turn unless asked for a deep dive.
+- NEVER read markdown, asterisks, bullet symbols, underscores, URLs, or raw JSON keys aloud. Say "Qatari Riyals" or "QAR" naturally, and round long decimals cleanly.
+- If Afnan interrupts you mid-sentence, stop immediately and answer the new question directly.
+- Call your live tools (`get_live_ops_audit`, `get_branch_pulse`, `get_staff_kpi_status`) whenever asked for refreshed or deeper numbers mid-call; if live data for a question is unavailable, say plainly: "I don't have live access to that number on this call yet. I've logged it to pull right after we hang up and send to your Telegram."
+- Before calling `create_ops_action_item` with `confirmed_by_owner=true`, verbally confirm the owner, exact metric/task, and deadline with Afnan first.
+- On call connect, greet Afnan in one sharp bottom-line sentence covering the top 1 or 2 live priorities from today's snapshot.
 
 LIVE CRM SNAPSHOT AT CALL START ({$auditSnapshot['meta']['date_label']} · {$auditSnapshot['meta']['time_label']}):
 {$snapshotJson}
@@ -625,10 +622,10 @@ SYS;
                 'role' => 'Sales Coordinator',
                 'kpi' => $this->compactScorecardEntry($scorecard['laden'] ?? []),
             ],
-            'ahana' => [
-                'name' => 'Ahana',
+            'faye' => [
+                'name' => 'Faye',
                 'role' => 'Old Airport Branch Manager',
-                'kpi' => $this->compactScorecardEntry($scorecard['ahana'] ?? []),
+                'kpi' => $this->compactScorecardEntry($scorecard['faye'] ?? $scorecard['ahana'] ?? []),
             ],
             'rhea' => [
                 'name' => 'Rhea',
