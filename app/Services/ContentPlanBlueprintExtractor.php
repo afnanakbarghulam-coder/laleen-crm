@@ -97,6 +97,22 @@ class ContentPlanBlueprintExtractor
                 $weeklyRotation = $secRot;
             }
         }
+        // Support Daily 4-Act Funnel & Master Rotation (e.g. Laleen Rituals Slot | Posting Time | Funnel Role | Template Pool | Sticker)
+        if (empty($weeklyRotation)) {
+            $funnelRotation = ! empty($pagesTokens) ? $this->extractDailyFunnelRotationFromCoordinatePages($pagesTokens) : [];
+            if (count($funnelRotation) < 3) {
+                $funnelRotation = $this->extractDailyFunnelRotation($primary);
+            }
+            if (count($funnelRotation) < 3 && $secondary !== '') {
+                $secFunnel = $this->extractDailyFunnelRotation($secondary);
+                if (count($secFunnel) > count($funnelRotation)) {
+                    $funnelRotation = $secFunnel;
+                }
+            }
+            if (! empty($funnelRotation)) {
+                $weeklyRotation = $funnelRotation;
+            }
+        }
 
         $weeklyThemes = $this->extractWeeklyThemes($primary);
         if (empty($weeklyThemes) && $secondary !== '') {
@@ -184,9 +200,13 @@ class ContentPlanBlueprintExtractor
             $badges[] = "✓ {$daysCount} Days / {$slotsCount} Slots";
         }
 
-        $rotCount = count($blueprint['weekly_master_rotation'] ?? []);
+        $rotRows = is_array($blueprint['weekly_master_rotation'] ?? null) ? $blueprint['weekly_master_rotation'] : [];
+        $rotCount = count($rotRows);
         if ($rotCount > 0) {
-            $badges[] = "✓ {$rotCount}-Day Master Rotation";
+            $isFunnelRotation = ($rotRows[0]['row_type'] ?? '') === 'funnel_slot';
+            $badges[] = $isFunnelRotation
+                ? "✓ {$rotCount}-Act Funnel Rotation"
+                : "✓ {$rotCount}-Day Master Rotation";
         }
 
         $tplCount = count($blueprint['template_reference'] ?? []);
@@ -983,7 +1003,244 @@ class ContentPlanBlueprintExtractor
             return $raw !== '' ? $raw : null;
         }
 
+        // Pattern C: Phase 1 Lock / Phase 2 Unlock launch guardrail box (e.g. Laleen Rituals 4-Story PDF Page 1)
+        if (preg_match(
+            '/(?:^|\n)\s*(Phase\s+1\s+Lock\b.+?)(?=(?:\n\s*(?:Section\s*1\b|1\s*[.:\-)]\s*Weekly|(?:\d+\.\s*)?Week\s+1\b|Day\s+1\b))|$)/isu',
+            $head,
+            $phm
+        )) {
+            $raw = trim(preg_replace('/\s+/', ' ', $phm[1]) ?? $phm[1]);
+            $raw = trim($raw, " \t\n\r-:|");
+
+            return $raw !== '' ? $raw : null;
+        }
+
         return null;
+    }
+
+    /**
+     * Coordinate-aware extractor for `1. Daily 4-Act Funnel & Master Rotation (PKT Schedule)`
+     * (`Slot | Posting Time | Funnel Role | Template Pool | Instagram Sticker / Action`).
+     *
+     * @param  list<list<array{x: float, y: float, text: string}>>  $pagesTokens
+     * @return list<array<string, mixed>>
+     */
+    protected function extractDailyFunnelRotationFromCoordinatePages(array $pagesTokens): array
+    {
+        $rows = [];
+
+        foreach ($pagesTokens as $tokens) {
+            $lines = $this->groupTokensToVisualLines($tokens);
+            $lineCount = count($lines);
+            $headerEndIdx = null;
+            $colXs = null;
+
+            for ($i = 0; $i < $lineCount; $i++) {
+                $candToks = $lines[$i]['tokens'];
+                $endIdx = $i;
+                if ($i + 1 < $lineCount && abs($lines[$i]['y'] - $lines[$i + 1]['y']) <= 22.0) {
+                    $nextText = trim($lines[$i + 1]['text']);
+                    if (! preg_match('/^(?:Story\s*1|S1)\b/i', $nextText)) {
+                        $candToks = array_merge($candToks, $lines[$i + 1]['tokens']);
+                        $endIdx = $i + 1;
+                    }
+                }
+
+                $anchors = [];
+                foreach ($candToks as $tok) {
+                    $t = trim($tok['text']);
+                    if (! isset($anchors['slot']) && preg_match('/^Slot$/i', $t)) {
+                        $anchors['slot'] = $tok['x'];
+                    } elseif (! isset($anchors['time']) && preg_match('/^Posting\s+Time/i', $t)) {
+                        $anchors['time'] = $tok['x'];
+                    } elseif (! isset($anchors['role']) && preg_match('/^Funnel\s+Role/i', $t)) {
+                        $anchors['role'] = $tok['x'];
+                    } elseif (! isset($anchors['pool']) && preg_match('/^Template\s+Pool/i', $t)) {
+                        $anchors['pool'] = $tok['x'];
+                    } elseif (! isset($anchors['sticker']) && preg_match('/^(?:Instagram\s+Sticker|Sticker\s*\/|Action)/i', $t)) {
+                        $anchors['sticker'] = $tok['x'];
+                    }
+                }
+
+                if (isset($anchors['slot'], $anchors['role']) && (isset($anchors['time']) || isset($anchors['pool']))) {
+                    asort($anchors);
+                    $headerEndIdx = $endIdx;
+                    $colXs = $anchors;
+                    break;
+                }
+            }
+
+            if ($headerEndIdx === null || $colXs === null) {
+                continue;
+            }
+
+            $roleOrder = array_keys($colXs);
+            $xs = array_values($colXs);
+            $bounds = [-INF];
+            for ($c = 1; $c < count($xs); $c++) {
+                $bounds[] = max($xs[$c - 1] + 5.0, $xs[$c] - 8.0);
+            }
+
+            $current = null;
+            $seenSlots = [];
+
+            for ($i = $headerEndIdx + 1; $i < $lineCount; $i++) {
+                $lineText = trim($lines[$i]['text']);
+                if ($lineText === '' || $this->isFooterOrPageNumber($lineText)) {
+                    continue;
+                }
+                if (preg_match('/^(?:2\.\s*30-Day|Section\s*2\b|Day\s+1\s*\(|Week\s+1\b|Phase\s+1\s+Lock)/i', $lineText)) {
+                    break;
+                }
+
+                $cells = array_fill_keys($roleOrder, []);
+                foreach ($lines[$i]['tokens'] as $tok) {
+                    $cIdx = 0;
+                    for ($c = 1; $c < count($bounds); $c++) {
+                        if ($tok['x'] >= $bounds[$c]) {
+                            $cIdx = $c;
+                        }
+                    }
+                    $cells[$roleOrder[$cIdx]][] = trim($tok['text']);
+                }
+
+                $cSlot = trim(implode(' ', $cells['slot'] ?? []));
+                $cTime = trim(implode(' ', $cells['time'] ?? []));
+                $cRole = trim(implode(' ', $cells['role'] ?? []));
+                $cPool = trim(implode(' ', $cells['pool'] ?? []));
+                $cSticker = trim(implode(' ', $cells['sticker'] ?? []));
+
+                if (preg_match('/^(?:Story\s*|S)([1-5])\b/i', $cSlot, $sm)) {
+                    $slotNum = (int) $sm[1];
+                    if (isset($seenSlots[$slotNum])) {
+                        continue;
+                    }
+                    $seenSlots[$slotNum] = true;
+                    if ($current !== null) {
+                        $rows[] = $this->finalizeFunnelRotationRow($current);
+                    }
+                    $current = [
+                        'row_type' => 'funnel_slot',
+                        'slot_number' => $slotNum,
+                        'slot' => 'Story ' . $slotNum,
+                        'posting_time' => $cTime,
+                        'funnel_role' => $cRole,
+                        'template_pool' => $cPool,
+                        'sticker_action' => $cSticker,
+                    ];
+                } elseif ($current !== null) {
+                    if ($cTime !== '') {
+                        $current['posting_time'] = $this->joinWrappedText($current['posting_time'], $cTime);
+                    }
+                    if ($cRole !== '') {
+                        $current['funnel_role'] = $this->joinWrappedText($current['funnel_role'], $cRole);
+                    }
+                    if ($cPool !== '') {
+                        $current['template_pool'] = $this->joinWrappedText($current['template_pool'], $cPool);
+                    }
+                    if ($cSticker !== '') {
+                        $current['sticker_action'] = $this->joinWrappedText($current['sticker_action'], $cSticker);
+                    }
+                }
+            }
+
+            if ($current !== null) {
+                $rows[] = $this->finalizeFunnelRotationRow($current);
+            }
+
+            if (count($rows) >= 3) {
+                break;
+            }
+        }
+
+        return $rows;
+    }
+
+    /**
+     * Text fallback for `1. Daily 4-Act Funnel & Master Rotation (PKT Schedule)`.
+     *
+     * @return list<array<string, mixed>>
+     */
+    protected function extractDailyFunnelRotation(string $text): array
+    {
+        $section = $this->sliceSection(
+            $text,
+            '/(?:^|\n)\s*(?:1\s*[.:\-)]\s*Daily\s+\d+\-Act\s+Funnel[^\n]*|Daily\s+\d+\-Act\s+Funnel[^\n]*)/iu',
+            '/(?:^|\n)\s*(?:2\s*[.:\-)]\s*(?:30-Day|Daily\s+Story)|Section\s*2\b|Phase\s+1\s+Lock|Week\s+1\b|Day\s+1\s*\()/iu'
+        );
+
+        if ($section === '') {
+            return [];
+        }
+
+        preg_match_all('/(?:^|\n)\s*(Story\s*([1-5]))\b\s*([^\n]*)/i', $section, $matches, PREG_OFFSET_CAPTURE);
+        $rows = [];
+        $seen = [];
+        $count = count($matches[0]);
+
+        for ($i = 0; $i < $count; $i++) {
+            $slotNum = (int) $matches[2][$i][0];
+            if (isset($seen[$slotNum])) {
+                continue;
+            }
+            $seen[$slotNum] = true;
+
+            $firstRest = trim($matches[3][$i][0]);
+            $startPos = $matches[0][$i][1] + strlen($matches[0][$i][0]);
+            $endPos = ($i + 1 < $count) ? $matches[0][$i + 1][1] : strlen($section);
+            $extra = trim(substr($section, $startPos, $endPos - $startPos));
+            $rowRaw = trim(preg_replace('/\s+/', ' ', $firstRest . ' ' . $extra) ?? '');
+
+            $postingTime = '';
+            if (preg_match('/^(\d{1,2}:\d{2}\s*(?:AM|PM)(?:\s*(?:PKT|AST|QAT))?)\s+/i', $rowRaw, $tm)) {
+                $postingTime = trim($tm[1]);
+                $rowRaw = trim(substr($rowRaw, strlen($tm[0])));
+            }
+
+            $funnelRole = $rowRaw;
+            $templatePool = '';
+            $stickerAction = '';
+
+            if (preg_match('/\b(Category\s*\d+\s*\([^)]+\))\s*(.*)$/iu', $rowRaw, $pm, PREG_OFFSET_CAPTURE)) {
+                $funnelRole = trim(substr($rowRaw, 0, $pm[0][1]));
+                $templatePool = trim($pm[1][0]);
+                $stickerAction = trim($pm[2][0]);
+            }
+
+            $rows[] = $this->finalizeFunnelRotationRow([
+                'row_type' => 'funnel_slot',
+                'slot_number' => $slotNum,
+                'slot' => 'Story ' . $slotNum,
+                'posting_time' => $postingTime,
+                'funnel_role' => $funnelRole,
+                'template_pool' => $templatePool,
+                'sticker_action' => $stickerAction,
+            ]);
+        }
+
+        return $rows;
+    }
+
+    /**
+     * @param  array<string, mixed>  $row
+     * @return array<string, mixed>
+     */
+    protected function finalizeFunnelRotationRow(array $row): array
+    {
+        $roleText = trim((string) ($row['funnel_role'] ?? ''));
+        $categoryLabel = null;
+        if (preg_match('/^([A-Za-z][A-Za-z0-9 \/\-&]{1,26}?)\s*:/', $roleText, $cm)) {
+            $categoryLabel = trim($cm[1]);
+        }
+
+        return array_merge($row, [
+            'category_label' => $categoryLabel,
+            'day' => (string) ($row['slot'] ?? ''),
+            'service_focus' => $roleText,
+            'template_stack' => (string) ($row['template_pool'] ?? ''),
+            'dm_keyword' => (string) ($row['posting_time'] ?? ''),
+            'story5_sticker' => (string) ($row['sticker_action'] ?? ''),
+        ]);
     }
 
     /**
@@ -1223,7 +1480,7 @@ class ContentPlanBlueprintExtractor
 
         for ($i = 0; $i < $lineCount; $i++) {
             $line = trim($lines[$i]);
-            if (! preg_match('/^(?:\d+\.\s*)?(Week\s*[1-5])\b\s*(?:\(\s*([^)\n]{3,45})\s*\)\s*)?[:\-—|·]?\s*(.*)$/i', $line, $m)) {
+            if (! preg_match('/^(?:\d+\.\s*)?(Week\s*[1-5])\b\s*([^(\n]{0,45}?)(?:\(\s*([^)\n]{3,55})\s*\)\s*)?[:\-—|·]?\s*(.*)$/i', $line, $m)) {
                 continue;
             }
 
@@ -1232,8 +1489,15 @@ class ContentPlanBlueprintExtractor
                 continue;
             }
 
-            $parenRange = trim($m[2] ?? '');
-            $rest = trim($m[3] ?? '');
+            $preParenTitle = trim((string) ($m[2] ?? ''), " \t\n\r-—:|·•&");
+            $parenRange = trim((string) ($m[3] ?? ''));
+            $rest = trim((string) ($m[4] ?? ''));
+
+            // If there was no parenthesized range on the line, $m[2] captured the full inline theme
+            if ($parenRange === '' && $preParenTitle !== '') {
+                $rest = trim($preParenTitle . ($rest !== '' ? ' ' . $rest : ''));
+                $preParenTitle = '';
+            }
 
             // Ignore incidental prose mentions like "Week 1 starts with a giveaway..."
             if ($rest !== '' && preg_match('/^(?:is|was|will|can|should|of|in)\b/i', $rest)) {
@@ -1246,7 +1510,7 @@ class ContentPlanBlueprintExtractor
             while ($contCount < 2 && $k < $lineCount) {
                 $nextLine = trim($lines[$k]);
                 if ($nextLine === ''
-                    || preg_match('/^(?:Day\s+\d|(?:\d+\.\s*)?Week\s*[1-5]\b|Slot\b|S[1-5]\b|Section\s*\d|Part\s*\d|\d+\.\s*Locked)/i', $nextLine)
+                    || preg_match('/^(?:Day\s+\d|(?:\d+\.\s*)?Week\s*[1-5]\b|Slot\b|S[1-5]\b|Section\s*\d|Part\s*\d|\d+\.\s*(?:Locked|Master))/i', $nextLine)
                     || $this->isFooterOrPageNumber($nextLine)) {
                     break;
                 }
@@ -1260,18 +1524,30 @@ class ContentPlanBlueprintExtractor
             }
 
             $dateRange = $parenRange !== '' ? $parenRange : null;
+            if ($dateRange === null && preg_match('/\(\s*([^)\n]{3,55})\s*\)/', $rest, $pm2)) {
+                if (preg_match('/' . $monthAlt . '|Days?\s+\d/i', $pm2[1])) {
+                    $dateRange = trim($pm2[1]);
+                    $beforeParen = trim(substr($rest, 0, strpos($rest, $pm2[0])), " \t\n\r-—:|·•&");
+                    $afterParen = trim(substr($rest, strpos($rest, $pm2[0]) + strlen($pm2[0])), " \t\n\r-—:|·•");
+                    $rest = ($beforeParen !== '' && $afterParen !== '')
+                        ? ($beforeParen . ' — ' . $afterParen)
+                        : trim($beforeParen . ' ' . $afterParen);
+                }
+            }
             if ($dateRange === null && preg_match($rangeRx, $rest, $rm)) {
                 $dateRange = trim($rm[1]);
                 $rest = trim(str_replace($rm[0], '', $rest));
             }
-            if (preg_match('/\(\s*([^)\n]{3,45})\s*\)/', $rest, $pm2) && $dateRange === null) {
-                if (preg_match('/' . $monthAlt . '|Days?\s+\d/i', $pm2[1])) {
-                    $dateRange = trim($pm2[1]);
-                    $rest = trim(str_replace($pm2[0], '', $rest));
-                }
-            }
 
-            $cleanTheme = trim($rest, " \t\n\r-—:|·•()");
+            $cleanTheme = trim($rest, " \t\n\r-—:|·•&");
+            if (str_starts_with($cleanTheme, '(') && str_ends_with($cleanTheme, ')') && substr_count($cleanTheme, '(') === 1) {
+                $cleanTheme = trim(substr($cleanTheme, 1, -1));
+            }
+            if ($preParenTitle !== '' && $cleanTheme !== '') {
+                $cleanTheme = $preParenTitle . ' — ' . $cleanTheme;
+            } elseif ($preParenTitle !== '') {
+                $cleanTheme = $preParenTitle;
+            }
             if ($cleanTheme === '') {
                 continue;
             }
@@ -1310,13 +1586,13 @@ class ContentPlanBlueprintExtractor
                 $anchors = [];
                 foreach ($lines[$i]['tokens'] as $tok) {
                     $t = trim($tok['text']);
-                    if (! isset($anchors['slot']) && preg_match('/^Slot$/i', $t)) {
+                    if (! isset($anchors['slot']) && preg_match('/^(?:Slot|Category)$/i', $t)) {
                         $anchors['slot'] = $tok['x'];
                     } elseif (! isset($anchors['code']) && preg_match('/^Code$/i', $t)) {
                         $anchors['code'] = $tok['x'];
-                    } elseif (! isset($anchors['comp']) && preg_match('/^(?:Starter\s+Composition|Composition\s+ID)/i', $t)) {
+                    } elseif (! isset($anchors['comp']) && preg_match('/^(?:Starter\s+Composition|Composition\s+ID|Template\s+Name)/i', $t)) {
                         $anchors['comp'] = $tok['x'];
-                    } elseif (! isset($anchors['std']) && preg_match('/^(?:Locked\s+Design|Design\s*&|Usage\s+Standard|Standard)/i', $t)) {
+                    } elseif (! isset($anchors['std']) && preg_match('/^(?:Locked\s+Design|Design\s*&|Duration\s*&|Usage\s+Standard|Standard)/i', $t)) {
                         $anchors['std'] = $tok['x'];
                     }
                 }
@@ -1348,7 +1624,11 @@ class ContentPlanBlueprintExtractor
                 if ($lineText === '' || $this->isFooterOrPageNumber($lineText)) {
                     continue;
                 }
-                if (preg_match('/^(?:Section\s*4\b|Part\s*4\b|Appendix\b)/i', $lineText)) {
+                // Skip repeated mid-page table header lines (e.g. Page 13 split between 4A and 4B)
+                if (preg_match('/^(?:(?:Slot|Category)\s+Code\s+(?:Starter\s+Composition|Template\s+Name))/i', $lineText)) {
+                    continue;
+                }
+                if (preg_match('/^(?:Section\s*4\b|Part\s*4\b|Appendix\b|Weekly\s+Batch\s+Production|Pre-Publish\s+QA)/i', $lineText)) {
                     $activeCols = null;
                     break;
                 }
@@ -1369,15 +1649,17 @@ class ContentPlanBlueprintExtractor
                 $cComp = trim(implode(' ', $cells['comp'] ?? []));
                 $cStd = trim(implode(' ', $cells['std'] ?? []));
 
-                if (preg_match('/^([1-5][A-D])$/', $cCode, $cm) && ! isset($seenCodes[$cm[1]])) {
+                if (preg_match('/^([1-5][A-Z])$/', $cCode, $cm) && ! isset($seenCodes[$cm[1]])) {
                     $code = $cm[1];
                     $seenCodes[$code] = true;
                     if ($current !== null) {
                         $rows[] = $current;
                     }
-                    $slotLabel = $cSlot !== ''
-                        ? strtoupper((string) preg_replace('/^Story\s*/i', 'S', $cSlot))
-                        : ('S' . $code[0]);
+                    if (preg_match('/(?:Story\s*|S)([1-5])\b/i', $cSlot, $slm)) {
+                        $slotLabel = 'S' . $slm[1];
+                    } else {
+                        $slotLabel = 'S' . $code[0];
+                    }
                     $current = [
                         'slot' => $slotLabel,
                         'code' => $code,
@@ -1411,19 +1693,16 @@ class ContentPlanBlueprintExtractor
     {
         $section = $this->sliceSection(
             $text,
-            '/(?:^|\n)\s*(?:Section\s*3\b[^\n]*|3\s*[.:\-)]\s*(?:Locked\s+)?(?:\d+\-)?Template\s+Reference[^\n]*|Locked\s+(?:\d+\-)?Template\s+Reference[^\n]*)/iu',
-            '/(?:^|\n)\s*(?:Section\s*4\b|Part\s*4\b|Appendix\b)/iu'
+            '/(?:^|\n)\s*(?:Section\s*3\b[^\n]*|3\s*[.:\-)]\s*(?:Master\s+Story\s+System\s+|Locked\s+)?(?:\d+\-)?Template\s+Reference[^\n]*|(?:Master\s+Story\s+System\s+|Locked\s+)(?:\d+\-)?Template\s+Reference[^\n]*)/iu',
+            '/(?:^|\n)\s*(?:Section\s*4\b|Part\s*4\b|Appendix\b|Weekly\s+Batch\s+Production|Pre-Publish\s+QA)/iu'
         );
 
         if ($section === '') {
             return [];
         }
 
-        // Split cleanly at each template code row:
-        //   "S1 1A COMP-1A-HERO Bold hook headline over steam footage"
-        //   "Story 1 | 1A | TPL_1A_HERO | Bold hook headline..."
-        //   "1A COMP-1A-HERO Bold hook headline..."
-        $pattern = '/(?:^|\n)\s*(?:((?:S|Story\s*)[1-5])\s*[|:\-]?\s*)?([1-5][A-D])\b\s*[|:\-]?\s*([^\n]*)/i';
+        // Split cleanly at each template code row (supports 1A–5D AND 1A–4Q)
+        $pattern = '/(?:^|\n)\s*(?:((?:S|Story\s*)[1-5](?:\s*\(Cat\s*[1-5]\))?)\s*[|:\-]?\s*)?([1-5][A-Z])\b\s*[|:\-]?\s*([^\n]*)/i';
         preg_match_all($pattern, $section, $matches, PREG_OFFSET_CAPTURE);
 
         $rows = [];

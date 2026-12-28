@@ -1562,9 +1562,9 @@ class ContentPlanPdfParser
             $working = trim(substr($working, 0, $sm[0][1]), " \t\n\r-|:");
         }
 
-        // Extract Verified 5★ Review / Social Proof cleanly if present
+        // Extract Verified 5★ Review / Early Tester / Verified Buyer / Buyer Proof cleanly if present
         $review = null;
-        if (preg_match('/(Verified\s*5\s*[★*☆]?(?:\s*Review)?(?:\s*\([^)]+\))?\s*:\s*.+)$/iu', $working, $rm, PREG_OFFSET_CAPTURE)) {
+        if (preg_match('/((?:Verified\s*5\s*[★*☆]?(?:\s*Review)?|Early\s+Tester|Verified\s+Buyer|Buyer\s+Proof|Verified\s+Tester|Customer\s+Review)(?:\s*\([^)]+\))?\s*:\s*.+)$/iu', $working, $rm, PREG_OFFSET_CAPTURE)) {
             $review = trim($rm[1][0]);
             $working = trim(substr($working, 0, $rm[0][1]), " \t\n\r-|:");
         } elseif (preg_match('/(?:5★|5-Star|5\*)\s*Review\s*:\s*(.+)$/iu', $working, $rm2, PREG_OFFSET_CAPTURE)) {
@@ -1680,7 +1680,7 @@ class ContentPlanPdfParser
     protected function isSalonStoryTableHeaderLine(string $line): bool
     {
         return preg_match(
-            '/^(?:Slot(?:\s*[&\/]\s*Time(?:\s*\([^)]+\))?)?\s*(?:Time\s+)?Template\b|Slot\s*Template\s*(?:Footage|Content|Details|What\'s\s+Inside)|Time\s+Template\s+Footage|Laleen\s+(?:Beauty\s+Salon|Rituals)\s*[-—–]\s*30-Day\s+5-Story)/i',
+            '/^(?:Slot(?:\s*[&\/]\s*Time(?:\s*\([^)]+\))?)?\s*(?:Time\s+)?Template\b|Slot\s*Template\s*(?:Footage|Content|Details|What\'s\s+Inside)|Time\s+Template\s+Footage|Laleen\s+(?:Beauty\s+Salon|Rituals)\s*[-—–]\s*30-Day\s+[45]-Story)/i',
             $line
         ) === 1;
     }
@@ -1748,9 +1748,10 @@ class ContentPlanPdfParser
         $seenDayNumbers = [];
         $duplicatesSkipped = 0;
 
-        // Cut off Locked Template Reference section (whether numbered Section 3, 3., 6., etc.) so 1A-5D reference rows never bleed into Day 30
+        // Cut off Template Reference section (Salon "3. Locked 13-Template Reference" AND Rituals "3. Master Story System Template Reference (40 Locked Templates)")
+        // so reference rows never bleed into Day 30
         $workingText = $text;
-        if (preg_match('/(?:^|\n)\s*(?:(?:Section\s*\d+\b|\d+\s*[.:\-)])\s*(?:Locked\s+)?(?:\d+\-)?Template\s+Reference|Locked\s+(?:\d+\-)?Template\s+Reference)/iu', $workingText, $s3Cut, PREG_OFFSET_CAPTURE)) {
+        if (preg_match('/(?:^|\n)\s*(?:(?:Section\s*\d+\b|\d+\s*[.:\-)])\s*(?:(?:Master\s+Story\s+System\s+|Locked\s+)?(?:\d+\-)?Template\s+Reference)|(?:Master\s+Story\s+System\s+|Locked\s+)(?:\d+\-)?Template\s+Reference)/iu', $workingText, $s3Cut, PREG_OFFSET_CAPTURE)) {
             $workingText = trim(substr($workingText, 0, $s3Cut[0][1]));
         }
 
@@ -1835,7 +1836,7 @@ class ContentPlanPdfParser
             $preSlotText = trim((string) preg_replace('/\bSlot(?:\s*[&\/]\s*Time(?:\s*\([^)]+\))?)?\s*Template\b.*$/i', '', $preSlotText));
 
             $stackCode = null;
-            if (preg_match('/(?:[·•|]\s*)?Stack\s*:\s*([0-9A-Za-z*\s,+\/·•\-]{2,60}?)(?=\s*(?:[·•|]\s*)?(?:DM|Link|System)\s*:|\s*$|\n)/iu', $preSlotText, $sm)) {
+            if (preg_match('/(?:[·•|]\s*)?Stack\s*:\s*([0-9A-Za-z*()\s,+\/·•\-]{2,75}?)(?=\s*(?:[·•|]\s*)?(?:DM|Link|System|Sticker)\s*:|\s*$|\n)/iu', $preSlotText, $sm)) {
                 $stackRaw = preg_replace('/[·•|]+/', ' ', $sm[1]) ?? $sm[1];
                 $stackCode = trim(preg_replace('/\s+/', ' ', $stackRaw) ?? $stackRaw);
                 $preSlotText = trim(str_replace($sm[0], ' ', $preSlotText));
@@ -1845,9 +1846,12 @@ class ContentPlanPdfParser
             if (preg_match('/(?:[·•|]\s*)?DM\s*:\s*([A-Za-z0-9_\-]{2,28})\b/iu', $preSlotText, $dm)) {
                 $dmKeyword = strtoupper(trim($dm[1]));
                 $preSlotText = trim(str_replace($dm[0], ' ', $preSlotText));
-            } elseif (preg_match('/(?:[·•|]\s*)?Link\s*:\s*([A-Za-z0-9_\-\/\s]{2,36}?)(?=\s*(?:[·•|]|Stack\s*:|System\s*:|DM\s*:)|$)/iu', $preSlotText, $lm)) {
+            } elseif (preg_match('/(?:[·•|]\s*)?Link\s*:\s*([A-Za-z0-9_\-\/\s]{2,36}?)(?=\s*(?:[·•|]|Stack\s*:|System\s*:|DM\s*:|Sticker\s*:)|$)/iu', $preSlotText, $lm)) {
                 $dmKeyword = trim($lm[1]);
                 $preSlotText = trim(str_replace($lm[0], ' ', $preSlotText));
+            } elseif (preg_match('/(?:[·•|]\s*)?Sticker\s*:\s*([A-Za-z0-9_\-\/\s&]{2,42}?)(?=\s*(?:[·•|]|Stack\s*:|System\s*:|DM\s*:|Link\s*:)|$)/iu', $preSlotText, $stkM)) {
+                $dmKeyword = trim($stkM[1]);
+                $preSlotText = trim(str_replace($stkM[0], ' ', $preSlotText));
             }
 
             // Strip optional "System: /rituals-story" (even if line-wrapped as "/rituals- story") from theme
@@ -1933,8 +1937,8 @@ class ContentPlanPdfParser
             $endPos = ($j + 1 < $count) ? $slotMatches[0][$j + 1][1] : strlen($blockBody);
             $slotBody = trim(substr($blockBody, $startPos, $endPos - $startPos));
 
-            // Stop cleanly at any section or week divider
-            if (preg_match('/\n\s*(?:Phase\s*[12]\s*[:\-]|Part\s*\d+\s*[:\-]|Section\s*3\b|(?:\d+\.\s*)?Week\s*[1-5]\b\s*[:\-—(])/i', $slotBody, $cut, PREG_OFFSET_CAPTURE)) {
+            // Stop cleanly at any section or week divider (including "3. Master Story System Template Reference")
+            if (preg_match('/\n\s*(?:Phase\s*[12]\s*[:\-]|Part\s*\d+\s*[:\-]|Section\s*3\b|3\s*[.:\-)]\s*(?:Master\s+Story|Locked\s+)|(?:\d+\.\s*)?Week\s*[1-5]\b\s*[:\-—(&])/i', $slotBody, $cut, PREG_OFFSET_CAPTURE)) {
                 $slotBody = trim(substr($slotBody, 0, $cut[0][1]));
             }
 
@@ -1948,8 +1952,12 @@ class ContentPlanPdfParser
                 : ($defaultTimes[$slotNum] ?? null);
 
             $templateCode = null;
-            if (preg_match('/^(?:Template\s*:\s*)?([1-5][A-Z]{1,2}\*?(?:\s*\/\s*[1-5][A-Z]{1,2})?)(?:\s*\([^)\n]{2,28}\))?(?=\s|[·•\-:|]|$)\s*[·•\-:|]?\s*/iu', $slotBody, $tcm)) {
-                $templateCode = strtoupper(trim(preg_replace('/\s+/', ' ', $tcm[1]) ?? $tcm[1]));
+            if (preg_match('/^(?:Template\s*:\s*)?([1-5][A-Z]{1,2}\*?(?:\s*\/\s*[1-5][A-Z]{1,2})?)(?:\s*\(([^)\n]{2,28})\))?(?=\s|[·•\-:|]|$)\s*[·•\-:|]?\s*/iu', $slotBody, $tcm)) {
+                $baseCode = strtoupper(trim(preg_replace('/\s+/', ' ', $tcm[1]) ?? $tcm[1]));
+                $parenDur = trim((string) ($tcm[2] ?? ''));
+                $templateCode = ($parenDur !== '' && preg_match('/^\d+(?:\s*[-–]\s*\d+)?\s*s\b/i', $parenDur))
+                    ? "{$baseCode} ({$parenDur})"
+                    : $baseCode;
                 $slotBody = trim(substr($slotBody, strlen($tcm[0])));
             } elseif (! empty($stackTokens[$slotNum - 1])) {
                 $templateCode = strtoupper($stackTokens[$slotNum - 1]);
@@ -2399,8 +2407,10 @@ class ContentPlanPdfParser
         $review = null;
         $sticker = null;
 
+        $reviewLeadPattern = '(?:Verified\s*5(?:\s*[★*☆]|\s*-?\s*Star(?:\s+Buyer)?)?(?:\s*Review)?|Early\s+Tester|Verified\s+Buyer|Buyer\s+Proof|Verified\s+Tester|Customer\s+Review|Client\s+Review)(?:\s*\([^)]+\))?';
+
         // 1. Extract Engagement Sticker / Sticker (and remove from working text)
-        $stopAfterSticker = '(?=\s+(?:Footage|Visual|Video|Copy|On-Screen\s*(?:Copy|Text)|Verified\s*5|5★|5-Star)\s*:|$)';
+        $stopAfterSticker = '(?=\s+(?:Footage|Visual|Video|Copy|On-Screen\s*(?:Copy|Text)|' . $reviewLeadPattern . '|5★|5-Star)\s*:|$)';
         if (preg_match('/\b(?:Engagement\s+)?Sticker\s*:\s*(.+?)' . $stopAfterSticker . '/iu', $working, $m, PREG_OFFSET_CAPTURE)) {
             $sticker = $this->sanitizeSlotFieldValue($m[1][0]);
             $working = $this->removeSpan($working, $m[0][1], strlen($m[0][0]));
@@ -2412,25 +2422,32 @@ class ContentPlanPdfParser
             $working = $this->removeSpan($working, $m[0][1], strlen($m[0][0]));
         }
 
-        // 3. Extract Verified 5★ / 5-Star Buyer Review (handles Salon "Verified 5★ (Branch - Reviewer): ..." AND Rituals "Verified 5-Star Buyer (...): ...")
+        // 3. Extract Verified 5★ / Early Tester / Verified Buyer / Buyer Proof reviews (Salon S3 AND Rituals S2)
         $stopAfterReview = '(?=\s+(?:Copy|On-Screen\s*(?:Copy|Text)|Footage|Visual|Engagement\s+Sticker|Sticker|Offer|Price\/Offer)\s*:|$)';
-        if (preg_match('/\b(Verified\s*5(?:\s*[★*☆]|\s*-?\s*Star(?:\s+Buyer)?)?(?:\s*Review)?(?:\s*\([^)]+\))?\s*:\s*.+?)' . $stopAfterReview . '/iu', $working, $m, PREG_OFFSET_CAPTURE)) {
+        if (preg_match('/\b(' . $reviewLeadPattern . '\s*:\s*.+?)' . $stopAfterReview . '/iu', $working, $m, PREG_OFFSET_CAPTURE)) {
             $review = $this->sanitizeSlotFieldValue($m[1][0]);
             $working = $this->removeSpan($working, $m[0][1], strlen($m[0][0]));
         } elseif (preg_match('/\b(?:5★|5-Star|5\*)\s*(?:Review|Buyer)\s*:\s*(.+?)' . $stopAfterReview . '/iu', $working, $m, PREG_OFFSET_CAPTURE)) {
             $review = $this->sanitizeSlotFieldValue($m[1][0]);
             $working = $this->removeSpan($working, $m[0][1], strlen($m[0][0]));
+        } elseif (
+            // Fallback: quoted testimonial attributed to a person/location right after Footage (when no explicit Copy: label exists)
+            ! preg_match('/\b(?:On-Screen\s*(?:Copy|Text)|Copy|Text)\s*:/iu', $working)
+            && preg_match('/\b([A-Z][A-Za-z.\s]{1,36}\([^)]{2,48}\)\s*:\s*"[^"]{12,}"[^"]*?)' . $stopAfterReview . '/u', $working, $m, PREG_OFFSET_CAPTURE)
+        ) {
+            $review = $this->sanitizeSlotFieldValue($m[1][0]);
+            $working = $this->removeSpan($working, $m[0][1], strlen($m[0][0]));
         }
 
-        // 4. Extract explicit Copy / On-Screen Copy (stopping cleanly before Footage/Sticker/Verified 5)
-        $stopAfterCopy = '(?=\s+(?:Footage|Visual|Video|Clip|B-Roll|Shot|Verified\s*5|5★|5-Star|Engagement\s+Sticker|Sticker|Price\/Offer|Offer)\s*:|$)';
+        // 4. Extract explicit Copy / On-Screen Copy (stopping cleanly before Footage/Sticker/Review)
+        $stopAfterCopy = '(?=\s+(?:Footage|Visual|Video|Clip|B-Roll|Shot|' . $reviewLeadPattern . '|5★|5-Star|Engagement\s+Sticker|Sticker|Price\/Offer|Offer)\s*:|$)';
         if (preg_match('/\b(?:On-Screen\s*(?:Copy|Text)|Copy|Text)\s*:\s*(.+?)' . $stopAfterCopy . '/iu', $working, $m, PREG_OFFSET_CAPTURE)) {
             $onScreenCopy = $this->sanitizeSlotFieldValue($m[1][0]);
             $working = $this->removeSpan($working, $m[0][1], strlen($m[0][0]));
         }
 
-        // 5. Extract explicit Footage / Visual (stopping cleanly before Copy or Verified 5)
-        $stopAfterFootage = '(?=\s+(?:On-Screen\s*(?:Copy|Text)|Copy|Text|Verified\s*5|5★|5-Star|Engagement\s+Sticker|Sticker|Price\/Offer|Offer)\s*:|$)';
+        // 5. Extract explicit Footage / Visual (stopping cleanly before Copy or any Review attribution)
+        $stopAfterFootage = '(?=\s+(?:On-Screen\s*(?:Copy|Text)|Copy|Text|' . $reviewLeadPattern . '|5★|5-Star|Engagement\s+Sticker|Sticker|Price\/Offer|Offer)\s*:|$)';
         if (preg_match('/\b(?:Footage|Visual|Video|Clip|B-Roll|Shot)\s*:\s*(.+?)' . $stopAfterFootage . '/iu', $working, $m, PREG_OFFSET_CAPTURE)) {
             $footage = $this->sanitizeSlotFieldValue($m[1][0]);
             $working = $this->removeSpan($working, $m[0][1], strlen($m[0][0]));

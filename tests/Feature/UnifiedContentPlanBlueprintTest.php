@@ -1210,134 +1210,600 @@ HTML;
 
     public function test_story_slots_render_type_labels_field_hierarchy_status_dropdown_and_streamlined_nav_for_both_brands(): void
     {
-        foreach ([ContentCalendarBrand::SALON, ContentCalendarBrand::RITUALS] as $brand) {
-            $day = MonthlyStoryDay::create([
-                'brand' => $brand,
+        // 1. Laleen Beauty Salon — 5-Story Categories (Hook / Transformation / Review / Offer CTA / Engagement)
+        $salonDay = MonthlyStoryDay::create([
+            'brand' => ContentCalendarBrand::SALON,
+            'day_number' => 1,
+            'scheduled_date' => '2026-12-27',
+            'theme' => 'Signature Luxury Focus',
+            'stack_code' => '1A 2A 3A 4A 5A',
+            'dm_keyword' => 'HAIR',
+        ]);
+
+        $s1 = MonthlyStorySlot::create([
+            'monthly_story_day_id' => $salonDay->id,
+            'brand' => ContentCalendarBrand::SALON,
+            'scheduled_date' => '2026-12-27',
+            'slot_number' => 1,
+            'scheduled_time' => '11:30 AM',
+            'template_code' => '1A',
+            'footage_notes' => 'Sunlit mirror-shine hair flip.',
+            'on_screen_copy' => 'One treatment changed everything.',
+            'status' => MonthlyStorySlot::STATUS_PENDING,
+        ]);
+
+        $s2 = MonthlyStorySlot::create([
+            'monthly_story_day_id' => $salonDay->id,
+            'brand' => ContentCalendarBrand::SALON,
+            'scheduled_date' => '2026-12-27',
+            'slot_number' => 2,
+            'scheduled_time' => '3:00 PM',
+            'template_code' => '2A',
+            'footage_notes' => 'Before/After silk sweep transition.',
+            'on_screen_copy' => 'BEFORE: Frizzy / AFTER: Mirror silk.',
+            // Legacy 'ready' value in DB must automatically display as Edited
+            'status' => MonthlyStorySlot::STATUS_READY,
+        ]);
+
+        $s3 = MonthlyStorySlot::create([
+            'monthly_story_day_id' => $salonDay->id,
+            'brand' => ContentCalendarBrand::SALON,
+            'scheduled_date' => '2026-12-27',
+            'slot_number' => 3,
+            'scheduled_time' => '6:30 PM',
+            'template_code' => '3A',
+            'footage_notes' => 'Finished glossy result clip.',
+            'review_or_proof' => 'Verified 5★ (Old Airport — Sadia): "Absolutely phenomenal!"',
+            'status' => MonthlyStorySlot::STATUS_PENDING,
+        ]);
+
+        MonthlyStorySlot::create([
+            'monthly_story_day_id' => $salonDay->id,
+            'brand' => ContentCalendarBrand::SALON,
+            'scheduled_date' => '2026-12-27',
+            'slot_number' => 4,
+            'scheduled_time' => '9:30 PM',
+            'template_code' => '4A',
+            'footage_notes' => 'Finished blowout reveal.',
+            'on_screen_copy' => 'Hair Treatment + 2 Free | 299 QAR + DM HAIR.',
+            'status' => MonthlyStorySlot::STATUS_PENDING,
+        ]);
+
+        MonthlyStorySlot::create([
+            'monthly_story_day_id' => $salonDay->id,
+            'brand' => ContentCalendarBrand::SALON,
+            'scheduled_date' => '2026-12-27',
+            'slot_number' => 5,
+            'scheduled_time' => '10:30 PM',
+            'template_code' => '5A',
+            'on_screen_copy' => 'Pick your 2 free add-ons below.',
+            'sticker_or_cta' => '3-Option Poll.',
+            'status' => MonthlyStorySlot::STATUS_PENDING,
+        ]);
+
+        $this->actingAs($this->admin)
+            ->get(route('kpi.content-calendar.index', ['brand' => ContentCalendarBrand::SALON, 'month' => '2026-12', 'tab' => 'stories']))
+            ->assertOk()
+            ->assertSee('mcc-brand-tabs', false)
+            ->assertSee('mcc-brand-utab', false)
+            ->assertDontSee('mcc-brand-pill-meta', false)
+            ->assertDontSee('mcc-sync-cue', false)
+            ->assertSee('mcc-slot-type-pill is-tone-blush">Hook</span>', false)
+            ->assertSee('mcc-slot-type-pill is-tone-violet">Transformation</span>', false)
+            ->assertSee('mcc-slot-type-pill is-tone-gold">Review</span>', false)
+            ->assertSee('mcc-slot-type-pill is-tone-coral">Offer CTA</span>', false)
+            ->assertSee('mcc-slot-type-pill is-tone-sky">Engagement</span>', false)
+            ->assertSee('js-mcc-slot-status-select', false)
+            ->assertSee('mcc-slot-field-lbl is-copy', false)
+            ->assertSee('mcc-slot-field-lbl is-review', false)
+            ->assertSee('mcc-slot-field-lbl is-footage', false)
+            ->assertSee('mcc-slot-field-lbl is-sticker', false)
+            ->assertSee('data-slot-id="' . $s2->id . '"', false)
+            ->assertSee('data-slot-status="edited"', false);
+
+        // Verify PATCH endpoint transitions Pending -> Edited -> Published cleanly and updates story_day.published_count
+        $this->actingAs($this->admin)
+            ->patchJson(route('kpi.content-calendar.monthly.stories.update', $s1), [
+                'status' => MonthlyStorySlot::STATUS_EDITED,
+            ])
+            ->assertOk()
+            ->assertJsonPath('ok', true)
+            ->assertJsonPath('slot.status', 'edited')
+            ->assertJsonPath('slot.slot_type', 'Hook')
+            ->assertJsonPath('slot.slot_tone', 'blush')
+            ->assertJsonPath('story_day.published_count', 0);
+
+        $this->actingAs($this->admin)
+            ->patchJson(route('kpi.content-calendar.monthly.stories.update', $s1), [
+                'status' => MonthlyStorySlot::STATUS_PUBLISHED,
+            ])
+            ->assertOk()
+            ->assertJsonPath('ok', true)
+            ->assertJsonPath('slot.status', 'published')
+            ->assertJsonPath('story_day.published_count', 1);
+
+        $s1->refresh();
+        $this->assertSame('published', $s1->status);
+        $this->assertNotNull($s1->published_at);
+
+        // Legacy 'ready' input still accepted without 422 and normalized to 'edited'
+        $this->actingAs($this->admin)
+            ->patchJson(route('kpi.content-calendar.monthly.stories.update', $s3), [
+                'status' => MonthlyStorySlot::STATUS_READY,
+            ])
+            ->assertOk()
+            ->assertJsonPath('slot.status', 'edited')
+            ->assertJsonPath('slot.slot_type', 'Review')
+            ->assertJsonPath('slot.slot_tone', 'gold');
+
+        $this->assertSame('Offer CTA', MonthlyStorySlot::typeLabelForSlot(4, ContentCalendarBrand::SALON));
+        $this->assertSame('Engagement', MonthlyStorySlot::typeLabelForSlot(5, ContentCalendarBrand::SALON));
+
+        // 2. Laleen Rituals — 4-Act Funnel Categories (Hook / Review / Brand Equity / CTA)
+        $ritualsDay = MonthlyStoryDay::create([
+            'brand' => ContentCalendarBrand::RITUALS,
+            'day_number' => 1,
+            'scheduled_date' => '2026-12-28',
+            'theme' => 'Harsh Shampoo Detox',
+            'stack_code' => '1Q 2A 3A 4E',
+            'dm_keyword' => 'Join The Waitlist',
+        ]);
+
+        MonthlyStorySlot::create([
+            'monthly_story_day_id' => $ritualsDay->id,
+            'brand' => ContentCalendarBrand::RITUALS,
+            'scheduled_date' => '2026-12-28',
+            'slot_number' => 1,
+            'scheduled_time' => '11:00 AM',
+            'template_code' => '1Q (16s)',
+            'footage_notes' => 'Paced fullscreen Hunza girl.',
+            'on_screen_copy' => 'Clean hair should not feel like straw.',
+            'status' => MonthlyStorySlot::STATUS_PENDING,
+        ]);
+
+        $rS2 = MonthlyStorySlot::create([
+            'monthly_story_day_id' => $ritualsDay->id,
+            'brand' => ContentCalendarBrand::RITUALS,
+            'scheduled_date' => '2026-12-28',
+            'slot_number' => 2,
+            'scheduled_time' => '2:30 PM',
+            'template_code' => '2A (9s)',
+            'footage_notes' => 'Stabilized Hair.',
+            'review_or_proof' => 'Early Tester (Maham T., Lahore): "My hair felt light and soft."',
+            'status' => MonthlyStorySlot::STATUS_READY,
+        ]);
+
+        $rS3 = MonthlyStorySlot::create([
+            'monthly_story_day_id' => $ritualsDay->id,
+            'brand' => ContentCalendarBrand::RITUALS,
+            'scheduled_date' => '2026-12-28',
+            'slot_number' => 3,
+            'scheduled_time' => '6:00 PM',
+            'template_code' => '3A (7s)',
+            'footage_notes' => 'Hunza Valley Still.',
+            'on_screen_copy' => 'A STORY INSPIRED BY HUNZA.',
+            'status' => MonthlyStorySlot::STATUS_PENDING,
+        ]);
+
+        MonthlyStorySlot::create([
+            'monthly_story_day_id' => $ritualsDay->id,
+            'brand' => ContentCalendarBrand::RITUALS,
+            'scheduled_date' => '2026-12-28',
+            'slot_number' => 4,
+            'scheduled_time' => '9:30 PM',
+            'template_code' => '4E (9s)',
+            'footage_notes' => 'Lather.',
+            'on_screen_copy' => 'Clean hair should not cost you your softness.',
+            'sticker_or_cta' => 'Join The Waitlist.',
+            'status' => MonthlyStorySlot::STATUS_PENDING,
+        ]);
+
+        $this->actingAs($this->admin)
+            ->get(route('kpi.content-calendar.index', ['brand' => ContentCalendarBrand::RITUALS, 'month' => '2026-12', 'tab' => 'stories']))
+            ->assertOk()
+            ->assertSee('mcc-slot-type-pill is-tone-blush">Hook</span>', false)
+            ->assertSee('mcc-slot-type-pill is-tone-gold">Review</span>', false)
+            ->assertSee('mcc-slot-type-pill is-tone-violet">Brand Equity</span>', false)
+            ->assertSee('mcc-slot-type-pill is-tone-coral">CTA</span>', false)
+            ->assertDontSee('mcc-slot-type-pill is-tone-violet">Transformation</span>', false)
+            ->assertDontSee('mcc-slot-type-pill is-tone-coral">Offer CTA</span>', false)
+            ->assertDontSee('mcc-slot-type-pill is-tone-sky">Engagement</span>', false)
+            ->assertSee('mcc-slot-field-lbl is-review', false)
+            ->assertSee('Early Tester (Maham T., Lahore)')
+            ->assertSee('Stabilized Hair.');
+
+        $this->actingAs($this->admin)
+            ->patchJson(route('kpi.content-calendar.monthly.stories.update', $rS2), [
+                'status' => MonthlyStorySlot::STATUS_PUBLISHED,
+            ])
+            ->assertOk()
+            ->assertJsonPath('slot.slot_type', 'Review')
+            ->assertJsonPath('slot.slot_tone', 'gold');
+
+        $this->actingAs($this->admin)
+            ->patchJson(route('kpi.content-calendar.monthly.stories.update', $rS3), [
+                'status' => MonthlyStorySlot::STATUS_EDITED,
+            ])
+            ->assertOk()
+            ->assertJsonPath('slot.slot_type', 'Brand Equity')
+            ->assertJsonPath('slot.slot_tone', 'violet');
+
+        $this->assertSame('CTA', MonthlyStorySlot::typeLabelForSlot(4, ContentCalendarBrand::RITUALS));
+    }
+
+    public function test_rituals_4_act_funnel_s2_review_splitting_and_blueprint_extraction(): void
+    {
+        $parser = app(\App\Services\ContentPlanPdfParser::class);
+
+        // 1. Unit-level check on Rituals S2 Early Tester & Verified Buyer splitting + 4-Act Funnel text
+        $sampleText = <<<'TXT'
+LALEEN RITUALS · PAKISTAN E-COMMERCE STORY SYSTEM
+30-Day 4-Story Daily Content Plan
+Daily Instagram Stories schedule (28 Dec - 26 Jan · 120 Total Stories)
+
+1. Daily 4-Act Funnel & Master Rotation (PKT Schedule)
+Slot Posting Time Funnel Role Template Pool Instagram Sticker / Action
+Story 1 11:00 AM PKT Hook: Problem, Solution & Hunza Craft Category 1 (1A-1Q · 17 Templates) None (pure retention hook)
+Story 2 2:30 PM PKT Review: Early-Tester & Buyer Proof Category 2 (2A-2C · 3 Templates) Optional soft Link Sticker
+Story 3 6:00 PM PKT Brand Equity: Image Editorial & Product Motion Category 3 (3A-3C + Image-Ready 1B, 1C, 4I) None (calm breather)
+Story 4 9:30 PM PKT CTA: Waitlist / Launch Motion CTA Category 4 (4A-4Q · 17 Templates) Primary Link Sticker
+
+2. 30-Day Detailed Daily Story Plan (Days 1-30 · 28 Dec - 26 Jan)
+Phase 1 Lock (Days 1-14 · 28 Dec - 10 Jan · Pre-Launch): Zero finished bottle shots and zero prices.
+Phase 2 Unlock (Days 15-30 · 11 Jan - 26 Jan · Official Launch): Day 15 reveals finished packaging.
+
+Week 1 (Days 1-7 · 28 Dec - 3 Jan) — The Harsh-Shampoo Wake-Up & Hunza Heritage
+Day 1 (28 Dec) — Harsh Shampoo Detox · Stack: 1Q · 2A · 3A · 4E · Sticker: Join The Waitlist
+S1 · 11:00 AM 1Q (16s) Footage: Paced fullscreen Hunza girl. Copy: "Clean hair shouldn't feel like straw."
+S2 · 2:30 PM 2A (9s) Footage: Stabilized Hair. Early Tester (Maham T., Lahore): "I didn't realize how harsh my regular shampoo was until this trial batch. My hair felt light and soft—never dry."
+S3 · 6:00 PM 3A (7s) Footage: Hunza Valley Still. Copy: Plaque: "A STORY INSPIRED BY HUNZA."
+S4 · 9:30 PM 4E (9s) Footage: Lather. Copy: "Clean hair shouldn't cost you your softness." Sticker: Join The Waitlist.
+
+Week 3 (Days 15-21 · 11 Jan - 17 Jan) — Official Bottle Reveal & Launch Momentum (Phase 2)
+Day 15 (11 Jan) — LAUNCH DAY: Meet The Duo · Stack: 1A · 2C · 3C · 4G · Sticker: Shop Launch Batch
+S1 · 11:00 AM 1A (18s) Footage: Bottle Hero. Copy: "From the mountains of Hunza, to your daily ritual."
+S2 · 2:30 PM 2C (9s) Footage: Basket Duo. Verified Buyer (Areeba M., Islamabad): "Ordered the second early access went live! The packaging looks genuinely luxury."
+S3 · 6:00 PM 3C (8s) Footage: Duo Studio Still. Copy: "THE APRICOT RITUAL DUO."
+S4 · 9:30 PM 4G (9s) Footage: Basket Duo. Copy: The Apricot Ritual Duo · [Rs. Duo Price]. Sticker: Shop Launch Batch.
+
+Week 4 & Month-End Payday Push (Days 22-30 · 18 Jan - 26 Jan) — Trust, Objections & Duo Close
+Day 30 (26 Jan) — Rooted in Pakistan · Stack: 1M · 2C · 3A · 4G · Sticker: Shop Laleen Rituals
+S1 · 11:00 AM 1M (14s) Footage: Angle 2. Copy: HUD: "Rooted in Pakistan."
+S2 · 2:30 PM 2C (9s) Footage: Sunlit Duo. Verified Buyer (Anum S., Islamabad - Repeat): "Finished my first month with Laleen."
+S3 · 6:00 PM 3A (7s) Footage: Signature Hunza Still. Copy: Plaque: "ROOTED IN PAKISTAN."
+S4 · 9:30 PM 4G (9s) Footage: Angle 2. Copy: The Apricot Ritual Duo · Cash on Delivery. Sticker: Shop Laleen Rituals.
+
+3. Master Story System Template Reference (40 Locked Templates)
+Category Code Template Name Duration & Usage Standard
+Story 1 (Cat 1) 1A Kinetic Botanical Explainer 18s · Problem, Solution & Craft
+Story 2 (Cat 2) 2A Pill-Morph Review 9s · Verified tester / buyer social proof
+Story 3 (Cat 3) 3A Editorial Floating Plaque 7s · Full-bleed raw image + Deep Botanical Velvet plaque
+Story 4 (Cat 4) 4Q Shape Morph Constellation 14s · Constellation morph + early-access CTA
+Weekly Batch Production & Pre-Publish QA Checklist: Split the 30-day calendar into four weekly JSON plan files.
+TXT;
+
+        $parsed = $parser->parseText($sampleText, ['start_year' => 2026]);
+        $this->assertSame(ContentCalendarBrand::RITUALS, $parsed['brand']);
+        $this->assertSame(ContentCalendarBrand::PLAN_STORIES, $parsed['plan_type']);
+        $this->assertSame(3, $parsed['days_count']);
+        $this->assertSame(12, $parsed['items_count']);
+
+        // Day 1 theme clean (no Stack: bleed) & S2 splits Early Tester into review_or_proof while keeping Stabilized Hair in footage
+        $d1 = $parsed['days'][0];
+        $this->assertSame('Harsh Shampoo Detox', $d1['theme']);
+        $this->assertSame('Join The Waitlist', $d1['dm_keyword']);
+        $d1S2 = $d1['slots'][1];
+        $this->assertSame('Stabilized Hair.', $d1S2['footage_notes']);
+        $this->assertStringStartsWith('Early Tester (Maham T., Lahore):', (string) $d1S2['review_or_proof']);
+        $this->assertNull($d1S2['on_screen_copy']);
+
+        // Day 15 S2 splits Verified Buyer cleanly
+        $d15S2 = $parsed['days'][1]['slots'][1];
+        $this->assertSame('Basket Duo.', $d15S2['footage_notes']);
+        $this->assertStringStartsWith('Verified Buyer (Areeba M., Islamabad):', (string) $d15S2['review_or_proof']);
+
+        // Day 30 S4 does NOT bleed Section 3 heading
+        $d30S4 = $parsed['days'][2]['slots'][3];
+        $this->assertSame('Shop Laleen Rituals.', $d30S4['sticker_or_cta']);
+
+        // Blueprint extracts 4-Act Funnel Rotation + Week 3 (Phase 2) + clean Week 4 + Phase Rules
+        $bp = $parsed['blueprint'];
+        $this->assertCount(4, $bp['weekly_master_rotation']);
+        $this->assertSame('funnel_slot', $bp['weekly_master_rotation'][0]['row_type']);
+        $this->assertSame('Hook', $bp['weekly_master_rotation'][0]['category_label']);
+        $this->assertSame('Review', $bp['weekly_master_rotation'][1]['category_label']);
+        $this->assertSame('Brand Equity', $bp['weekly_master_rotation'][2]['category_label']);
+        $this->assertSame('CTA', $bp['weekly_master_rotation'][3]['category_label']);
+        $this->assertStringContainsString('Phase 1 Lock', (string) $bp['campaign_banner']);
+        $this->assertStringContainsString('Phase 2 Unlock', (string) $bp['campaign_banner']);
+        $this->assertSame('Official Bottle Reveal & Launch Momentum (Phase 2)', $bp['weekly_themes'][1]['theme']);
+        $this->assertSame('Days 22-30 · 18 Jan - 26 Jan', $bp['weekly_themes'][2]['date_range']);
+        $this->assertSame('Month-End Payday Push — Trust, Objections & Duo Close', $bp['weekly_themes'][2]['theme']);
+
+        // 2. Real 14-page Laleen Rituals PDF end-to-end import + UI render verification (when file exists locally)
+        $realRitualsPdf = 'C:/Users/afnan/.gemini/antigravity/brain/9a23c33d-201f-4036-a394-54d5783d5f70/.user_uploaded/media_1798468365634_fd7072fd.pdf';
+        if (is_file($realRitualsPdf)) {
+            $real = $parser->parseFile($realRitualsPdf, ['start_year' => 2026]);
+            $this->assertSame(ContentCalendarBrand::RITUALS, $real['brand']);
+            $this->assertSame(30, $real['days_count']);
+            $this->assertSame(120, $real['items_count']);
+            $this->assertSame('2026-12-28', $real['date_range_start']);
+            $this->assertSame('2027-01-26', $real['date_range_end']);
+            $this->assertCount(4, $real['blueprint']['weekly_master_rotation']);
+            $this->assertCount(40, $real['blueprint']['template_reference']);
+            $this->assertCount(4, $real['blueprint']['weekly_themes']);
+
+            foreach ($real['days'] as $day) {
+                $this->assertCount(4, $day['slots'], "Rituals Day {$day['day_number']} must have 4 slots");
+                $s2 = $day['slots'][1];
+                $this->assertNotEmpty($s2['footage_notes'], "Day {$day['day_number']} S2 footage missing");
+                $this->assertNotEmpty($s2['review_or_proof'], "Day {$day['day_number']} S2 review missing");
+                $this->assertStringNotContainsString('Early Tester', (string) $s2['footage_notes']);
+                $this->assertStringNotContainsString('Verified Buyer', (string) $s2['footage_notes']);
+            }
+
+            // Full HTTP upload + apply + Stories tab render check
+            $upload = new UploadedFile($realRitualsPdf, 'Laleen_Rituals_30Day_4Story_Plan.pdf', 'application/pdf', null, true);
+            $analyze = $this->actingAs($this->admin)
+                ->post(route('kpi.content-calendar.pdf.analyze'), ['plan_pdf' => $upload], ['Accept' => 'application/json'])
+                ->assertOk()
+                ->assertJsonPath('brand', ContentCalendarBrand::RITUALS)
+                ->assertJsonPath('days_count', 30)
+                ->assertJsonPath('items_count', 120);
+
+            $this->actingAs($this->admin)
+                ->postJson(route('kpi.content-calendar.pdf.import'), [
+                    'preview_token' => $analyze->json('preview_token'),
+                    'import_mode' => 'replace',
+                ])
+                ->assertOk()
+                ->assertJsonPath('days_imported', 30)
+                ->assertJsonPath('items_imported', 120);
+
+            $this->actingAs($this->admin)
+                ->get(route('kpi.content-calendar.index', ['brand' => ContentCalendarBrand::RITUALS, 'month' => '2026-12', 'tab' => 'stories']))
+                ->assertOk()
+                ->assertSee('Daily 4-Act Funnel')
+                ->assertSee('40-Template Reference')
+                ->assertSee('Phase Rules')
+                ->assertSee('mcc-slot-type-pill is-tone-blush">Hook</span>', false)
+                ->assertSee('mcc-slot-type-pill is-tone-gold">Review</span>', false)
+                ->assertSee('mcc-slot-type-pill is-tone-violet">Brand Equity</span>', false)
+                ->assertSee('mcc-slot-type-pill is-tone-coral">CTA</span>', false)
+                ->assertSee('Early Tester (Maham T., Lahore)')
+                ->assertSee('Kinetic Botanical Explainer')
+                ->assertSee('Shape Morph Constellation');
+        }
+    }
+
+    // =========================================================================
+    // 8. LIVE EXECUTION % NEON BAR, OVERDUE ALERTS, CLEAN CALENDAR & MINIMAL REEL CARDS
+    // =========================================================================
+
+    public function test_to_date_execution_neon_bar_overdue_alerts_clean_month_calendar_and_minimal_reel_cards(): void
+    {
+        Carbon::setTestNow(Carbon::create(2026, 12, 28, 12, 0, 0, 'Asia/Qatar'));
+
+        try {
+            // 1. Future-only brand (Laleen Rituals) shows neutral "0 due yet" / "Scheduled" — future items never penalize %
+            $futureRitualsDay = MonthlyStoryDay::create([
+                'brand' => ContentCalendarBrand::RITUALS,
                 'day_number' => 1,
-                'scheduled_date' => '2026-12-27',
-                'theme' => 'Signature Luxury Focus',
-                'stack_code' => '1A 2A 3A 4A 5A',
-                'dm_keyword' => $brand === ContentCalendarBrand::RITUALS ? 'RITUAL' : 'HAIR',
+                'scheduled_date' => '2026-12-30',
+                'theme' => 'Future Rituals Launch',
+                'stack_code' => '1Q 2A 3A 4E',
+                'dm_keyword' => 'WAITLIST',
+            ]);
+            MonthlyStorySlot::create([
+                'monthly_story_day_id' => $futureRitualsDay->id,
+                'brand' => ContentCalendarBrand::RITUALS,
+                'scheduled_date' => '2026-12-30',
+                'slot_number' => 1,
+                'scheduled_time' => '11:00 AM',
+                'template_code' => '1Q',
+                'on_screen_copy' => 'Future hook copy',
+                'status' => MonthlyStorySlot::STATUS_PENDING,
             ]);
 
-            $s1 = MonthlyStorySlot::create([
-                'monthly_story_day_id' => $day->id,
-                'brand' => $brand,
+            $this->actingAs($this->admin)
+                ->get(route('kpi.content-calendar.index', ['brand' => ContentCalendarBrand::RITUALS, 'month' => '2026-12', 'tab' => 'month']))
+                ->assertOk()
+                ->assertSee('id="mccExecutionBar"', false)
+                ->assertSee('Execution to Date')
+                ->assertSee('Scheduled')
+                ->assertSee('0 due yet');
+
+            // 2. Salon mix of past (overdue), today (due), and future (excluded from due count) Reels & Stories
+            $pastReel = MonthlyReelItem::create([
+                'brand' => ContentCalendarBrand::SALON,
+                'day_number' => 1,
+                'scheduled_date' => '2026-12-26', // strictly before today (28 Dec) -> OVERDUE
+                'pillar' => 'Transformation',
+                'service_or_topic' => 'Caramel Lob Reveal',
+                'hook_visual' => 'Beat-drop comb reveal',
+                'hook_text' => 'Mirror Gloss',
+                'asset_filename' => 'd1_secret_asset_60fps.mp4',
+                'dm_cta' => 'DM HAIR',
+                'cover_lockup_category' => 'TRANSFORMATION',
+                'cover_lockup_title' => 'Caramel Lob',
+                'status' => MonthlyReelItem::STATUS_PENDING,
+                'cover_ready' => false,
+            ]);
+
+            $todayReel = MonthlyReelItem::create([
+                'brand' => ContentCalendarBrand::SALON,
+                'day_number' => 2,
+                'scheduled_date' => '2026-12-28', // today -> due, already published
+                'pillar' => 'Education',
+                'service_or_topic' => 'Self-Care Blowout',
+                'hook_visual' => 'Brush glide close-up',
+                'hook_text' => 'Zero frizz',
+                'status' => MonthlyReelItem::STATUS_PUBLISHED,
+                'cover_ready' => true,
+            ]);
+
+            $futureReel = MonthlyReelItem::create([
+                'brand' => ContentCalendarBrand::SALON,
+                'day_number' => 3,
+                'scheduled_date' => '2026-12-30', // future -> excluded from Execution to Date & not overdue
+                'pillar' => 'Luxury / ASMR',
+                'service_or_topic' => 'New Year Silk Ritual',
+                'status' => MonthlyReelItem::STATUS_PENDING,
+                'cover_ready' => false,
+            ]);
+
+            $pastStoryDay = MonthlyStoryDay::create([
+                'brand' => ContentCalendarBrand::SALON,
+                'day_number' => 1,
+                'scheduled_date' => '2026-12-27', // strictly before today -> OVERDUE while S2 is pending
+                'theme' => 'Hair Treatment Push',
+                'stack_code' => '1A 2A',
+                'dm_keyword' => 'HAIR',
+            ]);
+
+            MonthlyStorySlot::create([
+                'monthly_story_day_id' => $pastStoryDay->id,
+                'brand' => ContentCalendarBrand::SALON,
                 'scheduled_date' => '2026-12-27',
                 'slot_number' => 1,
                 'scheduled_time' => '11:30 AM',
                 'template_code' => '1A',
-                'footage_notes' => 'Sunlit mirror-shine hair flip.',
-                'on_screen_copy' => 'One treatment changed everything.',
-                'status' => MonthlyStorySlot::STATUS_PENDING,
+                'on_screen_copy' => 'Published morning hook',
+                'status' => MonthlyStorySlot::STATUS_PUBLISHED,
             ]);
 
-            $s2 = MonthlyStorySlot::create([
-                'monthly_story_day_id' => $day->id,
-                'brand' => $brand,
+            $pastPendingSlot = MonthlyStorySlot::create([
+                'monthly_story_day_id' => $pastStoryDay->id,
+                'brand' => ContentCalendarBrand::SALON,
                 'scheduled_date' => '2026-12-27',
                 'slot_number' => 2,
                 'scheduled_time' => '3:00 PM',
                 'template_code' => '2A',
-                'footage_notes' => 'Before/After silk sweep transition.',
-                'on_screen_copy' => 'BEFORE: Frizzy / AFTER: Mirror silk.',
-                // Legacy 'ready' value in DB must automatically display as Edited
-                'status' => MonthlyStorySlot::STATUS_READY,
+                'on_screen_copy' => 'Unpublished afternoon transformation',
+                'status' => MonthlyStorySlot::STATUS_EDITED,
             ]);
 
-            $s3 = MonthlyStorySlot::create([
-                'monthly_story_day_id' => $day->id,
-                'brand' => $brand,
-                'scheduled_date' => '2026-12-27',
-                'slot_number' => 3,
-                'scheduled_time' => '6:30 PM',
-                'template_code' => '3A',
-                'footage_notes' => 'Finished glossy result clip.',
-                'review_or_proof' => 'Verified 5★ (Old Airport — Sadia): "Absolutely phenomenal!"',
+            $futureStoryDay = MonthlyStoryDay::create([
+                'brand' => ContentCalendarBrand::SALON,
+                'day_number' => 2,
+                'scheduled_date' => '2026-12-31', // future -> excluded from Execution to Date
+                'theme' => 'NYE Finale',
+                'stack_code' => '1A',
+                'dm_keyword' => 'NYE',
+            ]);
+            MonthlyStorySlot::create([
+                'monthly_story_day_id' => $futureStoryDay->id,
+                'brand' => ContentCalendarBrand::SALON,
+                'scheduled_date' => '2026-12-31',
+                'slot_number' => 1,
+                'scheduled_time' => '11:30 AM',
+                'template_code' => '1A',
+                'on_screen_copy' => 'Future NYE hook',
                 'status' => MonthlyStorySlot::STATUS_PENDING,
             ]);
 
-            $s4 = MonthlyStorySlot::create([
-                'monthly_story_day_id' => $day->id,
-                'brand' => $brand,
-                'scheduled_date' => '2026-12-27',
-                'slot_number' => 4,
-                'scheduled_time' => '9:30 PM',
-                'template_code' => '4A',
-                'footage_notes' => 'Finished blowout reveal.',
-                'on_screen_copy' => 'Hair Treatment + 2 Free | 299 QAR + DM HAIR.',
-                'status' => MonthlyStorySlot::STATUS_PENDING,
-            ]);
-
-            $s5 = MonthlyStorySlot::create([
-                'monthly_story_day_id' => $day->id,
-                'brand' => $brand,
-                'scheduled_date' => '2026-12-27',
-                'slot_number' => 5,
-                'scheduled_time' => '10:30 PM',
-                'template_code' => '5A',
-                'on_screen_copy' => 'Pick your 2 free add-ons below.',
-                'sticker_or_cta' => '3-Option Poll.',
-                'status' => MonthlyStorySlot::STATUS_PENDING,
-            ]);
-
-            // Verify streamlined 2-tier brand underline nav + all 5 Story Types + COPY/REVIEW/FOOTAGE/STICKER hierarchy + Status dropdown
+            // Due total = 2 reels + 2 stories = 4; Published due = 1 reel + 1 story = 2 -> 50% (Behind)
+            // Month Calendar check: neon bar, clean empty cells (no "0/5 Stories" or "DM:"), overdue marker on past days
             $this->actingAs($this->admin)
-                ->get(route('kpi.content-calendar.index', ['brand' => $brand, 'month' => '2026-12', 'tab' => 'stories']))
+                ->get(route('kpi.content-calendar.index', ['brand' => ContentCalendarBrand::SALON, 'month' => '2026-12', 'tab' => 'month']))
                 ->assertOk()
-                ->assertSee('mcc-brand-tabs', false)
-                ->assertSee('mcc-brand-utab', false)
-                ->assertDontSee('mcc-brand-pill-meta', false)
-                ->assertDontSee('mcc-sync-cue', false)
-                ->assertSee('Hook')
-                ->assertSee('Transformation')
-                ->assertSee('Review')
-                ->assertSee('Offer CTA')
-                ->assertSee('Engagement')
-                ->assertSee('js-mcc-slot-status-select', false)
-                ->assertSee('mcc-slot-field-lbl is-copy', false)
-                ->assertSee('mcc-slot-field-lbl is-review', false)
-                ->assertSee('mcc-slot-field-lbl is-footage', false)
-                ->assertSee('mcc-slot-field-lbl is-sticker', false)
-                // Legacy 'ready' row on S2 normalizes to data-slot-status="edited"
-                ->assertSee('data-slot-id="' . $s2->id . '"', false)
-                ->assertSee('data-slot-status="edited"', false);
+                ->assertSee('id="mccExecutionBar"', false)
+                ->assertSee('id="mccExecComet"', false)
+                ->assertSee('Execution to Date')
+                ->assertSee('Behind')
+                ->assertSee('50%')
+                ->assertSee('Reels 1/2')
+                ->assertSee('Stories 1/2')
+                ->assertSee('mcc-cell-overdue-marker', false)
+                ->assertSee('is-empty', false)
+                ->assertDontSee('0/5 Stories')
+                ->assertDontSee('DM: HAIR');
 
-            // Verify PATCH endpoint transitions Pending -> Edited -> Published cleanly and updates story_day.published_count
+            // Reels tab check: overdue class/pill on pastReel, minimal 3-zone card (no .mcc-reel-meta-row / .mp4),
+            // red unchecked Cover toggle (no is-ready) vs green checked Cover Ready toggle (is-ready)
+            $reelsHtml = $this->actingAs($this->admin)
+                ->get(route('kpi.content-calendar.index', ['brand' => ContentCalendarBrand::SALON, 'month' => '2026-12', 'tab' => 'reels']))
+                ->assertOk()
+                ->assertSee('data-reel-id="' . $pastReel->id . '"', false)
+                ->assertSee('data-reel-overdue="1"', false)
+                ->assertSee('mcc-reel-card is-overdue', false)
+                ->assertSee('data-reel-id="' . $todayReel->id . '"', false)
+                ->assertSee('mcc-reel-card is-published', false)
+                ->assertSee('data-reel-id="' . $futureReel->id . '"', false)
+                ->assertSee('data-cover-ready="0"', false)
+                ->assertSee('data-cover-ready="1"', false)
+                ->assertSee('Cover Ready')
+                ->assertDontSee('mcc-reel-meta-row', false)
+                ->getContent();
+
+            $this->assertStringContainsString('js-mcc-reel-cover-toggle"', $reelsHtml);
+            $this->assertStringContainsString('js-mcc-reel-cover-toggle is-ready"', $reelsHtml);
+
+            // Confirm removed metadata row (asset filename, cover lockup, CTA) is absent from rendered Reel cards
+            $this->assertSame(1, preg_match('/<section class="mcc-reel-cards-stack".*?<\/section>/s', $reelsHtml, $reelStackMatch));
+            $reelStackHtml = $reelStackMatch[0];
+            $this->assertStringNotContainsString('d1_secret_asset_60fps.mp4', $reelStackHtml);
+            $this->assertStringNotContainsString('DM HAIR', $reelStackHtml);
+            $this->assertStringNotContainsString('TRANSFORMATION', $reelStackHtml);
+
+            // Stories tab check: past day card & unpublished slot flagged Overdue
             $this->actingAs($this->admin)
-                ->patchJson(route('kpi.content-calendar.monthly.stories.update', $s1), [
-                    'status' => MonthlyStorySlot::STATUS_EDITED,
+                ->get(route('kpi.content-calendar.index', ['brand' => ContentCalendarBrand::SALON, 'month' => '2026-12', 'tab' => 'stories']))
+                ->assertOk()
+                ->assertSee('data-story-day-overdue="1"', false)
+                ->assertSee('mcc-story-day-block is-open is-overdue', false)
+                ->assertSee('data-slot-overdue="1"', false)
+                ->assertSee('mcc-slot-row is-overdue', false)
+                ->assertSee('mcc-overdue-tag js-mcc-slot-overdue-tag "', false)
+                ->assertSee('Overdue');
+
+            // 3. Live PATCH on pastReel -> clears is_overdue, bumps execution to 3/4 = 75% (In Progress)
+            $this->actingAs($this->admin)
+                ->patchJson(route('kpi.content-calendar.monthly.reels.update', $pastReel), [
+                    'status' => MonthlyReelItem::STATUS_PUBLISHED,
                 ])
                 ->assertOk()
-                ->assertJsonPath('ok', true)
-                ->assertJsonPath('slot.status', 'edited')
-                ->assertJsonPath('slot.slot_type', 'Hook')
-                ->assertJsonPath('story_day.published_count', 0);
+                ->assertJsonPath('reel.is_overdue', false)
+                ->assertJsonPath('execution.due_reels', 2)
+                ->assertJsonPath('execution.published_due_reels', 2)
+                ->assertJsonPath('execution.due_stories', 2)
+                ->assertJsonPath('execution.published_due_stories', 1)
+                ->assertJsonPath('execution.execution_pct', 75)
+                ->assertJsonPath('execution.status_key', 'in_progress')
+                ->assertJsonPath('execution.status_label', 'In Progress');
 
+            // 4. Live PATCH cover_ready red -> green independently preserves execution snapshot
             $this->actingAs($this->admin)
-                ->patchJson(route('kpi.content-calendar.monthly.stories.update', $s1), [
+                ->patchJson(route('kpi.content-calendar.monthly.reels.update', $pastReel), [
+                    'cover_ready' => true,
+                ])
+                ->assertOk()
+                ->assertJsonPath('reel.cover_ready', true)
+                ->assertJsonPath('execution.execution_pct', 75);
+
+            // 5. Live PATCH on pastPendingSlot -> clears slot + day overdue, bumps execution to 4/4 = 100% (On Track)
+            $this->actingAs($this->admin)
+                ->patchJson(route('kpi.content-calendar.monthly.stories.update', $pastPendingSlot), [
                     'status' => MonthlyStorySlot::STATUS_PUBLISHED,
                 ])
                 ->assertOk()
-                ->assertJsonPath('ok', true)
-                ->assertJsonPath('slot.status', 'published')
-                ->assertJsonPath('story_day.published_count', 1);
+                ->assertJsonPath('slot.is_overdue', false)
+                ->assertJsonPath('story_day.is_overdue', false)
+                ->assertJsonPath('execution.due_total', 4)
+                ->assertJsonPath('execution.published_due_total', 4)
+                ->assertJsonPath('execution.execution_pct', 100)
+                ->assertJsonPath('execution.status_key', 'on_track')
+                ->assertJsonPath('execution.status_label', 'On Track');
 
-            $s1->refresh();
-            $this->assertSame('published', $s1->status);
-            $this->assertNotNull($s1->published_at);
-
-            // Legacy 'ready' input still accepted without 422 and normalized to 'edited'
+            // Re-fetching Reels & Stories confirms zero Overdue pills remain active and bar shows On Track / 100%
             $this->actingAs($this->admin)
-                ->patchJson(route('kpi.content-calendar.monthly.stories.update', $s3), [
-                    'status' => MonthlyStorySlot::STATUS_READY,
-                ])
+                ->get(route('kpi.content-calendar.index', ['brand' => ContentCalendarBrand::SALON, 'month' => '2026-12', 'tab' => 'reels']))
                 ->assertOk()
-                ->assertJsonPath('slot.status', 'edited')
-                ->assertJsonPath('slot.slot_type', 'Review');
-
-            $this->assertSame('Offer CTA', MonthlyStorySlot::typeLabelForSlot(4));
-            $this->assertSame('Engagement', MonthlyStorySlot::typeLabelForSlot(5));
+                ->assertSee('On Track')
+                ->assertSee('100%')
+                ->assertDontSee('mcc-reel-card is-overdue', false);
+        } finally {
+            Carbon::setTestNow();
         }
     }
 }

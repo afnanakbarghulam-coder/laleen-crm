@@ -19,6 +19,8 @@
     $lastReelsImport = $mc['last_reels_import'] ?? null;
     $reelsBlueprint = $mc['reels_blueprint'] ?? null;
     $storiesBlueprint = $mc['stories_blueprint'] ?? null;
+    $storyRotationForBrand = is_array($storiesBlueprint?->weekly_master_rotation) ? $storiesBlueprint->weekly_master_rotation : null;
+    $slotCategories = $mc['slot_categories'] ?? \App\Models\MonthlyStorySlot::categoriesForBrand($activeBrand, $storyRotationForBrand);
     $weeklyThemesByLabel = [];
     if ($storiesBlueprint && is_array($storiesBlueprint->weekly_themes)) {
         foreach ($storiesBlueprint->weekly_themes as $wt) {
@@ -27,10 +29,36 @@
             }
         }
     }
-    $storiesPerDay = (int) ($brandMeta['stories_per_day'] ?? 5);
+    $maxImportedSlots = ! empty($storyDays)
+        ? max(array_map(static fn (array $d): int => (int) ($d['total_slots'] ?? 0), $storyDays))
+        : 0;
+    $storiesPerDay = $maxImportedSlots > 0
+        ? $maxImportedSlots
+        : (count($slotCategories) > 0 ? count($slotCategories) : (int) ($brandMeta['stories_per_day'] ?? 5));
     $availableMonths = $mc['available_months'] ?? [];
     $isRituals = $activeBrand === \App\Support\ContentCalendarBrand::RITUALS;
-    $todayBrandStr = \Carbon\Carbon::now($brandMeta['timezone'] ?? 'Asia/Qatar')->toDateString();
+    $todayBrandStr = $mc['today_date'] ?? \Carbon\Carbon::now($brandMeta['timezone'] ?? 'Asia/Qatar')->toDateString();
+    $execution = $mc['execution'] ?? [
+        'today_date' => $todayBrandStr,
+        'due_reels' => 0,
+        'published_due_reels' => 0,
+        'due_stories' => 0,
+        'published_due_stories' => 0,
+        'due_total' => 0,
+        'published_due_total' => 0,
+        'execution_pct' => null,
+        'status_key' => 'scheduled',
+        'status_label' => 'Scheduled',
+    ];
+    $execPctVal = $execution['execution_pct'];
+    $execPctText = $execPctVal === null
+        ? '—'
+        : (fmod((float) $execPctVal, 1.0) === 0.0
+            ? number_format((float) $execPctVal, 0) . '%'
+            : number_format((float) $execPctVal, 1) . '%');
+    $execFillWidth = $execPctVal === null ? 0 : max(0, min(100, (float) $execPctVal));
+    $execStatusKey = $execution['status_key'] ?? 'scheduled';
+    $execStatusLabel = $execution['status_label'] ?? 'Scheduled';
 
     $activeMonthCarbon = \Carbon\Carbon::createFromFormat('Y-m', $mc['active_month']);
     $activeMonthLabel = $activeMonthCarbon->format('M Y');
@@ -155,6 +183,7 @@
      data-brand="{{ $activeBrand }}"
      data-brand-label="{{ $brandMeta['label'] }}"
      data-stories-per-day="{{ $storiesPerDay }}"
+     data-today-date="{{ $todayBrandStr }}"
      data-active-month="{{ $mc['active_month'] }}"
      data-default-year="{{ $mc['default_year'] }}"
      data-analyze-url="{{ route('kpi.content-calendar.pdf.analyze') }}"
@@ -262,14 +291,49 @@
         </div>
     </div>
 
+    {{-- LIVE EXECUTION TO DATE — NEON GLOW PROGRESS BAR + MOVING LIGHT DOT --}}
+    <section class="mcc-exec-card no-print" id="mccExecutionBar"
+             data-exec-status="{{ $execStatusKey }}"
+             data-exec-pct="{{ $execPctVal !== null ? $execPctVal : '' }}"
+             data-due-total="{{ (int) ($execution['due_total'] ?? 0) }}"
+             aria-label="Content Execution to Date">
+        <div class="mcc-exec-top">
+            <div class="mcc-exec-left">
+                <span class="mcc-exec-label">Execution to Date</span>
+                <span class="mcc-exec-status-pill is-{{ $execStatusKey }}" id="mccExecStatusPill">{{ $execStatusLabel }}</span>
+            </div>
+            <div class="mcc-exec-right mcc-num">
+                <span class="mcc-exec-breakdown" id="mccExecBreakdown">
+                    @if ((int) ($execution['due_total'] ?? 0) > 0)
+                        Reels {{ (int) $execution['published_due_reels'] }}/{{ (int) $execution['due_reels'] }} &middot; Stories {{ (int) $execution['published_due_stories'] }}/{{ (int) $execution['due_stories'] }}
+                    @else
+                        0 due yet
+                    @endif
+                </span>
+                <strong class="mcc-exec-pct is-{{ $execStatusKey }}" id="mccExecPct">{{ $execPctText }}</strong>
+            </div>
+        </div>
+
+        <div class="mcc-exec-track-wrap">
+            <div class="mcc-exec-track">
+                <div class="mcc-exec-fill is-{{ $execStatusKey }}" id="mccExecFill" style="width: {{ $execFillWidth }}%;">
+                    <div class="mcc-exec-comet {{ $execFillWidth > 0 ? '' : 'd-none' }}" id="mccExecComet" aria-hidden="true">
+                        <span class="mcc-exec-comet-tail"></span>
+                        <span class="mcc-exec-comet-orb"></span>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </section>
+
     {{-- =====================================================================
-         TAB 1: MONTH CALENDAR GRID
+         TAB 1: MINIMALISTIC MONTH CALENDAR GRID
          ===================================================================== --}}
     @if ($activeTab === 'month')
         @if (count($availableMonths) > 1)
-            <div class="mcc-subbar no-print">
+            <div class="mcc-subbar mcc-subbar-quiet no-print">
                 <div class="mcc-quick-months">
-                    <span>Synced months:</span>
+                    <span class="mcc-quick-months-lbl">Synced:</span>
                     @foreach ($availableMonths as $mKey)
                         @php $mLabel = \Carbon\Carbon::createFromFormat('Y-m', $mKey)->format('M Y'); @endphp
                         <a href="{{ route('kpi.content-calendar.index', ['brand' => $activeBrand, 'month' => $mKey, 'tab' => $activeTab]) }}"
@@ -294,60 +358,61 @@
                                 $hasStories = ($cell['stories_scheduled'] ?? 0) > 0;
                                 $allStoriesDone = $hasStories && $cell['stories_published'] >= $cell['stories_scheduled'];
                                 $cellReels = $cell['reels'] ?? [];
+                                $hasReels = ! empty($cellReels);
+                                $isEmptyCell = ! $hasStories && ! $hasReels;
                                 $storyTheme = $cell['story_day']['theme'] ?? null;
-                                $storyPhaseInfo = $isRituals
-                                    ? $classifyPhase($cell['story_day']['phase'] ?? null, isset($cell['story_day']['day_number']) ? (int) $cell['story_day']['day_number'] : null)
-                                    : null;
+                                $hasOverdue = ! empty($cell['has_overdue']);
+                                $hasOverdueStories = ! empty($cell['has_overdue_stories']);
                             @endphp
                             <button type="button"
-                                    class="mcc-day-cell js-mcc-open-day {{ $cell['in_month'] ? '' : 'is-outside' }} {{ $cell['is_today'] ? 'is-today' : '' }}"
+                                    class="mcc-day-cell js-mcc-open-day {{ $cell['in_month'] ? '' : 'is-outside' }} {{ $cell['is_today'] ? 'is-today' : '' }} {{ $isEmptyCell ? 'is-empty' : '' }} {{ $hasOverdue ? 'has-overdue' : '' }}"
                                     data-date="{{ $cell['date'] }}"
                                     aria-label="Open schedule for {{ $cell['date_label'] }}">
                                 <div class="mcc-day-top">
                                     <span class="mcc-day-num mcc-num">{{ $cell['day_num'] }}</span>
                                     @if ($cell['is_today'])
                                         <span class="mcc-today-badge">Today</span>
-                                    @elseif (!empty($cell['story_day']['day_number']))
-                                        <span class="mcc-day-seq mcc-num">D{{ $cell['story_day']['day_number'] }}</span>
-                                    @elseif (!empty($cellReels[0]['day_number']))
-                                        <span class="mcc-day-seq mcc-num">D{{ $cellReels[0]['day_number'] }}</span>
+                                    @else
+                                        <span class="mcc-cell-overdue-marker {{ $hasOverdue ? '' : 'd-none' }}"
+                                              data-cell-overdue-dot="{{ $cell['date'] }}"
+                                              title="Overdue unpublished content">
+                                            <span class="mcc-cell-overdue-dot" aria-hidden="true"></span>
+                                            <span class="mcc-cell-overdue-lbl">Overdue</span>
+                                        </span>
                                     @endif
                                 </div>
 
-                                <div class="mcc-day-items">
-                                    @foreach (array_slice($cellReels, 0, 2) as $rItem)
-                                        <div class="mcc-cell-reel {{ ($rItem['status'] ?? '') === 'published' ? 'is-published' : '' }}">
-                                            <span class="mcc-cell-reel-dot" aria-hidden="true"></span>
-                                            <span class="mcc-cell-reel-text">
-                                                @if (!empty($rItem['pillar']))
-                                                    <span class="mcc-cell-pillar">{{ \Illuminate\Support\Str::limit($rItem['pillar'], 14, '') }}:</span>
+                                @unless ($isEmptyCell)
+                                    <div class="mcc-day-items">
+                                        @foreach (array_slice($cellReels, 0, 2) as $rItem)
+                                            @php
+                                                $rPub = ($rItem['status'] ?? '') === 'published';
+                                                $rOvd = ! empty($rItem['is_overdue']);
+                                            @endphp
+                                            <div class="mcc-cell-reel-chip {{ $rPub ? 'is-published' : ($rOvd ? 'is-overdue' : '') }}"
+                                                 data-cell-reel-id="{{ $rItem['id'] }}"
+                                                 title="{{ $rItem['service_or_topic'] ?? 'Reel' }}">
+                                                <span class="mcc-cell-reel-dot" aria-hidden="true"></span>
+                                                <span class="mcc-cell-reel-title">{{ $rItem['service_or_topic'] ?? 'Reel' }}</span>
+                                            </div>
+                                        @endforeach
+                                        @if (count($cellReels) > 2)
+                                            <div class="mcc-cell-more mcc-num">+{{ count($cellReels) - 2 }} more</div>
+                                        @endif
+
+                                        @if ($hasStories)
+                                            <div class="mcc-cell-story-row">
+                                                @if ($storyTheme)
+                                                    <span class="mcc-cell-theme-line" title="{{ $storyTheme }}">{{ $storyTheme }}</span>
                                                 @endif
-                                                {{ \Illuminate\Support\Str::limit($rItem['service_or_topic'] ?? 'Reel', 26) }}
-                                            </span>
-                                        </div>
-                                    @endforeach
-                                    @if (count($cellReels) > 2)
-                                        <div class="mcc-cell-more mcc-num">+{{ count($cellReels) - 2 }} more reels</div>
-                                    @endif
-
-                                    @if ($storyTheme)
-                                        <div class="mcc-cell-theme" title="{{ $storyTheme }}">{{ \Illuminate\Support\Str::limit($storyTheme, 28) }}</div>
-                                    @endif
-                                </div>
-
-                                <div class="mcc-day-foot mcc-num">
-                                    <span class="mcc-cell-stories {{ $allStoriesDone ? 'is-done' : ($hasStories ? 'is-planned' : '') }}"
-                                          data-cell-stories-label="{{ $cell['date'] }}">
-                                        {{ $cell['stories_published'] }}/{{ $cell['stories_target'] }} Stories
-                                    </span>
-                                    @if (!empty($cell['story_day']['dm_keyword']))
-                                        <span class="mcc-cell-dm">DM: {{ $cell['story_day']['dm_keyword'] }}</span>
-                                    @elseif (($storyPhaseInfo['key'] ?? '') === 'phase_1')
-                                        <span class="mcc-cell-phase">Pre-Launch</span>
-                                    @elseif (($storyPhaseInfo['key'] ?? '') === 'phase_2')
-                                        <span class="mcc-cell-phase is-launch">Launch</span>
-                                    @endif
-                                </div>
+                                                <span class="mcc-cell-story-pill mcc-num {{ $allStoriesDone ? 'is-done' : ($hasOverdueStories ? 'is-overdue' : '') }}"
+                                                      data-cell-stories-label="{{ $cell['date'] }}">
+                                                    {{ $cell['stories_published'] }}/{{ $cell['stories_scheduled'] }}
+                                                </span>
+                                            </div>
+                                        @endif
+                                    </div>
+                                @endunless
                             </button>
                         @endforeach
                     </div>
@@ -439,7 +504,11 @@
             </div>
 
             @if ($storiesBlueprint && $storiesBlueprint->hasAnyStoriesContent())
-                @include('kpi.content-calendar.partials._stories-blueprint-panel', ['storiesBlueprint' => $storiesBlueprint])
+                @include('kpi.content-calendar.partials._stories-blueprint-panel', [
+                    'storiesBlueprint' => $storiesBlueprint,
+                    'activeBrand' => $activeBrand,
+                    'slotCategories' => $slotCategories,
+                ])
             @endif
 
             <section class="mcc-stories-stack" id="mccStoriesAccordion" aria-label="30-Day Stories Plan">
@@ -491,8 +560,13 @@
                             <span class="mcc-week-group-theme">{{ $dayWeekInfo['theme'] }}</span>
                         </div>
                     @endif
-                    <article class="mcc-story-day-block {{ $isExpanded ? 'is-open' : '' }}"
+                    @php
+                        $isDayOverdue = ! empty($sDay['is_overdue']);
+                        $dayBlockClasses = trim('mcc-story-day-block' . ($isExpanded ? ' is-open' : '') . ($isDayOverdue ? ' is-overdue' : ''));
+                    @endphp
+                    <article class="{{ $dayBlockClasses }}"
                              data-story-day-date="{{ $sDay['scheduled_date'] }}"
+                             data-story-day-overdue="{{ $isDayOverdue ? '1' : '0' }}"
                              data-story-phase-key="{{ $phaseInfo['key'] ?? '' }}">
                         <button type="button" class="mcc-story-day-head js-mcc-toggle-day" aria-expanded="{{ $isExpanded ? 'true' : 'false' }}">
                             <div class="mcc-story-day-left">
@@ -513,6 +587,8 @@
                             </div>
 
                             <div class="mcc-story-day-right">
+                                <span class="mcc-overdue-pill js-mcc-day-overdue-pill {{ $isDayOverdue ? '' : 'd-none' }}"
+                                      data-day-overdue-pill="{{ $sDay['scheduled_date'] }}">Overdue</span>
                                 <span class="mcc-day-fraction mcc-num {{ $allDone ? 'is-done' : '' }}"
                                       data-day-progress="{{ $sDay['scheduled_date'] }}"
                                       data-day-target="{{ $targetCount }}">
@@ -526,8 +602,12 @@
                             @foreach ($sDay['slots'] as $slot)
                                 @php
                                     $sStatus = \App\Models\MonthlyStorySlot::normalizedStatus($slot['status'] ?? 'pending');
+                                    $isSlotOverdue = ! empty($slot['is_overdue']);
                                     $slotNum = (int) ($slot['slot_number'] ?? 1);
-                                    $slotTypeLabel = $slot['slot_type'] ?? \App\Models\MonthlyStorySlot::typeLabelForSlot($slotNum);
+                                    $slotTypeLabel = $slot['slot_type']
+                                        ?? ($slotCategories[$slotNum]['label'] ?? \App\Models\MonthlyStorySlot::typeLabelForSlot($slotNum, $activeBrand, $storyRotationForBrand));
+                                    $slotTone = $slot['slot_tone']
+                                        ?? ($slotCategories[$slotNum]['tone'] ?? \App\Models\MonthlyStorySlot::toneForSlot($slotNum, $activeBrand, $storyRotationForBrand));
                                     $tplBadge = $formatTemplateBadge($slot['template_code'] ?? null);
                                     $hasCopy = ! empty($slot['on_screen_copy']);
                                     $hasReview = ! empty($slot['review_or_proof']);
@@ -536,11 +616,15 @@
                                     $copyPayload = $slot['on_screen_copy']
                                         ?: ($slot['review_or_proof'] ?: ($slot['footage_notes'] ?? ''));
                                 @endphp
-                                <div class="mcc-slot-row {{ $sStatus === 'published' ? 'is-published' : '' }}"
+                                @php
+                                    $slotRowClasses = trim('mcc-slot-row' . ($sStatus === 'published' ? ' is-published' : '') . ($isSlotOverdue ? ' is-overdue' : ''));
+                                @endphp
+                                <div class="{{ $slotRowClasses }}"
                                      data-slot-id="{{ $slot['id'] }}"
                                      data-slot-date="{{ $sDay['scheduled_date'] }}"
-                                     data-slot-status="{{ $sStatus }}">
-                                    {{-- Left column: S1 · 11:30 AM + Template Code + Story Type label --}}
+                                     data-slot-status="{{ $sStatus }}"
+                                     data-slot-overdue="{{ $isSlotOverdue ? '1' : '0' }}">
+                                    {{-- Left column: S1 · 11:30 AM + Template Code + Brand-Aware Story Category Badge --}}
                                     <div class="mcc-slot-left">
                                         <div class="mcc-slot-code-line mcc-num">
                                             <span class="mcc-slot-code">S{{ $slotNum }}</span>
@@ -553,7 +637,8 @@
                                             @if ($tplBadge)
                                                 <span class="mcc-tpl-badge mcc-num" title="{{ $slot['template_code'] }}">{{ $tplBadge }}</span>
                                             @endif
-                                            <span class="mcc-slot-type-pill is-s{{ $slotNum }}">{{ $slotTypeLabel }}</span>
+                                            <span class="mcc-slot-type-pill is-tone-{{ $slotTone }}">{{ $slotTypeLabel }}</span>
+                                            <span class="mcc-overdue-tag js-mcc-slot-overdue-tag {{ $isSlotOverdue ? '' : 'd-none' }}">Overdue</span>
                                         </div>
                                     </div>
 
@@ -689,20 +774,26 @@
                             ? $reel['status']
                             : 'pending';
                         $rCoverReady = ! empty($reel['cover_ready']);
+                        $rIsOverdue = ! empty($reel['is_overdue']);
                         $shortReelDate = \Carbon\Carbon::parse($reel['scheduled_date'])->format('D, j M');
                         $pillarToneClass = $classifyReelPillar($reel['pillar'] ?? null);
-                        $lockupLabel = trim(implode(' · ', array_filter([
-                            $reel['cover_lockup_category'] ?? null,
-                            $reel['cover_lockup_title'] ?? null,
-                        ])));
                     @endphp
-                    <article class="mcc-reel-card {{ $rStatus === 'published' ? 'is-published' : '' }}" data-reel-id="{{ $reel['id'] }}" data-reel-status="{{ $rStatus }}" data-reel-cover-ready="{{ $rCoverReady ? '1' : '0' }}">
+                    @php
+                        $reelCardClasses = trim('mcc-reel-card' . ($rStatus === 'published' ? ' is-published' : '') . ($rIsOverdue ? ' is-overdue' : ''));
+                    @endphp
+                    <article class="{{ $reelCardClasses }}"
+                             data-reel-id="{{ $reel['id'] }}"
+                             data-reel-date="{{ $reel['scheduled_date'] }}"
+                             data-reel-status="{{ $rStatus }}"
+                             data-reel-overdue="{{ $rIsOverdue ? '1' : '0' }}"
+                             data-reel-cover-ready="{{ $rCoverReady ? '1' : '0' }}">
                         <div class="mcc-reel-head">
                             <div class="mcc-reel-head-left">
                                 <span class="mcc-day-pill mcc-num">
                                     {{ !empty($reel['day_number']) ? 'D' . $reel['day_number'] : $reel['date_short'] }}
                                 </span>
                                 <span class="mcc-story-date mcc-num">{{ $shortReelDate }}</span>
+                                <span class="mcc-overdue-pill js-mcc-reel-overdue-pill {{ $rIsOverdue ? '' : 'd-none' }}">Overdue</span>
                                 @if (!empty($reel['pillar']))
                                     <span class="mcc-reel-pillar-badge {{ $pillarToneClass }}">{{ $reel['pillar'] }}</span>
                                 @endif
@@ -715,7 +806,7 @@
                                 @endif
 
                                 <button type="button"
-                                        class="mcc-cover-toggle js-mcc-reel-cover-toggle {{ $rCoverReady ? 'is-ready' : '' }}"
+                                        class="{{ trim('mcc-cover-toggle js-mcc-reel-cover-toggle' . ($rCoverReady ? ' is-ready' : '')) }}"
                                         data-update-url="{{ $reel['update_url'] }}"
                                         data-cover-ready="{{ $rCoverReady ? '1' : '0' }}"
                                         aria-pressed="{{ $rCoverReady ? 'true' : 'false' }}"
@@ -747,8 +838,8 @@
                             </div>
                         </div>
 
-                        <div class="mcc-reel-body">
-                            @if (!empty($reel['hook_visual']) || !empty($reel['hook_text']))
+                        @if (!empty($reel['hook_visual']) || !empty($reel['hook_text']))
+                            <div class="mcc-reel-body">
                                 <div class="mcc-reel-hooks">
                                     @if (!empty($reel['hook_visual']))
                                         <div class="mcc-hook-line">
@@ -763,26 +854,8 @@
                                         </div>
                                     @endif
                                 </div>
-                            @endif
-
-                            <div class="mcc-reel-meta-row">
-                                @if (!empty($reel['asset_filename']))
-                                    <span class="mcc-meta-quiet"><i class="bx bx-film"></i> <span>{{ $reel['asset_filename'] }}</span></span>
-                                @endif
-                                @if ($lockupLabel !== '')
-                                    <span class="mcc-meta-quiet is-champagne" title="{{ $reel['cover_image_notes'] ?? '' }}">
-                                        <i class="bx bx-image"></i> <span>{{ $lockupLabel }}</span>
-                                    </span>
-                                @elseif (!empty($reel['cover_image_notes']))
-                                    <span class="mcc-meta-quiet is-champagne">
-                                        <i class="bx bx-image"></i> <span>{{ \Illuminate\Support\Str::limit($reel['cover_image_notes'], 48) }}</span>
-                                    </span>
-                                @endif
-                                @if (!empty($reel['dm_cta']))
-                                    <span class="mcc-meta-quiet is-rose"><i class="bx bx-message-rounded-dots"></i> <span>{{ $reel['dm_cta'] }}</span></span>
-                                @endif
                             </div>
-                        </div>
+                        @endif
 
                         @if (!empty($reel['caption']) || !empty($reel['hashtags']))
                             <div class="mcc-caption-toggle-wrap">
@@ -1118,6 +1191,7 @@
 <div class="mcc-toast no-print" id="mccToast" role="status" aria-live="polite"></div>
 
 <script type="application/json" id="mccDayDetailsPayload">@json($dayDetailsMap, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE)</script>
+<script type="application/json" id="mccSlotCategoriesPayload">@json($slotCategories, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE)</script>
 
 <style>
     .mcc-canvas {
@@ -1728,11 +1802,16 @@
         background: rgba(221, 162, 158, 0.12);
         color: #f0cfc9;
     }
-    .mcc-stack-code-pill.is-s1 { background: rgba(221, 162, 158, 0.16); border-color: rgba(221, 162, 158, 0.44); color: #f4ccc8; }
-    .mcc-stack-code-pill.is-s2 { background: rgba(167, 139, 250, 0.15); border-color: rgba(167, 139, 250, 0.42); color: #ddd0ff; }
-    .mcc-stack-code-pill.is-s3 { background: rgba(245, 158, 11, 0.15); border-color: rgba(245, 158, 11, 0.42); color: #fcd882; }
-    .mcc-stack-code-pill.is-s4 { background: rgba(240, 136, 114, 0.17); border-color: rgba(240, 136, 114, 0.45); color: #fab9aa; }
-    .mcc-stack-code-pill.is-s5 { background: rgba(56, 189, 248, 0.15); border-color: rgba(56, 189, 248, 0.42); color: #b4e4fd; }
+    .mcc-stack-code-pill.is-s1,
+    .mcc-stack-code-pill.is-tone-blush { background: rgba(221, 162, 158, 0.16); border-color: rgba(221, 162, 158, 0.44); color: #f4ccc8; }
+    .mcc-stack-code-pill.is-s2,
+    .mcc-stack-code-pill.is-tone-violet { background: rgba(167, 139, 250, 0.15); border-color: rgba(167, 139, 250, 0.42); color: #ddd0ff; }
+    .mcc-stack-code-pill.is-s3,
+    .mcc-stack-code-pill.is-tone-gold { background: rgba(245, 158, 11, 0.15); border-color: rgba(245, 158, 11, 0.42); color: #fcd882; }
+    .mcc-stack-code-pill.is-s4,
+    .mcc-stack-code-pill.is-tone-coral { background: rgba(240, 136, 114, 0.17); border-color: rgba(240, 136, 114, 0.45); color: #fab9aa; }
+    .mcc-stack-code-pill.is-s5,
+    .mcc-stack-code-pill.is-tone-sky { background: rgba(56, 189, 248, 0.15); border-color: rgba(56, 189, 248, 0.42); color: #b4e4fd; }
 
     .mcc-keyword-pill {
         display: inline-flex;
@@ -2016,33 +2095,232 @@
         background-size: 12px 12px !important;
     }
     select.mcc-control::picker-icon { display: none !important; }
+    /* Live Execution to Date — Neon Glow Progress Bar + Moving Light Comet */
+    .mcc-exec-card {
+        background: #161012;
+        border: 1px solid rgba(255, 255, 255, 0.08);
+        border-radius: 12px;
+        padding: 13px 16px 14px;
+        margin-bottom: 16px;
+        overflow: visible;
+    }
+    .mcc-exec-top {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 8px 14px;
+        margin-bottom: 10px;
+    }
+    .mcc-exec-left,
+    .mcc-exec-right {
+        display: inline-flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 10px;
+    }
+    .mcc-exec-label {
+        font-size: 0.81rem;
+        font-weight: 600;
+        color: #f8efe6;
+        letter-spacing: 0.01em;
+    }
+    .mcc-exec-status-pill {
+        display: inline-flex;
+        align-items: center;
+        padding: 2px 9px;
+        border-radius: 999px;
+        font-size: 0.69rem;
+        font-weight: 700;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        background: rgba(255, 255, 255, 0.04);
+        color: #b8a29a;
+    }
+    .mcc-exec-status-pill.is-on_track {
+        background: rgba(16, 185, 129, 0.14);
+        border-color: rgba(52, 211, 153, 0.42);
+        color: #6ee7b7;
+    }
+    .mcc-exec-status-pill.is-in_progress {
+        background: rgba(245, 158, 11, 0.14);
+        border-color: rgba(251, 191, 36, 0.42);
+        color: #fcd882;
+    }
+    .mcc-exec-status-pill.is-behind {
+        background: rgba(244, 63, 94, 0.13);
+        border-color: rgba(244, 63, 94, 0.40);
+        color: #fda4af;
+    }
+    .mcc-exec-breakdown {
+        font-size: 0.76rem;
+        color: #a9938b;
+        font-weight: 500;
+    }
+    .mcc-exec-pct {
+        font-size: 0.94rem;
+        font-weight: 700;
+        color: #f8efe6;
+        letter-spacing: -0.01em;
+    }
+    .mcc-exec-pct.is-on_track { color: #6ee7b7; }
+    .mcc-exec-pct.is-in_progress { color: #fcd882; }
+    .mcc-exec-pct.is-behind { color: #fda4af; }
+    .mcc-exec-track-wrap {
+        position: relative;
+        padding: 3px 0;
+        overflow: visible;
+    }
+    .mcc-exec-track {
+        position: relative;
+        width: 100%;
+        height: 8px;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.06);
+        overflow: visible;
+    }
+    .mcc-exec-fill {
+        position: relative;
+        height: 100%;
+        border-radius: 999px;
+        min-width: 0;
+        background: linear-gradient(90deg, #d97593 0%, #DDA29E 35%, #FFC857 70%, #6ee7b7 100%);
+        background-size: 200% 100%;
+        box-shadow:
+            0 0 8px rgba(221, 162, 158, 0.36),
+            0 0 14px rgba(110, 231, 183, 0.24);
+        transition: width 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+        animation: mccNeonEnergyFlow 2.8s linear infinite;
+    }
+    .mcc-exec-fill.is-on_track {
+        background: linear-gradient(90deg, #DDA29E 0%, #FFC857 38%, #34d399 72%, #6ee7b7 100%);
+        background-size: 200% 100%;
+        box-shadow:
+            0 0 9px rgba(52, 211, 153, 0.46),
+            0 0 18px rgba(16, 185, 129, 0.28);
+    }
+    .mcc-exec-fill.is-in_progress {
+        background: linear-gradient(90deg, #d97593 0%, #DDA29E 35%, #FFC857 72%, #fde68a 100%);
+        background-size: 200% 100%;
+        box-shadow:
+            0 0 8px rgba(244, 143, 177, 0.36),
+            0 0 14px rgba(255, 200, 87, 0.26);
+    }
+    .mcc-exec-fill.is-behind {
+        background: linear-gradient(90deg, #e11d48 0%, #f43f5e 38%, #F48FB1 74%, #DDA29E 100%);
+        background-size: 200% 100%;
+        box-shadow:
+            0 0 8px rgba(244, 63, 94, 0.42),
+            0 0 15px rgba(244, 143, 177, 0.24);
+    }
+    .mcc-exec-comet {
+        position: absolute;
+        top: 50%;
+        left: 3%;
+        transform: translate(-50%, -50%);
+        pointer-events: none;
+        z-index: 4;
+        will-change: left;
+        animation: mccNeonCometGlide 2.6s ease-in-out infinite alternate;
+    }
+    .mcc-exec-comet-tail {
+        position: absolute;
+        top: 50%;
+        left: 50%;
+        width: 52px;
+        height: 6px;
+        border-radius: 999px;
+        transform: translate(-50%, -50%);
+        background: linear-gradient(
+            90deg,
+            rgba(255, 255, 255, 0) 0%,
+            rgba(255, 255, 255, 0.48) 50%,
+            rgba(255, 255, 255, 0) 100%
+        );
+        filter: blur(0.6px);
+    }
+    .mcc-exec-comet-orb {
+        position: relative;
+        display: block;
+        width: 8px;
+        height: 8px;
+        border-radius: 999px;
+        background: #ffffff;
+        box-shadow:
+            0 0 6px rgba(255, 255, 255, 0.92),
+            0 0 12px rgba(244, 143, 177, 0.55),
+            0 0 18px rgba(110, 231, 183, 0.35);
+    }
+    @keyframes mccNeonCometGlide {
+        0% { left: 4%; }
+        100% { left: 96%; }
+    }
+    @keyframes mccNeonEnergyFlow {
+        0% { background-position: 200% 0; }
+        100% { background-position: 0% 0; }
+    }
+
+    /* Overdue Alert Badges & Accents */
+    .mcc-overdue-pill {
+        display: inline-flex;
+        align-items: center;
+        padding: 2px 8px;
+        border-radius: 999px;
+        font-size: 10.5px;
+        font-weight: 700;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+        background: rgba(244, 63, 94, 0.14);
+        border: 1px solid rgba(244, 63, 94, 0.44);
+        color: #fda4af;
+        white-space: nowrap;
+    }
+    .mcc-overdue-tag {
+        display: inline-flex;
+        align-items: center;
+        padding: 1px 6px;
+        border-radius: 5px;
+        font-size: 10px;
+        font-weight: 700;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+        background: rgba(244, 63, 94, 0.13);
+        border: 1px solid rgba(244, 63, 94, 0.40);
+        color: #fda4af;
+        white-space: nowrap;
+    }
+
+    .mcc-subbar-quiet { margin-bottom: 10px; }
     .mcc-quick-months {
         display: inline-flex;
         align-items: center;
-        gap: 6px;
+        gap: 10px;
         flex-wrap: wrap;
-        font-size: 0.75rem;
-        color: #8c756d;
+        font-size: 0.74rem;
+        color: #7d6861;
     }
+    .mcc-quick-months-lbl { font-weight: 500; }
     .mcc-quick-month-link {
-        color: #b8a29a;
+        color: #9b857e;
         text-decoration: none;
-        padding: 2px 8px;
-        border-radius: 999px;
-        border: 1px solid rgba(255, 255, 255, 0.08);
+        padding: 1px 2px;
+        border-bottom: 1px solid transparent;
+        transition: color 0.14s ease, border-color 0.14s ease;
     }
-    .mcc-quick-month-link.is-current,
-    .mcc-quick-month-link:hover {
-        color: #f8efe6;
-        border-color: rgba(229, 184, 168, 0.35);
+    .mcc-quick-month-link:hover { color: #f8efe6; }
+    .mcc-quick-month-link.is-current {
+        color: #e5b8a8;
+        font-weight: 600;
+        border-bottom-color: rgba(221, 162, 158, 0.55);
     }
 
     /* Main Surfaces (Single-Level Container — Anti-Nesting Compliant) */
     .mcc-month-surface,
     .mcc-list-surface,
     .mcc-empty-surface {
-        background: linear-gradient(180deg, rgba(34, 22, 27, 0.92) 0%, rgba(21, 14, 18, 0.96) 100%);
-        border: 1px solid rgba(229, 184, 168, 0.14);
+        background: #161012;
+        border: 1px solid rgba(255, 255, 255, 0.07);
         border-radius: 16px;
         overflow: hidden;
     }
@@ -2060,7 +2338,7 @@
         line-height: 1.55;
     }
 
-    /* Month Calendar Grid */
+    /* Minimalistic Month Calendar Grid */
     .mcc-grid-scroll { overflow-x: auto; }
     .mcc-weekdays-row,
     .mcc-week-row {
@@ -2068,88 +2346,158 @@
         grid-template-columns: repeat(7, minmax(126px, 1fr));
     }
     .mcc-weekdays-row {
-        border-bottom: 1px solid rgba(255, 255, 255, 0.07);
-        background: rgba(16, 10, 13, 0.45);
+        border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+        background: rgba(12, 8, 10, 0.55);
     }
     .mcc-weekday-head {
-        padding: 9px 12px;
-        font-size: 0.7rem;
+        padding: 10px 12px;
+        font-size: 0.68rem;
         font-weight: 700;
         text-transform: uppercase;
-        letter-spacing: 0.07em;
-        color: #9b857e;
+        letter-spacing: 0.08em;
+        color: #8c756d;
     }
-    .mcc-week-row { border-bottom: 1px solid rgba(255, 255, 255, 0.05); }
+    .mcc-week-row { border-bottom: 1px solid rgba(255, 255, 255, 0.045); }
     .mcc-week-row:last-child { border-bottom: none; }
     .mcc-day-cell {
         appearance: none;
         background: transparent;
         border: none;
-        border-right: 1px solid rgba(255, 255, 255, 0.05);
-        min-height: 112px;
-        padding: 9px 10px;
+        border-right: 1px solid rgba(255, 255, 255, 0.045);
+        min-height: 104px;
+        padding: 11px 12px;
         text-align: left;
         display: flex;
         flex-direction: column;
         justify-content: space-between;
-        gap: 6px;
+        gap: 8px;
         cursor: pointer;
         color: #f8efe6;
         transition: background 0.14s ease;
     }
     .mcc-day-cell:last-child { border-right: none; }
-    .mcc-day-cell:hover { background: rgba(229, 184, 168, 0.06); }
-    .mcc-day-cell.is-outside { opacity: 0.36; }
+    .mcc-day-cell:hover { background: rgba(221, 162, 158, 0.055); }
+    .mcc-day-cell.is-outside { opacity: 0.30; }
+    .mcc-day-cell.is-empty { justify-content: flex-start; }
+    .mcc-day-cell.is-empty .mcc-day-num { color: #6d5852; font-weight: 500; }
     .mcc-day-cell.is-today {
-        background: rgba(229, 184, 168, 0.07);
-        box-shadow: inset 0 2px 0 #d98f83;
+        background: rgba(221, 162, 158, 0.075);
+        box-shadow: inset 0 2px 0 #DDA29E;
     }
     .mcc-day-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
-    .mcc-day-num { font-size: 0.8rem; font-weight: 700; color: #f8efe6; }
+    .mcc-day-num { font-size: 0.82rem; font-weight: 700; color: #f8efe6; }
     .mcc-today-badge {
-        font-size: 0.63rem;
+        font-size: 0.62rem;
         font-weight: 700;
-        padding: 1px 6px;
+        padding: 1px 7px;
         border-radius: 999px;
-        background: rgba(217, 143, 131, 0.22);
-        color: #f3c8be;
+        background: rgba(221, 162, 158, 0.20);
+        border: 1px solid rgba(221, 162, 158, 0.36);
+        color: #f4ccc8;
     }
-    .mcc-day-seq { font-size: 0.67rem; font-weight: 600; color: #8c756d; }
-    .mcc-day-items { display: flex; flex-direction: column; gap: 4px; flex: 1; }
-    .mcc-cell-reel {
+    .mcc-cell-overdue-marker {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+    }
+    .mcc-cell-overdue-dot {
+        width: 6px;
+        height: 6px;
+        border-radius: 999px;
+        background: #fb7185;
+        box-shadow: 0 0 6px rgba(244, 63, 94, 0.65);
+        flex-shrink: 0;
+    }
+    .mcc-cell-overdue-lbl {
+        font-size: 0.6rem;
+        font-weight: 700;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+        color: #fda4af;
+    }
+    .mcc-day-items {
         display: flex;
-        align-items: flex-start;
-        gap: 5px;
-        font-size: 0.72rem;
+        flex-direction: column;
+        gap: 6px;
+        min-width: 0;
+        margin-top: auto;
+    }
+    .mcc-cell-reel-chip {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 3px 7px;
+        border-radius: 6px;
+        background: rgba(255, 255, 255, 0.035);
+        border: 1px solid rgba(255, 255, 255, 0.06);
+        font-size: 0.71rem;
         line-height: 1.3;
         color: #f4e6de;
+        min-width: 0;
+    }
+    .mcc-cell-reel-chip.is-published {
+        background: rgba(16, 185, 129, 0.10);
+        border-color: rgba(52, 211, 153, 0.28);
+        color: #a7f3d0;
+    }
+    .mcc-cell-reel-chip.is-overdue {
+        background: rgba(244, 63, 94, 0.08);
+        border-color: rgba(244, 63, 94, 0.28);
     }
     .mcc-cell-reel-dot {
         width: 5px;
         height: 5px;
         border-radius: 50%;
-        background: #d98f83;
-        margin-top: 5px;
+        background: #DDA29E;
         flex-shrink: 0;
     }
-    .mcc-cell-reel.is-published .mcc-cell-reel-dot { background: #6ee7b7; }
-    .mcc-cell-pillar { color: #e5b8a8; font-weight: 600; }
-    .mcc-cell-theme { font-size: 0.71rem; color: #b8a29a; line-height: 1.3; }
-    .mcc-cell-more { font-size: 0.67rem; color: #9b857e; }
-    .mcc-day-foot {
+    .mcc-cell-reel-chip.is-published .mcc-cell-reel-dot { background: #34d399; }
+    .mcc-cell-reel-chip.is-overdue .mcc-cell-reel-dot { background: #fb7185; }
+    .mcc-cell-reel-title {
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        min-width: 0;
+    }
+    .mcc-cell-more { font-size: 0.66rem; color: #8c756d; padding-left: 2px; }
+    .mcc-cell-story-row {
         display: flex;
         align-items: center;
         justify-content: space-between;
-        gap: 4px;
-        padding-top: 4px;
-        border-top: 1px solid rgba(255, 255, 255, 0.04);
+        gap: 6px;
+        min-width: 0;
     }
-    .mcc-cell-stories { font-size: 0.68rem; font-weight: 600; color: #8c756d; }
-    .mcc-cell-stories.is-planned { color: #d4a373; }
-    .mcc-cell-stories.is-done { color: #6ee7b7; }
-    .mcc-cell-dm { font-size: 0.64rem; font-weight: 600; color: #e5b8a8; }
-    .mcc-cell-phase { font-size: 0.62rem; font-weight: 600; color: #d4a373; }
-    .mcc-cell-phase.is-launch { color: #6ee7b7; }
+    .mcc-cell-theme-line {
+        font-size: 0.7rem;
+        color: #9b857e;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        min-width: 0;
+        flex: 1;
+    }
+    .mcc-cell-story-pill {
+        display: inline-flex;
+        align-items: center;
+        padding: 1px 7px;
+        border-radius: 999px;
+        font-size: 0.66rem;
+        font-weight: 700;
+        background: rgba(255, 255, 255, 0.05);
+        border: 1px solid rgba(255, 255, 255, 0.09);
+        color: #cbb8b0;
+        flex-shrink: 0;
+    }
+    .mcc-cell-story-pill.is-done {
+        background: rgba(16, 185, 129, 0.14);
+        border-color: rgba(52, 211, 153, 0.38);
+        color: #6ee7b7;
+    }
+    .mcc-cell-story-pill.is-overdue {
+        background: rgba(244, 63, 94, 0.10);
+        border-color: rgba(244, 63, 94, 0.34);
+        color: #fda4af;
+    }
 
     /* Stories Tab — Distinct Closed vs. Opened Day Cards */
     .mcc-story-day-block {
@@ -2263,6 +2611,9 @@
         transition: background-color 0.16s ease, border-left-color 0.16s ease;
     }
     .mcc-slot-row:last-child { border-bottom: none; }
+    .mcc-slot-row.is-overdue {
+        border-left-color: rgba(244, 63, 94, 0.58);
+    }
     .mcc-slot-row.is-published,
     .mcc-slot-row[data-slot-status="published"] {
         background: rgba(16, 185, 129, 0.07);
@@ -2276,6 +2627,9 @@
         transition: background-color 0.16s ease, border-left-color 0.16s ease;
     }
     .mcc-drawer-slot-row:last-child { border-bottom: none; }
+    .mcc-drawer-slot-row.is-overdue {
+        border-left-color: rgba(244, 63, 94, 0.58);
+    }
     .mcc-drawer-slot-row.is-published,
     .mcc-drawer-slot-row[data-slot-status="published"] {
         background: rgba(16, 185, 129, 0.07);
@@ -2330,28 +2684,33 @@
         color: #f0cfc9;
         white-space: nowrap;
     }
-    /* Distinct Restrained Luxury Tints for S1–S5 Story Categories */
-    .mcc-slot-type-pill.is-s1 {
+    /* Distinct Restrained Luxury Tints for Brand-Aware Story Categories */
+    .mcc-slot-type-pill.is-s1,
+    .mcc-slot-type-pill.is-tone-blush {
         background: rgba(221, 162, 158, 0.16);
         border-color: rgba(221, 162, 158, 0.44);
         color: #f4ccc8;
     }
-    .mcc-slot-type-pill.is-s2 {
+    .mcc-slot-type-pill.is-s2,
+    .mcc-slot-type-pill.is-tone-violet {
         background: rgba(167, 139, 250, 0.15);
         border-color: rgba(167, 139, 250, 0.42);
         color: #ddd0ff;
     }
-    .mcc-slot-type-pill.is-s3 {
+    .mcc-slot-type-pill.is-s3,
+    .mcc-slot-type-pill.is-tone-gold {
         background: rgba(245, 158, 11, 0.15);
         border-color: rgba(245, 158, 11, 0.42);
         color: #fcd882;
     }
-    .mcc-slot-type-pill.is-s4 {
+    .mcc-slot-type-pill.is-s4,
+    .mcc-slot-type-pill.is-tone-coral {
         background: rgba(240, 136, 114, 0.17);
         border-color: rgba(240, 136, 114, 0.45);
         color: #fab9aa;
     }
-    .mcc-slot-type-pill.is-s5 {
+    .mcc-slot-type-pill.is-s5,
+    .mcc-slot-type-pill.is-tone-sky {
         background: rgba(56, 189, 248, 0.15);
         border-color: rgba(56, 189, 248, 0.42);
         color: #b4e4fd;
@@ -2516,6 +2875,9 @@
         border-color: rgba(221, 162, 158, 0.36);
         box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
     }
+    .mcc-reel-card.is-overdue {
+        border-left: 2px solid rgba(244, 63, 94, 0.72);
+    }
     .mcc-reel-card.is-published,
     .mcc-reel-card[data-reel-status="published"] {
         background: linear-gradient(180deg, rgba(16, 185, 129, 0.07) 0%, rgba(16, 185, 129, 0.05) 100%), #161012;
@@ -2535,6 +2897,9 @@
         transition: background-color 0.16s ease, border-left-color 0.16s ease;
     }
     .mcc-drawer-reel-row:last-child { border-bottom: none; }
+    .mcc-drawer-reel-row.is-overdue {
+        border-left-color: rgba(244, 63, 94, 0.72);
+    }
     .mcc-drawer-reel-row.is-published,
     .mcc-drawer-reel-row[data-reel-status="published"] {
         background: rgba(16, 185, 129, 0.07);
@@ -2623,7 +2988,7 @@
         margin-right: 2px;
     }
 
-    /* Cover Ready Toggle Pill — Unmistakable Checked State */
+    /* Cover Ready Toggle Pill — Restrained Red When Missing -> Crisp Green When Ready */
     .mcc-cover-toggle {
         appearance: none;
         display: inline-flex;
@@ -2633,22 +2998,28 @@
         border-radius: 999px;
         font-size: 0.73rem;
         font-weight: 600;
-        background: rgba(255, 255, 255, 0.03);
-        border: 1px solid rgba(255, 255, 255, 0.12);
-        color: #8c756d;
+        background: rgba(244, 63, 94, 0.10);
+        border: 1px solid rgba(244, 63, 94, 0.35);
+        color: #fda4af;
         cursor: pointer;
         white-space: nowrap;
-        transition: all 0.15s ease;
+        transition: all 0.16s ease;
     }
     .mcc-cover-toggle:hover:not(:disabled) {
-        border-color: rgba(221, 162, 158, 0.38);
-        color: #f8efe6;
+        background: rgba(244, 63, 94, 0.16);
+        border-color: rgba(244, 63, 94, 0.52);
+        color: #fecdd3;
     }
     .mcc-cover-toggle.is-ready {
-        background: rgba(16, 185, 129, 0.18);
-        border-color: rgba(52, 211, 153, 0.58);
+        background: rgba(16, 185, 129, 0.15);
+        border-color: rgba(52, 211, 153, 0.44);
         color: #6ee7b7;
         box-shadow: inset 0 0 0 1px rgba(52, 211, 153, 0.14);
+    }
+    .mcc-cover-toggle.is-ready:hover:not(:disabled) {
+        background: rgba(16, 185, 129, 0.22);
+        border-color: rgba(52, 211, 153, 0.60);
+        color: #a7f3d0;
     }
     .mcc-cover-toggle.is-ready .js-cover-icon { font-weight: 800; }
     .mcc-cover-toggle:disabled { opacity: 0.55; cursor: default; }
@@ -2742,26 +3113,6 @@
         font-weight: 400;
         word-break: break-word;
     }
-
-    .mcc-reel-meta-row {
-        display: flex;
-        align-items: center;
-        flex-wrap: wrap;
-        gap: 8px 18px;
-        padding-top: 10px;
-        border-top: 1px solid rgba(221, 162, 158, 0.14);
-    }
-    .mcc-meta-quiet {
-        display: inline-flex;
-        align-items: center;
-        gap: 6px;
-        font-size: 0.75rem;
-        font-weight: 500;
-        color: #a9938b;
-    }
-    .mcc-meta-quiet i { font-size: 0.88rem; opacity: 0.82; }
-    .mcc-meta-quiet.is-champagne { color: #dfc095; }
-    .mcc-meta-quiet.is-rose { color: #e5b8a8; }
 
     .mcc-caption-toggle-wrap {
         padding: 12px 20px;
@@ -3139,6 +3490,7 @@
     const csrfToken = document.querySelector('meta[name="csrf-token"]')?.content || '{{ csrf_token() }}';
     const activeBrand = root.dataset.brand;
     const storiesPerDay = Number(root.dataset.storiesPerDay || 5);
+    const todayDate = root.dataset.todayDate || '';
     const canEdit = root.dataset.canEdit === '1';
     const analyzeUrl = root.dataset.analyzeUrl;
     const importUrl = root.dataset.importUrl;
@@ -3182,11 +3534,28 @@
         return clean.length > 14 ? clean.slice(0, 14) : clean;
     }
 
+    let slotCategoriesMap = {};
+    try {
+        slotCategoriesMap = JSON.parse(document.getElementById('mccSlotCategoriesPayload')?.textContent || '{}');
+    } catch (e) {
+        slotCategoriesMap = {};
+    }
+
     const STORY_TYPE_LABELS = { 1: 'Hook', 2: 'Transformation', 3: 'Review', 4: 'Offer CTA', 5: 'Engagement' };
+    const STORY_TYPE_TONES = { 1: 'blush', 2: 'violet', 3: 'gold', 4: 'coral', 5: 'sky' };
 
     function storyTypeLabel(slotNum, explicitLabel) {
         if (explicitLabel) return explicitLabel;
+        const cat = slotCategoriesMap[String(slotNum)] || slotCategoriesMap[Number(slotNum)];
+        if (cat && cat.label) return cat.label;
         return STORY_TYPE_LABELS[Number(slotNum)] || `Story ${slotNum}`;
+    }
+
+    function storyTypeTone(slotNum, explicitTone) {
+        if (explicitTone) return explicitTone;
+        const cat = slotCategoriesMap[String(slotNum)] || slotCategoriesMap[Number(slotNum)];
+        if (cat && cat.tone) return cat.tone;
+        return STORY_TYPE_TONES[Number(slotNum)] || 'blush';
     }
 
     function reelPillarToneClass(pillar) {
@@ -3210,6 +3579,85 @@
     function statusLabel(st) {
         const s = normalizeSlotStatus(st);
         return s.charAt(0).toUpperCase() + s.slice(1);
+    }
+
+    function formatExecPct(val) {
+        if (val === null || val === undefined || val === '') return '—';
+        const num = Number(val);
+        if (Number.isNaN(num)) return '—';
+        return Number.isInteger(num) ? `${num}%` : `${num.toFixed(1)}%`;
+    }
+
+    function applyExecutionSnapshot(exec) {
+        if (!exec || typeof exec !== 'object') return;
+        const bar = document.getElementById('mccExecutionBar');
+        const pill = document.getElementById('mccExecStatusPill');
+        const breakdown = document.getElementById('mccExecBreakdown');
+        const pctEl = document.getElementById('mccExecPct');
+        const fill = document.getElementById('mccExecFill');
+        const comet = document.getElementById('mccExecComet');
+        if (!bar) return;
+
+        const statusKey = exec.status_key || 'scheduled';
+        const statusLbl = exec.status_label || 'Scheduled';
+        const dueTotal = Number(exec.due_total || 0);
+        const pct = exec.execution_pct;
+        const fillWidth = pct === null || pct === undefined ? 0 : Math.max(0, Math.min(100, Number(pct)));
+
+        bar.dataset.execStatus = statusKey;
+        bar.dataset.execPct = pct === null || pct === undefined ? '' : String(pct);
+        bar.dataset.dueTotal = String(dueTotal);
+
+        if (pill) {
+            pill.textContent = statusLbl;
+            pill.classList.remove('is-scheduled', 'is-on_track', 'is-in_progress', 'is-behind');
+            pill.classList.add(`is-${statusKey}`);
+        }
+        if (breakdown) {
+            breakdown.textContent = dueTotal > 0
+                ? `Reels ${Number(exec.published_due_reels || 0)}/${Number(exec.due_reels || 0)} · Stories ${Number(exec.published_due_stories || 0)}/${Number(exec.due_stories || 0)}`
+                : '0 due yet';
+        }
+        if (pctEl) {
+            pctEl.textContent = formatExecPct(pct);
+            pctEl.classList.remove('is-scheduled', 'is-on_track', 'is-in_progress', 'is-behind');
+            pctEl.classList.add(`is-${statusKey}`);
+        }
+        if (fill) {
+            fill.style.width = `${fillWidth}%`;
+            fill.classList.remove('is-scheduled', 'is-on_track', 'is-in_progress', 'is-behind');
+            fill.classList.add(`is-${statusKey}`);
+        }
+        if (comet) {
+            comet.classList.toggle('d-none', fillWidth <= 0);
+        }
+    }
+
+    function refreshMonthCellOverdue(dateStr) {
+        if (!dateStr) return;
+        const cell = dayDetailsMap[dateStr];
+        if (!cell) return;
+        const isPast = todayDate !== '' && dateStr < todayDate;
+        const reels = cell.reels || [];
+        const hasOverdueReel = isPast && reels.some(r => (r.status || 'pending') !== 'published');
+        const schedStories = Number(cell.stories_scheduled || 0);
+        const pubStories = Number(cell.stories_published || 0);
+        const hasOverdueStories = isPast && schedStories > 0 && pubStories < schedStories;
+        const hasOverdue = hasOverdueReel || hasOverdueStories;
+
+        cell.has_overdue_reel = hasOverdueReel;
+        cell.has_overdue_stories = hasOverdueStories;
+        cell.has_overdue = hasOverdue;
+
+        const cellBtn = document.querySelector(`.mcc-day-cell[data-date="${dateStr}"]`);
+        cellBtn?.classList.toggle('has-overdue', hasOverdue);
+        const dotEl = document.querySelector(`[data-cell-overdue-dot="${dateStr}"]`);
+        dotEl?.classList.toggle('d-none', !hasOverdue);
+
+        const storyPill = document.querySelector(`[data-cell-stories-label="${dateStr}"]`);
+        if (storyPill) {
+            storyPill.classList.toggle('is-overdue', hasOverdueStories);
+        }
     }
 
     function updateStoriesTabCounterDelta(deltaStoriesPublished) {
@@ -3299,6 +3747,7 @@
             }).then(r => r.json()).then(d => {
                 if (d.ok) {
                     delReelBtn.closest('[data-reel-id]')?.remove();
+                    if (d.execution) applyExecutionSnapshot(d.execution);
                     showToast('Reel removed');
                 }
             });
@@ -3393,9 +3842,12 @@
                 sel.classList.remove('is-pending', 'is-edited', 'is-ready', 'is-published');
                 sel.classList.add(`is-${nextStatus}`);
             });
+            const isSlotOverdue = Boolean(data.slot?.is_overdue ?? (todayDate !== '' && slotDate && slotDate < todayDate && nextStatus !== 'published'));
             document.querySelectorAll(`[data-slot-id="${slotId}"]`).forEach(el => {
                 el.dataset.slotStatus = nextStatus;
                 el.classList.toggle('is-published', nextStatus === 'published');
+                el.classList.toggle('is-overdue', isSlotOverdue);
+                el.querySelector('.js-mcc-slot-overdue-tag')?.classList.toggle('d-none', !isSlotOverdue);
             });
 
             const nowPublished = nextStatus === 'published';
@@ -3406,6 +3858,7 @@
             if (data.story_day && slotDate) {
                 const pub = Number(data.story_day.published_count || 0);
                 const tot = Number(data.story_day.total_slots || 0) || storiesPerDay;
+                const isDayOverdue = Boolean(data.story_day.is_overdue ?? (todayDate !== '' && slotDate < todayDate && tot > 0 && pub < tot));
                 if (dayDetailsMap[slotDate]) {
                     dayDetailsMap[slotDate].story_day = data.story_day;
                     dayDetailsMap[slotDate].stories_published = pub;
@@ -3414,14 +3867,24 @@
                 }
                 const cellLbl = document.querySelector(`[data-cell-stories-label="${slotDate}"]`);
                 if (cellLbl) {
-                    cellLbl.textContent = `${pub}/${tot} Stories`;
+                    cellLbl.textContent = `${pub}/${tot}`;
                     cellLbl.classList.toggle('is-done', pub >= tot && tot > 0);
+                    cellLbl.classList.toggle('is-overdue', isDayOverdue);
                 }
                 const dayProg = document.querySelector(`[data-day-progress="${slotDate}"]`);
                 if (dayProg) {
                     dayProg.textContent = `${pub}/${tot}`;
                     dayProg.classList.toggle('is-done', pub >= tot && tot > 0);
                 }
+                const dayBlock = document.querySelector(`.mcc-story-day-block[data-story-day-date="${slotDate}"]`);
+                dayBlock?.classList.toggle('is-overdue', isDayOverdue);
+                const dayOverduePill = document.querySelector(`[data-day-overdue-pill="${slotDate}"]`);
+                dayOverduePill?.classList.toggle('d-none', !isDayOverdue);
+                refreshMonthCellOverdue(slotDate);
+            }
+
+            if (data.execution) {
+                applyExecutionSnapshot(data.execution);
             }
 
             showToast(`Story marked ${statusLabel(nextStatus)}`);
@@ -3465,15 +3928,29 @@
                 sel.classList.remove('is-pending', 'is-edited', 'is-published');
                 sel.classList.add(`is-${nextStatus}`);
             });
+            const reelDate = data.reel?.scheduled_date || card?.dataset.reelDate || '';
+            const isReelOverdue = Boolean(data.reel?.is_overdue ?? (todayDate !== '' && reelDate && reelDate < todayDate && nextStatus !== 'published'));
             document.querySelectorAll(`[data-reel-id="${reelId}"]`).forEach(el => {
                 el.dataset.reelStatus = nextStatus;
                 el.classList.toggle('is-published', nextStatus === 'published');
+                el.classList.toggle('is-overdue', isReelOverdue);
+                el.querySelector('.js-mcc-reel-overdue-pill')?.classList.toggle('d-none', !isReelOverdue);
             });
+
+            const cellChip = document.querySelector(`[data-cell-reel-id="${reelId}"]`);
+            if (cellChip) {
+                cellChip.classList.toggle('is-published', nextStatus === 'published');
+                cellChip.classList.toggle('is-overdue', isReelOverdue);
+            }
 
             if (data.reel && data.reel.scheduled_date && dayDetailsMap[data.reel.scheduled_date]) {
                 const list = dayDetailsMap[data.reel.scheduled_date].reels || [];
                 const idx = list.findIndex(r => String(r.id) === String(reelId));
                 if (idx >= 0) list[idx] = data.reel;
+                refreshMonthCellOverdue(data.reel.scheduled_date);
+            }
+            if (data.execution) {
+                applyExecutionSnapshot(data.execution);
             }
             showToast(`Reel marked ${statusLabel(nextStatus)}`);
         } catch (err) {
@@ -3576,14 +4053,15 @@
             ? cell.reels.map(r => {
                 const st = r.status || 'pending';
                 const cReady = Boolean(r.cover_ready);
+                const rOverdue = Boolean(r.is_overdue);
                 const pillarTone = reelPillarToneClass(r.pillar);
-                const lockup = [r.cover_lockup_category, r.cover_lockup_title].filter(Boolean).join(' · ');
                 return `
-                    <div class="mcc-drawer-reel-row ${st === 'published' ? 'is-published' : ''}" data-reel-id="${r.id}" data-reel-status="${escapeHtml(st)}" data-reel-cover-ready="${cReady ? '1' : '0'}">
+                    <div class="mcc-drawer-reel-row ${st === 'published' ? 'is-published' : ''} ${rOverdue ? 'is-overdue' : ''}" data-reel-id="${r.id}" data-reel-date="${escapeHtml(r.scheduled_date || dateStr)}" data-reel-status="${escapeHtml(st)}" data-reel-cover-ready="${cReady ? '1' : '0'}">
                         <div class="d-flex align-items-center justify-content-between gap-2 flex-wrap mb-2">
                             <div class="d-flex align-items-center gap-2 flex-wrap">
                                 ${r.pillar ? `<span class="mcc-reel-pillar-badge ${pillarTone}">${escapeHtml(r.pillar)}</span>` : ''}
                                 <strong style="color:#f8efe6; font-size:0.9rem;">${escapeHtml(r.service_or_topic || 'Scheduled Reel')}</strong>
+                                <span class="mcc-overdue-pill js-mcc-reel-overdue-pill ${rOverdue ? '' : 'd-none'}">Overdue</span>
                             </div>
                             <div class="d-flex align-items-center gap-2 flex-wrap">
                                 <button type="button" class="mcc-cover-toggle js-mcc-reel-cover-toggle ${cReady ? 'is-ready' : ''}"
@@ -3603,11 +4081,6 @@
                         <div class="mcc-reel-hooks">
                             ${r.hook_visual ? `<div class="mcc-hook-line"><span class="mcc-reel-field-lbl is-visual">Visual</span><span class="mcc-reel-visual-text">${escapeHtml(r.hook_visual)}</span></div>` : ''}
                             ${r.hook_text ? `<div class="mcc-hook-line"><span class="mcc-reel-field-lbl is-onscreen">On-Screen</span><span class="mcc-reel-onscreen-text">${escapeHtml(r.hook_text)}</span></div>` : ''}
-                        </div>
-                        <div class="mcc-reel-meta-row mt-2">
-                            ${r.asset_filename ? `<span class="mcc-meta-quiet"><i class="bx bx-film"></i><span>${escapeHtml(r.asset_filename)}</span></span>` : ''}
-                            ${lockup ? `<span class="mcc-meta-quiet is-champagne"><i class="bx bx-image"></i><span>${escapeHtml(lockup)}</span></span>` : ''}
-                            ${r.dm_cta ? `<span class="mcc-meta-quiet is-rose"><i class="bx bx-message-rounded-dots"></i><span>${escapeHtml(r.dm_cta)}</span></span>` : ''}
                         </div>
                         ${r.full_caption ? `
                             <div class="mcc-caption-toggle-wrap mt-2">
@@ -3644,17 +4117,20 @@
         const slotsHtml = slots.length > 0
             ? slots.map(s => {
                 const st = normalizeSlotStatus(s.status);
+                const sOverdue = Boolean(s.is_overdue);
                 const tpl = formatTemplateBadge(s.template_code);
                 const sType = storyTypeLabel(s.slot_number, s.slot_type);
+                const sTone = storyTypeTone(s.slot_number, s.slot_tone);
                 const copyPayload = s.on_screen_copy || s.review_or_proof || s.footage_notes || '';
                 return `
-                    <div class="mcc-drawer-slot-row ${st === 'published' ? 'is-published' : ''}" data-slot-id="${s.id}" data-slot-date="${escapeHtml(dateStr)}" data-slot-status="${escapeHtml(st)}">
+                    <div class="mcc-drawer-slot-row ${st === 'published' ? 'is-published' : ''} ${sOverdue ? 'is-overdue' : ''}" data-slot-id="${s.id}" data-slot-date="${escapeHtml(dateStr)}" data-slot-status="${escapeHtml(st)}">
                         <div class="d-flex align-items-center justify-content-between gap-2 mb-2 flex-wrap">
                             <div class="d-flex align-items-center gap-2 flex-wrap">
                                 <span class="mcc-slot-code mcc-num">S${s.slot_number}</span>
                                 ${s.scheduled_time ? `<span class="mcc-slot-time mcc-num">${escapeHtml(s.scheduled_time)}</span>` : ''}
                                 ${tpl ? `<span class="mcc-tpl-badge mcc-num" title="${escapeHtml(s.template_code || '')}">${escapeHtml(tpl)}</span>` : ''}
-                                <span class="mcc-slot-type-pill is-s${s.slot_number}">${escapeHtml(sType)}</span>
+                                <span class="mcc-slot-type-pill is-tone-${escapeHtml(sTone)}">${escapeHtml(sType)}</span>
+                                <span class="mcc-overdue-tag js-mcc-slot-overdue-tag ${sOverdue ? '' : 'd-none'}">Overdue</span>
                             </div>
                             <div class="d-flex align-items-center gap-2">
                                 ${copyPayload ? `<button type="button" class="mcc-icon-copy js-mcc-copy" data-copy-text="${escapeHtml(copyPayload)}" title="Copy story text"><i class="bx bx-copy"></i></button>` : ''}

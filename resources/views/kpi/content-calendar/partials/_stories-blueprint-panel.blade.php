@@ -1,32 +1,62 @@
 @php
     /** @var \App\Models\MonthlyContentPlanBlueprint $sbp */
     $sbp = $storiesBlueprint;
+    $brandKey = $activeBrand ?? $sbp->brand ?? \App\Support\ContentCalendarBrand::SALON;
     $rotation = is_array($sbp->weekly_master_rotation) ? $sbp->weekly_master_rotation : [];
     $templates = is_array($sbp->template_reference) ? $sbp->template_reference : [];
     $hasRotation = ! empty($rotation);
     $hasTemplates = ! empty($templates);
     $hasCampaign = filled($sbp->campaign_banner);
+    $isFunnelRotation = $hasRotation && (($rotation[0]['row_type'] ?? null) === 'funnel_slot');
     $defaultStoryTab = $hasRotation ? 'rotation' : ($hasTemplates ? 'templates' : 'campaign');
-    $templatesTabLabel = count($templates) === 13
-        ? '13-Template Reference'
-        : ('Template Reference (' . count($templates) . ')');
 
-    $storyCategories = [
-        1 => 'Hook',
-        2 => 'Transformation',
-        3 => 'Review',
-        4 => 'Offer CTA',
-        5 => 'Engagement',
-    ];
+    $rotationTabLabel = $isFunnelRotation ? 'Daily 4-Act Funnel' : 'Master Rotation';
+    $templatesCount = count($templates);
+    $templatesTabLabel = $templatesCount > 0
+        ? ($templatesCount . '-Template Reference')
+        : 'Template Reference';
 
-    // Map any slot ("S1"–"S5") or code ("1A"–"5D") to slot integer 1..5
+    // Brand-aware Story Categories (dynamically enriched from Daily 4-Act Funnel when present)
+    $resolvedCategories = $slotCategories
+        ?? \App\Models\MonthlyStorySlot::categoriesForBrand($brandKey, $rotation);
+
+    // Detect whether column 3 in Template Reference contains slug IDs (e.g. "salon-story1-center-lift") or human Template Names (e.g. "Kinetic Botanical Explainer")
+    $usesSlugCompositionIds = false;
+    foreach ($templates as $tSample) {
+        $cid = trim((string) ($tSample['composition_id'] ?? ''));
+        if ($cid !== '' && ! str_contains($cid, ' ') && (str_contains($cid, '-') || str_contains($cid, '_'))) {
+            $usesSlugCompositionIds = true;
+            break;
+        }
+    }
+    $tplCol3Heading = $usesSlugCompositionIds ? 'Starter Composition ID' : 'Template Name';
+
+    // Map any slot ("S1"–"S5" / "Story 1") or code ("1A"–"5D" / "1Q"–"4Q") to slot integer 1..5
     $resolveSlotIndex = static function (?string $slotOrCode): ?int {
         $clean = strtoupper(trim((string) $slotOrCode));
-        if (preg_match('/^S?([1-5])/', $clean, $m)) {
+        if (preg_match('/^(?:STORY\s*|S)?([1-5])/', $clean, $m)) {
             return (int) $m[1];
         }
 
         return null;
+    };
+
+    $toneForSlot = static function (?int $slotIdx) use ($resolvedCategories, $brandKey, $rotation): string {
+        if ($slotIdx === null) {
+            return 'blush';
+        }
+
+        return $resolvedCategories[$slotIdx]['tone']
+            ?? \App\Models\MonthlyStorySlot::toneForSlot($slotIdx, $brandKey, $rotation);
+    };
+
+    $labelForSlot = static function (?int $slotIdx) use ($resolvedCategories, $brandKey, $rotation): ?string {
+        if ($slotIdx === null) {
+            return null;
+        }
+
+        return $resolvedCategories[$slotIdx]['label']
+            ?? \App\Models\MonthlyStorySlot::typeLabelForSlot($slotIdx, $brandKey, $rotation);
     };
 
     // Safe bolding for currency amounts, phone numbers, and key campaign metrics
@@ -34,54 +64,100 @@
         $safe = e(trim((string) $text));
 
         return preg_replace(
-            '/(\+\d{1,3}(?:[\s\-]?\d{2,4}){2,4}|\b\d[\d,]*(?:\.\d+)?\s*(?:QAR|PKR|USD|AED|SAR|GBP|EUR)\b|(?:Rs\.?|PKR|QAR)\s*\d[\d,]*(?:\.\d+)?\b|\b\d+\s+(?:Lucky\s+Winners?|days?|friends?)\b)/iu',
+            '/(\+\d{1,3}(?:[\s\-]?\d{2,4}){2,4}|\b\d[\d,]*(?:\.\d+)?\s*(?:QAR|PKR|USD|AED|SAR|GBP|EUR)\b|(?:Rs\.?|PKR|QAR)\s*\d[\d,]*(?:\.\d+)?\b|\[Rs\.\s*Price\]|\bTRIAL\s+BATCH\s+EARLY\s+TESTER\b|\bDays?\s+\d+(?:\s*[\-\x{2013}]\s*\d+)?\b|\b\d+\s+(?:Lucky\s+Winners?|days?|friends?)\b)/iu',
             '<strong class="mcc-bp-strong">$1</strong>',
             $safe
         ) ?? $safe;
     };
 
-    // Brand-agnostic campaign banner parser (Title + optional status badge + structured segments with clean prose fallback)
+    // Highlight template range tokens inside Funnel Template Pool strings (e.g. "1A–1Q", "2A–2C", "3A–3C", "4A–4Q")
+    $formatTemplatePool = static function (?string $poolText, string $tone): string {
+        $safe = e(trim((string) $poolText));
+
+        return preg_replace(
+            '/\b([1-5][A-Z](?:\s*[\-\x{2013}]\s*[1-5][A-Z])?)\b/u',
+            '<span class="mcc-stack-code-pill mcc-num is-tone-' . e($tone) . '">$1</span>',
+            $safe
+        ) ?? $safe;
+    };
+
+    // Brand-agnostic campaign / phase-lock banner parser
     $campaignParsed = [
+        'eyebrow' => 'Active Campaign',
         'title' => null,
         'badge' => null,
         'segments' => [],
         'fallback' => null,
     ];
+    $campaignTabLabel = 'Active Campaign';
+
     if ($hasCampaign) {
         $rawCampaign = trim((string) $sbp->campaign_banner);
         $bodyText = $rawCampaign;
 
-        if (preg_match('/^([^:]{4,120}):\s*(.+)$/us', $rawCampaign, $tm)) {
-            $titleCand = trim($tm[1]);
-            $bodyText = trim($tm[2]);
-            if (preg_match('/^(.+?)\s*\(([^()]{3,60})\)\s*$/u', $titleCand, $bm)) {
-                $campaignParsed['title'] = trim($bm[1]);
-                $campaignParsed['badge'] = trim($bm[2]);
+        // Format A: Phase 1 Lock / Phase 2 Unlock launch guardrail callout (e.g. Laleen Rituals)
+        if (preg_match('/Phase\s+1\s+Lock\b(.+?)\bPhase\s+2\s+Unlock\b(.+)$/isu', $rawCampaign, $phm)) {
+            $campaignTabLabel = 'Phase Rules';
+            $campaignParsed['eyebrow'] = 'Launch Guardrails';
+            $campaignParsed['title'] = 'Phase 1 Lock & Phase 2 Unlock Rules';
+
+            $p1Raw = trim($phm[1]);
+            $p1Label = 'Phase 1 Lock';
+            if (preg_match('/^\(\s*([^)]+)\s*\)\s*[:\-—]\s*(.+)$/us', $p1Raw, $p1m)) {
+                $p1Label = 'Phase 1 · ' . trim(preg_replace('/\s*·\s*Pre-Launch$/i', '', $p1m[1]) ?? $p1m[1]);
+                $p1Raw = trim($p1m[2]);
             } else {
-                $campaignParsed['title'] = $titleCand;
-            }
-        }
-
-        $segments = [];
-        if (preg_match('/^(.*?)\b(Entry|How to Enter|Mechanics|Rules):\s*(.+)$/ius', $bodyText, $em)) {
-            $prizePart = trim($em[1]);
-            $entryRest = trim($em[3]);
-            if ($prizePart !== '') {
-                $segments[] = ['label' => 'Prize & Offer', 'text' => $prizePart];
+                $p1Raw = ltrim($p1Raw, " \t:-—");
             }
 
-            if (preg_match('/^(.*?[.!?]["\']?)\s+((?:Open to|Eligibility|Valid|Redeem|Terms|Winner|Available)\b.+)$/ius', $entryRest, $eligM)) {
-                $segments[] = ['label' => 'Entry', 'text' => trim($eligM[1])];
-                $segments[] = ['label' => 'Eligibility & Redemption', 'text' => trim($eligM[2])];
+            $p2Raw = trim($phm[2]);
+            $p2Label = 'Phase 2 Unlock';
+            if (preg_match('/^\(\s*([^)]+)\s*\)\s*[:\-—]\s*(.+)$/us', $p2Raw, $p2m)) {
+                $p2Label = 'Phase 2 · ' . trim(preg_replace('/\s*·\s*Official\s+Launch$/i', '', $p2m[1]) ?? $p2m[1]);
+                $p2Raw = trim($p2m[2]);
             } else {
-                $segments[] = ['label' => 'Entry', 'text' => $entryRest];
+                $p2Raw = ltrim($p2Raw, " \t:-—");
             }
-        }
 
-        if (! empty($segments)) {
-            $campaignParsed['segments'] = $segments;
+            $campaignParsed['badge'] = '2-Phase Rollout';
+            $campaignParsed['segments'] = [
+                ['label' => $p1Label, 'text' => $p1Raw],
+                ['label' => $p2Label, 'text' => $p2Raw],
+            ];
         } else {
-            $campaignParsed['fallback'] = $bodyText;
+            // Format B: Giveaway / Promo Banner (e.g. Laleen Beauty Salon)
+            if (preg_match('/^([^:]{4,120}):\s*(.+)$/us', $rawCampaign, $tm)) {
+                $titleCand = trim($tm[1]);
+                $bodyText = trim($tm[2]);
+                if (preg_match('/^(.+?)\s*\(([^()]{3,60})\)\s*$/u', $titleCand, $bm)) {
+                    $campaignParsed['title'] = trim($bm[1]);
+                    $campaignParsed['badge'] = trim($bm[2]);
+                } else {
+                    $campaignParsed['title'] = $titleCand;
+                }
+            }
+
+            $segments = [];
+            if (preg_match('/^(.*?)\b(Entry|How to Enter|Mechanics|Rules):\s*(.+)$/ius', $bodyText, $em)) {
+                $prizePart = trim($em[1]);
+                $entryRest = trim($em[3]);
+                if ($prizePart !== '') {
+                    $segments[] = ['label' => 'Prize & Offer', 'text' => $prizePart];
+                }
+
+                if (preg_match('/^(.*?[.!?]["\']?)\s+((?:Open to|Eligibility|Valid|Redeem|Terms|Winner|Available)\b.+)$/ius', $entryRest, $eligM)) {
+                    $segments[] = ['label' => 'Entry', 'text' => trim($eligM[1])];
+                    $segments[] = ['label' => 'Eligibility & Redemption', 'text' => trim($eligM[2])];
+                } else {
+                    $segments[] = ['label' => 'Entry', 'text' => $entryRest];
+                }
+            }
+
+            if (! empty($segments)) {
+                $campaignParsed['segments'] = $segments;
+            } else {
+                $campaignParsed['fallback'] = $bodyText;
+            }
         }
     }
 @endphp
@@ -111,7 +187,7 @@
                 @if ($hasRotation)
                     <button type="button" class="mcc-bp-utab {{ $defaultStoryTab === 'rotation' ? 'is-active' : '' }}"
                             data-bp-tab="rotation" role="tab">
-                        Master Rotation
+                        {{ $rotationTabLabel }}
                     </button>
                 @endif
                 @if ($hasTemplates)
@@ -123,73 +199,130 @@
                 @if ($hasCampaign)
                     <button type="button" class="mcc-bp-utab {{ $defaultStoryTab === 'campaign' ? 'is-active' : '' }}"
                             data-bp-tab="campaign" role="tab">
-                        Active Campaign
+                        {{ $campaignTabLabel }}
                     </button>
                 @endif
             </div>
         @endif
 
-        {{-- SUB-TAB 1: MASTER ROTATION (MON–SUN) --}}
+        {{-- SUB-TAB 1: MASTER ROTATION (SALON MON–SUN) OR DAILY 4-ACT FUNNEL (RITUALS S1–S4) --}}
         @if ($hasRotation)
             <div class="mcc-bp-pane {{ $defaultStoryTab === 'rotation' ? '' : 'd-none' }}" data-bp-pane="rotation">
-                {{-- Compact Single-Line Story Category Legend --}}
+                {{-- Brand-Aware Compact Single-Line Story Category Legend --}}
                 <div class="mcc-story-legend-bar" aria-label="Story Category Legend">
-                    @foreach ($storyCategories as $sIdx => $sLabel)
-                        <span class="mcc-slot-type-pill is-s{{ $sIdx }} mcc-legend-pill">
-                            <span class="mcc-num opacity-75">S{{ $sIdx }}</span> {{ $sLabel }}
+                    @foreach ($resolvedCategories as $sIdx => $catMeta)
+                        <span class="mcc-slot-type-pill is-tone-{{ $catMeta['tone'] }} mcc-legend-pill">
+                            <span class="mcc-num opacity-75">S{{ $sIdx }}</span> {{ $catMeta['label'] }}
                         </span>
                     @endforeach
                 </div>
 
                 <div class="mcc-bp-table-wrap">
-                    <table class="mcc-bp-table mcc-bp-table-airy mcc-bp-table-tinted">
-                        <thead>
-                            <tr>
-                                <th style="width: 11%;">Day</th>
-                                <th style="width: 26%;">Service Focus</th>
-                                <th style="width: 22%;">Template Stack</th>
-                                <th style="width: 12%;">CTA / Keyword</th>
-                                <th>Story 5 Sticker</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            @foreach ($rotation as $rot)
-                                @php
-                                    $stackTokens = array_values(array_filter(preg_split('/[\s,·•]+/', (string) ($rot['template_stack'] ?? '')) ?: []));
-                                    $dmKeyword = trim((string) ($rot['dm_keyword'] ?? ''));
-                                @endphp
+                    @if ($isFunnelRotation)
+                        <table class="mcc-bp-table mcc-bp-table-airy mcc-bp-table-tinted">
+                            <thead>
                                 <tr>
-                                    <td class="fw-bold text-nowrap" style="color: #ffffff;">{{ $rot['day'] ?? '—' }}</td>
-                                    <td style="color: #e4d4cc;">{{ $rot['service_focus'] ?: '—' }}</td>
-                                    <td class="text-nowrap">
-                                        @if (! empty($stackTokens))
-                                            <div class="mcc-stack-pills-row">
-                                                @foreach ($stackTokens as $tok)
-                                                    @php $sNum = $resolveSlotIndex($tok); @endphp
-                                                    <span class="mcc-stack-code-pill mcc-num {{ $sNum ? 'is-s' . $sNum : '' }}">{{ strtoupper($tok) }}</span>
-                                                @endforeach
-                                            </div>
-                                        @else
-                                            <span style="color: #8c756d;">—</span>
-                                        @endif
-                                    </td>
-                                    <td class="text-nowrap">
-                                        @if ($dmKeyword !== '')
-                                            <span class="mcc-keyword-pill">{{ $dmKeyword }}</span>
-                                        @else
-                                            <span style="color: #8c756d;">—</span>
-                                        @endif
-                                    </td>
-                                    <td style="color: #c2aea6;">{{ $rot['story5_sticker'] ?: '—' }}</td>
+                                    <th style="width: 19%;">Slot</th>
+                                    <th style="width: 13%;">Posting Time</th>
+                                    <th style="width: 24%;">Funnel Role</th>
+                                    <th style="width: 23%;">Template Pool</th>
+                                    <th>Instagram Sticker / Action</th>
                                 </tr>
-                            @endforeach
-                        </tbody>
-                    </table>
+                            </thead>
+                            <tbody>
+                                @foreach ($rotation as $rot)
+                                    @php
+                                        $sNum = (int) ($rot['slot_number'] ?? $resolveSlotIndex($rot['slot'] ?? null) ?? 1);
+                                        $sTone = $toneForSlot($sNum);
+                                        $sLabel = $labelForSlot($sNum);
+                                        $roleRaw = trim((string) ($rot['funnel_role'] ?? $rot['service_focus'] ?? ''));
+                                        // Strip redundant "Hook: " / "Review: " prefix already shown cleanly in the Slot category badge
+                                        $roleDesc = $sLabel
+                                            ? trim((string) preg_replace('/^' . preg_quote($sLabel, '/') . '\s*:\s*/i', '', $roleRaw))
+                                            : $roleRaw;
+                                    @endphp
+                                    <tr>
+                                        <td class="text-nowrap">
+                                            <div class="mcc-tpl-slot-cell">
+                                                <span class="mcc-tpl-slot-num mcc-num">S{{ $sNum }}</span>
+                                                @if ($sLabel)
+                                                    <span class="mcc-slot-type-pill is-tone-{{ $sTone }}">{{ $sLabel }}</span>
+                                                @endif
+                                            </div>
+                                        </td>
+                                        <td class="mcc-num fw-semibold text-nowrap" style="color: #f8efe6;">
+                                            {{ $rot['posting_time'] ?? $rot['dm_keyword'] ?? '—' }}
+                                        </td>
+                                        <td style="color: #e4d4cc; line-height: 1.55;">
+                                            {{ $roleDesc !== '' ? $roleDesc : '—' }}
+                                        </td>
+                                        <td style="color: #cfc0b9; line-height: 1.65;">
+                                            @if (! empty($rot['template_pool']))
+                                                {!! $formatTemplatePool($rot['template_pool'], $sTone) !!}
+                                            @else
+                                                <span style="color: #8c756d;">—</span>
+                                            @endif
+                                        </td>
+                                        <td style="color: #c2aea6; line-height: 1.55;">
+                                            {{ $rot['sticker_action'] ?? $rot['story5_sticker'] ?? '—' }}
+                                        </td>
+                                    </tr>
+                                @endforeach
+                            </tbody>
+                        </table>
+                    @else
+                        <table class="mcc-bp-table mcc-bp-table-airy mcc-bp-table-tinted">
+                            <thead>
+                                <tr>
+                                    <th style="width: 11%;">Day</th>
+                                    <th style="width: 26%;">Service Focus</th>
+                                    <th style="width: 22%;">Template Stack</th>
+                                    <th style="width: 12%;">CTA / Keyword</th>
+                                    <th>Story 5 Sticker</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach ($rotation as $rot)
+                                    @php
+                                        $stackTokens = array_values(array_filter(preg_split('/[\s,·•]+/', (string) ($rot['template_stack'] ?? '')) ?: []));
+                                        $dmKeyword = trim((string) ($rot['dm_keyword'] ?? ''));
+                                    @endphp
+                                    <tr>
+                                        <td class="fw-bold text-nowrap" style="color: #ffffff;">{{ $rot['day'] ?? '—' }}</td>
+                                        <td style="color: #e4d4cc;">{{ $rot['service_focus'] ?: '—' }}</td>
+                                        <td class="text-nowrap">
+                                            @if (! empty($stackTokens))
+                                                <div class="mcc-stack-pills-row">
+                                                    @foreach ($stackTokens as $tok)
+                                                        @php
+                                                            $sNum = $resolveSlotIndex($tok);
+                                                            $tokTone = $toneForSlot($sNum);
+                                                        @endphp
+                                                        <span class="mcc-stack-code-pill mcc-num is-tone-{{ $tokTone }}">{{ strtoupper($tok) }}</span>
+                                                    @endforeach
+                                                </div>
+                                            @else
+                                                <span style="color: #8c756d;">—</span>
+                                            @endif
+                                        </td>
+                                        <td class="text-nowrap">
+                                            @if ($dmKeyword !== '')
+                                                <span class="mcc-keyword-pill">{{ $dmKeyword }}</span>
+                                            @else
+                                                <span style="color: #8c756d;">—</span>
+                                            @endif
+                                        </td>
+                                        <td style="color: #c2aea6;">{{ $rot['story5_sticker'] ?: '—' }}</td>
+                                    </tr>
+                                @endforeach
+                            </tbody>
+                        </table>
+                    @endif
                 </div>
             </div>
         @endif
 
-        {{-- SUB-TAB 2: 13-TEMPLATE REFERENCE (1A–5D) --}}
+        {{-- SUB-TAB 2: TEMPLATE REFERENCE (13 LOCKED FOR SALON / 40 LOCKED FOR RITUALS) --}}
         @if ($hasTemplates)
             <div class="mcc-bp-pane {{ $defaultStoryTab === 'templates' ? '' : 'd-none' }}" data-bp-pane="templates">
                 <div class="mcc-bp-table-wrap">
@@ -198,7 +331,7 @@
                             <tr>
                                 <th style="width: 19%;">Slot</th>
                                 <th style="width: 8%;">Code</th>
-                                <th style="width: 26%;">Starter Composition ID</th>
+                                <th style="width: 26%;">{{ $tplCol3Heading }}</th>
                                 <th>Locked Design &amp; Usage Standard</th>
                             </tr>
                         </thead>
@@ -217,27 +350,32 @@
                                         ? ($nextSlotIdx ? ('S' . $nextSlotIdx) : trim((string) ($nextTpl['slot'] ?? '')))
                                         : null;
                                     $isGroupEnd = $nextTpl !== null && $nextSlotGroupKey !== $slotGroupKey;
-                                    $slotCatLabel = $slotIdx ? ($storyCategories[$slotIdx] ?? null) : null;
+                                    $slotCatLabel = $labelForSlot($slotIdx);
+                                    $slotTone = $toneForSlot($slotIdx);
                                 @endphp
                                 <tr class="{{ $isGroupEnd ? 'is-slot-group-end' : '' }}">
                                     <td class="text-nowrap">
                                         <div class="mcc-tpl-slot-cell">
                                             <span class="mcc-tpl-slot-num mcc-num">{{ $slotRaw !== '' ? $slotRaw : ($slotIdx ? 'S' . $slotIdx : '—') }}</span>
                                             @if ($slotCatLabel)
-                                                <span class="mcc-slot-type-pill is-s{{ $slotIdx }}">{{ $slotCatLabel }}</span>
+                                                <span class="mcc-slot-type-pill is-tone-{{ $slotTone }}">{{ $slotCatLabel }}</span>
                                             @endif
                                         </div>
                                     </td>
                                     <td class="text-nowrap">
                                         @if ($codeRaw !== '')
-                                            <span class="mcc-stack-code-pill mcc-num {{ $slotIdx ? 'is-s' . $slotIdx : '' }}">{{ $codeRaw }}</span>
+                                            <span class="mcc-stack-code-pill mcc-num is-tone-{{ $slotTone }}">{{ $codeRaw }}</span>
                                         @else
                                             <span style="color: #8c756d;">—</span>
                                         @endif
                                     </td>
-                                    <td class="text-nowrap">
+                                    <td class="{{ $usesSlugCompositionIds ? 'text-nowrap' : '' }}">
                                         @if (! empty($tpl['composition_id']))
-                                            <span class="mcc-comp-id-mono">{{ $tpl['composition_id'] }}</span>
+                                            @if ($usesSlugCompositionIds)
+                                                <span class="mcc-comp-id-mono">{{ $tpl['composition_id'] }}</span>
+                                            @else
+                                                <span class="fw-semibold" style="color: #f8efe6;">{{ $tpl['composition_id'] }}</span>
+                                            @endif
                                         @else
                                             <span style="color: #8c756d;">—</span>
                                         @endif
@@ -251,13 +389,13 @@
             </div>
         @endif
 
-        {{-- SUB-TAB 3: ACTIVE CAMPAIGN / GIVEAWAY BANNER --}}
+        {{-- SUB-TAB 3: ACTIVE CAMPAIGN / PHASE RULES --}}
         @if ($hasCampaign)
             <div class="mcc-bp-pane {{ $defaultStoryTab === 'campaign' ? '' : 'd-none' }}" data-bp-pane="campaign">
                 <div class="mcc-campaign-callout">
                     <div class="mcc-campaign-head">
                         <div class="mcc-campaign-title-wrap">
-                            <span class="mcc-bp-eyebrow is-amber mb-1 d-block">Active Campaign</span>
+                            <span class="mcc-bp-eyebrow is-amber mb-1 d-block">{{ $campaignParsed['eyebrow'] }}</span>
                             <h3 class="mcc-campaign-title">
                                 {{ $campaignParsed['title'] ?: 'Active Campaign & Standards' }}
                             </h3>
