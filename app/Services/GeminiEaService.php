@@ -477,13 +477,15 @@ SYS;
             if (! is_array($turn)) {
                 continue;
             }
-            $speaker = trim((string) ($turn['speaker'] ?? $turn['source'] ?? 'Speaker'));
+            $rawSpeaker = $turn['speaker'] ?? $turn['source'] ?? 'Speaker';
+            $speaker = is_scalar($rawSpeaker) ? trim((string) $rawSpeaker) : 'Speaker';
             if ($speaker === 'model') {
                 $speaker = 'Nika (Laleen EA)';
             } elseif ($speaker === 'user') {
                 $speaker = 'Owner (Afnan)';
             }
-            $text = trim((string) ($turn['text'] ?? ''));
+            $rawText = $turn['text'] ?? '';
+            $text = is_scalar($rawText) ? trim((string) $rawText) : '';
             if ($text !== '') {
                 $lines[] = "{$speaker}: {$text}";
             }
@@ -649,7 +651,8 @@ SYS;
             if (! is_array($turn)) {
                 continue;
             }
-            $speaker = trim((string) ($turn['speaker'] ?? $turn['source'] ?? 'Participant'));
+            $rawSpeaker = $turn['speaker'] ?? $turn['source'] ?? 'Participant';
+            $speaker = is_scalar($rawSpeaker) ? trim((string) $rawSpeaker) : 'Participant';
             if ($speaker === 'model') {
                 $speaker = 'Laleen EA';
             } elseif ($speaker === 'user') {
@@ -658,7 +661,10 @@ SYS;
                 $speaker = 'Participant';
             }
 
-            $text = trim(preg_replace('/\s+/', ' ', (string) ($turn['text'] ?? $turn['transcript'] ?? '')) ?? '');
+            $rawText = $turn['text'] ?? $turn['transcript'] ?? '';
+            $text = is_scalar($rawText)
+                ? trim(preg_replace('/\s+/', ' ', (string) $rawText) ?? '')
+                : '';
             if ($text === '') {
                 continue;
             }

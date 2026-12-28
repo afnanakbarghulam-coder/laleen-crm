@@ -209,8 +209,8 @@ class MeetStreamService
             }
 
             $json = is_array($resp->json()) ? $resp->json() : [];
-            $botId = trim((string) ($json['bot_id'] ?? $json['id'] ?? data_get($json, 'data.bot_id', '')));
-            $transcriptId = trim((string) ($json['transcript_id'] ?? data_get($json, 'data.transcript_id', '')));
+            $botId = self::stringifyScalar($json['bot_id'] ?? $json['id'] ?? data_get($json, 'data.bot_id'));
+            $transcriptId = self::stringifyScalar($json['transcript_id'] ?? data_get($json, 'data.transcript_id') ?? data_get($json, 'data.transcript.id'));
 
             return [
                 'ok' => true,
@@ -321,7 +321,7 @@ class MeetStreamService
             }
 
             $json = is_array($resp->json()) ? $resp->json() : [];
-            $status = (string) ($json['status'] ?? $json['bot_status'] ?? data_get($json, 'data.status', ''));
+            $status = self::stringifyScalar($json['status'] ?? $json['bot_status'] ?? data_get($json, 'data.status'));
 
             return [
                 'ok' => true,
@@ -382,7 +382,7 @@ class MeetStreamService
                 ];
             }
 
-            $tid = trim((string) (
+            $tid = self::stringifyScalar(
                 data_get($json, 'data.transcript_id')
                 ?? ($json['transcript_id'] ?? null)
                 ?? data_get($json, 'data.transcription_id')
@@ -394,17 +394,15 @@ class MeetStreamService
                 ?? data_get($json, 'transcripts.0.id')
                 ?? data_get($json, 'transcripts.0.transcript_id')
                 ?? $this->findStringByKeyDeep($json, ['transcript_id', 'transcription_id', 'transcript_uuid'])
-                ?? ''
-            ));
+            );
 
-            $transcriptUrl = trim((string) (
+            $transcriptUrl = self::stringifyScalar(
                 data_get($json, 'data.transcript_url')
                 ?? ($json['transcript_url'] ?? null)
                 ?? data_get($json, 'recording.transcript_url')
                 ?? data_get($json, 'data.recording.transcript_url')
                 ?? $this->findStringByKeyDeep($json, ['transcript_url', 'transcript_file_url', 's3_transcript_url', 'presigned_transcript_url'])
-                ?? ''
-            ));
+            );
 
             $inlineSegments = $this->extractInlineTranscriptFromPayload($json);
 
@@ -429,6 +427,14 @@ class MeetStreamService
                 'error' => null,
             ];
         } catch (Throwable $e) {
+            Log::warning('MeetStreamService getBotDetail failed.', [
+                'bot_id' => $botId,
+                'exception' => $e::class,
+                'error' => $e->getMessage(),
+                'file' => $e->getFile(),
+                'line' => $e->getLine(),
+            ]);
+
             return [
                 'ok' => false,
                 'http_status' => null,
@@ -464,9 +470,14 @@ class MeetStreamService
             ];
         }
 
+        $httpStatus = null;
+        $topKeys = [];
+        $shape = null;
+
         try {
             $url = $this->baseUrl() . '/transcript/' . urlencode($transcriptId) . '/get_transcript';
             $resp = $this->httpClient()->get($url);
+            $httpStatus = $resp->status();
             $rawJson = $resp->json();
             $topKeys = is_array($rawJson)
                 ? (array_is_list($rawJson) ? ['[list:' . count($rawJson) . ']'] : array_values(array_map('strval', array_keys($rawJson))))
@@ -582,14 +593,33 @@ class MeetStreamService
                 'error' => null,
             ];
         } catch (Throwable $e) {
-            Log::warning('MeetStreamService get_transcript failed.', ['transcript_id' => $transcriptId, 'error' => $e->getMessage()]);
+            $traceFrames = array_slice(
+                array_map(
+                    static fn (array $f): string => ($f['file'] ?? '[internal]') . ':' . ($f['line'] ?? 0) . ' ' . ($f['function'] ?? ''),
+                    $e->getTrace()
+                ),
+                0,
+                6
+            );
+
+            Log::warning('MeetStreamService get_transcript failed.', [
+                'transcript_id' => $transcriptId,
+                'exception' => $e::class,
+                'error' => $e->getMessage(),
+                'file' => $e->getFile(),
+                'line' => $e->getLine(),
+                'http_status' => $httpStatus,
+                'top_level_keys' => $topKeys,
+                'response_shape' => $shape,
+                'trace' => $traceFrames,
+            ]);
 
             return [
                 'ok' => false,
                 'ready' => false,
-                'http_status' => null,
-                'top_level_keys' => [],
-                'response_shape' => null,
+                'http_status' => $httpStatus,
+                'top_level_keys' => $topKeys,
+                'response_shape' => $shape,
                 'segments' => [],
                 'error' => $e->getMessage(),
             ];
@@ -684,16 +714,15 @@ class MeetStreamService
      */
     public function processWebhook(array $payload): array
     {
-        $rawBotEvent = strtolower(trim((string) ($payload['bot_event'] ?? '')));
-        $rawEvent = strtolower(trim((string) ($payload['event'] ?? '')));
+        $rawBotEvent = strtolower(self::stringifyScalar($payload['bot_event'] ?? null));
+        $rawEvent = strtolower(self::stringifyScalar($payload['event'] ?? null));
         $eventName = $rawBotEvent !== '' ? $rawBotEvent : $rawEvent;
 
-        $botId = trim((string) (
+        $botId = self::stringifyScalar(
             $payload['bot_id']
             ?? data_get($payload, 'data.bot_id')
             ?? data_get($payload, 'data.bot.id')
-            ?? ''
-        ));
+        );
         $transcriptId = self::extractTranscriptId($payload);
         $crmMeetingId = data_get($payload, 'custom_attributes.crm_meeting_id')
             ?? data_get($payload, 'data.custom_attributes.crm_meeting_id')
@@ -773,12 +802,11 @@ class MeetStreamService
             $meeting->started_at = now();
         }
         if ($mappedStatus === AiEaMeeting::STATUS_FAILED) {
-            $meeting->error_message = (string) (
-                $payload['error']
+            $rawError = $payload['error']
                 ?? $payload['reason']
-                ?? data_get($payload, 'data.error')
-                ?? "MeetStream event: {$eventName}"
-            );
+                ?? data_get($payload, 'data.error');
+            $errorText = self::extractSafeText($rawError);
+            $meeting->error_message = $errorText !== '' ? $errorText : "MeetStream event: {$eventName}";
             $meeting->ended_at = now();
         }
 
@@ -949,13 +977,14 @@ class MeetStreamService
      */
     public static function extractTranscriptId(array $payload): string
     {
-        return trim((string) (
+        return self::stringifyScalar(
             data_get($payload, 'data.transcript_id')
             ?? ($payload['transcript_id'] ?? null)
+            ?? data_get($payload, 'data.transcription_id')
+            ?? ($payload['transcription_id'] ?? null)
             ?? data_get($payload, 'data.transcript.id')
             ?? data_get($payload, 'transcript.id')
-            ?? ''
-        ));
+        );
     }
 
     /**
@@ -1524,19 +1553,10 @@ class MeetStreamService
     protected function parseSingleTurn(array $entry): ?array
     {
         $rawSpeaker = data_get($entry, 'participant.name')
+            ?? ($entry['participant'] ?? null)
             ?? ($entry['speaker'] ?? $entry['speaker_name'] ?? $entry['speaker_label'] ?? $entry['participant_name'] ?? $entry['role'] ?? null);
 
-        if (is_int($rawSpeaker) || (is_string($rawSpeaker) && ctype_digit(trim($rawSpeaker)))) {
-            $speaker = 'Speaker ' . (((int) $rawSpeaker) + 1);
-        } else {
-            $speaker = trim((string) ($rawSpeaker ?? ''));
-            $lowerRole = strtolower($speaker);
-            if (in_array($lowerRole, ['assistant', 'agent', 'bot', 'model', 'mia'], true)) {
-                $speaker = 'Laleen EA';
-            } elseif ($lowerRole === 'user') {
-                $speaker = 'Participant';
-            }
-        }
+        $speaker = self::extractSafeSpeaker($rawSpeaker);
 
         $rawText = $entry['transcript']
             ?? $entry['text']
@@ -1544,26 +1564,28 @@ class MeetStreamService
             ?? $entry['content']
             ?? $entry['message']
             ?? $entry['sentence']
-            ?? '';
+            ?? null;
 
-        $text = is_string($rawText) ? trim($rawText) : '';
+        $text = self::extractSafeText($rawText);
 
         if ($text === '' && is_array($entry['words'] ?? null)) {
             $words = array_map(
                 static fn ($w) => is_array($w)
-                    ? trim((string) ($w['punctuated_word'] ?? $w['text'] ?? $w['word'] ?? ''))
-                    : trim((string) $w),
+                    ? self::extractSafeText($w['punctuated_word'] ?? $w['text'] ?? $w['word'] ?? $w['value'] ?? null)
+                    : self::stringifyScalar($w),
                 $entry['words']
             );
-            $text = trim(implode(' ', array_filter($words)));
+            $text = trim(implode(' ', array_filter($words, static fn (string $v): bool => $v !== '')));
         }
 
         if ($text === '' && is_array($entry['elements'] ?? null)) {
             $words = array_map(
-                static fn ($w) => is_array($w) ? trim((string) ($w['value'] ?? $w['text'] ?? '')) : trim((string) $w),
+                static fn ($w) => is_array($w)
+                    ? self::extractSafeText($w['value'] ?? $w['text'] ?? $w['word'] ?? null)
+                    : self::stringifyScalar($w),
                 $entry['elements']
             );
-            $text = trim(implode(' ', array_filter($words)));
+            $text = trim(implode(' ', array_filter($words, static fn (string $v): bool => $v !== '')));
         }
 
         if ($text === '') {
@@ -1573,6 +1595,7 @@ class MeetStreamService
         $ts = $entry['start_time']
             ?? $entry['start']
             ?? $entry['timestamp']
+            ?? $entry['start_timestamp']
             ?? $entry['absolute_start_time']
             ?? data_get($entry, 'words.0.start')
             ?? data_get($entry, 'words.0.start_timestamp');
@@ -1580,7 +1603,7 @@ class MeetStreamService
         return [
             'speaker' => $speaker !== '' ? $speaker : 'Participant',
             'text' => $text,
-            'timestamp' => $ts !== null ? (string) $ts : null,
+            'timestamp' => self::extractSafeTimestamp($ts),
         ];
     }
 
@@ -1623,21 +1646,17 @@ class MeetStreamService
                     continue;
                 }
                 $sentences = array_filter(array_map(
-                    static fn ($s) => is_array($s) ? trim((string) ($s['text'] ?? '')) : '',
+                    static fn ($s) => is_array($s) ? self::extractSafeText($s['text'] ?? $s) : self::stringifyScalar($s),
                     (array) ($para['sentences'] ?? [])
                 ));
                 $text = trim(implode(' ', $sentences));
                 if ($text === '') {
                     continue;
                 }
-                $spk = $para['speaker'] ?? null;
-                $speaker = (is_int($spk) || (is_string($spk) && ctype_digit($spk)))
-                    ? ('Speaker ' . (((int) $spk) + 1))
-                    : (trim((string) $spk) ?: 'Participant');
                 $out[] = [
-                    'speaker' => $speaker,
+                    'speaker' => self::extractSafeSpeaker($para['speaker'] ?? null),
                     'text' => $text,
-                    'timestamp' => isset($para['start']) ? (string) $para['start'] : null,
+                    'timestamp' => self::extractSafeTimestamp($para['start'] ?? $para['start_timestamp'] ?? null),
                 ];
             }
             if (! empty($out)) {
@@ -1656,27 +1675,24 @@ class MeetStreamService
                 if (! is_array($w)) {
                     continue;
                 }
-                $token = trim((string) ($w['punctuated_word'] ?? $w['word'] ?? $w['text'] ?? ''));
+                $token = self::extractSafeText($w['punctuated_word'] ?? $w['word'] ?? $w['text'] ?? null);
                 if ($token === '') {
                     continue;
                 }
-                $spkRaw = $w['speaker'] ?? 0;
-                $spk = (is_int($spkRaw) || (is_string($spkRaw) && ctype_digit($spkRaw)))
-                    ? ('Speaker ' . (((int) $spkRaw) + 1))
-                    : (trim((string) $spkRaw) ?: 'Participant');
+                $spk = self::extractSafeSpeaker($w['speaker'] ?? 0);
 
                 if ($currentSpeaker !== null && $spk !== $currentSpeaker && ! empty($buffer)) {
                     $out[] = [
                         'speaker' => $currentSpeaker,
                         'text' => implode(' ', $buffer),
-                        'timestamp' => $startTs !== null ? (string) $startTs : null,
+                        'timestamp' => self::extractSafeTimestamp($startTs),
                     ];
                     $buffer = [];
                     $startTs = null;
                 }
                 $currentSpeaker = $spk;
-                if ($startTs === null && isset($w['start'])) {
-                    $startTs = $w['start'];
+                if ($startTs === null) {
+                    $startTs = $w['start'] ?? $w['start_timestamp'] ?? null;
                 }
                 $buffer[] = $token;
             }
@@ -1685,7 +1701,7 @@ class MeetStreamService
                 $out[] = [
                     'speaker' => $currentSpeaker,
                     'text' => implode(' ', $buffer),
-                    'timestamp' => $startTs !== null ? (string) $startTs : null,
+                    'timestamp' => self::extractSafeTimestamp($startTs),
                 ];
             }
 
@@ -1694,7 +1710,7 @@ class MeetStreamService
             }
         }
 
-        $plain = trim((string) ($alt['transcript'] ?? ''));
+        $plain = self::extractSafeText($alt['transcript'] ?? null);
         if ($plain !== '') {
             return [[
                 'speaker' => 'Participant',
@@ -1704,6 +1720,148 @@ class MeetStreamService
         }
 
         return [];
+    }
+
+    /**
+     * Safely convert a scalar (`string|int|float`) to a trimmed string; NEVER casts arrays/objects to string.
+     */
+    public static function stringifyScalar(mixed $value): string
+    {
+        if (is_string($value)) {
+            return trim($value);
+        }
+        if (is_int($value) || is_float($value)) {
+            return (string) $value;
+        }
+
+        return '';
+    }
+
+    /**
+     * Safely extract a clean speaker display name from scalars, numeric speaker IDs, or nested speaker/participant objects.
+     */
+    public static function extractSafeSpeaker(mixed $raw, int $depth = 0): string
+    {
+        if ($depth > 3 || $raw === null || is_bool($raw)) {
+            return 'Participant';
+        }
+
+        if (is_array($raw)) {
+            foreach (['name', 'display_name', 'full_name', 'speaker', 'speaker_name', 'label', 'role', 'id'] as $key) {
+                if (array_key_exists($key, $raw) && $raw[$key] !== null) {
+                    $candidate = self::extractSafeSpeaker($raw[$key], $depth + 1);
+                    if ($candidate !== '' && $candidate !== 'Participant') {
+                        return $candidate;
+                    }
+                }
+            }
+
+            return 'Participant';
+        }
+
+        if (is_int($raw) || (is_string($raw) && ctype_digit(trim($raw)))) {
+            return 'Speaker ' . (((int) $raw) + 1);
+        }
+
+        $speaker = self::stringifyScalar($raw);
+        if ($speaker === '') {
+            return 'Participant';
+        }
+
+        $lowerRole = strtolower($speaker);
+        if (in_array($lowerRole, ['assistant', 'agent', 'bot', 'model', 'mia'], true)) {
+            return 'Laleen EA';
+        }
+        if ($lowerRole === 'user') {
+            return 'Participant';
+        }
+
+        return $speaker;
+    }
+
+    /**
+     * Safely extract clean text from strings, numbers, nested text objects (`{text|value|transcript}`),
+     * or arrays of text parts (`[{type: "text", text: "..."}]`) without ever throwing Array to string conversion.
+     */
+    public static function extractSafeText(mixed $raw, int $depth = 0): string
+    {
+        if ($depth > 4 || $raw === null || is_bool($raw)) {
+            return '';
+        }
+
+        if (is_string($raw) || is_int($raw) || is_float($raw)) {
+            return self::stringifyScalar($raw);
+        }
+
+        if (! is_array($raw) || empty($raw)) {
+            return '';
+        }
+
+        if (array_is_list($raw)) {
+            $parts = [];
+            foreach ($raw as $item) {
+                $extracted = self::extractSafeText($item, $depth + 1);
+                if ($extracted !== '') {
+                    $parts[] = $extracted;
+                }
+            }
+
+            return trim(implode(' ', $parts));
+        }
+
+        foreach (['punctuated_word', 'transcript', 'text', 'value', 'word', 'utterance', 'content', 'message', 'sentence', 'parts'] as $key) {
+            if (array_key_exists($key, $raw) && $raw[$key] !== null) {
+                $extracted = self::extractSafeText($raw[$key], $depth + 1);
+                if ($extracted !== '') {
+                    return $extracted;
+                }
+            }
+        }
+
+        foreach (['words', 'elements', 'segments'] as $listKey) {
+            if (isset($raw[$listKey]) && is_array($raw[$listKey])) {
+                $extracted = self::extractSafeText($raw[$listKey], $depth + 1);
+                if ($extracted !== '') {
+                    return $extracted;
+                }
+            }
+        }
+
+        return '';
+    }
+
+    /**
+     * Safely extract a timestamp string from numbers, ISO strings, or nested MeetStream/Recall
+     * timestamp objects (`{"relative": 1.23, "absolute": "2026-..."}`).
+     */
+    public static function extractSafeTimestamp(mixed $raw, int $depth = 0): ?string
+    {
+        if ($depth > 3 || $raw === null || is_bool($raw)) {
+            return null;
+        }
+
+        if (is_int($raw) || is_float($raw)) {
+            return (string) $raw;
+        }
+
+        if (is_string($raw)) {
+            $trimmed = trim($raw);
+
+            return $trimmed !== '' ? $trimmed : null;
+        }
+
+        if (is_array($raw)) {
+            foreach (['relative', 'start', 'seconds', 'start_time', 'absolute', 'timestamp', 'iso', 'value'] as $key) {
+                if (array_key_exists($key, $raw) && $raw[$key] !== null) {
+                    $extracted = self::extractSafeTimestamp($raw[$key], $depth + 1);
+                    if ($extracted !== null) {
+                        return $extracted;
+                    }
+                }
+            }
+        }
+
+        return null;
     }
 
     /**

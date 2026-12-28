@@ -1605,4 +1605,72 @@ class AiChiefOfStaffPhaseTwoVoiceAndMeetingsTest extends TestCase
         $this->assertSame('Confirm Al Wakrah close.', $meeting->transcript_json[0]['text']);
         $this->assertNotNull($meeting->summary_sent_to_owner_at);
     }
+
+    /**
+     * Test 12: Regression test for production `Array to string conversion` error in `getTranscript()`:
+     * safely handles nested objects/arrays in `start_timestamp` (`{relative, absolute}`), `speaker` (`{name, id}`),
+     * `text`/`transcript`/`content` (arrays/objects), and `words[].text` without ever throwing.
+     */
+    public function test_meetstream_get_transcript_handles_nested_array_fields_without_array_to_string_conversion(): void
+    {
+        config()->set('services.meetstream.api_key', 'test-meetstream-api-key-777');
+        config()->set('services.meetstream.base_url', 'https://api.meetstream.ai/api/v1');
+
+        Http::fake([
+            'api.meetstream.ai/api/v1/transcript/b2778bd0-2a56-43ff-965d-1a0911bebc96/get_transcript' => Http::response([
+                // Turn 1: Recall/MeetStream V2 participant-keyed with object `start_timestamp: {relative, absolute}`
+                [
+                    'participant' => ['id' => 10, 'name' => 'Afnan'],
+                    'words' => [
+                        [
+                            'text' => 'Give',
+                            'start_timestamp' => ['relative' => 1.25, 'absolute' => '2026-12-28T19:00:01Z'],
+                            'end_timestamp' => ['relative' => 1.50, 'absolute' => '2026-12-28T19:00:01Z'],
+                        ],
+                        [
+                            'text' => ['value' => 'me'],
+                            'start_timestamp' => ['relative' => 1.55],
+                        ],
+                        [
+                            'punctuated_word' => 'Old Airport numbers.',
+                        ],
+                    ],
+                ],
+                // Turn 2: `speaker` is a nested object, `content` is a list of text parts, `start_time` is an object
+                [
+                    'speaker' => ['name' => 'Laleen EA', 'id' => 2],
+                    'content' => [
+                        ['type' => 'text', 'text' => 'Old Airport has 14 bookings today.'],
+                        ['type' => 'text', 'text' => 'Ahana has 2 unpaid POS checkouts pending.'],
+                    ],
+                    'start_time' => ['seconds' => 6.4],
+                ],
+                // Turn 3: `transcript` is an array of strings and `participant.name` is nested
+                [
+                    'participant' => ['name' => ['display_name' => 'Ahana']],
+                    'transcript' => ['Closing both POS tickets now.', 'Blind EOD by 9 PM.'],
+                    'timestamp' => ['absolute' => '2026-12-28T19:00:12Z'],
+                ],
+            ], 200),
+        ]);
+
+        $res = app(MeetStreamService::class)->getTranscript('b2778bd0-2a56-43ff-965d-1a0911bebc96');
+
+        $this->assertTrue($res['ok']);
+        $this->assertTrue($res['ready']);
+        $this->assertNull($res['error']);
+        $this->assertCount(3, $res['segments']);
+
+        $this->assertSame('Afnan', $res['segments'][0]['speaker']);
+        $this->assertSame('Give me Old Airport numbers.', $res['segments'][0]['text']);
+        $this->assertSame('1.25', $res['segments'][0]['timestamp']);
+
+        $this->assertSame('Laleen EA', $res['segments'][1]['speaker']);
+        $this->assertSame('Old Airport has 14 bookings today. Ahana has 2 unpaid POS checkouts pending.', $res['segments'][1]['text']);
+        $this->assertSame('6.4', $res['segments'][1]['timestamp']);
+
+        $this->assertSame('Ahana', $res['segments'][2]['speaker']);
+        $this->assertSame('Closing both POS tickets now. Blind EOD by 9 PM.', $res['segments'][2]['text']);
+        $this->assertSame('2026-12-28T19:00:12Z', $res['segments'][2]['timestamp']);
+    }
 }

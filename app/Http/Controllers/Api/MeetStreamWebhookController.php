@@ -46,22 +46,15 @@ class MeetStreamWebhookController extends Controller
         $payload = is_array($payload) ? $payload : [];
 
         // Extract transcript_id from every webhook (`data.transcript_id ?? transcript_id ?? data.transcript.id`)
-        // and persist it on the matching meeting if missing.
-        $transcriptId = trim((string) (
-            data_get($payload, 'data.transcript_id')
-            ?? ($payload['transcript_id'] ?? null)
-            ?? data_get($payload, 'data.transcript.id')
-            ?? data_get($payload, 'transcript.id')
-            ?? ''
-        ));
+        // safely without casting nested arrays to strings, and persist it on the matching meeting if missing.
+        $transcriptId = MeetStreamService::extractTranscriptId($payload);
 
         if ($transcriptId !== '' && Schema::hasColumn('ai_ea_meetings', 'transcript_id')) {
-            $botId = trim((string) (
+            $botId = MeetStreamService::stringifyScalar(
                 $payload['bot_id']
                 ?? data_get($payload, 'data.bot_id')
                 ?? data_get($payload, 'data.bot.id')
-                ?? ''
-            ));
+            );
             $crmMeetingId = data_get($payload, 'custom_attributes.crm_meeting_id')
                 ?? data_get($payload, 'data.custom_attributes.crm_meeting_id')
                 ?? ($payload['meeting_id'] ?? null);
