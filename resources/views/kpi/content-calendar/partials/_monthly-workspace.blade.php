@@ -119,6 +119,31 @@
         return \Illuminate\Support\Str::limit($clean, 14, '');
     };
 
+    // Restrained luxury color-coding for Reel content pillars (brand-agnostic)
+    $classifyReelPillar = static function (?string $pillar): string {
+        $p = strtolower(trim((string) $pillar));
+        if ($p === '') {
+            return 'is-pillar-default';
+        }
+        if (str_contains($p, 'transform')) {
+            return 'is-pillar-transformation';
+        }
+        if (str_contains($p, 'giveaway') || str_contains($p, 'offer') || str_contains($p, 'promo')) {
+            return 'is-pillar-giveaway';
+        }
+        if (str_contains($p, 'problem') || str_contains($p, 'edu') || str_contains($p, 'tutorial') || str_contains($p, 'tip')) {
+            return 'is-pillar-education';
+        }
+        if (str_contains($p, 'ugc') || str_contains($p, 'social proof') || str_contains($p, 'review') || str_contains($p, 'testimonial')) {
+            return 'is-pillar-ugc';
+        }
+        if (str_contains($p, 'luxury') || str_contains($p, 'asmr') || str_contains($p, 'aesthetic') || str_contains($p, 'ritual')) {
+            return 'is-pillar-luxury';
+        }
+
+        return 'is-pillar-default';
+    };
+
     // Latest sync timestamp for subtle control-bar cue
     $latestSyncAt = collect([$lastStoriesImport?->created_at, $lastReelsImport?->created_at])
         ->filter()
@@ -153,93 +178,87 @@
 
         <div class="mcc-header-actions">
             @if ($canEdit)
-                <button type="button" class="mcc-btn-ghost" id="mccOpenManualModalBtn">
+                <button type="button" class="mcc-btn-ghost mcc-btn-sm" id="mccOpenManualModalBtn">
                     <i class="bx bx-plus"></i> Add Item
                 </button>
             @endif
 
             @moduleView('kpis')
-                <a href="{{ $mc['kpi_hub_url'] }}" class="mcc-btn-ghost">
+                <a href="{{ $mc['kpi_hub_url'] }}" class="mcc-btn-ghost mcc-btn-sm">
                     View KPIs <i class="bx bx-right-arrow-alt"></i>
                 </a>
             @endmoduleView
         </div>
     </header>
 
-    {{-- ROW 2: UNIFIED CONTROL BAR (BRAND PILLS + VIEW TABS + COMPACT MONTH NAV + SUBTLE SYNC CUE) --}}
-    <div class="mcc-control-bar no-print">
-        <div class="mcc-brand-pills" role="tablist" aria-label="Select Brand">
-            @foreach ($brands as $bKey => $bDef)
-                @php
-                    $bStat = $brandStats[$bKey] ?? [];
-                    $isActiveBrand = $activeBrand === $bKey;
-                    $bReelsTotal = (int) ($bStat['reels_total'] ?? 0);
-                    $bStoriesPub = (int) ($bStat['stories_published'] ?? 0);
-                    $bStoriesTotal = (int) ($bStat['stories_total'] ?? 0);
-                @endphp
-                <a href="{{ $mc['brand_urls'][$bKey] }}"
-                   class="mcc-brand-pill {{ $isActiveBrand ? 'is-active' : '' }}"
-                   role="tab"
-                   aria-selected="{{ $isActiveBrand ? 'true' : 'false' }}"
-                   data-brand-switch="{{ $bKey }}">
-                    <span class="mcc-brand-pill-name">{{ $bDef['label'] }}</span>
-                    <span class="mcc-brand-pill-meta mcc-num"
-                          data-brand-counter="{{ $bKey }}"
-                          data-reels-total="{{ $bReelsTotal }}"
-                          data-stories-pub="{{ $bStoriesPub }}"
-                          data-stories-total="{{ $bStoriesTotal }}">
-                        {{ $bReelsTotal }} Reels &middot; {{ $bStoriesPub }}/{{ $bStoriesTotal }} Stories
-                    </span>
-                </a>
-            @endforeach
-        </div>
+    {{-- TIER 1: PRIMARY BRAND BAR (BORDERLESS UNDERLINE TABS OVER 1PX HAIRLINE) --}}
+    <nav class="mcc-brand-tabs no-print" role="tablist" aria-label="Select Brand">
+        @foreach ($brands as $bKey => $bDef)
+            @php $isActiveBrand = $activeBrand === $bKey; @endphp
+            <a href="{{ $mc['brand_urls'][$bKey] }}"
+               class="mcc-brand-utab {{ $isActiveBrand ? 'is-active' : '' }}"
+               role="tab"
+               aria-selected="{{ $isActiveBrand ? 'true' : 'false' }}"
+               data-brand-switch="{{ $bKey }}">
+                {{ $bDef['label'] }}
+            </a>
+        @endforeach
+    </nav>
 
-        <div class="mcc-control-right">
-            <nav class="mcc-tabs" role="tablist" aria-label="Calendar Views">
-                <a href="{{ $mc['tab_urls']['month'] }}"
-                   class="mcc-tab {{ $activeTab === 'month' ? 'is-active' : '' }}"
-                   role="tab"
-                   aria-selected="{{ $activeTab === 'month' ? 'true' : 'false' }}"
-                   data-mcc-tab="month">
-                    <span>Month Calendar</span>
-                </a>
-                <a href="{{ $mc['tab_urls']['stories'] }}"
-                   class="mcc-tab {{ $activeTab === 'stories' ? 'is-active' : '' }}"
-                   role="tab"
-                   aria-selected="{{ $activeTab === 'stories' ? 'true' : 'false' }}"
-                   aria-label="Stories Plan (30 Days)"
-                   data-mcc-tab="stories">
-                    <span>Stories</span>
-                    <span class="mcc-tab-count mcc-num">{{ count($storyDays) }}d</span>
-                </a>
-                <a href="{{ $mc['tab_urls']['reels'] }}"
-                   class="mcc-tab {{ $activeTab === 'reels' ? 'is-active' : '' }}"
-                   role="tab"
-                   aria-selected="{{ $activeTab === 'reels' ? 'true' : 'false' }}"
-                   aria-label="Reels Plan (30 Days)"
-                   data-mcc-tab="reels">
-                    <span>Reels</span>
-                    <span class="mcc-tab-count mcc-num">{{ count($reels) }}</span>
-                </a>
-            </nav>
+    {{-- TIER 2: UNIFIED VIEW SEGMENTED CONTROL + MINIMAL MONTH SWITCHER --}}
+    @php
+        $activeBrandStat = $brandStats[$activeBrand] ?? [];
+        $activeStoriesPub = (int) ($activeBrandStat['stories_published'] ?? 0);
+        $activeStoriesTotal = (int) ($activeBrandStat['stories_total'] ?? 0);
+        $storiesTabBadge = $activeStoriesTotal > 0
+            ? ($activeStoriesPub . '/' . $activeStoriesTotal)
+            : (count($storyDays) . 'd');
+    @endphp
+    <div class="mcc-toolbar-row no-print">
+        <nav class="mcc-tabs" role="tablist" aria-label="Calendar Views">
+            <a href="{{ $mc['tab_urls']['month'] }}"
+               class="mcc-tab {{ $activeTab === 'month' ? 'is-active' : '' }}"
+               role="tab"
+               aria-selected="{{ $activeTab === 'month' ? 'true' : 'false' }}"
+               data-mcc-tab="month">
+                <span>Month Calendar</span>
+            </a>
+            <a href="{{ $mc['tab_urls']['stories'] }}"
+               class="mcc-tab {{ $activeTab === 'stories' ? 'is-active' : '' }}"
+               role="tab"
+               aria-selected="{{ $activeTab === 'stories' ? 'true' : 'false' }}"
+               aria-label="Stories Plan (30 Days)"
+               data-mcc-tab="stories">
+                <span>Stories</span>
+                <span class="mcc-tab-count mcc-num"
+                      data-stories-tab-counter="{{ $activeBrand }}"
+                      data-stories-pub="{{ $activeStoriesPub }}"
+                      data-stories-total="{{ $activeStoriesTotal }}">{{ $storiesTabBadge }}</span>
+            </a>
+            <a href="{{ $mc['tab_urls']['reels'] }}"
+               class="mcc-tab {{ $activeTab === 'reels' ? 'is-active' : '' }}"
+               role="tab"
+               aria-selected="{{ $activeTab === 'reels' ? 'true' : 'false' }}"
+               aria-label="Reels Plan (30 Days)"
+               data-mcc-tab="reels">
+                <span>Reels</span>
+                <span class="mcc-tab-count mcc-num">{{ count($reels) }}</span>
+            </a>
+        </nav>
 
-            <div class="mcc-month-cluster">
-                <div class="mcc-month-nav">
-                    <a href="{{ $mc['prev_month_url'] }}" class="mcc-nav-arrow" aria-label="Previous month" title="Previous month">
-                        <i class="bx bx-chevron-left"></i>
-                    </a>
-                    <strong class="mcc-month-label">{{ \Carbon\Carbon::createFromFormat('Y-m', $mc['active_month'])->format('M Y') }}</strong>
-                    <a href="{{ $mc['next_month_url'] }}" class="mcc-nav-arrow" aria-label="Next month" title="Next month">
-                        <i class="bx bx-chevron-right"></i>
-                    </a>
-                </div>
-                @unless ($mc['is_current_month'])
-                    <a href="{{ $mc['current_month_url'] }}" class="mcc-today-link">Today</a>
-                @endunless
-                @if ($latestSyncAt)
-                    <span class="mcc-sync-cue" title="Last plan sync">Synced {{ $latestSyncAt->diffForHumans() }}</span>
-                @endif
+        <div class="mcc-month-cluster">
+            <div class="mcc-month-nav">
+                <a href="{{ $mc['prev_month_url'] }}" class="mcc-nav-arrow-min" aria-label="Previous month" title="Previous month">
+                    <i class="bx bx-chevron-left"></i>
+                </a>
+                <strong class="mcc-month-label">{{ \Carbon\Carbon::createFromFormat('Y-m', $mc['active_month'])->format('M Y') }}</strong>
+                <a href="{{ $mc['next_month_url'] }}" class="mcc-nav-arrow-min" aria-label="Next month" title="Next month">
+                    <i class="bx bx-chevron-right"></i>
+                </a>
             </div>
+            @unless ($mc['is_current_month'])
+                <a href="{{ $mc['current_month_url'] }}" class="mcc-today-link">Today</a>
+            @endunless
         </div>
     </div>
 
@@ -379,7 +398,7 @@
                             </button>
                         @endif
                     @else
-                        <span class="mcc-subbar-meta mcc-num">
+                        <span class="mcc-subbar-meta mcc-num" @if ($latestSyncAt) title="Last synced {{ $latestSyncAt->diffForHumans() }}" @endif>
                             {{ count($storyDays) }} Days &middot; {{ $storiesTotalSlots }} Stories &middot; {{ $storiesRangeLabel }}
                         </span>
                     @endif
@@ -423,8 +442,11 @@
                 @include('kpi.content-calendar.partials._stories-blueprint-panel', ['storiesBlueprint' => $storiesBlueprint])
             @endif
 
-            <section class="mcc-list-surface" id="mccStoriesAccordion" aria-label="30-Day Stories Plan">
-                @php $renderedWeekHeader = null; @endphp
+            <section class="mcc-stories-stack" id="mccStoriesAccordion" aria-label="30-Day Stories Plan">
+                @php
+                    $renderedWeekHeader = null;
+                    $weekHeaderCount = 0;
+                @endphp
                 @foreach ($storyDays as $sDay)
                     @php
                         $isExpanded = ($sDay['scheduled_date'] ?? '') === $defaultExpandedDate;
@@ -457,10 +479,11 @@
                         $showWeekDivider = $dayWeekKey !== null && $dayWeekKey !== $renderedWeekHeader;
                         if ($showWeekDivider) {
                             $renderedWeekHeader = $dayWeekKey;
+                            $weekHeaderCount++;
                         }
                     @endphp
                     @if ($showWeekDivider && $dayWeekInfo)
-                        <div class="mcc-week-group-head">
+                        <div class="mcc-week-group-head {{ $weekHeaderCount > 1 ? 'is-week-break' : '' }}">
                             <span class="mcc-week-group-tag">{{ $dayWeekInfo['week_label'] }}</span>
                             @if (! empty($dayWeekInfo['date_range']))
                                 <span class="mcc-week-group-range mcc-num">{{ $dayWeekInfo['date_range'] }}</span>
@@ -479,13 +502,13 @@
                                 <span class="mcc-story-date mcc-num">{{ $shortDateLabel }}</span>
                                 <span class="mcc-story-theme">{{ $sDay['theme'] ?: 'Daily Stories' }}</span>
 
-                                {{-- At most ONE subtle muted context pill (DM keyword for Salon, Pre-Launch / Launch for Rituals) --}}
-                                @if (! $isRituals && ! empty($sDay['dm_keyword']))
-                                    <span class="mcc-muted-pill is-rose">DM: {{ $sDay['dm_keyword'] }}</span>
-                                @elseif ($isRituals && $phaseInfo !== null)
+                                {{-- At most ONE subtle muted context pill --}}
+                                @if ($phaseInfo !== null)
                                     <span class="mcc-muted-pill {{ $phaseInfo['key'] === 'phase_2' ? 'is-emerald' : 'is-champagne' }}">
                                         {{ $phaseInfo['short'] }}
                                     </span>
+                                @elseif (! empty($sDay['dm_keyword']))
+                                    <span class="mcc-muted-pill is-rose">{{ $isRituals ? $sDay['dm_keyword'] : ('DM: ' . $sDay['dm_keyword']) }}</span>
                                 @endif
                             </div>
 
@@ -502,71 +525,70 @@
                         <div class="mcc-story-slots-list {{ $isExpanded ? '' : 'd-none' }}">
                             @foreach ($sDay['slots'] as $slot)
                                 @php
-                                    $sStatus = in_array($slot['status'] ?? 'pending', ['pending', 'ready', 'published'], true)
-                                        ? $slot['status']
-                                        : 'pending';
-                                    $statusLabel = ucfirst($sStatus);
+                                    $sStatus = \App\Models\MonthlyStorySlot::normalizedStatus($slot['status'] ?? 'pending');
+                                    $slotNum = (int) ($slot['slot_number'] ?? 1);
+                                    $slotTypeLabel = $slot['slot_type'] ?? \App\Models\MonthlyStorySlot::typeLabelForSlot($slotNum);
                                     $tplBadge = $formatTemplateBadge($slot['template_code'] ?? null);
-                                    $primaryCopy = ! empty($slot['on_screen_copy'])
-                                        ? $slot['on_screen_copy']
-                                        : ($slot['review_or_proof'] ?? null);
-                                    $isPrimaryReview = empty($slot['on_screen_copy']) && ! empty($slot['review_or_proof']);
-                                    $secondaryReview = (! empty($slot['on_screen_copy']) && ! empty($slot['review_or_proof']))
-                                        ? $slot['review_or_proof']
-                                        : null;
-                                    $copyPayload = $primaryCopy ?: ($slot['footage_notes'] ?? '');
+                                    $hasCopy = ! empty($slot['on_screen_copy']);
+                                    $hasReview = ! empty($slot['review_or_proof']);
+                                    $hasFootage = ! empty($slot['footage_notes']);
+                                    $hasSticker = ! empty($slot['sticker_or_cta']);
+                                    $copyPayload = $slot['on_screen_copy']
+                                        ?: ($slot['review_or_proof'] ?: ($slot['footage_notes'] ?? ''));
                                 @endphp
-                                <div class="mcc-slot-row"
+                                <div class="mcc-slot-row {{ $sStatus === 'published' ? 'is-published' : '' }}"
                                      data-slot-id="{{ $slot['id'] }}"
                                      data-slot-date="{{ $sDay['scheduled_date'] }}"
                                      data-slot-status="{{ $sStatus }}">
-                                    {{-- Left fixed column: S1 · 11:30 AM + compact template pill --}}
+                                    {{-- Left column: S1 · 11:30 AM + Template Code + Story Type label --}}
                                     <div class="mcc-slot-left">
                                         <div class="mcc-slot-code-line mcc-num">
-                                            <span class="mcc-slot-code">S{{ $slot['slot_number'] }}</span>
+                                            <span class="mcc-slot-code">S{{ $slotNum }}</span>
                                             @if (!empty($slot['scheduled_time']))
                                                 <span class="mcc-slot-sep">&middot;</span>
                                                 <span class="mcc-slot-time">{{ $slot['scheduled_time'] }}</span>
                                             @endif
                                         </div>
-                                        @if ($tplBadge)
-                                            <span class="mcc-tpl-badge mcc-num" title="{{ $slot['template_code'] }}">{{ $tplBadge }}</span>
-                                        @endif
+                                        <div class="mcc-slot-meta-badges">
+                                            @if ($tplBadge)
+                                                <span class="mcc-tpl-badge mcc-num" title="{{ $slot['template_code'] }}">{{ $tplBadge }}</span>
+                                            @endif
+                                            <span class="mcc-slot-type-pill is-s{{ $slotNum }}">{{ $slotTypeLabel }}</span>
+                                        </div>
                                     </div>
 
-                                    {{-- Center flex column: primary clean copy/review + optional quiet footage/sticker sub-line --}}
+                                    {{-- Center column: Explicit quiet micro-labels (COPY / REVIEW / FOOTAGE / STICKER) --}}
                                     <div class="mcc-slot-center">
-                                        @if ($primaryCopy)
-                                            <div class="mcc-slot-primary {{ $isPrimaryReview ? 'is-review' : '' }}">
-                                                @if ($isPrimaryReview)
-                                                    <span class="mcc-review-star" aria-hidden="true">&#9733;</span>
-                                                @endif
-                                                <span>{{ $primaryCopy }}</span>
-                                            </div>
-                                        @elseif (!empty($slot['footage_notes']))
-                                            <div class="mcc-slot-primary">{{ $slot['footage_notes'] }}</div>
-                                        @endif
-
-                                        @if ($secondaryReview)
-                                            <div class="mcc-slot-sub is-review-sub">
-                                                <span class="mcc-review-star" aria-hidden="true">&#9733;</span>
-                                                <span>{{ $secondaryReview }}</span>
+                                        @if ($hasCopy)
+                                            <div class="mcc-slot-field">
+                                                <span class="mcc-slot-field-lbl is-copy">Copy</span>
+                                                <span class="mcc-slot-copy-text">{{ $slot['on_screen_copy'] }}</span>
                                             </div>
                                         @endif
 
-                                        @if ((!empty($slot['footage_notes']) && $primaryCopy) || !empty($slot['sticker_or_cta']))
-                                            <div class="mcc-slot-sub">
-                                                @if (!empty($slot['footage_notes']) && $primaryCopy)
-                                                    <span class="mcc-slot-footage">{{ $slot['footage_notes'] }}</span>
-                                                @endif
-                                                @if (!empty($slot['sticker_or_cta']))
-                                                    <span class="mcc-sticker-pill">Sticker: {{ $slot['sticker_or_cta'] }}</span>
-                                                @endif
+                                        @if ($hasReview)
+                                            <div class="mcc-slot-review-block">
+                                                <span class="mcc-slot-field-lbl is-review">Review</span>
+                                                <span class="mcc-slot-review-text">{{ $slot['review_or_proof'] }}</span>
+                                            </div>
+                                        @endif
+
+                                        @if ($hasFootage)
+                                            <div class="mcc-slot-field">
+                                                <span class="mcc-slot-field-lbl is-footage">Footage</span>
+                                                <span class="mcc-slot-footage-text">{{ $slot['footage_notes'] }}</span>
+                                            </div>
+                                        @endif
+
+                                        @if ($hasSticker)
+                                            <div class="mcc-slot-field is-sticker-row">
+                                                <span class="mcc-slot-field-lbl is-sticker">Sticker</span>
+                                                <span class="mcc-sticker-pill">{{ $slot['sticker_or_cta'] }}</span>
                                             </div>
                                         @endif
                                     </div>
 
-                                    {{-- Right compact actions: icon-only Copy + single clickable cycling status pill --}}
+                                    {{-- Right column: subtle Copy button + interactive single-line Status dropdown --}}
                                     <div class="mcc-slot-right no-print">
                                         @if ($copyPayload !== '')
                                             <button type="button"
@@ -577,15 +599,15 @@
                                                 <i class="bx bx-copy"></i>
                                             </button>
                                         @endif
-                                        <button type="button"
-                                                class="mcc-cycle-pill js-mcc-slot-cycle is-{{ $sStatus }}"
+                                        <select class="mcc-reel-status-select js-mcc-slot-status-select is-{{ $sStatus }}"
                                                 data-update-url="{{ $slot['update_url'] }}"
-                                                data-status="{{ $sStatus }}"
-                                                title="Click to cycle status (Pending → Ready → Published)"
+                                                data-prev-status="{{ $sStatus }}"
+                                                aria-label="Status for S{{ $slotNum }} {{ $slotTypeLabel }}"
                                                 {{ $canEdit ? '' : 'disabled' }}>
-                                            <span class="mcc-status-dot" aria-hidden="true"></span>
-                                            <span class="js-pill-label">{{ $statusLabel }}</span>
-                                        </button>
+                                            <option value="pending" {{ $sStatus === 'pending' ? 'selected' : '' }}>Pending</option>
+                                            <option value="edited" {{ $sStatus === 'edited' ? 'selected' : '' }}>Edited</option>
+                                            <option value="published" {{ $sStatus === 'published' ? 'selected' : '' }}>Published</option>
+                                        </select>
                                     </div>
                                 </div>
                             @endforeach
@@ -621,7 +643,7 @@
             </section>
         @else
             <div class="mcc-subbar no-print">
-                <span class="mcc-subbar-meta mcc-num">
+                <span class="mcc-subbar-meta mcc-num" @if ($latestSyncAt) title="Last synced {{ $latestSyncAt->diffForHumans() }}" @endif>
                     {{ count($reels) }} {{ count($reels) === 1 ? 'Reel' : 'Reels' }} &middot; {{ $reelsRangeLabel }}
                 </span>
 
@@ -660,20 +682,21 @@
                 @include('kpi.content-calendar.partials._reels-blueprint-panel', ['reelsBlueprint' => $reelsBlueprint])
             @endif
 
-            <section class="mcc-list-surface" aria-label="30-Day Reels Plan">
+            <section class="mcc-reel-cards-stack" aria-label="30-Day Reels Plan">
                 @foreach ($reels as $reel)
                     @php
                         $rStatus = in_array($reel['status'] ?? 'pending', ['pending', 'edited', 'published'], true)
                             ? $reel['status']
                             : 'pending';
-                        $rStatusLabel = ucfirst($rStatus);
+                        $rCoverReady = ! empty($reel['cover_ready']);
                         $shortReelDate = \Carbon\Carbon::parse($reel['scheduled_date'])->format('D, j M');
+                        $pillarToneClass = $classifyReelPillar($reel['pillar'] ?? null);
                         $lockupLabel = trim(implode(' · ', array_filter([
                             $reel['cover_lockup_category'] ?? null,
                             $reel['cover_lockup_title'] ?? null,
                         ])));
                     @endphp
-                    <article class="mcc-reel-row" data-reel-id="{{ $reel['id'] }}" data-reel-status="{{ $rStatus }}">
+                    <article class="mcc-reel-card {{ $rStatus === 'published' ? 'is-published' : '' }}" data-reel-id="{{ $reel['id'] }}" data-reel-status="{{ $rStatus }}" data-reel-cover-ready="{{ $rCoverReady ? '1' : '0' }}">
                         <div class="mcc-reel-head">
                             <div class="mcc-reel-head-left">
                                 <span class="mcc-day-pill mcc-num">
@@ -681,24 +704,37 @@
                                 </span>
                                 <span class="mcc-story-date mcc-num">{{ $shortReelDate }}</span>
                                 @if (!empty($reel['pillar']))
-                                    <span class="mcc-muted-pill is-rose">{{ $reel['pillar'] }}</span>
+                                    <span class="mcc-reel-pillar-badge {{ $pillarToneClass }}">{{ $reel['pillar'] }}</span>
                                 @endif
                                 <h3 class="mcc-reel-title">{{ $reel['service_or_topic'] ?: 'Scheduled Reel' }}</h3>
                             </div>
 
                             <div class="mcc-reel-head-right no-print">
                                 @if (!empty($reel['branch_scope']))
-                                    <span class="mcc-muted-pill">{{ $reel['branch_scope'] }}</span>
+                                    <span class="mcc-reel-branch-cue">{{ $reel['branch_scope'] }}</span>
                                 @endif
+
                                 <button type="button"
-                                        class="mcc-cycle-pill js-mcc-reel-cycle is-{{ $rStatus }}"
+                                        class="mcc-cover-toggle js-mcc-reel-cover-toggle {{ $rCoverReady ? 'is-ready' : '' }}"
                                         data-update-url="{{ $reel['update_url'] }}"
-                                        data-status="{{ $rStatus }}"
-                                        title="Click to cycle status (Pending → Edited → Published)"
+                                        data-cover-ready="{{ $rCoverReady ? '1' : '0' }}"
+                                        aria-pressed="{{ $rCoverReady ? 'true' : 'false' }}"
+                                        title="Toggle Instagram Reel cover readiness"
                                         {{ $canEdit ? '' : 'disabled' }}>
-                                    <span class="mcc-status-dot" aria-hidden="true"></span>
-                                    <span class="js-pill-label">{{ $rStatusLabel }}</span>
+                                    <span class="js-cover-icon" aria-hidden="true">{{ $rCoverReady ? '✓' : '○' }}</span>
+                                    <span class="js-cover-label">{{ $rCoverReady ? 'Cover Ready' : 'Cover' }}</span>
                                 </button>
+
+                                <select class="mcc-reel-status-select js-mcc-reel-status-select is-{{ $rStatus }}"
+                                        data-update-url="{{ $reel['update_url'] }}"
+                                        data-prev-status="{{ $rStatus }}"
+                                        aria-label="Reel status for {{ $reel['service_or_topic'] ?: 'Reel' }}"
+                                        {{ $canEdit ? '' : 'disabled' }}>
+                                    <option value="pending" {{ $rStatus === 'pending' ? 'selected' : '' }}>Pending</option>
+                                    <option value="edited" {{ $rStatus === 'edited' ? 'selected' : '' }}>Edited</option>
+                                    <option value="published" {{ $rStatus === 'published' ? 'selected' : '' }}>Published</option>
+                                </select>
+
                                 @if ($canEdit)
                                     <button type="button"
                                             class="mcc-icon-btn js-mcc-delete-reel"
@@ -716,14 +752,14 @@
                                 <div class="mcc-reel-hooks">
                                     @if (!empty($reel['hook_visual']))
                                         <div class="mcc-hook-line">
-                                            <span class="mcc-hook-key">V:</span>
-                                            <span>{{ $reel['hook_visual'] }}</span>
+                                            <span class="mcc-reel-field-lbl is-visual">Visual</span>
+                                            <span class="mcc-reel-visual-text">{{ $reel['hook_visual'] }}</span>
                                         </div>
                                     @endif
                                     @if (!empty($reel['hook_text']))
                                         <div class="mcc-hook-line">
-                                            <span class="mcc-hook-key is-champagne">T:</span>
-                                            <span>{{ $reel['hook_text'] }}</span>
+                                            <span class="mcc-reel-field-lbl is-onscreen">On-Screen</span>
+                                            <span class="mcc-reel-onscreen-text">{{ $reel['hook_text'] }}</span>
                                         </div>
                                     @endif
                                 </div>
@@ -731,48 +767,48 @@
 
                             <div class="mcc-reel-meta-row">
                                 @if (!empty($reel['asset_filename']))
-                                    <span class="mcc-meta-tag"><i class="bx bx-film"></i> {{ $reel['asset_filename'] }}</span>
+                                    <span class="mcc-meta-quiet"><i class="bx bx-film"></i> <span>{{ $reel['asset_filename'] }}</span></span>
                                 @endif
                                 @if ($lockupLabel !== '')
-                                    <span class="mcc-meta-tag is-champagne" title="{{ $reel['cover_image_notes'] ?? '' }}">
-                                        <i class="bx bx-image"></i> {{ $lockupLabel }}
+                                    <span class="mcc-meta-quiet is-champagne" title="{{ $reel['cover_image_notes'] ?? '' }}">
+                                        <i class="bx bx-image"></i> <span>{{ $lockupLabel }}</span>
                                     </span>
                                 @elseif (!empty($reel['cover_image_notes']))
-                                    <span class="mcc-meta-tag is-champagne">
-                                        <i class="bx bx-image"></i> {{ \Illuminate\Support\Str::limit($reel['cover_image_notes'], 48) }}
+                                    <span class="mcc-meta-quiet is-champagne">
+                                        <i class="bx bx-image"></i> <span>{{ \Illuminate\Support\Str::limit($reel['cover_image_notes'], 48) }}</span>
                                     </span>
                                 @endif
                                 @if (!empty($reel['dm_cta']))
-                                    <span class="mcc-meta-tag is-rose"><i class="bx bx-message-rounded-dots"></i> {{ $reel['dm_cta'] }}</span>
+                                    <span class="mcc-meta-quiet is-rose"><i class="bx bx-message-rounded-dots"></i> <span>{{ $reel['dm_cta'] }}</span></span>
                                 @endif
                             </div>
-
-                            @if (!empty($reel['caption']) || !empty($reel['hashtags']))
-                                <div class="mcc-caption-toggle-wrap">
-                                    <div class="mcc-caption-bar">
-                                        <button type="button" class="mcc-caption-toggle js-mcc-toggle-caption" aria-expanded="false">
-                                            <span>Caption &amp; Hashtags</span>
-                                            <i class="bx bx-chevron-down"></i>
-                                        </button>
-                                        <button type="button"
-                                                class="mcc-icon-copy js-mcc-copy no-print"
-                                                data-copy-text="{{ $reel['full_caption'] }}"
-                                                title="Copy caption & hashtags"
-                                                aria-label="Copy caption & hashtags">
-                                            <i class="bx bx-copy"></i>
-                                        </button>
-                                    </div>
-                                    <div class="mcc-caption-drawer d-none">
-                                        @if (!empty($reel['caption']))
-                                            <div class="mcc-caption-copy">{{ $reel['caption'] }}</div>
-                                        @endif
-                                        @if (!empty($reel['hashtags']))
-                                            <div class="mcc-hashtags-line">{{ $reel['hashtags'] }}</div>
-                                        @endif
-                                    </div>
-                                </div>
-                            @endif
                         </div>
+
+                        @if (!empty($reel['caption']) || !empty($reel['hashtags']))
+                            <div class="mcc-caption-toggle-wrap">
+                                <div class="mcc-caption-bar">
+                                    <button type="button" class="mcc-caption-toggle js-mcc-toggle-caption" aria-expanded="false">
+                                        <span>Caption &amp; Hashtags</span>
+                                        <i class="bx bx-chevron-down"></i>
+                                    </button>
+                                    <button type="button"
+                                            class="mcc-icon-copy js-mcc-copy no-print"
+                                            data-copy-text="{{ $reel['full_caption'] }}"
+                                            title="Copy caption & hashtags"
+                                            aria-label="Copy caption & hashtags">
+                                        <i class="bx bx-copy"></i>
+                                    </button>
+                                </div>
+                                <div class="mcc-caption-drawer d-none">
+                                    @if (!empty($reel['caption']))
+                                        <div class="mcc-caption-copy">{{ $reel['caption'] }}</div>
+                                    @endif
+                                    @if (!empty($reel['hashtags']))
+                                        <div class="mcc-hashtags-line">{{ $reel['hashtags'] }}</div>
+                                    @endif
+                                </div>
+                            </div>
+                        @endif
                     </article>
                 @endforeach
             </section>
@@ -1068,6 +1104,17 @@
 </div>
 @endif
 
+{{-- Visual Reference Click-to-Zoom Lightbox Modal --}}
+<div class="mcc-lightbox-backdrop d-none no-print" id="mccVisualLightbox" role="dialog" aria-modal="true" aria-label="Visual Reference Preview">
+    <div class="mcc-lightbox-inner">
+        <button type="button" class="mcc-lightbox-close" id="mccCloseLightboxBtn" aria-label="Close preview">
+            <i class="bx bx-x"></i>
+        </button>
+        <img id="mccLightboxImg" src="" alt="Approved Visual Reference Grid">
+        <p id="mccLightboxCaption" class="mcc-lightbox-caption d-none"></p>
+    </div>
+</div>
+
 <div class="mcc-toast no-print" id="mccToast" role="status" aria-live="polite"></div>
 
 <script type="application/json" id="mccDayDetailsPayload">@json($dayDetailsMap, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE)</script>
@@ -1152,108 +1199,113 @@
         transition: border-color 0.14s ease, color 0.14s ease;
     }
     .mcc-btn-ghost:hover { border-color: rgba(229, 184, 168, 0.45); color: #f8efe6; }
-    .mcc-btn-xs { padding: 4px 10px; font-size: 0.74rem; }
+    .mcc-btn-sm { padding: 6px 13px; font-size: 0.78rem; }
+    .mcc-btn-xs { padding: 5px 11px; font-size: 0.74rem; line-height: 1.25; }
 
-    /* Row 2: Unified Control Bar */
-    .mcc-control-bar {
+    /* Tier 1: Primary Brand Underline Bar */
+    .mcc-brand-tabs {
+        display: flex;
+        align-items: center;
+        gap: 28px;
+        flex-wrap: wrap;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+        margin-bottom: 14px;
+    }
+    .mcc-brand-utab {
+        position: relative;
+        display: inline-flex;
+        align-items: center;
+        padding: 4px 2px 12px;
+        margin-bottom: -1px;
+        font-size: 0.9rem;
+        font-weight: 500;
+        color: #8c756d;
+        text-decoration: none;
+        border-bottom: 1.5px solid transparent;
+        transition: color 0.14s ease, border-color 0.14s ease;
+    }
+    .mcc-brand-utab:hover { color: #e5d5ce; }
+    .mcc-brand-utab.is-active {
+        color: #f8efe6;
+        font-weight: 600;
+        border-bottom-color: #e5b8a8;
+    }
+
+    /* Tier 2: Unified View Segmented Control + Minimal Month Switcher */
+    .mcc-toolbar-row {
         display: flex;
         align-items: center;
         justify-content: space-between;
         flex-wrap: wrap;
         gap: 12px;
-        padding: 10px 0 14px;
-        margin-bottom: 14px;
-        border-top: 1px solid rgba(255, 255, 255, 0.06);
-        border-bottom: 1px solid rgba(255, 255, 255, 0.06);
-    }
-    .mcc-brand-pills {
-        display: flex;
-        align-items: center;
-        flex-wrap: wrap;
-        gap: 8px;
-    }
-    .mcc-brand-pill {
-        display: inline-flex;
-        align-items: center;
-        gap: 9px;
-        padding: 7px 14px;
-        border-radius: 999px;
-        border: 1px solid rgba(229, 184, 168, 0.14);
-        background: rgba(255, 255, 255, 0.02);
-        color: #b8a29a;
-        text-decoration: none;
-        transition: all 0.14s ease;
-    }
-    .mcc-brand-pill:hover { border-color: rgba(229, 184, 168, 0.34); color: #f8efe6; }
-    .mcc-brand-pill.is-active {
-        background: rgba(229, 184, 168, 0.14);
-        border-color: rgba(229, 184, 168, 0.46);
-        color: #f8efe6;
-    }
-    .mcc-brand-pill-name { font-size: 0.81rem; font-weight: 700; }
-    .mcc-brand-pill-meta { font-size: 0.72rem; color: #b8a29a; }
-    .mcc-brand-pill.is-active .mcc-brand-pill-meta { color: #e5b8a8; }
-
-    .mcc-control-right {
-        display: flex;
-        align-items: center;
-        flex-wrap: wrap;
-        gap: 12px;
+        margin-bottom: 16px;
     }
     .mcc-tabs {
         display: inline-flex;
         align-items: center;
         gap: 2px;
         padding: 3px;
-        border-radius: 999px;
-        background: rgba(18, 11, 14, 0.72);
+        border-radius: 10px;
+        background: rgba(18, 11, 14, 0.65);
         border: 1px solid rgba(255, 255, 255, 0.07);
     }
     .mcc-tab {
         display: inline-flex;
         align-items: center;
-        gap: 5px;
-        padding: 5px 12px;
-        border-radius: 999px;
+        gap: 6px;
+        padding: 6px 13px;
+        border-radius: 8px;
         font-size: 0.78rem;
-        font-weight: 600;
-        color: #b8a29a;
+        font-weight: 500;
+        color: #9b857e;
         text-decoration: none;
+        white-space: nowrap;
         transition: all 0.14s ease;
     }
     .mcc-tab:hover { color: #f8efe6; }
-    .mcc-tab.is-active { background: rgba(229, 184, 168, 0.16); color: #f8efe6; }
-    .mcc-tab-count { font-size: 0.7rem; opacity: 0.78; }
+    .mcc-tab.is-active {
+        background: rgba(229, 184, 168, 0.14);
+        color: #f8efe6;
+        font-weight: 600;
+    }
+    .mcc-tab-count {
+        font-size: 0.7rem;
+        color: #8c756d;
+    }
+    .mcc-tab.is-active .mcc-tab-count { color: #e5b8a8; }
 
     .mcc-month-cluster {
         display: inline-flex;
         align-items: center;
-        gap: 8px;
+        gap: 10px;
     }
     .mcc-month-nav {
         display: inline-flex;
         align-items: center;
-        gap: 5px;
+        gap: 4px;
     }
-    .mcc-nav-arrow {
-        width: 26px;
-        height: 26px;
-        border-radius: 999px;
+    .mcc-nav-arrow-min {
+        width: 28px;
+        height: 28px;
+        border-radius: 8px;
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        color: #b8a29a;
-        border: 1px solid rgba(255, 255, 255, 0.08);
+        color: #9b857e;
+        border: none;
+        background: transparent;
         text-decoration: none;
-        font-size: 1rem;
+        font-size: 1.1rem;
+        transition: color 0.14s ease, background 0.14s ease;
     }
-    .mcc-nav-arrow:hover { border-color: rgba(229, 184, 168, 0.35); color: #f8efe6; }
+    .mcc-nav-arrow-min:hover { background: rgba(255, 255, 255, 0.05); color: #f8efe6; }
     .mcc-month-label {
-        font-size: 0.82rem;
-        font-weight: 700;
+        font-size: 0.84rem;
+        font-weight: 600;
         color: #f8efe6;
-        min-width: 70px;
+        min-width: 72px;
         text-align: center;
+        letter-spacing: 0.01em;
     }
     .mcc-today-link {
         font-size: 0.74rem;
@@ -1262,21 +1314,15 @@
         text-decoration: none;
     }
     .mcc-today-link:hover { text-decoration: underline; }
-    .mcc-sync-cue {
-        font-size: 0.71rem;
-        color: #8c756d;
-        padding-left: 8px;
-        border-left: 1px solid rgba(255, 255, 255, 0.08);
-    }
 
-    /* Row 3: Subtle Phase Filter / Expand Bar */
+    /* Quiet Context & Action Sub-Bar */
     .mcc-subbar {
         display: flex;
         align-items: center;
         justify-content: space-between;
         flex-wrap: wrap;
         gap: 10px;
-        margin-bottom: 12px;
+        margin-bottom: 14px;
     }
     .mcc-phase-bar {
         display: flex;
@@ -1359,226 +1405,587 @@
     .mcc-btn-danger-solid:disabled { opacity: 0.5; cursor: not-allowed; }
     .mcc-btn-danger-ghost.mcc-btn-xs { padding: 4px 11px; font-size: 0.74rem; }
 
-    /* Unified Blueprint Panels (Creative Bible & Story Standards — Single-Level Luxury Surface) */
+    /* Unified Blueprint Panels (Minimal Editorial Surface — Collapsed by Default) */
     .mcc-bp-surface {
-        background: linear-gradient(180deg, rgba(34, 22, 27, 0.92) 0%, rgba(21, 14, 18, 0.96) 100%);
-        border: 1px solid rgba(229, 184, 168, 0.16);
-        border-radius: 16px;
+        background: linear-gradient(180deg, rgba(30, 19, 24, 0.88) 0%, rgba(19, 13, 16, 0.94) 100%);
+        border: 1px solid rgba(229, 184, 168, 0.14);
+        border-radius: 14px;
         overflow: hidden;
+        transition: border-color 0.16s ease;
     }
+    .mcc-bp-surface:hover { border-color: rgba(229, 184, 168, 0.24); }
     .mcc-bp-head {
         display: flex;
         align-items: center;
         justify-content: space-between;
-        flex-wrap: wrap;
         gap: 12px;
-        padding: 14px 18px;
+        padding: 13px 20px;
+    }
+    .mcc-bp-surface.is-open .mcc-bp-head {
         border-bottom: 1px solid rgba(255, 255, 255, 0.06);
     }
-    .mcc-bp-head-left {
-        display: flex;
-        align-items: center;
-        gap: 11px;
-    }
-    .mcc-bp-icon {
-        width: 34px;
-        height: 34px;
-        border-radius: 10px;
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        background: rgba(229, 184, 168, 0.12);
-        color: #e5b8a8;
-        font-size: 1.05rem;
-        flex-shrink: 0;
+    .mcc-bp-head-trigger {
+        appearance: none;
+        border: none;
+        background: transparent;
+        padding: 0;
+        text-align: left;
+        cursor: pointer;
+        flex: 1;
+        min-width: 0;
     }
     .mcc-bp-title {
-        font-size: 0.96rem;
-        font-weight: 700;
+        font-size: 0.92rem;
+        font-weight: 600;
+        line-height: 1.3 !important;
+        letter-spacing: 0.01em;
         color: #f8efe6;
-        margin: 0;
-    }
-    .mcc-bp-sub {
-        font-size: 0.76rem;
-        color: #b8a29a;
-        margin: 2px 0 0;
+        margin: 0 !important;
     }
     .mcc-bp-head-right {
         display: inline-flex;
         align-items: center;
-        gap: 10px;
-        flex-wrap: wrap;
+        gap: 14px;
+        flex-shrink: 0;
     }
-    .mcc-bp-body { padding: 14px 18px 18px; }
-    .mcc-bp-tabs {
+    .mcc-bp-ghost-link {
         display: inline-flex;
         align-items: center;
-        flex-wrap: wrap;
         gap: 4px;
-        padding: 3px;
-        margin-bottom: 14px;
+        font-size: 0.76rem;
+        font-weight: 500;
+        color: #b8a29a;
+        text-decoration: none;
+        padding: 4px 10px;
         border-radius: 999px;
-        background: rgba(255, 255, 255, 0.04);
-        border: 1px solid rgba(255, 255, 255, 0.07);
+        border: 1px solid rgba(229, 184, 168, 0.16);
+        transition: color 0.14s ease, border-color 0.14s ease;
     }
-    .mcc-bp-tab {
+    .mcc-bp-ghost-link:hover { color: #f8efe6; border-color: rgba(229, 184, 168, 0.38); }
+    .mcc-bp-toggle-btn {
         appearance: none;
         border: none;
         background: transparent;
-        color: #b8a29a;
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        padding: 4px 2px;
         font-size: 0.76rem;
-        font-weight: 600;
-        padding: 5px 13px;
-        border-radius: 999px;
+        font-weight: 500;
+        color: #b8a29a;
         cursor: pointer;
-        transition: all 0.15s ease;
+        transition: color 0.14s ease;
     }
-    .mcc-bp-tab:hover { color: #f8efe6; }
-    .mcc-bp-tab.is-active {
-        background: rgba(229, 184, 168, 0.18);
+    .mcc-bp-toggle-btn:hover { color: #e5b8a8; }
+    .mcc-bp-caret {
+        font-size: 1.05rem;
+        transition: transform 0.16s ease;
+    }
+    .mcc-bp-surface.is-open .mcc-bp-caret { transform: rotate(180deg); color: #e5b8a8; }
+
+    .mcc-bp-body { padding: 0 20px 22px; }
+
+    /* Borderless Underline Sub-Tabs */
+    .mcc-bp-underline-tabs {
+        display: flex;
+        align-items: center;
+        gap: 22px;
+        flex-wrap: wrap;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+        margin-bottom: 20px;
+    }
+    .mcc-bp-utab {
+        appearance: none;
+        border: none;
+        border-bottom: 1.5px solid transparent;
+        margin-bottom: -1px;
+        background: transparent;
+        color: #9b857e;
+        font-size: 0.8rem;
+        font-weight: 500;
+        padding: 12px 2px 10px;
+        cursor: pointer;
+        transition: color 0.14s ease, border-color 0.14s ease;
+    }
+    .mcc-bp-utab:hover { color: #f3e4da; }
+    .mcc-bp-utab.is-active {
         color: #f8efe6;
-        font-weight: 700;
+        font-weight: 600;
+        border-bottom-color: #e5b8a8;
+    }
+
+    .mcc-bp-doc-meta { margin-bottom: 16px; }
+    .mcc-bp-doc-title {
+        font-size: 0.88rem;
+        font-weight: 600;
+        color: #f8efe6;
+    }
+    .mcc-bp-doc-sub {
+        font-size: 0.76rem;
+        color: #9b857e;
+        margin-top: 2px;
+        line-height: 1.5;
     }
     .mcc-bp-eyebrow {
-        font-size: 0.68rem;
+        font-size: 0.67rem;
         font-weight: 700;
-        letter-spacing: 0.07em;
+        letter-spacing: 0.08em;
         text-transform: uppercase;
-        color: #d4a373;
-        margin-bottom: 5px;
+        color: #c9a79b;
+        margin-bottom: 6px;
     }
-    .mcc-bp-prose-block { margin-bottom: 12px; }
-    .mcc-bp-prose {
+    .mcc-bp-eyebrow.is-blush { color: #e8b5b0; }
+    .mcc-bp-eyebrow.is-amber { color: #fcd378; }
+    .mcc-bp-strong {
+        color: #fff6f0;
+        font-weight: 600;
+    }
+
+    /* Subtle Tinted Callout Surface (Compliance & Distribution / Color Grading) */
+    .mcc-bp-callout {
+        background: rgba(255, 255, 255, 0.025);
+        border-left: 2px solid rgba(221, 162, 158, 0.62);
+        border-radius: 0 10px 10px 0;
+        padding: 14px 18px;
+        max-width: 60rem;
+        margin-bottom: 22px;
+    }
+    .mcc-bp-callout.is-grading {
+        background: rgba(255, 255, 255, 0.02);
+        border-left-color: rgba(221, 162, 158, 0.50);
+    }
+    .mcc-bp-note-block {
+        border-left: 1px solid rgba(229, 184, 168, 0.52);
+        padding-left: 16px;
+        max-width: 56rem;
+        margin-bottom: 22px;
+    }
+    .mcc-bp-note-prose {
         font-size: 0.82rem;
-        color: #e5d5ce;
-        line-height: 1.58;
+        color: #d2c1b9;
+        line-height: 1.72;
         margin: 0;
     }
-    .mcc-bp-hairline {
-        border-top: 1px solid rgba(255, 255, 255, 0.06);
-        margin: 14px 0;
+    .mcc-bp-lead-prose {
+        font-size: 0.83rem;
+        color: #cbb8b0;
+        line-height: 1.65;
+        max-width: 52rem;
+        margin: 0 0 18px;
     }
+    .mcc-bp-hairline-airy {
+        border-top: 1px solid rgba(255, 255, 255, 0.06);
+        margin: 22px 0;
+    }
+    .mcc-bp-hairline-tinted {
+        border-top: 1px solid rgba(221, 162, 158, 0.20);
+        margin: 22px 0;
+    }
+
+    /* Airy Minimal Tables with Visible Blush-Rose Dividers */
     .mcc-bp-table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
     .mcc-bp-table {
         width: 100%;
         border-collapse: collapse;
-        font-size: 0.8rem;
+        font-size: 0.81rem;
     }
     .mcc-bp-table th {
         text-align: left;
-        font-size: 0.68rem;
+        font-size: 0.67rem;
         font-weight: 700;
-        letter-spacing: 0.06em;
+        letter-spacing: 0.07em;
         text-transform: uppercase;
         color: #9b857e;
-        padding: 8px 10px;
-        border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+        padding: 8px 12px 10px;
+        border-bottom: 1px solid rgba(221, 162, 158, 0.24);
     }
-    .mcc-bp-table td {
-        padding: 9px 10px;
-        border-bottom: 1px solid rgba(255, 255, 255, 0.05);
-        vertical-align: top;
+    .mcc-bp-table.mcc-bp-table-airy th:first-child,
+    .mcc-bp-table.mcc-bp-table-airy td:first-child { padding-left: 0; }
+    .mcc-bp-table.mcc-bp-table-airy td {
+        padding: 14px 12px;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+        vertical-align: middle;
+    }
+    .mcc-bp-table.mcc-bp-table-tinted tbody td {
+        border-bottom: 1px solid rgba(221, 162, 158, 0.20);
+    }
+    .mcc-bp-table.mcc-bp-table-templates tbody tr.is-slot-group-end td {
+        border-bottom: 1px solid rgba(221, 162, 158, 0.28);
+        padding-bottom: 16px;
     }
     .mcc-bp-table tbody tr:last-child td { border-bottom: none; }
-    .mcc-swatch-grid {
+    .mcc-bp-mix-pct { color: #ffffff; font-weight: 700; font-size: 0.86rem; }
+    .mcc-bp-mix-reels { color: #9b857e; font-size: 0.78rem; font-weight: 500; }
+
+    /* Moodboard 5-Column Balanced Swatch Cards */
+    .mcc-swatch-grid-5 {
         display: grid;
-        grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+        grid-template-columns: repeat(5, minmax(0, 1fr));
         gap: 12px;
     }
-    .mcc-swatch-item {
+    .mcc-swatch-card {
         display: flex;
-        align-items: flex-start;
-        gap: 10px;
-        padding: 6px 2px;
+        flex-direction: column;
+        gap: 9px;
+        min-width: 0;
+        background: rgba(255, 255, 255, 0.02);
+        border: 1px solid rgba(255, 255, 255, 0.08);
+        border-radius: 12px;
+        padding: 14px;
     }
-    .mcc-swatch-circle {
-        width: 28px;
-        height: 28px;
-        border-radius: 50%;
-        border: 1px solid rgba(255, 255, 255, 0.24);
-        flex-shrink: 0;
-        margin-top: 2px;
-    }
-    .mcc-swatch-top {
+    .mcc-swatch-col-head {
         display: flex;
         align-items: center;
-        gap: 7px;
-        flex-wrap: wrap;
+        gap: 10px;
+        min-width: 0;
     }
-    .mcc-swatch-role { font-size: 0.8rem; font-weight: 600; color: #f8efe6; }
-    .mcc-swatch-hex {
-        font-size: 0.72rem;
-        color: #f3d9a4;
-        background: rgba(255, 255, 255, 0.05);
-        padding: 1px 6px;
-        border-radius: 6px;
+    .mcc-swatch-dot {
+        width: 26px;
+        height: 26px;
+        border-radius: 50%;
+        border: 1px solid rgba(255, 255, 255, 0.28);
+        box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+        flex-shrink: 0;
     }
-    .mcc-swatch-usage { font-size: 0.74rem; color: #b8a29a; margin-top: 2px; line-height: 1.45; }
-    .mcc-bp-kv-grid {
-        display: grid;
-        grid-template-columns: repeat(auto-fill, minmax(270px, 1fr));
-        gap: 12px 18px;
-    }
-    .mcc-bp-kv { display: flex; flex-direction: column; gap: 3px; }
-    .mcc-bp-kv-key {
-        font-size: 0.72rem;
+    .mcc-swatch-role {
+        font-size: 0.8rem;
         font-weight: 700;
+        color: #ffffff;
+        line-height: 1.3;
+    }
+    .mcc-swatch-hex-mono {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        font-size: 0.73rem;
+        color: #9b857e;
+        letter-spacing: 0.02em;
+    }
+    .mcc-swatch-hex-mono.is-crisp { color: #e2d0c8; font-weight: 600; margin-top: 2px; }
+    .mcc-swatch-usage {
+        font-size: 0.75rem;
+        color: #b7a299;
+        line-height: 1.56;
+    }
+
+    /* Moodboard 3-Column Motion/Pacing/Sonic + Cover Brief Spec Cards */
+    .mcc-bp-motion-3col {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 14px;
+    }
+    .mcc-bp-spec-card {
+        display: flex;
+        flex-direction: column;
+        gap: 7px;
+        background: rgba(255, 255, 255, 0.02);
+        border: 1px solid rgba(255, 255, 255, 0.07);
+        border-radius: 12px;
+        padding: 16px;
+    }
+    .mcc-bp-kv { display: flex; flex-direction: column; gap: 5px; }
+    .mcc-bp-kv-key {
+        font-size: 0.75rem;
+        font-weight: 700;
+        letter-spacing: 0.02em;
         color: #e5b8a8;
     }
+    .mcc-bp-kv-key.is-accent-blush { color: #f4ccc8; }
+    .mcc-bp-kv-key.is-accent-amber { color: #fcd882; }
+    .mcc-bp-kv-key.is-accent-sky { color: #b4e4fd; }
     .mcc-bp-kv-val {
         font-size: 0.8rem;
-        color: #e5d5ce;
-        line-height: 1.5;
+        color: #cbb8b0;
+        line-height: 1.65;
     }
-    .mcc-bp-visual-ref img {
-        max-width: 100%;
-        max-height: 360px;
-        border-radius: 12px;
-        border: 1px solid rgba(229, 184, 168, 0.18);
-    }
-    .mcc-campaign-banner {
-        display: flex;
-        align-items: baseline;
-        flex-wrap: wrap;
-        gap: 10px;
-        padding: 10px 14px;
-        margin-bottom: 14px;
-        border-radius: 12px;
-        background: rgba(212, 163, 115, 0.10);
-        border: 1px solid rgba(212, 163, 115, 0.28);
-    }
-    .mcc-campaign-tag {
-        display: inline-flex;
-        align-items: center;
-        gap: 5px;
-        font-size: 0.7rem;
-        font-weight: 700;
-        text-transform: uppercase;
-        letter-spacing: 0.06em;
-        color: #f3d9a4;
-        flex-shrink: 0;
-    }
-    .mcc-campaign-copy { font-size: 0.82rem; color: #f8efe6; line-height: 1.45; }
-    .mcc-week-group-head {
+
+    /* Story Blueprint: Category Legend, Tinted Template Code Pills, Keyword Pills & Campaign Callout */
+    .mcc-story-legend-bar {
         display: flex;
         align-items: center;
         flex-wrap: wrap;
         gap: 8px;
-        padding: 10px 16px;
-        background: rgba(212, 163, 115, 0.07);
-        border-bottom: 1px solid rgba(255, 255, 255, 0.06);
-        border-top: 1px solid rgba(255, 255, 255, 0.06);
+        margin-bottom: 16px;
+        padding-bottom: 12px;
+        border-bottom: 1px solid rgba(221, 162, 158, 0.16);
     }
-    .mcc-week-group-head:first-child { border-top: none; }
-    .mcc-week-group-tag {
+    .mcc-legend-pill { gap: 5px; }
+    .mcc-stack-pills-row {
+        display: inline-flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 5px;
+    }
+    .mcc-stack-code-pill {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-width: 28px;
+        padding: 2px 7px;
+        border-radius: 6px;
+        font-size: 11px;
+        font-weight: 700;
+        line-height: 1.3;
+        border: 1px solid rgba(221, 162, 158, 0.34);
+        background: rgba(221, 162, 158, 0.12);
+        color: #f0cfc9;
+    }
+    .mcc-stack-code-pill.is-s1 { background: rgba(221, 162, 158, 0.16); border-color: rgba(221, 162, 158, 0.44); color: #f4ccc8; }
+    .mcc-stack-code-pill.is-s2 { background: rgba(167, 139, 250, 0.15); border-color: rgba(167, 139, 250, 0.42); color: #ddd0ff; }
+    .mcc-stack-code-pill.is-s3 { background: rgba(245, 158, 11, 0.15); border-color: rgba(245, 158, 11, 0.42); color: #fcd882; }
+    .mcc-stack-code-pill.is-s4 { background: rgba(240, 136, 114, 0.17); border-color: rgba(240, 136, 114, 0.45); color: #fab9aa; }
+    .mcc-stack-code-pill.is-s5 { background: rgba(56, 189, 248, 0.15); border-color: rgba(56, 189, 248, 0.42); color: #b4e4fd; }
+
+    .mcc-keyword-pill {
+        display: inline-flex;
+        align-items: center;
+        padding: 2px 9px;
+        border-radius: 999px;
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.04em;
+        background: rgba(221, 162, 158, 0.15);
+        border: 1px solid rgba(221, 162, 158, 0.38);
+        color: #f6d5d1;
+    }
+    .mcc-tpl-slot-cell {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+    }
+    .mcc-tpl-slot-num {
+        font-size: 0.78rem;
+        font-weight: 700;
+        color: #e5d5ce;
+        min-width: 20px;
+    }
+    .mcc-comp-id-mono {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        font-size: 0.76rem;
+        font-weight: 500;
+        color: #efe2db;
+        letter-spacing: 0.01em;
+    }
+
+    /* Active Campaign Amber Callout Card */
+    .mcc-campaign-callout {
+        background: rgba(245, 158, 11, 0.05);
+        border: 1px solid rgba(251, 191, 36, 0.20);
+        border-left: 2px solid rgba(251, 191, 36, 0.72);
+        border-radius: 12px;
+        padding: 20px 22px;
+    }
+    .mcc-campaign-head {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 10px 16px;
+        padding-bottom: 14px;
+        border-bottom: 1px solid rgba(251, 191, 36, 0.16);
+    }
+    .mcc-campaign-title {
+        font-size: 1rem;
+        font-weight: 700;
+        color: #ffffff;
+        margin: 0 !important;
+        line-height: 1.35 !important;
+    }
+    .mcc-campaign-badge {
+        display: inline-flex;
+        align-items: center;
+        padding: 3px 10px;
+        border-radius: 999px;
+        font-size: 0.72rem;
+        font-weight: 600;
+        background: rgba(251, 191, 36, 0.14);
+        border: 1px solid rgba(251, 191, 36, 0.40);
+        color: #fde68a;
+        white-space: nowrap;
+    }
+    .mcc-campaign-segments {
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+        padding-top: 14px;
+    }
+    .mcc-campaign-seg {
+        display: grid;
+        grid-template-columns: 168px minmax(0, 1fr);
+        gap: 14px;
+        align-items: baseline;
+        padding-bottom: 12px;
+        border-bottom: 1px solid rgba(251, 191, 36, 0.11);
+    }
+    .mcc-campaign-seg:last-child {
+        padding-bottom: 0;
+        border-bottom: none;
+    }
+    .mcc-campaign-seg-lbl {
+        font-size: 0.68rem;
+        font-weight: 700;
+        letter-spacing: 0.07em;
+        text-transform: uppercase;
+        color: #fcd378;
+    }
+    .mcc-campaign-seg-text {
+        font-size: 0.84rem;
+        line-height: 1.66;
+        color: #e2d4cc;
+        margin: 0;
+    }
+
+    /* Cover Editing Brief — Balanced 2-Side Editorial Layout (~65% Left / ~35% Right) */
+    .mcc-cover-brief-split {
+        display: grid;
+        grid-template-columns: minmax(0, 1.85fr) minmax(240px, 1fr);
+        gap: 24px;
+        align-items: start;
+    }
+    .mcc-cover-brief-rules {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 14px;
+    }
+    .mcc-cover-rule-span { grid-column: 1 / -1; }
+    .mcc-cover-brief-visual {
+        display: flex;
+        flex-direction: column;
+        align-items: flex-start;
+        padding-left: 24px;
+        border-left: 1px solid rgba(221, 162, 158, 0.20);
+    }
+    .mcc-visual-zoom-trigger {
+        position: relative;
+        appearance: none;
+        border: 1px solid rgba(229, 184, 168, 0.18);
+        background: rgba(14, 9, 12, 0.55);
+        border-radius: 12px;
+        padding: 6px;
+        cursor: zoom-in;
+        display: inline-flex;
+        max-width: 100%;
+        overflow: hidden;
+        transition: border-color 0.16s ease, transform 0.16s ease;
+    }
+    .mcc-visual-zoom-trigger:hover {
+        border-color: rgba(229, 184, 168, 0.45);
+        transform: translateY(-1px);
+    }
+    .mcc-visual-zoom-trigger img {
+        display: block;
+        max-width: 100%;
+        max-height: 360px;
+        width: auto;
+        height: auto;
+        object-fit: contain;
+        border-radius: 8px;
+    }
+    .mcc-visual-zoom-hint {
+        position: absolute;
+        bottom: 12px;
+        right: 12px;
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        padding: 3px 9px;
+        border-radius: 999px;
         font-size: 0.7rem;
+        font-weight: 600;
+        background: rgba(18, 11, 14, 0.84);
+        border: 1px solid rgba(229, 184, 168, 0.3);
+        color: #f8efe6;
+    }
+    .mcc-cover-visual-caption {
+        font-size: 0.75rem;
+        color: #a9938b;
+        line-height: 1.55;
+        margin: 10px 0 0;
+    }
+
+    /* Click-to-Zoom Lightbox Modal */
+    .mcc-lightbox-backdrop {
+        position: fixed;
+        inset: 0;
+        z-index: 2080;
+        background: rgba(8, 5, 7, 0.88);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 24px;
+    }
+    .mcc-lightbox-inner {
+        position: relative;
+        max-width: min(820px, 94vw);
+        max-height: 92vh;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 12px;
+    }
+    .mcc-lightbox-inner img {
+        max-width: 100%;
+        max-height: 80vh;
+        width: auto;
+        height: auto;
+        object-fit: contain;
+        border-radius: 14px;
+        border: 1px solid rgba(229, 184, 168, 0.25);
+        box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
+    }
+    .mcc-lightbox-caption {
+        max-width: 640px;
+        text-align: center;
+        font-size: 0.8rem;
+        color: #cbb8b0;
+        line-height: 1.5;
+        margin: 0;
+    }
+    .mcc-lightbox-close {
+        position: absolute;
+        top: -12px;
+        right: -12px;
+        width: 34px;
+        height: 34px;
+        border-radius: 50%;
+        border: 1px solid rgba(229, 184, 168, 0.3);
+        background: #1b1216;
+        color: #f8efe6;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 1.25rem;
+        cursor: pointer;
+    }
+    .mcc-lightbox-close:hover { border-color: #e5b8a8; color: #e5b8a8; }
+
+    /* Stories Separated Cards & Clear Week Theme Dividers */
+    .mcc-stories-stack {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+    }
+    .mcc-week-group-head {
+        display: flex;
+        align-items: baseline;
+        flex-wrap: wrap;
+        gap: 8px 10px;
+        padding: 4px 2px 6px;
+        margin-top: 2px;
+    }
+    .mcc-week-group-head.is-week-break,
+    .mcc-week-group-head:not(:first-child) {
+        margin-top: 28px;
+        padding-top: 22px;
+        border-top: 1px solid rgba(221, 162, 158, 0.28);
+    }
+    .mcc-week-group-tag {
+        font-size: 0.72rem;
         font-weight: 700;
         text-transform: uppercase;
-        letter-spacing: 0.07em;
-        color: #f3d9a4;
+        letter-spacing: 0.08em;
+        color: #e5b8a8;
     }
-    .mcc-week-group-range { font-size: 0.74rem; color: #9b857e; }
-    .mcc-week-group-theme { font-size: 0.8rem; font-weight: 600; color: #f8efe6; }
+    .mcc-week-group-range { font-size: 0.75rem; color: #9b857e; }
+    .mcc-week-group-theme { font-size: 0.86rem; font-weight: 600; color: #f8efe6; }
     .mcc-preview-badges {
         display: flex;
         flex-wrap: wrap;
@@ -1744,14 +2151,27 @@
     .mcc-cell-phase { font-size: 0.62rem; font-weight: 600; color: #d4a373; }
     .mcc-cell-phase.is-launch { color: #6ee7b7; }
 
-    /* Stories Tab — Streamlined Minimalist Day Cards */
-    .mcc-story-day-block { border-bottom: 1px solid rgba(255, 255, 255, 0.06); }
-    .mcc-story-day-block:last-child { border-bottom: none; }
+    /* Stories Tab — Distinct Closed vs. Opened Day Cards */
+    .mcc-story-day-block {
+        background: #161012;
+        border: 1px solid rgba(255, 255, 255, 0.07);
+        border-radius: 14px;
+        overflow: hidden;
+        transition: background-color 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
+    }
+    .mcc-story-day-block:hover {
+        border-color: rgba(221, 162, 158, 0.22);
+    }
+    .mcc-story-day-block.is-open {
+        background: linear-gradient(180deg, #21161A 0%, #191114 100%);
+        border-color: rgba(221, 162, 158, 0.36);
+        box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
+    }
     .mcc-story-day-head {
         width: 100%;
         background: transparent;
         border: none;
-        padding: 13px 20px;
+        padding: 14px 20px;
         display: flex;
         align-items: center;
         justify-content: space-between;
@@ -1759,9 +2179,14 @@
         text-align: left;
         cursor: pointer;
         color: #f8efe6;
-        transition: background 0.14s ease;
+        transition: background-color 0.16s ease, border-color 0.16s ease;
     }
-    .mcc-story-day-head:hover { background: rgba(229, 184, 168, 0.04); }
+    .mcc-story-day-head:hover { background: rgba(221, 162, 158, 0.05); }
+    .mcc-story-day-block.is-open .mcc-story-day-head {
+        background: #24181B;
+        border-bottom: 1px solid rgba(221, 162, 158, 0.24);
+    }
+    .mcc-story-day-block.is-open .mcc-story-day-head:hover { background: #291B1F; }
     .mcc-story-day-left {
         display: flex;
         align-items: center;
@@ -1822,81 +2247,179 @@
     }
     .mcc-story-day-block.is-open .mcc-accordion-caret { transform: rotate(180deg); color: #e5b8a8; }
 
-    /* Minimalist 3-Column Story Slot Rows */
+    /* Minimalist 3-Column Story Slot Rows with Tinted Dividers & Emerald Published State */
     .mcc-story-slots-list {
-        padding: 0 20px 8px;
-        border-top: 1px solid rgba(255, 255, 255, 0.05);
-        background: rgba(14, 9, 12, 0.22);
+        padding: 0;
+        background: rgba(18, 12, 15, 0.38);
     }
     .mcc-slot-row {
         display: grid;
-        grid-template-columns: 142px minmax(0, 1fr) auto;
-        gap: 16px;
-        align-items: center;
-        padding: 11px 0;
-        border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+        grid-template-columns: 186px minmax(0, 1fr) auto;
+        gap: 18px;
+        align-items: start;
+        padding: 15px 20px;
+        border-bottom: 1px solid rgba(221, 162, 158, 0.22);
+        border-left: 2px solid transparent;
+        transition: background-color 0.16s ease, border-left-color 0.16s ease;
     }
     .mcc-slot-row:last-child { border-bottom: none; }
+    .mcc-slot-row.is-published,
+    .mcc-slot-row[data-slot-status="published"] {
+        background: rgba(16, 185, 129, 0.07);
+        border-left-color: rgba(52, 211, 153, 0.72);
+    }
+    .mcc-drawer-slot-row {
+        padding: 14px 12px;
+        margin: 0 -12px;
+        border-bottom: 1px solid rgba(221, 162, 158, 0.22);
+        border-left: 2px solid transparent;
+        transition: background-color 0.16s ease, border-left-color 0.16s ease;
+    }
+    .mcc-drawer-slot-row:last-child { border-bottom: none; }
+    .mcc-drawer-slot-row.is-published,
+    .mcc-drawer-slot-row[data-slot-status="published"] {
+        background: rgba(16, 185, 129, 0.07);
+        border-left-color: rgba(52, 211, 153, 0.72);
+    }
     .mcc-slot-left {
         display: flex;
         flex-direction: column;
         align-items: flex-start;
-        gap: 4px;
+        gap: 7px;
+        padding-top: 1px;
     }
     .mcc-slot-code-line {
         display: inline-flex;
         align-items: center;
         gap: 5px;
-        font-size: 0.78rem;
+        font-size: 0.79rem;
         white-space: nowrap;
     }
     .mcc-slot-code { font-weight: 700; color: #e5b8a8; }
     .mcc-slot-sep { color: #6d5852; }
     .mcc-slot-time { color: #9b857e; font-size: 0.74rem; }
+    .mcc-slot-meta-badges {
+        display: inline-flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 6px;
+    }
     .mcc-tpl-badge {
         display: inline-flex;
         align-items: center;
-        padding: 1px 7px;
+        padding: 2px 7px;
         border-radius: 6px;
-        font-size: 0.67rem;
+        font-size: 0.7rem;
         font-weight: 600;
-        background: rgba(255, 255, 255, 0.04);
-        color: #9b857e;
+        line-height: 1.3;
+        background: rgba(255, 255, 255, 0.07);
+        color: #dfd2cc;
+    }
+    .mcc-slot-type-pill {
+        display: inline-flex;
+        align-items: center;
+        padding: 2px 8px;
+        border-radius: 6px;
+        font-size: 11.2px;
+        font-weight: 600;
+        line-height: 1.3;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+        border: 1px solid rgba(221, 162, 158, 0.34);
+        background: rgba(221, 162, 158, 0.12);
+        color: #f0cfc9;
+        white-space: nowrap;
+    }
+    /* Distinct Restrained Luxury Tints for S1–S5 Story Categories */
+    .mcc-slot-type-pill.is-s1 {
+        background: rgba(221, 162, 158, 0.16);
+        border-color: rgba(221, 162, 158, 0.44);
+        color: #f4ccc8;
+    }
+    .mcc-slot-type-pill.is-s2 {
+        background: rgba(167, 139, 250, 0.15);
+        border-color: rgba(167, 139, 250, 0.42);
+        color: #ddd0ff;
+    }
+    .mcc-slot-type-pill.is-s3 {
+        background: rgba(245, 158, 11, 0.15);
+        border-color: rgba(245, 158, 11, 0.42);
+        color: #fcd882;
+    }
+    .mcc-slot-type-pill.is-s4 {
+        background: rgba(240, 136, 114, 0.17);
+        border-color: rgba(240, 136, 114, 0.45);
+        color: #fab9aa;
+    }
+    .mcc-slot-type-pill.is-s5 {
+        background: rgba(56, 189, 248, 0.15);
+        border-color: rgba(56, 189, 248, 0.42);
+        color: #b4e4fd;
     }
 
     .mcc-slot-center {
         min-width: 0;
         display: flex;
         flex-direction: column;
-        gap: 4px;
+        gap: 7px;
     }
-    .mcc-slot-primary {
-        font-size: 0.855rem;
-        line-height: 1.48;
-        color: #f5ebe6;
+    .mcc-slot-field {
+        display: flex;
+        align-items: baseline;
+        gap: 9px;
+        min-width: 0;
+    }
+    .mcc-slot-field.is-sticker-row { align-items: center; }
+    .mcc-slot-field-lbl {
+        flex-shrink: 0;
+        width: 58px;
+        font-size: 0.61rem;
+        font-weight: 700;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: #7d6861;
+    }
+    .mcc-slot-field-lbl.is-copy { color: #c9a79b; }
+    .mcc-slot-field-lbl.is-review { color: #d4a373; width: auto; }
+    .mcc-slot-field-lbl.is-footage { color: #7d6861; }
+    .mcc-slot-field-lbl.is-sticker { color: #b89488; }
+
+    .mcc-slot-copy-text {
+        font-size: 0.87rem;
+        line-height: 1.54;
+        color: #f8efe6;
+        font-weight: 500;
         word-break: break-word;
     }
-    .mcc-slot-primary.is-review { color: #f3e0c2; }
-    .mcc-review-star { color: #d4a373; margin-right: 4px; }
-    .mcc-slot-sub {
-        display: flex;
-        align-items: center;
-        flex-wrap: wrap;
-        gap: 8px;
-        font-size: 0.75rem;
-        line-height: 1.4;
+    .mcc-slot-footage-text {
+        font-size: 0.77rem;
+        line-height: 1.5;
         color: #9b857e;
+        word-break: break-word;
     }
-    .mcc-slot-sub.is-review-sub { color: #d4a373; }
-    .mcc-slot-footage { color: #9b857e; }
+    .mcc-slot-review-block {
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
+        border-left: 1.5px solid rgba(212, 163, 115, 0.55);
+        padding-left: 11px;
+        margin: 1px 0;
+    }
+    .mcc-slot-review-text {
+        font-size: 0.84rem;
+        line-height: 1.56;
+        color: #f3e0c2;
+        word-break: break-word;
+    }
     .mcc-sticker-pill {
         display: inline-flex;
         align-items: center;
-        padding: 1px 8px;
+        padding: 2px 9px;
         border-radius: 999px;
-        font-size: 0.69rem;
-        font-weight: 600;
-        background: rgba(229, 184, 168, 0.1);
+        font-size: 0.72rem;
+        font-weight: 500;
+        background: rgba(229, 184, 168, 0.10);
+        border: 1px solid rgba(229, 184, 168, 0.22);
         color: #e5b8a8;
     }
 
@@ -1905,6 +2428,7 @@
         align-items: center;
         gap: 8px;
         flex-shrink: 0;
+        padding-top: 1px;
     }
     .mcc-icon-copy {
         width: 28px;
@@ -1969,33 +2493,204 @@
     }
     .mcc-cycle-pill.is-published .mcc-status-dot { background: #6ee7b7; }
 
-    /* Reels Tab — Streamlined Minimalist Cards */
-    .mcc-reel-row {
-        padding: 16px 20px;
-        border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+    /* Reels Tab — Distinct Separated Editorial Cards with Green Published & Open Caption States */
+    .mcc-reel-cards-stack {
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
     }
-    .mcc-reel-row:last-child { border-bottom: none; }
+    .mcc-reel-card {
+        position: relative;
+        overflow: hidden;
+        background: #161012;
+        border: 1px solid rgba(255, 255, 255, 0.08);
+        border-radius: 14px;
+        padding: 0;
+        transition: background-color 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
+    }
+    .mcc-reel-card:hover {
+        border-color: rgba(221, 162, 158, 0.24);
+    }
+    .mcc-reel-card.is-caption-open {
+        background: linear-gradient(180deg, #21161A 0%, #191114 100%);
+        border-color: rgba(221, 162, 158, 0.36);
+        box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
+    }
+    .mcc-reel-card.is-published,
+    .mcc-reel-card[data-reel-status="published"] {
+        background: linear-gradient(180deg, rgba(16, 185, 129, 0.07) 0%, rgba(16, 185, 129, 0.05) 100%), #161012;
+        border-left: 2px solid rgba(52, 211, 153, 0.72);
+    }
+    .mcc-reel-card.is-caption-open.is-published,
+    .mcc-reel-card.is-caption-open[data-reel-status="published"] {
+        background: linear-gradient(180deg, rgba(16, 185, 129, 0.08) 0%, rgba(16, 185, 129, 0.05) 100%), #21161A;
+        border-color: rgba(221, 162, 158, 0.36);
+        border-left: 2px solid rgba(52, 211, 153, 0.78);
+    }
+    .mcc-drawer-reel-row {
+        padding: 14px 12px;
+        margin: 0 -12px;
+        border-bottom: 1px solid rgba(221, 162, 158, 0.20);
+        border-left: 2px solid transparent;
+        transition: background-color 0.16s ease, border-left-color 0.16s ease;
+    }
+    .mcc-drawer-reel-row:last-child { border-bottom: none; }
+    .mcc-drawer-reel-row.is-published,
+    .mcc-drawer-reel-row[data-reel-status="published"] {
+        background: rgba(16, 185, 129, 0.07);
+        border-left-color: rgba(52, 211, 153, 0.72);
+    }
     .mcc-reel-head {
         display: flex;
         align-items: center;
         justify-content: space-between;
         flex-wrap: wrap;
-        gap: 10px;
-        margin-bottom: 10px;
+        gap: 12px;
+        padding: 15px 20px;
+        border-bottom: 1px solid rgba(221, 162, 158, 0.20);
+        transition: background-color 0.16s ease;
+    }
+    .mcc-reel-card.is-caption-open .mcc-reel-head {
+        background: #24181B;
+        border-bottom-color: rgba(221, 162, 158, 0.26);
+    }
+    .mcc-reel-card.is-published .mcc-reel-head,
+    .mcc-reel-card[data-reel-status="published"] .mcc-reel-head {
+        background: rgba(16, 185, 129, 0.04);
+    }
+    .mcc-reel-card.is-caption-open.is-published .mcc-reel-head,
+    .mcc-reel-card.is-caption-open[data-reel-status="published"] .mcc-reel-head {
+        background: rgba(16, 185, 129, 0.06);
     }
     .mcc-reel-head-left,
     .mcc-reel-head-right {
         display: flex;
         align-items: center;
         flex-wrap: wrap;
-        gap: 8px;
+        gap: 8px 10px;
+    }
+    /* Color-Coded Reel Pillar / Category Badges (Matching Stories Category Badges) */
+    .mcc-reel-pillar-badge {
+        display: inline-flex;
+        align-items: center;
+        padding: 2px 8px;
+        border-radius: 6px;
+        font-size: 11.2px;
+        font-weight: 600;
+        line-height: 1.3;
+        letter-spacing: 0.03em;
+        border: 1px solid rgba(221, 162, 158, 0.36);
+        background: rgba(221, 162, 158, 0.14);
+        color: #f0cfc9;
+        white-space: nowrap;
+    }
+    .mcc-reel-pillar-badge.is-pillar-transformation {
+        background: rgba(167, 139, 250, 0.15);
+        border-color: rgba(167, 139, 250, 0.42);
+        color: #ddd0ff;
+    }
+    .mcc-reel-pillar-badge.is-pillar-giveaway {
+        background: rgba(245, 158, 11, 0.15);
+        border-color: rgba(245, 158, 11, 0.42);
+        color: #fcd882;
+    }
+    .mcc-reel-pillar-badge.is-pillar-education {
+        background: rgba(56, 189, 248, 0.15);
+        border-color: rgba(56, 189, 248, 0.42);
+        color: #b4e4fd;
+    }
+    .mcc-reel-pillar-badge.is-pillar-ugc {
+        background: rgba(221, 162, 158, 0.16);
+        border-color: rgba(221, 162, 158, 0.44);
+        color: #f4ccc8;
+    }
+    .mcc-reel-pillar-badge.is-pillar-luxury {
+        background: rgba(240, 136, 114, 0.17);
+        border-color: rgba(240, 136, 114, 0.45);
+        color: #fab9aa;
     }
     .mcc-reel-title {
-        font-size: 0.94rem;
+        font-size: 0.98rem;
         font-weight: 700;
+        line-height: 1.35 !important;
         color: #f8efe6;
-        margin: 0;
+        margin: 0 !important;
+        letter-spacing: -0.005em;
     }
+    .mcc-reel-branch-cue {
+        font-size: 0.72rem;
+        color: #8c756d;
+        margin-right: 2px;
+    }
+
+    /* Cover Ready Toggle Pill — Unmistakable Checked State */
+    .mcc-cover-toggle {
+        appearance: none;
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        padding: 5px 11px;
+        border-radius: 999px;
+        font-size: 0.73rem;
+        font-weight: 600;
+        background: rgba(255, 255, 255, 0.03);
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        color: #8c756d;
+        cursor: pointer;
+        white-space: nowrap;
+        transition: all 0.15s ease;
+    }
+    .mcc-cover-toggle:hover:not(:disabled) {
+        border-color: rgba(221, 162, 158, 0.38);
+        color: #f8efe6;
+    }
+    .mcc-cover-toggle.is-ready {
+        background: rgba(16, 185, 129, 0.18);
+        border-color: rgba(52, 211, 153, 0.58);
+        color: #6ee7b7;
+        box-shadow: inset 0 0 0 1px rgba(52, 211, 153, 0.14);
+    }
+    .mcc-cover-toggle.is-ready .js-cover-icon { font-weight: 800; }
+    .mcc-cover-toggle:disabled { opacity: 0.55; cursor: default; }
+
+    /* Interactive Single-Line Reel Status Select Dropdown */
+    .mcc-reel-status-select {
+        appearance: none !important;
+        -webkit-appearance: none !important;
+        border-radius: 999px;
+        padding: 5px 26px 5px 12px;
+        font-size: 0.73rem;
+        font-weight: 600;
+        line-height: 1.25;
+        cursor: pointer;
+        outline: none;
+        white-space: nowrap;
+        background-repeat: no-repeat;
+        background-position: right 9px center;
+        background-size: 10px 10px;
+        background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 16 16' fill='none'%3E%3Cpath d='M4 6l4 4 4-4' stroke='%23b8a29a' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+        transition: all 0.15s ease;
+    }
+    .mcc-reel-status-select::picker-icon { display: none !important; }
+    .mcc-reel-status-select option { background: #191014; color: #f8efe6; }
+    .mcc-reel-status-select.is-pending {
+        background-color: rgba(255, 255, 255, 0.04);
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        color: #c7b4ad;
+    }
+    .mcc-reel-status-select.is-edited {
+        background-color: rgba(245, 158, 11, 0.12);
+        border: 1px solid rgba(245, 158, 11, 0.36);
+        color: #fbbf24;
+    }
+    .mcc-reel-status-select.is-published {
+        background-color: rgba(110, 231, 183, 0.13);
+        border: 1px solid rgba(110, 231, 183, 0.40);
+        color: #6ee7b7;
+    }
+    .mcc-reel-status-select:hover:not(:disabled) { filter: brightness(1.08); }
+    .mcc-reel-status-select:disabled { opacity: 0.55; cursor: default; }
+
     .mcc-icon-btn {
         background: transparent;
         border: none;
@@ -2008,52 +2703,79 @@
     .mcc-reel-body {
         display: flex;
         flex-direction: column;
-        gap: 9px;
+        gap: 12px;
+        padding: 16px 20px;
     }
     .mcc-reel-hooks {
         display: flex;
         flex-direction: column;
-        gap: 4px;
+        gap: 8px;
     }
     .mcc-hook-line {
         display: flex;
         align-items: baseline;
-        gap: 8px;
-        font-size: 0.84rem;
-        line-height: 1.45;
-        color: #efe3dc;
+        gap: 12px;
+        min-width: 0;
     }
-    .mcc-hook-key {
-        font-size: 0.72rem;
-        font-weight: 700;
-        color: #e5b8a8;
-        min-width: 16px;
+    .mcc-reel-field-lbl {
         flex-shrink: 0;
+        width: 78px;
+        font-size: 0.62rem;
+        font-weight: 700;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: #8c756d;
     }
-    .mcc-hook-key.is-champagne { color: #d4a373; }
+    .mcc-reel-field-lbl.is-visual { color: #c9a79b; }
+    .mcc-reel-field-lbl.is-onscreen { color: #d4a373; }
+    .mcc-reel-visual-text {
+        font-size: 0.87rem;
+        line-height: 1.54;
+        color: #f8efe6;
+        font-weight: 500;
+        word-break: break-word;
+    }
+    .mcc-reel-onscreen-text {
+        font-size: 0.82rem;
+        line-height: 1.52;
+        color: #b8a29a;
+        font-weight: 400;
+        word-break: break-word;
+    }
 
     .mcc-reel-meta-row {
         display: flex;
+        align-items: center;
         flex-wrap: wrap;
-        gap: 7px;
+        gap: 8px 18px;
+        padding-top: 10px;
+        border-top: 1px solid rgba(221, 162, 158, 0.14);
     }
-    .mcc-meta-tag {
+    .mcc-meta-quiet {
         display: inline-flex;
         align-items: center;
-        gap: 5px;
-        padding: 3px 10px;
-        border-radius: 999px;
-        font-size: 0.72rem;
-        font-weight: 600;
-        background: rgba(255, 255, 255, 0.04);
-        color: #c7b4ad;
+        gap: 6px;
+        font-size: 0.75rem;
+        font-weight: 500;
+        color: #a9938b;
     }
-    .mcc-meta-tag.is-rose { background: rgba(229, 184, 168, 0.11); color: #e5b8a8; }
-    .mcc-meta-tag.is-champagne { background: rgba(212, 163, 115, 0.11); color: #f3d9a4; }
+    .mcc-meta-quiet i { font-size: 0.88rem; opacity: 0.82; }
+    .mcc-meta-quiet.is-champagne { color: #dfc095; }
+    .mcc-meta-quiet.is-rose { color: #e5b8a8; }
 
     .mcc-caption-toggle-wrap {
-        padding-top: 8px;
-        border-top: 1px solid rgba(255, 255, 255, 0.05);
+        padding: 12px 20px;
+        border-top: 1px solid rgba(221, 162, 158, 0.20);
+        transition: background-color 0.16s ease, border-color 0.16s ease;
+    }
+    .mcc-caption-toggle-wrap.is-open {
+        background: rgba(36, 24, 27, 0.56);
+        border-top-color: rgba(221, 162, 158, 0.26);
+    }
+    .mcc-drawer-reel-row .mcc-caption-toggle-wrap {
+        padding: 10px 0 0;
+        margin-top: 10px;
+        background: transparent;
     }
     .mcc-caption-bar {
         display: flex;
@@ -2068,23 +2790,26 @@
         background: none;
         border: none;
         padding: 0;
-        font-size: 0.76rem;
+        font-size: 0.77rem;
         font-weight: 600;
         color: #b8a29a;
         cursor: pointer;
     }
-    .mcc-caption-toggle:hover { color: #e5b8a8; }
+    .mcc-caption-toggle:hover,
+    .mcc-caption-toggle[aria-expanded="true"] { color: #e5b8a8; }
     .mcc-caption-toggle[aria-expanded="true"] i { transform: rotate(180deg); }
     .mcc-caption-drawer {
-        margin-top: 8px;
-        font-size: 0.82rem;
-        line-height: 1.5;
-        color: #e4d6cf;
+        margin-top: 10px;
+        padding-top: 10px;
+        border-top: 1px solid rgba(221, 162, 158, 0.14);
+        font-size: 0.83rem;
+        line-height: 1.58;
+        color: #e9ddd6;
     }
     .mcc-hashtags-line {
-        font-size: 0.74rem;
+        font-size: 0.75rem;
         color: #d4a373;
-        margin-top: 4px;
+        margin-top: 6px;
     }
 
     /* Slide-Over Day Drawer */
@@ -2345,16 +3070,40 @@
     }
     .mcc-toast.is-visible { opacity: 1; }
 
+    @media (max-width: 1023.98px) {
+        .mcc-swatch-grid-5 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        .mcc-bp-motion-3col { grid-template-columns: 1fr; gap: 14px; }
+        .mcc-cover-brief-split { grid-template-columns: 1fr; gap: 20px; }
+        .mcc-cover-brief-visual { padding-left: 0; padding-top: 18px; border-left: none; border-top: 1px solid rgba(221, 162, 158, 0.20); }
+    }
+    @media (max-width: 639.98px) {
+        .mcc-swatch-grid-5 { grid-template-columns: 1fr; }
+        .mcc-cover-brief-rules { grid-template-columns: 1fr; }
+        .mcc-campaign-seg { grid-template-columns: 1fr; gap: 4px; }
+    }
     @media (max-width: 767.98px) {
-        .mcc-control-bar { flex-direction: column; align-items: stretch; }
-        .mcc-brand-pill { width: 100%; justify-content: space-between; }
-        .mcc-control-right { justify-content: space-between; }
-        .mcc-sync-cue { display: none; }
-        .mcc-slot-row { grid-template-columns: 1fr; gap: 8px; }
+        .mcc-brand-tabs { gap: 20px; }
+        .mcc-toolbar-row { flex-direction: column; align-items: stretch; gap: 10px; }
+        .mcc-tabs { width: 100%; justify-content: space-between; }
+        .mcc-tab { flex: 1; justify-content: center; padding: 6px 8px; font-size: 0.75rem; }
+        .mcc-month-cluster { justify-content: space-between; }
+        .mcc-slot-row { grid-template-columns: 1fr; gap: 10px; padding: 13px 15px; }
         .mcc-slot-left { flex-direction: row; align-items: center; justify-content: space-between; width: 100%; }
+        .mcc-slot-field { flex-direction: column; gap: 2px; }
+        .mcc-slot-field.is-sticker-row { flex-direction: row; align-items: center; gap: 8px; }
+        .mcc-slot-field-lbl,
+        .mcc-reel-field-lbl { width: auto; }
+        .mcc-hook-line { flex-direction: column; gap: 2px; }
         .mcc-slot-right { justify-content: flex-end; }
-        .mcc-story-day-head, .mcc-reel-row { padding: 13px 15px; }
-        .mcc-story-slots-list { padding: 0 15px 8px; }
+        .mcc-story-day-head { padding: 14px 15px; }
+        .mcc-reel-head, .mcc-reel-body { padding: 14px 15px; }
+        .mcc-caption-toggle-wrap { padding: 11px 15px; }
+        .mcc-bp-head { padding: 12px 15px; flex-wrap: wrap; row-gap: 8px; }
+        .mcc-bp-head-trigger { flex-basis: auto; }
+        .mcc-bp-body { padding: 0 15px 18px; }
+        .mcc-story-slots-list { padding: 0; }
+        .mcc-week-group-head.is-week-break,
+        .mcc-week-group-head:not(:first-child) { margin-top: 22px; padding-top: 18px; }
         .mcc-preview-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
         .mcc-modal-backdrop { align-items: flex-start; padding: 10px; }
         .mcc-modal-panel { max-height: calc(100dvh - 20px); }
@@ -2365,12 +3114,18 @@
     }
     @media print {
         .no-print { display: none !important; }
-        .mcc-canvas, .mcc-month-surface, .mcc-list-surface {
+        .mcc-canvas, .mcc-month-surface, .mcc-list-surface, .mcc-bp-surface, .mcc-bp-callout, .mcc-bp-spec-card, .mcc-swatch-card, .mcc-campaign-callout, .mcc-reel-card, .mcc-reel-card.is-caption-open, .mcc-reel-card.is-caption-open .mcc-reel-head, .mcc-caption-toggle-wrap.is-open, .mcc-story-day-block, .mcc-story-day-block.is-open, .mcc-story-day-block.is-open .mcc-story-day-head, .mcc-story-slots-list {
             background: #ffffff !important;
             color: #111111 !important;
             border-color: #dddddd !important;
+            box-shadow: none !important;
         }
-        .mcc-title, .mcc-story-theme, .mcc-reel-title, .mcc-day-num, .mcc-slot-primary, .mcc-hook-line {
+        .mcc-slot-row.is-published,
+        .mcc-reel-card.is-published {
+            background: #f0fdf4 !important;
+            border-left-color: #10b981 !important;
+        }
+        .mcc-title, .mcc-story-theme, .mcc-reel-title, .mcc-day-num, .mcc-slot-copy-text, .mcc-slot-review-text, .mcc-slot-footage-text, .mcc-reel-visual-text, .mcc-reel-onscreen-text, .mcc-reel-pillar-badge, .mcc-hook-line, .mcc-bp-title, .mcc-bp-note-prose, .mcc-bp-kv-val, .mcc-bp-strong, .mcc-bp-mix-pct, .mcc-swatch-role, .mcc-swatch-hex-mono, .mcc-comp-id-mono, .mcc-campaign-title, .mcc-campaign-seg-text, .mcc-slot-type-pill, .mcc-stack-code-pill, .mcc-keyword-pill {
             color: #111111 !important;
         }
     }
@@ -2427,25 +3182,46 @@
         return clean.length > 14 ? clean.slice(0, 14) : clean;
     }
 
-    function nextInCycle(order, current) {
-        const idx = order.indexOf(String(current || '').toLowerCase());
-        return order[(idx + 1) % order.length];
+    const STORY_TYPE_LABELS = { 1: 'Hook', 2: 'Transformation', 3: 'Review', 4: 'Offer CTA', 5: 'Engagement' };
+
+    function storyTypeLabel(slotNum, explicitLabel) {
+        if (explicitLabel) return explicitLabel;
+        return STORY_TYPE_LABELS[Number(slotNum)] || `Story ${slotNum}`;
+    }
+
+    function reelPillarToneClass(pillar) {
+        const p = String(pillar || '').toLowerCase().trim();
+        if (!p) return 'is-pillar-default';
+        if (p.includes('transform')) return 'is-pillar-transformation';
+        if (p.includes('giveaway') || p.includes('offer') || p.includes('promo')) return 'is-pillar-giveaway';
+        if (p.includes('problem') || p.includes('edu') || p.includes('tutorial') || p.includes('tip')) return 'is-pillar-education';
+        if (p.includes('ugc') || p.includes('social proof') || p.includes('review') || p.includes('testimonial')) return 'is-pillar-ugc';
+        if (p.includes('luxury') || p.includes('asmr') || p.includes('aesthetic') || p.includes('ritual')) return 'is-pillar-luxury';
+        return 'is-pillar-default';
+    }
+
+    function normalizeSlotStatus(st) {
+        const s = String(st || 'pending').toLowerCase();
+        if (s === 'ready' || s === 'edited') return 'edited';
+        if (s === 'published') return 'published';
+        return 'pending';
     }
 
     function statusLabel(st) {
-        const s = String(st || 'pending').toLowerCase();
+        const s = normalizeSlotStatus(st);
         return s.charAt(0).toUpperCase() + s.slice(1);
     }
 
-    function updateBrandCounterDelta(deltaStoriesPublished) {
+    function updateStoriesTabCounterDelta(deltaStoriesPublished) {
         if (!deltaStoriesPublished) return;
-        const el = document.querySelector(`[data-brand-counter="${activeBrand}"]`);
+        const el = document.querySelector(`[data-stories-tab-counter="${activeBrand}"]`);
         if (!el) return;
-        const reelsTotal = Number(el.dataset.reelsTotal || 0);
         const storiesTotal = Number(el.dataset.storiesTotal || 0);
         const nextPub = Math.max(0, Number(el.dataset.storiesPub || 0) + deltaStoriesPublished);
         el.dataset.storiesPub = String(nextPub);
-        el.textContent = `${reelsTotal} Reels · ${nextPub}/${storiesTotal} Stories`;
+        if (storiesTotal > 0) {
+            el.textContent = `${nextPub}/${storiesTotal}`;
+        }
     }
 
     async function copyTextWithFeedback(text, btn) {
@@ -2493,21 +3269,23 @@
             if (!drawerEl) return;
             const willOpen = drawerEl.classList.contains('d-none');
             drawerEl.classList.toggle('d-none', !willOpen);
+            wrap.classList.toggle('is-open', willOpen);
+            capBtn.closest('.mcc-reel-card')?.classList.toggle('is-caption-open', willOpen);
             capBtn.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
             return;
         }
 
-        const slotCycleBtn = e.target.closest('.js-mcc-slot-cycle');
-        if (slotCycleBtn) {
+        const reelCoverBtn = e.target.closest('.js-mcc-reel-cover-toggle');
+        if (reelCoverBtn) {
             e.stopPropagation();
-            cycleSlotStatus(slotCycleBtn);
+            toggleReelCoverReady(reelCoverBtn);
             return;
         }
 
-        const reelCycleBtn = e.target.closest('.js-mcc-reel-cycle');
-        if (reelCycleBtn) {
+        const lightboxBtn = e.target.closest('.js-mcc-open-lightbox');
+        if (lightboxBtn) {
             e.stopPropagation();
-            cycleReelStatus(reelCycleBtn);
+            openVisualLightbox(lightboxBtn.dataset.lightboxSrc, lightboxBtn.dataset.lightboxCaption || '');
             return;
         }
 
@@ -2524,6 +3302,19 @@
                     showToast('Reel removed');
                 }
             });
+        }
+    });
+
+    document.addEventListener('change', (e) => {
+        const slotStatusSelect = e.target.closest('.js-mcc-slot-status-select');
+        if (slotStatusSelect) {
+            updateSlotStatus(slotStatusSelect);
+            return;
+        }
+
+        const statusSelect = e.target.closest('.js-mcc-reel-status-select');
+        if (statusSelect) {
+            updateReelStatus(statusSelect);
         }
     });
 
@@ -2567,20 +3358,20 @@
         });
     });
 
-    // Single-click cycling for Story Slots: Pending -> Ready -> Published -> Pending
-    async function cycleSlotStatus(btn) {
-        if (!canEdit || btn.disabled) return;
-        const url = btn.dataset.updateUrl;
-        const currentStatus = btn.dataset.status || 'pending';
-        const nextStatus = nextInCycle(SLOT_CYCLE, currentStatus);
+    // Interactive Story Slot Status Dropdown: Pending / Edited / Published
+    async function updateSlotStatus(selectEl) {
+        if (!canEdit || selectEl.disabled) return;
+        const url = selectEl.dataset.updateUrl;
+        const nextStatus = normalizeSlotStatus(selectEl.value);
+        const prevStatus = normalizeSlotStatus(selectEl.dataset.prevStatus || 'pending');
         if (!url) return;
 
-        const row = btn.closest('[data-slot-id]');
+        const row = selectEl.closest('[data-slot-id]');
         const slotId = row?.dataset.slotId;
         const slotDate = row?.dataset.slotDate;
-        const wasPublished = currentStatus === 'published';
+        const wasPublished = prevStatus === 'published';
 
-        btn.disabled = true;
+        selectEl.disabled = true;
         try {
             const res = await fetch(url, {
                 method: 'PATCH',
@@ -2595,26 +3386,26 @@
             const data = await res.json().catch(() => ({}));
             if (!res.ok || !data.ok) throw new Error(data.message || 'Unable to update story status.');
 
-            // Sync all matching pills (list view + drawer)
-            document.querySelectorAll(`[data-slot-id="${slotId}"] .js-mcc-slot-cycle`).forEach(pill => {
-                pill.dataset.status = nextStatus;
-                pill.classList.remove('is-pending', 'is-ready', 'is-published');
-                pill.classList.add(`is-${nextStatus}`);
-                const lbl = pill.querySelector('.js-pill-label');
-                if (lbl) lbl.textContent = statusLabel(nextStatus);
+            // Sync all matching dropdowns (list view + slide-over drawer)
+            document.querySelectorAll(`[data-slot-id="${slotId}"] .js-mcc-slot-status-select`).forEach(sel => {
+                sel.value = nextStatus;
+                sel.dataset.prevStatus = nextStatus;
+                sel.classList.remove('is-pending', 'is-edited', 'is-ready', 'is-published');
+                sel.classList.add(`is-${nextStatus}`);
             });
             document.querySelectorAll(`[data-slot-id="${slotId}"]`).forEach(el => {
                 el.dataset.slotStatus = nextStatus;
+                el.classList.toggle('is-published', nextStatus === 'published');
             });
 
             const nowPublished = nextStatus === 'published';
             if (wasPublished !== nowPublished) {
-                updateBrandCounterDelta(nowPublished ? 1 : -1);
+                updateStoriesTabCounterDelta(nowPublished ? 1 : -1);
             }
 
             if (data.story_day && slotDate) {
                 const pub = Number(data.story_day.published_count || 0);
-                const tot = Math.max(Number(data.story_day.total_slots || 0), storiesPerDay);
+                const tot = Number(data.story_day.total_slots || 0) || storiesPerDay;
                 if (dayDetailsMap[slotDate]) {
                     dayDetailsMap[slotDate].story_day = data.story_day;
                     dayDetailsMap[slotDate].stories_published = pub;
@@ -2635,24 +3426,25 @@
 
             showToast(`Story marked ${statusLabel(nextStatus)}`);
         } catch (err) {
+            selectEl.value = prevStatus;
             showToast(err?.message || 'Unable to update story');
         } finally {
-            btn.disabled = false;
+            selectEl.disabled = false;
         }
     }
 
-    // Single-click cycling for Reels: Pending -> Edited -> Published -> Pending
-    async function cycleReelStatus(btn) {
-        if (!canEdit || btn.disabled) return;
-        const url = btn.dataset.updateUrl;
-        const currentStatus = btn.dataset.status || 'pending';
-        const nextStatus = nextInCycle(REEL_CYCLE, currentStatus);
-        if (!url) return;
+    // Interactive Reel Status Dropdown (Pending / Edited / Published)
+    async function updateReelStatus(selectEl) {
+        if (!canEdit || selectEl.disabled) return;
+        const url = selectEl.dataset.updateUrl;
+        const nextStatus = selectEl.value;
+        const prevStatus = selectEl.dataset.prevStatus || 'pending';
+        if (!url || !nextStatus) return;
 
-        const row = btn.closest('[data-reel-id]');
-        const reelId = row?.dataset.reelId;
+        const card = selectEl.closest('[data-reel-id]');
+        const reelId = card?.dataset.reelId;
 
-        btn.disabled = true;
+        selectEl.disabled = true;
         try {
             const res = await fetch(url, {
                 method: 'PATCH',
@@ -2667,15 +3459,15 @@
             const data = await res.json().catch(() => ({}));
             if (!res.ok || !data.ok) throw new Error(data.message || 'Unable to update reel status.');
 
-            document.querySelectorAll(`[data-reel-id="${reelId}"] .js-mcc-reel-cycle`).forEach(pill => {
-                pill.dataset.status = nextStatus;
-                pill.classList.remove('is-pending', 'is-edited', 'is-published');
-                pill.classList.add(`is-${nextStatus}`);
-                const lbl = pill.querySelector('.js-pill-label');
-                if (lbl) lbl.textContent = statusLabel(nextStatus);
+            document.querySelectorAll(`[data-reel-id="${reelId}"] .js-mcc-reel-status-select`).forEach(sel => {
+                sel.value = nextStatus;
+                sel.dataset.prevStatus = nextStatus;
+                sel.classList.remove('is-pending', 'is-edited', 'is-published');
+                sel.classList.add(`is-${nextStatus}`);
             });
             document.querySelectorAll(`[data-reel-id="${reelId}"]`).forEach(el => {
                 el.dataset.reelStatus = nextStatus;
+                el.classList.toggle('is-published', nextStatus === 'published');
             });
 
             if (data.reel && data.reel.scheduled_date && dayDetailsMap[data.reel.scheduled_date]) {
@@ -2685,13 +3477,90 @@
             }
             showToast(`Reel marked ${statusLabel(nextStatus)}`);
         } catch (err) {
+            selectEl.value = prevStatus;
             showToast(err?.message || 'Unable to update reel');
+        } finally {
+            selectEl.disabled = false;
+        }
+    }
+
+    // Interactive Reel Cover Ready Toggle (independent of video status)
+    async function toggleReelCoverReady(btn) {
+        if (!canEdit || btn.disabled) return;
+        const url = btn.dataset.updateUrl;
+        const currentReady = btn.dataset.coverReady === '1';
+        const nextReady = !currentReady;
+        if (!url) return;
+
+        const card = btn.closest('[data-reel-id]');
+        const reelId = card?.dataset.reelId;
+
+        btn.disabled = true;
+        try {
+            const res = await fetch(url, {
+                method: 'PATCH',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Accept': 'application/json',
+                    'X-CSRF-TOKEN': csrfToken,
+                    'X-Requested-With': 'XMLHttpRequest',
+                },
+                body: JSON.stringify({ cover_ready: nextReady }),
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok || !data.ok) throw new Error(data.message || 'Unable to update cover status.');
+
+            document.querySelectorAll(`[data-reel-id="${reelId}"] .js-mcc-reel-cover-toggle`).forEach(pill => {
+                pill.dataset.coverReady = nextReady ? '1' : '0';
+                pill.setAttribute('aria-pressed', nextReady ? 'true' : 'false');
+                pill.classList.toggle('is-ready', nextReady);
+                const icon = pill.querySelector('.js-cover-icon');
+                const lbl = pill.querySelector('.js-cover-label');
+                if (icon) icon.textContent = nextReady ? '✓' : '○';
+                if (lbl) lbl.textContent = nextReady ? 'Cover Ready' : 'Cover';
+            });
+            document.querySelectorAll(`[data-reel-id="${reelId}"]`).forEach(el => {
+                el.dataset.reelCoverReady = nextReady ? '1' : '0';
+            });
+
+            if (data.reel && data.reel.scheduled_date && dayDetailsMap[data.reel.scheduled_date]) {
+                const list = dayDetailsMap[data.reel.scheduled_date].reels || [];
+                const idx = list.findIndex(r => String(r.id) === String(reelId));
+                if (idx >= 0) list[idx] = data.reel;
+            }
+            showToast(nextReady ? 'Cover marked ready' : 'Cover marked pending');
+        } catch (err) {
+            showToast(err?.message || 'Unable to update cover status');
         } finally {
             btn.disabled = false;
         }
     }
 
-    // Day Detail Slide-Over Drawer (Minimalist + Single-Click Cycling Pills)
+    // Visual Reference Lightbox
+    const visualLightbox = document.getElementById('mccVisualLightbox');
+    const lightboxImg = document.getElementById('mccLightboxImg');
+    const lightboxCaption = document.getElementById('mccLightboxCaption');
+
+    function openVisualLightbox(src, caption) {
+        if (!visualLightbox || !lightboxImg || !src) return;
+        lightboxImg.src = src;
+        if (lightboxCaption) {
+            lightboxCaption.textContent = caption || '';
+            lightboxCaption.classList.toggle('d-none', !caption);
+        }
+        visualLightbox.classList.remove('d-none');
+    }
+
+    function closeVisualLightbox() {
+        visualLightbox?.classList.add('d-none');
+    }
+
+    document.getElementById('mccCloseLightboxBtn')?.addEventListener('click', closeVisualLightbox);
+    visualLightbox?.addEventListener('click', (e) => {
+        if (e.target === visualLightbox) closeVisualLightbox();
+    });
+
+    // Day Detail Slide-Over Drawer (Minimalist + Interactive Controls)
     const drawer = document.getElementById('mccDayDrawer');
     const drawerBackdrop = document.getElementById('mccDayDrawerBackdrop');
     const drawerTitle = document.getElementById('mccDrawerDateTitle');
@@ -2706,26 +3575,39 @@
         const reelsHtml = (cell.reels || []).length > 0
             ? cell.reels.map(r => {
                 const st = r.status || 'pending';
+                const cReady = Boolean(r.cover_ready);
+                const pillarTone = reelPillarToneClass(r.pillar);
                 const lockup = [r.cover_lockup_category, r.cover_lockup_title].filter(Boolean).join(' · ');
                 return `
-                    <div class="py-3" style="border-bottom:1px solid rgba(255,255,255,0.06);" data-reel-id="${r.id}" data-reel-status="${escapeHtml(st)}">
+                    <div class="mcc-drawer-reel-row ${st === 'published' ? 'is-published' : ''}" data-reel-id="${r.id}" data-reel-status="${escapeHtml(st)}" data-reel-cover-ready="${cReady ? '1' : '0'}">
                         <div class="d-flex align-items-center justify-content-between gap-2 flex-wrap mb-2">
                             <div class="d-flex align-items-center gap-2 flex-wrap">
-                                ${r.pillar ? `<span class="mcc-muted-pill is-rose">${escapeHtml(r.pillar)}</span>` : ''}
+                                ${r.pillar ? `<span class="mcc-reel-pillar-badge ${pillarTone}">${escapeHtml(r.pillar)}</span>` : ''}
                                 <strong style="color:#f8efe6; font-size:0.9rem;">${escapeHtml(r.service_or_topic || 'Scheduled Reel')}</strong>
                             </div>
-                            <button type="button" class="mcc-cycle-pill js-mcc-reel-cycle is-${escapeHtml(st)}"
-                                    data-update-url="${escapeHtml(r.update_url)}" data-status="${escapeHtml(st)}" ${canEdit ? '' : 'disabled'}>
-                                <span class="mcc-status-dot"></span>
-                                <span class="js-pill-label">${escapeHtml(statusLabel(st))}</span>
-                            </button>
+                            <div class="d-flex align-items-center gap-2 flex-wrap">
+                                <button type="button" class="mcc-cover-toggle js-mcc-reel-cover-toggle ${cReady ? 'is-ready' : ''}"
+                                        data-update-url="${escapeHtml(r.update_url)}" data-cover-ready="${cReady ? '1' : '0'}"
+                                        aria-pressed="${cReady ? 'true' : 'false'}" ${canEdit ? '' : 'disabled'}>
+                                    <span class="js-cover-icon">${cReady ? '✓' : '○'}</span>
+                                    <span class="js-cover-label">${cReady ? 'Cover Ready' : 'Cover'}</span>
+                                </button>
+                                <select class="mcc-reel-status-select js-mcc-reel-status-select is-${escapeHtml(st)}"
+                                        data-update-url="${escapeHtml(r.update_url)}" data-prev-status="${escapeHtml(st)}" ${canEdit ? '' : 'disabled'}>
+                                    <option value="pending" ${st === 'pending' ? 'selected' : ''}>Pending</option>
+                                    <option value="edited" ${st === 'edited' ? 'selected' : ''}>Edited</option>
+                                    <option value="published" ${st === 'published' ? 'selected' : ''}>Published</option>
+                                </select>
+                            </div>
                         </div>
-                        ${r.hook_visual ? `<div class="mcc-hook-line mb-1"><span class="mcc-hook-key">V:</span><span>${escapeHtml(r.hook_visual)}</span></div>` : ''}
-                        ${r.hook_text ? `<div class="mcc-hook-line mb-1"><span class="mcc-hook-key is-champagne">T:</span><span>${escapeHtml(r.hook_text)}</span></div>` : ''}
+                        <div class="mcc-reel-hooks">
+                            ${r.hook_visual ? `<div class="mcc-hook-line"><span class="mcc-reel-field-lbl is-visual">Visual</span><span class="mcc-reel-visual-text">${escapeHtml(r.hook_visual)}</span></div>` : ''}
+                            ${r.hook_text ? `<div class="mcc-hook-line"><span class="mcc-reel-field-lbl is-onscreen">On-Screen</span><span class="mcc-reel-onscreen-text">${escapeHtml(r.hook_text)}</span></div>` : ''}
+                        </div>
                         <div class="mcc-reel-meta-row mt-2">
-                            ${r.asset_filename ? `<span class="mcc-meta-tag"><i class="bx bx-film"></i> ${escapeHtml(r.asset_filename)}</span>` : ''}
-                            ${lockup ? `<span class="mcc-meta-tag is-champagne"><i class="bx bx-image"></i> ${escapeHtml(lockup)}</span>` : ''}
-                            ${r.dm_cta ? `<span class="mcc-meta-tag is-rose"><i class="bx bx-message-rounded-dots"></i> ${escapeHtml(r.dm_cta)}</span>` : ''}
+                            ${r.asset_filename ? `<span class="mcc-meta-quiet"><i class="bx bx-film"></i><span>${escapeHtml(r.asset_filename)}</span></span>` : ''}
+                            ${lockup ? `<span class="mcc-meta-quiet is-champagne"><i class="bx bx-image"></i><span>${escapeHtml(lockup)}</span></span>` : ''}
+                            ${r.dm_cta ? `<span class="mcc-meta-quiet is-rose"><i class="bx bx-message-rounded-dots"></i><span>${escapeHtml(r.dm_cta)}</span></span>` : ''}
                         </div>
                         ${r.full_caption ? `
                             <div class="mcc-caption-toggle-wrap mt-2">
@@ -2761,36 +3643,35 @@
 
         const slotsHtml = slots.length > 0
             ? slots.map(s => {
-                const st = s.status || 'pending';
+                const st = normalizeSlotStatus(s.status);
                 const tpl = formatTemplateBadge(s.template_code);
-                const primary = s.on_screen_copy || s.review_or_proof || s.footage_notes || '';
-                const isReview = !s.on_screen_copy && Boolean(s.review_or_proof);
-                const subFootage = s.on_screen_copy && s.footage_notes ? s.footage_notes : '';
+                const sType = storyTypeLabel(s.slot_number, s.slot_type);
+                const copyPayload = s.on_screen_copy || s.review_or_proof || s.footage_notes || '';
                 return `
-                    <div class="py-3" style="border-bottom:1px solid rgba(255,255,255,0.06);" data-slot-id="${s.id}" data-slot-date="${escapeHtml(dateStr)}" data-slot-status="${escapeHtml(st)}">
-                        <div class="d-flex align-items-center justify-content-between gap-2 mb-2">
+                    <div class="mcc-drawer-slot-row ${st === 'published' ? 'is-published' : ''}" data-slot-id="${s.id}" data-slot-date="${escapeHtml(dateStr)}" data-slot-status="${escapeHtml(st)}">
+                        <div class="d-flex align-items-center justify-content-between gap-2 mb-2 flex-wrap">
                             <div class="d-flex align-items-center gap-2 flex-wrap">
                                 <span class="mcc-slot-code mcc-num">S${s.slot_number}</span>
                                 ${s.scheduled_time ? `<span class="mcc-slot-time mcc-num">${escapeHtml(s.scheduled_time)}</span>` : ''}
                                 ${tpl ? `<span class="mcc-tpl-badge mcc-num" title="${escapeHtml(s.template_code || '')}">${escapeHtml(tpl)}</span>` : ''}
+                                <span class="mcc-slot-type-pill is-s${s.slot_number}">${escapeHtml(sType)}</span>
                             </div>
                             <div class="d-flex align-items-center gap-2">
-                                ${primary ? `<button type="button" class="mcc-icon-copy js-mcc-copy" data-copy-text="${escapeHtml(primary)}" title="Copy story text"><i class="bx bx-copy"></i></button>` : ''}
-                                <button type="button" class="mcc-cycle-pill js-mcc-slot-cycle is-${escapeHtml(st)}"
-                                        data-update-url="${escapeHtml(s.update_url)}" data-status="${escapeHtml(st)}" ${canEdit ? '' : 'disabled'}>
-                                    <span class="mcc-status-dot"></span>
-                                    <span class="js-pill-label">${escapeHtml(statusLabel(st))}</span>
-                                </button>
+                                ${copyPayload ? `<button type="button" class="mcc-icon-copy js-mcc-copy" data-copy-text="${escapeHtml(copyPayload)}" title="Copy story text"><i class="bx bx-copy"></i></button>` : ''}
+                                <select class="mcc-reel-status-select js-mcc-slot-status-select is-${escapeHtml(st)}"
+                                        data-update-url="${escapeHtml(s.update_url)}" data-prev-status="${escapeHtml(st)}" ${canEdit ? '' : 'disabled'}>
+                                    <option value="pending" ${st === 'pending' ? 'selected' : ''}>Pending</option>
+                                    <option value="edited" ${st === 'edited' ? 'selected' : ''}>Edited</option>
+                                    <option value="published" ${st === 'published' ? 'selected' : ''}>Published</option>
+                                </select>
                             </div>
                         </div>
-                        ${primary ? `<div class="mcc-slot-primary ${isReview ? 'is-review' : ''}">${isReview ? '<span class="mcc-review-star">&#9733;</span>' : ''}${escapeHtml(primary)}</div>` : ''}
-                        ${(s.on_screen_copy && s.review_or_proof) ? `<div class="mcc-slot-sub is-review-sub mt-1"><span class="mcc-review-star">&#9733;</span><span>${escapeHtml(s.review_or_proof)}</span></div>` : ''}
-                        ${(subFootage || s.sticker_or_cta) ? `
-                            <div class="mcc-slot-sub mt-1">
-                                ${subFootage ? `<span class="mcc-slot-footage">${escapeHtml(subFootage)}</span>` : ''}
-                                ${s.sticker_or_cta ? `<span class="mcc-sticker-pill">Sticker: ${escapeHtml(s.sticker_or_cta)}</span>` : ''}
-                            </div>
-                        ` : ''}
+                        <div class="mcc-slot-center">
+                            ${s.on_screen_copy ? `<div class="mcc-slot-field"><span class="mcc-slot-field-lbl is-copy">Copy</span><span class="mcc-slot-copy-text">${escapeHtml(s.on_screen_copy)}</span></div>` : ''}
+                            ${s.review_or_proof ? `<div class="mcc-slot-review-block"><span class="mcc-slot-field-lbl is-review">Review</span><span class="mcc-slot-review-text">${escapeHtml(s.review_or_proof)}</span></div>` : ''}
+                            ${s.footage_notes ? `<div class="mcc-slot-field"><span class="mcc-slot-field-lbl is-footage">Footage</span><span class="mcc-slot-footage-text">${escapeHtml(s.footage_notes)}</span></div>` : ''}
+                            ${s.sticker_or_cta ? `<div class="mcc-slot-field is-sticker-row"><span class="mcc-slot-field-lbl is-sticker">Sticker</span><span class="mcc-sticker-pill">${escapeHtml(s.sticker_or_cta)}</span></div>` : ''}
+                        </div>
                     </div>
                 `;
             }).join('')
@@ -3314,16 +4195,20 @@
     });
     @endif
 
-    // Collapsible Blueprint Panels (Brand Creative Bible & Story Blueprint) + Internal Sub-Tabs
+    // Collapsible Blueprint Panels (Creative Bible & Story Blueprint — Collapsed by Default) + Underline Sub-Tabs
     document.querySelectorAll('.js-mcc-bp-collapse').forEach(btn => {
         btn.addEventListener('click', () => {
             const panel = btn.closest('.mcc-bp-surface');
             const body = panel?.querySelector('.mcc-bp-body');
-            if (!body) return;
-            const willHide = !body.classList.contains('d-none');
-            body.classList.toggle('d-none', willHide);
-            btn.setAttribute('aria-expanded', willHide ? 'false' : 'true');
-            btn.textContent = willHide ? 'Expand' : 'Collapse';
+            if (!panel || !body) return;
+            const willOpen = body.classList.contains('d-none');
+            body.classList.toggle('d-none', !willOpen);
+            panel.classList.toggle('is-open', willOpen);
+            panel.querySelectorAll('.js-mcc-bp-collapse').forEach(ctrl => {
+                ctrl.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+            });
+            const lbl = panel.querySelector('.js-bp-toggle-label');
+            if (lbl) lbl.textContent = willOpen ? 'Collapse' : 'Expand';
         });
     });
 
@@ -3342,6 +4227,7 @@
 
     document.addEventListener('keydown', (e) => {
         if (e.key !== 'Escape') return;
+        if (visualLightbox && !visualLightbox.classList.contains('d-none')) { closeVisualLightbox(); return; }
         @if ($isAdmin)
         if (deletePlanModal && !deletePlanModal.classList.contains('d-none')) { closeDeletePlanModal(); return; }
         @endif

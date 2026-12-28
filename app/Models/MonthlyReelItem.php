@@ -35,6 +35,7 @@ class MonthlyReelItem extends Model
         'cover_image_notes',
         'cover_lockup_category',
         'cover_lockup_title',
+        'cover_ready',
         'live_url',
         'status',
         'published_at',
@@ -44,6 +45,7 @@ class MonthlyReelItem extends Model
 
     protected $casts = [
         'day_number' => 'integer',
+        'cover_ready' => 'boolean',
         'published_at' => 'datetime',
         'import_id' => 'integer',
         'updated_by' => 'integer',

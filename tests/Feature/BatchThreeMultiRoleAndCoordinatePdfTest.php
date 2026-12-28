@@ -903,7 +903,7 @@ HTML;
         $resp->assertSee('Auto-Detect (Recommended)')
             ->assertSee('Expand All')
             ->assertSee('DM: HAIR')
-            ->assertSee('js-mcc-slot-cycle', false)
+            ->assertSee('js-mcc-slot-status-select', false)
             ->assertDontSee('Stack: 1A 2A 3A 4A 5A');
     }
 }

@@ -2253,12 +2253,14 @@ class ContentCalendarController extends Controller
                     } elseif ($existingReel && $importMode === 'replace') {
                         $existingReel->update(array_merge($reelAttrs, [
                             'status' => MonthlyReelItem::STATUS_PENDING,
+                            'cover_ready' => false,
                             'published_at' => null,
                             'live_url' => null,
                         ]));
                     } else {
                         MonthlyReelItem::create(array_merge($reelAttrs, [
                             'status' => MonthlyReelItem::STATUS_PENDING,
+                            'cover_ready' => false,
                             'published_at' => null,
                         ]));
                     }
@@ -2402,7 +2404,7 @@ class ContentCalendarController extends Controller
             $storyDay->update($dayUpdates);
         }
 
-        $status = $validated['status'] ?? MonthlyStorySlot::STATUS_PENDING;
+        $status = MonthlyStorySlot::normalizedStatus($validated['status'] ?? MonthlyStorySlot::STATUS_PENDING);
         $slot = MonthlyStorySlot::updateOrCreate(
             [
                 'monthly_story_day_id' => $storyDay->id,
@@ -2463,9 +2465,14 @@ class ContentCalendarController extends Controller
             }
         }
 
+        if (array_key_exists('cover_ready', $validated)) {
+            $updates['cover_ready'] = $request->boolean('cover_ready');
+        }
+
         if (array_key_exists('status', $validated)) {
-            $updates['status'] = $validated['status'];
-            $updates['published_at'] = $validated['status'] === MonthlyStorySlot::STATUS_PUBLISHED
+            $normalizedStatus = MonthlyStorySlot::normalizedStatus($validated['status']);
+            $updates['status'] = $normalizedStatus;
+            $updates['published_at'] = $normalizedStatus === MonthlyStorySlot::STATUS_PUBLISHED
                 ? ($slot->published_at ?? now(ContentCalendarBrand::timezone($slot->brand)))
                 : null;
         }
@@ -2530,6 +2537,7 @@ class ContentCalendarController extends Controller
             'cover_image_notes' => ['nullable', 'string', 'max:2000'],
             'cover_lockup_category' => ['nullable', 'string', 'max:120'],
             'cover_lockup_title' => ['nullable', 'string', 'max:255'],
+            'cover_ready' => ['nullable', 'boolean'],
             'live_url' => ['nullable', 'string', 'max:2048'],
             'status' => ['nullable', Rule::in(array_keys(MonthlyReelItem::STATUSES))],
         ]);
@@ -2554,6 +2562,7 @@ class ContentCalendarController extends Controller
             'cover_image_notes' => filled($validated['cover_image_notes'] ?? null) ? trim((string) $validated['cover_image_notes']) : null,
             'cover_lockup_category' => filled($validated['cover_lockup_category'] ?? null) ? trim((string) $validated['cover_lockup_category']) : null,
             'cover_lockup_title' => filled($validated['cover_lockup_title'] ?? null) ? trim((string) $validated['cover_lockup_title']) : null,
+            'cover_ready' => $request->boolean('cover_ready'),
             'live_url' => $liveUrl,
             'status' => $status,
             'published_at' => $status === MonthlyReelItem::STATUS_PUBLISHED ? now(ContentCalendarBrand::timezone($brand)) : null,
@@ -2588,6 +2597,7 @@ class ContentCalendarController extends Controller
             'cover_image_notes' => ['sometimes', 'nullable', 'string', 'max:2000'],
             'cover_lockup_category' => ['sometimes', 'nullable', 'string', 'max:120'],
             'cover_lockup_title' => ['sometimes', 'nullable', 'string', 'max:255'],
+            'cover_ready' => ['sometimes', 'boolean'],
             'live_url' => ['sometimes', 'nullable', 'string', 'max:2048'],
             'status' => ['sometimes', Rule::in(array_keys(MonthlyReelItem::STATUSES))],
         ]);
@@ -2618,6 +2628,10 @@ class ContentCalendarController extends Controller
                 }
                 $updates['live_url'] = $norm;
             }
+        }
+
+        if (array_key_exists('cover_ready', $validated)) {
+            $updates['cover_ready'] = $request->boolean('cover_ready');
         }
 
         if (array_key_exists('status', $validated)) {
@@ -2944,6 +2958,7 @@ class ContentCalendarController extends Controller
             'brand' => $slot->brand,
             'scheduled_date' => $slot->dateString(),
             'slot_number' => (int) $slot->slot_number,
+            'slot_type' => MonthlyStorySlot::typeLabelForSlot((int) $slot->slot_number),
             'scheduled_time' => $slot->scheduled_time,
             'template_code' => $slot->template_code,
             'footage_notes' => $slot->footage_notes,
@@ -2952,7 +2967,7 @@ class ContentCalendarController extends Controller
             'sticker_or_cta' => $slot->sticker_or_cta,
             'dm_keyword' => $slot->dm_keyword,
             'phase' => $slot->phase,
-            'status' => $slot->status ?: MonthlyStorySlot::STATUS_PENDING,
+            'status' => MonthlyStorySlot::normalizedStatus($slot->status),
             'published_at' => optional($slot->published_at)->toIso8601String(),
             'update_url' => route('kpi.content-calendar.monthly.stories.update', $slot),
             'destroy_url' => route('kpi.content-calendar.monthly.stories.destroy', $slot),
@@ -2987,6 +3002,7 @@ class ContentCalendarController extends Controller
             'cover_image_notes' => $reel->cover_image_notes,
             'cover_lockup_category' => $reel->cover_lockup_category,
             'cover_lockup_title' => $reel->cover_lockup_title,
+            'cover_ready' => (bool) ($reel->cover_ready ?? false),
             'live_url' => $reel->live_url,
             'status' => $reel->status ?: MonthlyReelItem::STATUS_PENDING,
             'published_at' => optional($reel->published_at)->toIso8601String(),

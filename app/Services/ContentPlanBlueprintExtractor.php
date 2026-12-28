@@ -24,26 +24,36 @@ class ContentPlanBlueprintExtractor
     /**
      * Extract full Reels + Editorial Moodboard blueprint sections.
      *
+     * @param  list<list<array{x: float, y: float, text: string}>>  $pagesTokens
      * @return array<string, mixed>
      */
-    public function extractReelsBlueprint(string $visualText, string $streamText = ''): array
+    public function extractReelsBlueprint(string $visualText, string $streamText = '', array $pagesTokens = []): array
     {
         $primary = $this->normalizeBlueprintText($visualText);
         $secondary = $streamText !== '' ? $this->normalizeBlueprintText($streamText) : '';
         $combined = $primary !== '' ? $primary : $secondary;
 
         [$title, $subtitle] = $this->extractTitleAndSubtitle($combined);
+        if (($title === null || $subtitle === null) && $secondary !== '' && $secondary !== $combined) {
+            [$sTitle, $sSub] = $this->extractTitleAndSubtitle($secondary);
+            $title = $title ?? $sTitle;
+            $subtitle = $subtitle ?? $sSub;
+        }
+
         $compliance = $this->extractComplianceStandard($primary)
             ?? ($secondary !== '' ? $this->extractComplianceStandard($secondary) : null);
 
-        $pillars = $this->extractPillarArchitecture($primary);
+        $pillars = ! empty($pagesTokens) ? $this->extractPillarsFromCoordinatePages($pagesTokens) : [];
+        if (empty($pillars)) {
+            $pillars = $this->extractPillarArchitecture($primary);
+        }
         if (empty($pillars) && $secondary !== '') {
             $pillars = $this->extractPillarArchitecture($secondary);
         }
 
-        $moodboard = $this->extractEditorialMoodboard($primary);
+        $moodboard = $this->extractEditorialMoodboard($primary, $pagesTokens);
         if ($secondary !== '') {
-            $secMood = $this->extractEditorialMoodboard($secondary);
+            $secMood = $this->extractEditorialMoodboard($secondary, []);
             $moodboard = $this->mergeMoodboardData($moodboard, $secMood);
         }
 
@@ -63,9 +73,10 @@ class ContentPlanBlueprintExtractor
     /**
      * Extract full Unified 30-Day 5-Story Daily Plan blueprint sections.
      *
+     * @param  list<list<array{x: float, y: float, text: string}>>  $pagesTokens
      * @return array<string, mixed>
      */
-    public function extractStoriesBlueprint(string $visualText, string $streamText = ''): array
+    public function extractStoriesBlueprint(string $visualText, string $streamText = '', array $pagesTokens = []): array
     {
         $primary = $this->normalizeBlueprintText($visualText);
         $secondary = $streamText !== '' ? $this->normalizeBlueprintText($streamText) : '';
@@ -76,7 +87,10 @@ class ContentPlanBlueprintExtractor
         $campaignBanner = $this->extractCampaignBanner($primary)
             ?? ($secondary !== '' ? $this->extractCampaignBanner($secondary) : null);
 
-        $weeklyRotation = $this->extractWeeklyMasterRotation($primary);
+        $weeklyRotation = ! empty($pagesTokens) ? $this->extractWeeklyMasterRotationFromCoordinatePages($pagesTokens) : [];
+        if (count($weeklyRotation) < 5) {
+            $weeklyRotation = $this->extractWeeklyMasterRotation($primary);
+        }
         if (count($weeklyRotation) < 5 && $secondary !== '') {
             $secRot = $this->extractWeeklyMasterRotation($secondary);
             if (count($secRot) > count($weeklyRotation)) {
@@ -89,7 +103,10 @@ class ContentPlanBlueprintExtractor
             $weeklyThemes = $this->extractWeeklyThemes($secondary);
         }
 
-        $templateRef = $this->extractTemplateReference($primary);
+        $templateRef = ! empty($pagesTokens) ? $this->extractTemplateReferenceFromCoordinatePages($pagesTokens) : [];
+        if (count($templateRef) < 5) {
+            $templateRef = $this->extractTemplateReference($primary);
+        }
         if (count($templateRef) < 5 && $secondary !== '') {
             $secRef = $this->extractTemplateReference($secondary);
             if (count($secRef) > count($templateRef)) {
@@ -265,29 +282,76 @@ class ContentPlanBlueprintExtractor
     protected function extractTitleAndSubtitle(string $text): array
     {
         $lines = array_values(array_filter(array_map('trim', explode("\n", $text)), static fn (string $l): bool => $l !== ''));
-        $title = null;
-        $subtitle = null;
+        $stopRx = '/^(?:Part\s*1\b|Section\s*1\b|1\s*[.:\-)]\s*(?:Content\s+Pillar|Weekly\s+Master)|Compliance\b|Active\s+Campaign|Giveaway\s*(?:Banner|Campaign|Rules))/i';
 
-        foreach (array_slice($lines, 0, 8) as $idx => $line) {
-            if ($title === null && mb_strlen($line) >= 8 && ! preg_match('/^(?:Page\s+\d+|\d+\/\d+)$/i', $line)) {
-                $title = mb_substr($line, 0, 250);
+        // Collect clean header lines before the first body section/box
+        $headerLines = [];
+        foreach (array_slice($lines, 0, 10) as $line) {
+            if (preg_match($stopRx, $line)) {
+                break;
+            }
+            if (preg_match('/^(?:Page\s+\d+|\d+\/\d+)$/i', $line)) {
                 continue;
             }
-            if ($title !== null && $subtitle === null
-                && ! preg_match('/^(?:Part\s*1\b|Section\s*1\b|1\.\s+|Compliance\s+Standard|Active\s+Campaign|Giveaway)/i', $line)
-                && mb_strlen($line) >= 8) {
-                $subtitle = mb_substr($line, 0, 480);
-                break;
+            $headerLines[] = $line;
+        }
+
+        if (empty($headerLines)) {
+            return [null, null];
+        }
+
+        $startIdx = 0;
+        // Skip an ALL-CAPS brand/location eyebrow line (e.g. "LALEEN BEAUTY SALON · OLD AIRPORT & AL WAKRAH, DOHA")
+        // when followed by a real document title line containing lowercase letters.
+        if (count($headerLines) >= 2
+            && preg_match('/[A-Z]/', $headerLines[0]) === 1
+            && preg_match('/[a-z]/', $headerLines[0]) === 0
+            && ! preg_match('/(?:Reel\s+Content\s+Plan|Story\s+(?:Daily\s+)?Content\s+Plan|Moodboard)/i', $headerLines[0])
+            && preg_match('/[a-z]/', $headerLines[1]) === 1) {
+            $startIdx = 1;
+        }
+
+        $title = $headerLines[$startIdx] ?? null;
+        $cursor = $startIdx + 1;
+
+        // Rejoin a 2-line wrapped display title (e.g. "30-Day Reel Content Plan & Editorial" + "Moodboard")
+        if ($title !== null && isset($headerLines[$cursor])) {
+            $nextLine = $headerLines[$cursor];
+            $nextWordCount = count(preg_split('/\s+/', $nextLine) ?: []);
+            $looksLikeTitleContinuation = (
+                $nextWordCount <= 3
+                && ! str_contains($nextLine, '·')
+                && ! str_contains($nextLine, '+')
+                && ! preg_match('/^(?:Doha|Pakistan|Branches|Offer-Free)/i', $nextLine)
+                && (
+                    preg_match('/(?:Editorial|Content|Daily|Monthly|Creative|&|and|-)$/i', $title) === 1
+                    || preg_match('/^(?:Moodboard|Plan|Bible|Calendar|Strategy|Schedule|Guide)$/i', $nextLine) === 1
+                )
+            );
+            if ($looksLikeTitleContinuation) {
+                $title = trim($title . ' ' . $nextLine);
+                $cursor++;
             }
         }
 
-        return [$title, $subtitle];
+        $subtitleParts = [];
+        for ($i = $cursor; $i < count($headerLines); $i++) {
+            $subtitleParts[] = $headerLines[$i];
+        }
+        $subtitle = ! empty($subtitleParts)
+            ? trim(preg_replace('/\s+/', ' ', implode(' ', $subtitleParts)) ?? '')
+            : null;
+
+        return [
+            $title !== null ? mb_substr($title, 0, 250) : null,
+            $subtitle !== null && $subtitle !== '' ? mb_substr($subtitle, 0, 480) : null,
+        ];
     }
 
     protected function extractComplianceStandard(string $text): ?string
     {
         if (preg_match(
-            '/(?:^|\n)\s*(?:(?:\d+\.\s*)?(?:Brand\s+|Execution\s+)?Compliance\s+Standard(?:\s*[:\-])?)\s*\n?(.+?)(?=(?:\n\s*(?:Part\s*[12]\b|Section\s*[12]\b|1\s*[.:\-)]\s*(?:Content\s+Pillar|Pillar\s+Architecture)|2\s*[.:\-)]\s*Finalized\s+Reel))|$)/isu',
+            '/(?:^|\n)\s*(?:(?:\d+\.\s*)?(?:Brand\s+|Execution\s+)?Compliance(?:\s*(?:&|and)\s*[A-Za-z]+)?\s+Standard(?:\s*[:\-])?)\s*\n?(.+?)(?=(?:\n\s*(?:Part\s*[12]\b|Section\s*[12]\b|1\s*[.:\-)]\s*(?:Content\s+Pillar|Pillar\s+Architecture)|2\s*[.:\-)]\s*Finalized\s+Reel))|$)/isu',
             $text,
             $m
         )) {
@@ -298,6 +362,122 @@ class ContentPlanBlueprintExtractor
         }
 
         return null;
+    }
+
+    /**
+     * Coordinate-aware extractor for Part 1: Content Pillar Architecture (`Content Pillar | Mix | Reels / Mo | Funnel Role`).
+     * Cleanly reconstructs wrapped 2-line pillar names (e.g. `Problem-Solving &\nEducation`, `Luxury Aesthetic &\nASMR`)
+     * and preserves exact spacing (`9 Reels`, `7 Reels`, `6 Reels`, `3 Reels`).
+     *
+     * @param  list<list<array{x: float, y: float, text: string}>>  $pagesTokens
+     * @return list<array{pillar: string, mix: string, reels_per_month: string, funnel_role: string}>
+     */
+    protected function extractPillarsFromCoordinatePages(array $pagesTokens): array
+    {
+        $rows = [];
+
+        foreach ($pagesTokens as $tokens) {
+            $lines = $this->groupTokensToVisualLines($tokens);
+            $lineCount = count($lines);
+            $headerIdx = null;
+            $colXs = null;
+
+            for ($i = 0; $i < $lineCount; $i++) {
+                $lineToks = $lines[$i]['tokens'];
+                $anchors = [];
+                foreach ($lineToks as $tok) {
+                    $t = trim($tok['text']);
+                    if (! isset($anchors['pillar']) && preg_match('/^(?:Content\s+Pillar|Pillar)\b/i', $t)) {
+                        $anchors['pillar'] = $tok['x'];
+                    } elseif (! isset($anchors['mix']) && preg_match('/^Mix(?:\s*%)?$/i', $t)) {
+                        $anchors['mix'] = $tok['x'];
+                    } elseif (! isset($anchors['reels']) && preg_match('/^Reels\s*\/\s*Mo/i', $t)) {
+                        $anchors['reels'] = $tok['x'];
+                    } elseif (! isset($anchors['role']) && preg_match('/^(?:Funnel\s+Role|Primary\s+Footage|Role)/i', $t)) {
+                        $anchors['role'] = $tok['x'];
+                    }
+                }
+                if (isset($anchors['pillar'], $anchors['mix']) && (isset($anchors['reels']) || isset($anchors['role']))) {
+                    asort($anchors);
+                    $headerIdx = $i;
+                    $colXs = $anchors;
+                    break;
+                }
+            }
+
+            if ($headerIdx === null || $colXs === null) {
+                continue;
+            }
+
+            $roleOrder = array_keys($colXs);
+            $xs = array_values($colXs);
+            $bounds = [-INF];
+            for ($c = 1; $c < count($xs); $c++) {
+                $bounds[] = max($xs[$c - 1] + 5.0, $xs[$c] - 8.0);
+            }
+
+            $current = null;
+            for ($i = $headerIdx + 1; $i < $lineCount; $i++) {
+                $lineText = trim($lines[$i]['text']);
+                if ($lineText === '' || $this->isFooterOrPageNumber($lineText)) {
+                    continue;
+                }
+                if (preg_match('/^(?:Part\s*2\b|Section\s*2\b|2\s*[.:\-)]\s*Finalized\s+Reel|Finalized\s+Reel\s+Calendar|Total\b)/i', $lineText)) {
+                    break;
+                }
+
+                $cells = array_fill_keys($roleOrder, []);
+                foreach ($lines[$i]['tokens'] as $tok) {
+                    $cIdx = 0;
+                    for ($c = 1; $c < count($bounds); $c++) {
+                        if ($tok['x'] >= $bounds[$c]) {
+                            $cIdx = $c;
+                        }
+                    }
+                    $cells[$roleOrder[$cIdx]][] = trim($tok['text']);
+                }
+
+                $cPillar = trim(implode(' ', $cells['pillar'] ?? []));
+                $cMix = trim(implode(' ', $cells['mix'] ?? []));
+                $cReels = trim(implode(' ', $cells['reels'] ?? []));
+                $cRole = trim(implode(' ', $cells['role'] ?? []));
+
+                if (preg_match('/^(\d{1,3}%)$/', $cMix, $mm)) {
+                    if ($current !== null) {
+                        $rows[] = $current;
+                    }
+                    $current = [
+                        'pillar' => $cPillar,
+                        'mix' => $mm[1],
+                        'reels_per_month' => trim(preg_replace('/\s+/', ' ', $cReels) ?? $cReels),
+                        'funnel_role' => $cRole,
+                    ];
+                } elseif ($current !== null) {
+                    if ($cPillar !== '') {
+                        $current['pillar'] = $this->joinWrappedText($current['pillar'], $cPillar);
+                    }
+                    if ($cReels !== '' && $current['reels_per_month'] === '') {
+                        $current['reels_per_month'] = trim(preg_replace('/\s+/', ' ', $cReels) ?? $cReels);
+                    }
+                    if ($cRole !== '') {
+                        $current['funnel_role'] = $this->joinWrappedText($current['funnel_role'], $cRole);
+                    }
+                }
+            }
+
+            if ($current !== null) {
+                $rows[] = $current;
+            }
+
+            if (! empty($rows)) {
+                break;
+            }
+        }
+
+        return array_values(array_filter(
+            $rows,
+            static fn (array $r): bool => $r['pillar'] !== '' && ! preg_match('/^total$/i', $r['pillar'])
+        ));
     }
 
     /**
@@ -320,19 +500,23 @@ class ContentPlanBlueprintExtractor
         $lines = array_values(array_filter(array_map('trim', explode("\n", $section)), static fn (string $l): bool => $l !== ''));
         $pillars = [];
         $current = null;
+        $pendingPillarLines = [];
 
-        foreach ($lines as $line) {
+        $lineCount = count($lines);
+        for ($i = 0; $i < $lineCount; $i++) {
+            $line = $lines[$i];
+
             // Skip heading & column header lines
-            if (preg_match('/^(?:Part\s*1\b|Section\s*1\b|1\s*[.:\-)]\s*Content\s+Pillar|Content\s+Pillar\s+Architecture|Pillar\s+Mix\b|Content\s+Pillar\s+Mix\b|Total\s+100%)/i', $line)) {
+            if (preg_match('/^(?:Part\s*1\b|Section\s*1\b|1\s*[.:\-)]\s*Content\s+Pillar|Content\s+Pillar\s+Architecture|Content\s+Pillar\s+Mix\b|Pillar\s+Mix\b|Total\s+100%)/i', $line)) {
                 continue;
             }
 
-            // Pattern A: Inline row "Transformation 35% 10-11 High-intent booking driver & dramatic hair/makeup results"
-            // or "Transformation | 35% | 10-11 | High-intent..."
-            if (preg_match('/^([A-Za-z][A-Za-z0-9 &\/+\-]{2,42}?)\s*[|]?\s*(\d{1,3}%)\s*[|]?\s*(\d{1,2}(?:\s*[-–]\s*\d{1,2})?(?:\s*(?:reels?(?:\/mo)?)?)?)\s*[|]?\s*(.*)$/iu', $line, $m)) {
+            // Pattern A: Inline row (with or without space before % e.g. "Transformations & Proof36% 9 Reels Stops...")
+            if (preg_match('/^([A-Za-z][A-Za-z0-9 &\/+\-]{2,42}?)\s*[|]?\s*(\d{1,3}%)\s*[|]?\s*(\d{1,2}(?:\s*[-–]\s*\d{1,2})?(?:\s*Reels?(?:\/mo)?)?)\s*[|]?\s*(.*)$/iu', $line, $m)) {
                 if ($current !== null) {
                     $pillars[] = $current;
                 }
+                $pendingPillarLines = [];
                 $pillarName = trim($m[1], " \t\n\r-:|•");
                 if (preg_match('/^total$/i', $pillarName)) {
                     $current = null;
@@ -341,21 +525,46 @@ class ContentPlanBlueprintExtractor
                 $current = [
                     'pillar' => $pillarName,
                     'mix' => trim($m[2]),
-                    'reels_per_month' => trim(preg_replace('/\s+/', '', $m[3]) ?? $m[3]),
+                    'reels_per_month' => trim(preg_replace('/\s+/', ' ', $m[3]) ?? $m[3]),
                     'funnel_role' => trim($m[4], " \t\n\r-:|"),
                 ];
                 continue;
             }
 
-            // Pattern B: Cell-by-cell wrapped lines (stream order): line with just "35%" after a pillar name line
-            if (preg_match('/^(\d{1,3}%)$/', $line, $pctOnly)) {
-                // handled in stacked fallback below if inline didn't yield rows
+            // Pattern B: Line starting with "28% 7 Reels Builds authority..." preceded by a 1-2 line wrapped pillar name
+            if (preg_match('/^(\d{1,3}%)\s*[|]?\s*(\d{1,2}(?:\s*[-–]\s*\d{1,2})?(?:\s*Reels?(?:\/mo)?)?)\s*[|]?\s*(.*)$/iu', $line, $m2)) {
+                $pillarName = trim(implode(' ', $pendingPillarLines));
+                $pendingPillarLines = [];
+                if ($current !== null) {
+                    $pillars[] = $current;
+                }
+                if ($pillarName !== '' && ! preg_match('/^total$/i', $pillarName)) {
+                    $current = [
+                        'pillar' => trim($pillarName, " \t\n\r-:|•"),
+                        'mix' => trim($m2[1]),
+                        'reels_per_month' => trim(preg_replace('/\s+/', ' ', $m2[2]) ?? $m2[2]),
+                        'funnel_role' => trim($m2[3], " \t\n\r-:|"),
+                    ];
+                } else {
+                    $current = null;
+                }
+                continue;
+            }
+
+            // Look ahead 1-2 lines: if an upcoming line starts with `\d{1,3}%`, this line is the wrapped Pillar name (NOT previous funnel_role!)
+            $upcomingIsPct = ($i + 1 < $lineCount && preg_match('/^\d{1,3}%\b/', $lines[$i + 1]) === 1)
+                || ($i + 2 < $lineCount
+                    && preg_match('/^\d{1,3}%\b/', $lines[$i + 2]) === 1
+                    && preg_match('/[&\/]$/', $line) === 1);
+
+            if ($upcomingIsPct) {
+                $pendingPillarLines[] = $line;
                 continue;
             }
 
             // Continuation prose line for current pillar's funnel_role
             if ($current !== null && ! preg_match('/^(?:Pillar|Mix|Reels\/Mo|Funnel\s+Role|Primary\s+Footage|Note:)/i', $line)) {
-                $current['funnel_role'] = trim($current['funnel_role'] . ' ' . $line);
+                $current['funnel_role'] = $this->joinWrappedText($current['funnel_role'], $line);
             }
         }
 
@@ -381,11 +590,10 @@ class ContentPlanBlueprintExtractor
                     $roleParts = [];
                     $cursor = $i + 1;
                     if ($cursor < $cnt && preg_match('/^\d{1,2}(?:\s*[-–]\s*\d{1,2})?(?:\s*reels?)?$/i', $filtered[$cursor])) {
-                        $reelsMo = trim($filtered[$cursor]);
+                        $reelsMo = trim(preg_replace('/\s+/', ' ', $filtered[$cursor]) ?? $filtered[$cursor]);
                         $cursor++;
                     }
                     while ($cursor < $cnt) {
-                        // Stop if next line is the pillar name right before the next percentage
                         if ($cursor + 1 < $cnt && preg_match('/^\d{1,3}%$/', $filtered[$cursor + 1])) {
                             break;
                         }
@@ -411,9 +619,10 @@ class ContentPlanBlueprintExtractor
     /**
      * Extract Part 3 / Editorial Moodboard & Creative Bible + Cover Editing Brief.
      *
+     * @param  list<list<array{x: float, y: float, text: string}>>  $pagesTokens
      * @return array<string, mixed>|null
      */
-    protected function extractEditorialMoodboard(string $text): ?array
+    protected function extractEditorialMoodboard(string $text, array $pagesTokens = []): ?array
     {
         $moodSection = $this->sliceSection(
             $text,
@@ -449,7 +658,10 @@ class ContentPlanBlueprintExtractor
             '/(?:^|\n)\s*(?:(?:3\.)?1\s*[.:\-)]\s*)?Brand\s+Color\s+Palette[^\n]*/iu',
             '/(?:^|\n)\s*(?:(?:3\.)?2\s*[.:\-)]\s*)?Video\s+Motion[^\n]*|(?:^|\n)\s*(?:(?:3\.)?3\s*[.:\-)]\s*)?(?:Finalized\s+)?Instagram\s+Reel\s+Cover/iu'
         );
-        $colorPalette = $this->extractColorSwatches($paletteSection !== '' ? $paletteSection : $moodSection);
+        $colorPalette = ! empty($pagesTokens) ? $this->extractColorSwatchesFromCoordinatePages($pagesTokens) : [];
+        if (empty($colorPalette)) {
+            $colorPalette = $this->extractColorSwatches($paletteSection !== '' ? $paletteSection : $moodSection);
+        }
         $colorGrading = $this->extractNamedParagraph($paletteSection !== '' ? $paletteSection : $moodSection, [
             'Color Grading Standard',
             'Color Grading',
@@ -507,6 +719,125 @@ class ContentPlanBlueprintExtractor
     }
 
     /**
+     * Coordinate-aware extractor for the 3-column Brand Color Palette table (`Swatch Role | Hex Code | Application & Surface Usage`).
+     * Reconstructs multi-line roles (e.g. `Blush-Rose / Powder` + `Pink`) and multi-line usages completely without stray box glyphs.
+     *
+     * @param  list<list<array{x: float, y: float, text: string}>>  $pagesTokens
+     * @return list<array{role: string, hex: string, usage: string}>
+     */
+    protected function extractColorSwatchesFromCoordinatePages(array $pagesTokens): array
+    {
+        $swatches = [];
+        $seenHex = [];
+
+        foreach ($pagesTokens as $tokens) {
+            $lines = $this->groupTokensToVisualLines($tokens);
+            $lineCount = count($lines);
+            $headerIdx = null;
+            $colXs = null;
+
+            for ($i = 0; $i < $lineCount; $i++) {
+                $anchors = [];
+                foreach ($lines[$i]['tokens'] as $tok) {
+                    $t = trim($tok['text']);
+                    if (! isset($anchors['role']) && preg_match('/^Swatch\s+Role\b/i', $t)) {
+                        $anchors['role'] = $tok['x'];
+                    } elseif (! isset($anchors['hex']) && preg_match('/^Hex\s+Code\b/i', $t)) {
+                        $anchors['hex'] = $tok['x'];
+                    } elseif (! isset($anchors['usage']) && preg_match('/^(?:Application|Surface\s+Usage|Usage)/i', $t)) {
+                        $anchors['usage'] = $tok['x'];
+                    }
+                }
+                if (isset($anchors['role'], $anchors['hex'], $anchors['usage'])) {
+                    asort($anchors);
+                    $headerIdx = $i;
+                    $colXs = $anchors;
+                    break;
+                }
+            }
+
+            if ($headerIdx === null || $colXs === null) {
+                continue;
+            }
+
+            $roleOrder = array_keys($colXs);
+            $xs = array_values($colXs);
+            $bounds = [-INF];
+            for ($c = 1; $c < count($xs); $c++) {
+                $bounds[] = max($xs[$c - 1] + 5.0, $xs[$c] - 10.0);
+            }
+
+            $current = null;
+            for ($i = $headerIdx + 1; $i < $lineCount; $i++) {
+                $lineText = trim($lines[$i]['text']);
+                if ($lineText === '' || $this->isFooterOrPageNumber($lineText)) {
+                    continue;
+                }
+                if (preg_match('/^(?:Color\s+Grading|2\.\s*Video\s+Motion|Video\s+Motion)/i', $lineText)) {
+                    break;
+                }
+
+                $cells = array_fill_keys($roleOrder, []);
+                foreach ($lines[$i]['tokens'] as $tok) {
+                    $cIdx = 0;
+                    for ($c = 1; $c < count($bounds); $c++) {
+                        if ($tok['x'] >= $bounds[$c]) {
+                            $cIdx = $c;
+                        }
+                    }
+                    $cells[$roleOrder[$cIdx]][] = trim($tok['text']);
+                }
+
+                $cRole = $this->cleanSwatchRole(implode(' ', $cells['role'] ?? []));
+                $cHex = trim(implode(' ', $cells['hex'] ?? []));
+                $cUsage = trim(implode(' ', $cells['usage'] ?? []));
+
+                if (preg_match('/(#[0-9A-Fa-f]{6})\b/', $cHex, $hm)) {
+                    $hex = strtoupper($hm[1]);
+                    if (isset($seenHex[$hex])) {
+                        continue;
+                    }
+                    $seenHex[$hex] = true;
+                    if ($current !== null) {
+                        $swatches[] = $current;
+                    }
+                    $current = [
+                        'role' => $cRole !== '' ? $cRole : $hex,
+                        'hex' => $hex,
+                        'usage' => $cUsage,
+                    ];
+                } elseif ($current !== null) {
+                    if ($cRole !== '') {
+                        $current['role'] = $this->joinWrappedText($current['role'], $cRole);
+                    }
+                    if ($cUsage !== '') {
+                        $current['usage'] = $this->joinWrappedText($current['usage'], $cUsage);
+                    }
+                }
+            }
+
+            if ($current !== null) {
+                $swatches[] = $current;
+            }
+
+            if (! empty($swatches)) {
+                break;
+            }
+        }
+
+        return $swatches;
+    }
+
+    protected function cleanSwatchRole(string $raw): string
+    {
+        // Strip stray Unicode square/checkbox glyph placeholders (☐ ☑ ☒ □ ■ ▪ ▫ ▬ ▮ ▯)
+        $clean = preg_replace('/[\x{25A0}-\x{25FF}\x{2610}-\x{2612}]+/u', '', $raw) ?? $raw;
+        $clean = trim(preg_replace('/\s+/', ' ', $clean) ?? $clean);
+
+        return trim($clean, " \t\n\r-:|•");
+    }
+
+    /**
      * Extract color swatch rows (`[{role, hex, usage}]`) from inline or stacked cell lines containing `#RRGGBB`.
      *
      * @return list<array{role: string, hex: string, usage: string}>
@@ -535,30 +866,36 @@ class ContentPlanBlueprintExtractor
                 }
                 $seenHex[$hex] = true;
 
-                $role = trim($m[1], " \t\n\r-:|•");
+                $role = $this->cleanSwatchRole($m[1]);
                 $usage = trim($m[3], " \t\n\r-:|•");
 
-                // Stacked cell fallback: if role was on the line right above a standalone "#HEX" line
+                // Stacked cell fallback: if role was on the 1-2 lines right above a standalone "#HEX" line
                 if ($role === '' && $i > 0 && ! preg_match('/#[0-9A-Fa-f]{6}|Swatch\s+Role|Hex\s+Code|Application/i', $lines[$i - 1])) {
-                    $role = trim($lines[$i - 1], " \t\n\r-:|•");
-                }
-                // Stacked usage lines right below a standalone "#HEX" line
-                if ($usage === '' && $i + 1 < $count && ! preg_match('/#[0-9A-Fa-f]{6}|Color\s+Grading/i', $lines[$i + 1])) {
-                    $usageParts = [];
-                    $k = $i + 1;
-                    while ($k < $count) {
-                        if (preg_match('/#[0-9A-Fa-f]{6}|^Color\s+Grading/i', $lines[$k])) {
-                            break;
-                        }
-                        if ($k + 1 < $count && preg_match('/^#[0-9A-Fa-f]{6}$/', $lines[$k + 1])) {
-                            // Next line is the next swatch's hex -> current line is the next swatch's role!
-                            break;
-                        }
-                        $usageParts[] = $lines[$k];
-                        $k++;
+                    $roleParts = [$this->cleanSwatchRole($lines[$i - 1])];
+                    if ($i > 1 && preg_match('/[&\/]$/', $lines[$i - 2]) && ! preg_match('/#[0-9A-Fa-f]{6}|Swatch\s+Role/i', $lines[$i - 2])) {
+                        array_unshift($roleParts, $this->cleanSwatchRole($lines[$i - 2]));
                     }
-                    $usage = trim(implode(' ', $usageParts));
+                    $role = trim(implode(' ', array_filter($roleParts)));
                 }
+
+                // Collect wrapped usage continuation lines directly beneath this swatch row
+                $usageParts = $usage !== '' ? [$usage] : [];
+                $k = $i + 1;
+                while ($k < $count) {
+                    if (preg_match('/#[0-9A-Fa-f]{6}|^Color\s+Grading/i', $lines[$k])) {
+                        break;
+                    }
+                    // Stop if the next line is the next swatch's hex (so `$lines[$k]` is the next swatch's role!)
+                    if ($k + 1 < $count && preg_match('/^#[0-9A-Fa-f]{6}\b/', $lines[$k + 1])) {
+                        break;
+                    }
+                    if ($k + 2 < $count && preg_match('/^#[0-9A-Fa-f]{6}\b/', $lines[$k + 2]) && preg_match('/[&\/]$/', $lines[$k])) {
+                        break;
+                    }
+                    $usageParts[] = $lines[$k];
+                    $k++;
+                }
+                $usage = trim(implode(' ', $usageParts));
 
                 $swatches[] = [
                     'role' => $role !== '' ? $role : $hex,
@@ -613,24 +950,183 @@ class ContentPlanBlueprintExtractor
 
     protected function extractCampaignBanner(string $text): ?string
     {
-        // Search top of document (before Section 1 / Weekly Master Rotation or Day 1)
+        // Inspect everything before the first Week 1 or Day 1 schedule block (covers banners placed
+        // either above Section 1 OR below Section 2's intro paragraph as in the 13-page Salon PDF)
         $head = $text;
-        if (preg_match('/(?:^|\n)\s*(?:Section\s*1\b|1\s*[.:\-)]\s*Weekly\s+Master\s+Rotation|Weekly\s+Master\s+Rotation|Day\s+1\s*\()/iu', $text, $m, PREG_OFFSET_CAPTURE)) {
+        if (preg_match('/(?:^|\n)\s*(?:(?:\d+\.\s*)?Week\s+1\b|Day\s+1\s*\()/iu', $text, $m, PREG_OFFSET_CAPTURE)) {
             $head = trim(substr($text, 0, $m[0][1]));
         }
 
+        // Pattern A: Explicit Campaign / Giveaway / Holiday Giveaway / December QND & NYE VIP Giveaway callout
         if (preg_match(
-            '/(?:^|\n)\s*(?:Active\s+Campaign(?:\s*\/\s*Giveaway)?|Campaign\s*(?:Banner|&\s*Giveaway|\/\s*Giveaway|Rules?)|Giveaway\s*(?:Banner|Campaign|Rules?|Alert)|Holiday\s+Giveaway(?:\s+Campaign)?|Promo\s+Banner)\s*[:\-—]?\s*\n?(.+?)(?=(?:\n\s*(?:Section\s*1\b|1\s*[.:\-)]\s*Weekly|Weekly\s+Master\s+Rotation|Day\s+1\b))|$)/isu',
+            '/(?:^|\n)\s*((?:Active\s+Campaign(?:\s*\/\s*Giveaway)?|Campaign\s*(?:Banner|&\s*Giveaway|\/\s*Giveaway|Rules?)|(?:[A-Z][A-Za-z0-9 &\/\-]{0,45}\s+)?Giveaway(?:\s*(?:Banner|Campaign|Rules?|Alert))?(?:\s*\([^)\n]{2,40}\))?|Promo\s+Banner)\s*[:\-—]\s*.+?)(?=(?:\n\s*(?:Section\s*1\b|1\s*[.:\-)]\s*Weekly|Weekly\s+Master\s+Rotation|(?:\d+\.\s*)?Week\s+1\b|Day\s+1\b))|$)/isu',
             $head,
             $bm
         )) {
-            $clean = trim(preg_replace('/\s+/', ' ', $bm[1]) ?? $bm[1]);
-            $clean = trim($clean, " \t\n\r-:|");
+            $raw = trim(preg_replace('/\s+/', ' ', $bm[1]) ?? $bm[1]);
+            // Strip generic "Active Campaign / Giveaway:" prefix while preserving named titles like "December QND & NYE VIP Giveaway (Active through 31 Dec):"
+            $raw = preg_replace('/^(?:Active\s+Campaign(?:\s*\/\s*Giveaway)?|Campaign\s*Banner|Promo\s+Banner)\s*[:\-—]\s*/i', '', $raw) ?? $raw;
+            $raw = trim($raw, " \t\n\r-:|");
 
-            return $clean !== '' ? $clean : null;
+            return $raw !== '' ? $raw : null;
+        }
+
+        // Pattern B: Production Standards & Guardrails callout (e.g. Laleen Rituals 5-Story PDF Page 1)
+        if (preg_match(
+            '/(?:^|\n)\s*(Production\s+Standards(?:\s*&\s*Guardrails)?\s*[:\-—]\s*.+?)(?=(?:\n\s*(?:Section\s*1\b|1\s*[.:\-)]\s*Weekly|Weekly\s+Master\s+Rotation|(?:\d+\.\s*)?Week\s+1\b|Day\s+1\b))|$)/isu',
+            $head,
+            $pm
+        )) {
+            $raw = trim(preg_replace('/\s+/', ' ', $pm[1]) ?? $pm[1]);
+            $raw = trim($raw, " \t\n\r-:|");
+
+            return $raw !== '' ? $raw : null;
         }
 
         return null;
+    }
+
+    /**
+     * Coordinate-aware extractor for Section 1: Weekly Master Rotation (`Day | Service Focus | Template Stack | DM Keyword / S4 Link | Story 5 Sticker`).
+     * Prevents wrapped multi-line Service Focus text from bleeding into Story 5 Sticker.
+     *
+     * @param  list<list<array{x: float, y: float, text: string}>>  $pagesTokens
+     * @return list<array{day: string, service_focus: string, template_stack: string, dm_keyword: string, story5_sticker: string}>
+     */
+    protected function extractWeeklyMasterRotationFromCoordinatePages(array $pagesTokens): array
+    {
+        $dayAlt = implode('|', self::DAYS_OF_WEEK);
+        $rows = [];
+
+        foreach ($pagesTokens as $tokens) {
+            $lines = $this->groupTokensToVisualLines($tokens);
+            $lineCount = count($lines);
+            $headerEndIdx = null;
+            $colXs = null;
+
+            for ($i = 0; $i < $lineCount; $i++) {
+                $candToks = $lines[$i]['tokens'];
+                $endIdx = $i;
+                // Header can wrap across 2 lines (e.g. "DM" / "Keyword", "Story 5 Engagement" / "Sticker")
+                if ($i + 1 < $lineCount && abs($lines[$i]['y'] - $lines[$i + 1]['y']) <= 22.0) {
+                    $nextText = trim($lines[$i + 1]['text']);
+                    if (! preg_match('/^Monday\b/i', $nextText)) {
+                        $candToks = array_merge($candToks, $lines[$i + 1]['tokens']);
+                        $endIdx = $i + 1;
+                    }
+                }
+
+                $anchors = [];
+                foreach ($candToks as $tok) {
+                    $t = trim($tok['text']);
+                    if (! isset($anchors['day']) && preg_match('/^Day$/i', $t)) {
+                        $anchors['day'] = $tok['x'];
+                    } elseif (! isset($anchors['focus']) && preg_match('/^(?:Service\s+Focus|Focus\s+Product|Focus\b)/i', $t)) {
+                        $anchors['focus'] = $tok['x'];
+                    } elseif (! isset($anchors['stack']) && preg_match('/^Template\s+Stack/i', $t)) {
+                        $anchors['stack'] = $tok['x'];
+                    } elseif (! isset($anchors['dm']) && preg_match('/^(?:DM(?:\s+Keyword)?|S4\s+Link(?:\s+Sticker)?|Keyword|CTA)/i', $t)) {
+                        $anchors['dm'] = $tok['x'];
+                    } elseif (! isset($anchors['sticker']) && preg_match('/^(?:Story\s*5|S5\s+Native|Engagement\s+Sticker)/i', $t)) {
+                        $anchors['sticker'] = $tok['x'];
+                    }
+                }
+
+                if (isset($anchors['day'], $anchors['focus'], $anchors['stack']) && (isset($anchors['dm']) || isset($anchors['sticker']))) {
+                    asort($anchors);
+                    $headerEndIdx = $endIdx;
+                    $colXs = $anchors;
+                    break;
+                }
+            }
+
+            if ($headerEndIdx === null || $colXs === null) {
+                continue;
+            }
+
+            $roleOrder = array_keys($colXs);
+            $xs = array_values($colXs);
+            $bounds = [-INF];
+            for ($c = 1; $c < count($xs); $c++) {
+                $bounds[] = max($xs[$c - 1] + 5.0, $xs[$c] - 8.0);
+            }
+
+            $current = null;
+            $seenDays = [];
+            for ($i = $headerEndIdx + 1; $i < $lineCount; $i++) {
+                $lineText = trim($lines[$i]['text']);
+                if ($lineText === '' || $this->isFooterOrPageNumber($lineText)) {
+                    continue;
+                }
+                if (preg_match('/^(?:2\.\s*30-Day|Section\s*2\b|\*Automatic|Day\s+1\s*\(|Week\s+1\b)/i', $lineText)) {
+                    break;
+                }
+
+                $cells = array_fill_keys($roleOrder, []);
+                foreach ($lines[$i]['tokens'] as $tok) {
+                    $cIdx = 0;
+                    for ($c = 1; $c < count($bounds); $c++) {
+                        if ($tok['x'] >= $bounds[$c]) {
+                            $cIdx = $c;
+                        }
+                    }
+                    $cells[$roleOrder[$cIdx]][] = trim($tok['text']);
+                }
+
+                $cDay = trim(implode(' ', $cells['day'] ?? []));
+                $cFocus = trim(implode(' ', $cells['focus'] ?? []));
+                $cStack = trim(implode(' ', $cells['stack'] ?? []));
+                $cDm = trim(implode(' ', $cells['dm'] ?? []));
+                $cSticker = trim(implode(' ', $cells['sticker'] ?? []));
+
+                // Handle wrapped day names like "Wednesda" + "y" on next line
+                $matchedDay = null;
+                if (preg_match('/^(' . $dayAlt . ')$/i', $cDay, $dm)) {
+                    $matchedDay = ucfirst(strtolower($dm[1]));
+                } elseif (preg_match('/^Wednesda$/i', $cDay)) {
+                    $matchedDay = 'Wednesday';
+                }
+
+                if ($matchedDay !== null && ! isset($seenDays[$matchedDay])) {
+                    $seenDays[$matchedDay] = true;
+                    if ($current !== null) {
+                        $rows[] = $current;
+                    }
+                    $stackClean = trim(preg_replace('/[\s·•,|]+/', ' ', $cStack) ?? $cStack);
+                    $current = [
+                        'day' => $matchedDay,
+                        'service_focus' => $cFocus,
+                        'template_stack' => $stackClean,
+                        'dm_keyword' => $cDm,
+                        'story5_sticker' => $cSticker,
+                    ];
+                } elseif ($current !== null) {
+                    if ($cFocus !== '') {
+                        $current['service_focus'] = $this->joinWrappedText($current['service_focus'], $cFocus);
+                    }
+                    if ($cStack !== '') {
+                        $stackPart = trim(preg_replace('/[\s·•,|]+/', ' ', $cStack) ?? $cStack);
+                        $current['template_stack'] = trim($current['template_stack'] . ' ' . $stackPart);
+                    }
+                    if ($cDm !== '') {
+                        $current['dm_keyword'] = $this->joinWrappedText($current['dm_keyword'], $cDm);
+                    }
+                    if ($cSticker !== '') {
+                        $current['story5_sticker'] = $this->joinWrappedText($current['story5_sticker'], $cSticker);
+                    }
+                }
+            }
+
+            if ($current !== null) {
+                $rows[] = $current;
+            }
+
+            if (count($rows) >= 5) {
+                break;
+            }
+        }
+
+        return $rows;
     }
 
     /**
@@ -710,7 +1206,8 @@ class ContentPlanBlueprintExtractor
     }
 
     /**
-     * Extract Week 1 – Week 4 Theme headers (`[{week_label, date_range, theme}]`).
+     * Extract Week 1 – Week 4 Theme headers (`[{week_label, date_range, theme}]`),
+     * including wrapped 2-line theme headings (e.g. "NYE Offer Push, Paid Ads Alignment &\nGiveaway Launch").
      *
      * @return list<array{week_label: string, date_range: ?string, theme: string}>
      */
@@ -719,19 +1216,17 @@ class ContentPlanBlueprintExtractor
         $themes = [];
         $seen = [];
 
-        // Matches e.g.:
-        //   "Week 1 (23 Dec - 29 Dec): Holiday Glow & Hair Transformation"
-        //   "WEEK 2 — 30 Dec to 5 Jan — New Year Reset"
-        //   "Week 3: Winter Skin & Bridal Prep (6 Jan - 12 Jan)"
-        $pattern = '/(?:^|\n)\s*(Week\s*[1-5])\b\s*(?:\(\s*([^)\n]{3,40})\s*\)\s*)?[:\-—|·]?\s*([^\n]{3,160})/i';
-        if (! preg_match_all($pattern, $text, $matches, PREG_SET_ORDER)) {
-            return [];
-        }
-
+        $lines = explode("\n", $text);
+        $lineCount = count($lines);
         $monthAlt = '(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*';
         $rangeRx = '/(\d{1,2}\s+' . $monthAlt . '(?:\s+\d{4})?\s*(?:-|to|–|—)\s*\d{1,2}\s+' . $monthAlt . '(?:\s+\d{4})?|' . $monthAlt . '\s+\d{1,2}\s*(?:-|to|–|—)\s*' . $monthAlt . '\s+\d{1,2})/i';
 
-        foreach ($matches as $m) {
+        for ($i = 0; $i < $lineCount; $i++) {
+            $line = trim($lines[$i]);
+            if (! preg_match('/^(?:\d+\.\s*)?(Week\s*[1-5])\b\s*(?:\(\s*([^)\n]{3,45})\s*\)\s*)?[:\-—|·]?\s*(.*)$/i', $line, $m)) {
+                continue;
+            }
+
             $weekLabel = ucwords(strtolower(trim(preg_replace('/\s+/', ' ', $m[1]) ?? $m[1])));
             if (isset($seen[$weekLabel])) {
                 continue;
@@ -740,9 +1235,28 @@ class ContentPlanBlueprintExtractor
             $parenRange = trim($m[2] ?? '');
             $rest = trim($m[3] ?? '');
 
-            // Ignore incidental prose mentions like "Week 1 starts with a giveaway..." if it looks like a sentence inside a slot
-            if (preg_match('/^(?:is|was|will|can|should|of|in)\b/i', $rest)) {
+            // Ignore incidental prose mentions like "Week 1 starts with a giveaway..."
+            if ($rest !== '' && preg_match('/^(?:is|was|will|can|should|of|in)\b/i', $rest)) {
                 continue;
+            }
+
+            // Collect up to 2 immediately following wrapped title lines before the next Day N header
+            $k = $i + 1;
+            $contCount = 0;
+            while ($contCount < 2 && $k < $lineCount) {
+                $nextLine = trim($lines[$k]);
+                if ($nextLine === ''
+                    || preg_match('/^(?:Day\s+\d|(?:\d+\.\s*)?Week\s*[1-5]\b|Slot\b|S[1-5]\b|Section\s*\d|Part\s*\d|\d+\.\s*Locked)/i', $nextLine)
+                    || $this->isFooterOrPageNumber($nextLine)) {
+                    break;
+                }
+                // Only merge short wrapped heading continuations (<= 65 chars)
+                if (mb_strlen($nextLine) > 65) {
+                    break;
+                }
+                $rest = $this->joinWrappedText($rest, $nextLine);
+                $k++;
+                $contCount++;
             }
 
             $dateRange = $parenRange !== '' ? $parenRange : null;
@@ -750,7 +1264,7 @@ class ContentPlanBlueprintExtractor
                 $dateRange = trim($rm[1]);
                 $rest = trim(str_replace($rm[0], '', $rest));
             }
-            if (preg_match('/\(\s*([^)\n]{3,40})\s*\)/', $rest, $pm2) && $dateRange === null) {
+            if (preg_match('/\(\s*([^)\n]{3,45})\s*\)/', $rest, $pm2) && $dateRange === null) {
                 if (preg_match('/' . $monthAlt . '|Days?\s+\d/i', $pm2[1])) {
                     $dateRange = trim($pm2[1]);
                     $rest = trim(str_replace($pm2[0], '', $rest));
@@ -771,6 +1285,121 @@ class ContentPlanBlueprintExtractor
         }
 
         return $themes;
+    }
+
+    /**
+     * Coordinate-aware extractor for Section 3: Locked 13-Template Reference (`Slot | Code | Starter Composition ID | Locked Design & Usage Standard`).
+     * Supports multi-page template tables (e.g. Rituals Pages 15–16) and wrapped hyphenated composition IDs.
+     *
+     * @param  list<list<array{x: float, y: float, text: string}>>  $pagesTokens
+     * @return list<array{slot: string, code: string, composition_id: string, standard: string}>
+     */
+    protected function extractTemplateReferenceFromCoordinatePages(array $pagesTokens): array
+    {
+        $rows = [];
+        $seenCodes = [];
+        $activeCols = null;
+        $current = null;
+
+        foreach ($pagesTokens as $tokens) {
+            $lines = $this->groupTokensToVisualLines($tokens);
+            $lineCount = count($lines);
+            $headerIdx = null;
+
+            for ($i = 0; $i < $lineCount; $i++) {
+                $anchors = [];
+                foreach ($lines[$i]['tokens'] as $tok) {
+                    $t = trim($tok['text']);
+                    if (! isset($anchors['slot']) && preg_match('/^Slot$/i', $t)) {
+                        $anchors['slot'] = $tok['x'];
+                    } elseif (! isset($anchors['code']) && preg_match('/^Code$/i', $t)) {
+                        $anchors['code'] = $tok['x'];
+                    } elseif (! isset($anchors['comp']) && preg_match('/^(?:Starter\s+Composition|Composition\s+ID)/i', $t)) {
+                        $anchors['comp'] = $tok['x'];
+                    } elseif (! isset($anchors['std']) && preg_match('/^(?:Locked\s+Design|Design\s*&|Usage\s+Standard|Standard)/i', $t)) {
+                        $anchors['std'] = $tok['x'];
+                    }
+                }
+
+                if (isset($anchors['slot'], $anchors['code']) && (isset($anchors['comp']) || isset($anchors['std']))) {
+                    asort($anchors);
+                    $roleOrder = array_keys($anchors);
+                    $xs = array_values($anchors);
+                    $bounds = [-INF];
+                    for ($c = 1; $c < count($xs); $c++) {
+                        $bounds[] = max($xs[$c - 1] + 5.0, $xs[$c] - 8.0);
+                    }
+                    $activeCols = ['roles' => $roleOrder, 'bounds' => $bounds];
+                    $headerIdx = $i;
+                    break;
+                }
+            }
+
+            if ($activeCols === null) {
+                continue;
+            }
+
+            $roleOrder = $activeCols['roles'];
+            $bounds = $activeCols['bounds'];
+            $startRow = $headerIdx !== null ? $headerIdx + 1 : 0;
+
+            for ($i = $startRow; $i < $lineCount; $i++) {
+                $lineText = trim($lines[$i]['text']);
+                if ($lineText === '' || $this->isFooterOrPageNumber($lineText)) {
+                    continue;
+                }
+                if (preg_match('/^(?:Section\s*4\b|Part\s*4\b|Appendix\b)/i', $lineText)) {
+                    $activeCols = null;
+                    break;
+                }
+
+                $cells = array_fill_keys($roleOrder, []);
+                foreach ($lines[$i]['tokens'] as $tok) {
+                    $cIdx = 0;
+                    for ($c = 1; $c < count($bounds); $c++) {
+                        if ($tok['x'] >= $bounds[$c]) {
+                            $cIdx = $c;
+                        }
+                    }
+                    $cells[$roleOrder[$cIdx]][] = trim($tok['text']);
+                }
+
+                $cSlot = trim(implode(' ', $cells['slot'] ?? []));
+                $cCode = strtoupper(trim(implode(' ', $cells['code'] ?? [])));
+                $cComp = trim(implode(' ', $cells['comp'] ?? []));
+                $cStd = trim(implode(' ', $cells['std'] ?? []));
+
+                if (preg_match('/^([1-5][A-D])$/', $cCode, $cm) && ! isset($seenCodes[$cm[1]])) {
+                    $code = $cm[1];
+                    $seenCodes[$code] = true;
+                    if ($current !== null) {
+                        $rows[] = $current;
+                    }
+                    $slotLabel = $cSlot !== ''
+                        ? strtoupper((string) preg_replace('/^Story\s*/i', 'S', $cSlot))
+                        : ('S' . $code[0]);
+                    $current = [
+                        'slot' => $slotLabel,
+                        'code' => $code,
+                        'composition_id' => $cComp,
+                        'standard' => $cStd,
+                    ];
+                } elseif ($current !== null) {
+                    if ($cComp !== '') {
+                        $current['composition_id'] = $this->joinWrappedText($current['composition_id'], $cComp);
+                    }
+                    if ($cStd !== '') {
+                        $current['standard'] = $this->joinWrappedText($current['standard'], $cStd);
+                    }
+                }
+            }
+        }
+
+        if ($current !== null) {
+            $rows[] = $current;
+        }
+
+        return $rows;
     }
 
     /**
@@ -864,13 +1493,95 @@ class ContentPlanBlueprintExtractor
         $lines = [];
         foreach (explode("\n", $s) as $line) {
             $t = trim(preg_replace('/[ \t]+/', ' ', $line) ?? $line);
-            if (preg_match('/^(?:page\s+\d+(?:\s*(?:of|\/)\s*\d+)?|\d+\s*\/\s*\d+|-\s*\d+\s*-)$/i', $t)) {
+            if ($this->isFooterOrPageNumber($t)) {
                 continue;
             }
             $lines[] = $t;
         }
 
-        return trim(implode("\n", $lines));
+        $joined = implode("\n", $lines);
+        // Rejoin soft-hyphenated compound words & numeric ranges broken across line wraps (e.g. "price-\nfree", "38-\n40px", "f208-\n540")
+        $joined = preg_replace('/([A-Za-z0-9])-\s*\n\s*([A-Za-z0-9])/', '$1-$2', $joined) ?? $joined;
+
+        return trim($joined);
+    }
+
+    protected function isFooterOrPageNumber(string $trimmed): bool
+    {
+        if (preg_match('/^(?:page\s+\d+(?:\s*(?:of|\/)\s*\d+)?|\d+\s*\/\s*\d+|-\s*\d+\s*-)$/i', $trimmed) === 1) {
+            return true;
+        }
+
+        return preg_match('/\bpage\s+\d+\s+of\s+\d+\s*$/i', $trimmed) === 1;
+    }
+
+    /**
+     * Group positioned page tokens into top-to-bottom visual lines for coordinate-aware blueprint table parsing.
+     *
+     * @param  list<array{x: float, y: float, text: string}>  $tokens
+     * @return list<array{y: float, tokens: list<array{x: float, y: float, text: string}>, text: string}>
+     */
+    protected function groupTokensToVisualLines(array $tokens, float $yTolerance = 3.5): array
+    {
+        if (empty($tokens)) {
+            return [];
+        }
+
+        $sorted = $tokens;
+        usort($sorted, static function (array $a, array $b): int {
+            if (abs($a['y'] - $b['y']) > 0.01) {
+                return $b['y'] <=> $a['y'];
+            }
+
+            return $a['x'] <=> $b['x'];
+        });
+
+        $lines = [];
+        foreach ($sorted as $tok) {
+            $placed = false;
+            $lastIdx = count($lines) - 1;
+            if ($lastIdx >= 0 && abs($lines[$lastIdx]['y'] - $tok['y']) <= $yTolerance) {
+                $lines[$lastIdx]['tokens'][] = $tok;
+                $placed = true;
+            }
+            if (! $placed) {
+                $lines[] = [
+                    'y' => $tok['y'],
+                    'tokens' => [$tok],
+                    'text' => '',
+                ];
+            }
+        }
+
+        $out = [];
+        foreach ($lines as $line) {
+            usort($line['tokens'], static fn (array $a, array $b): int => $a['x'] <=> $b['x']);
+            $text = trim(preg_replace('/\s+/', ' ', implode(' ', array_map(static fn (array $t): string => trim($t['text']), $line['tokens']))) ?? '');
+            if ($text === '' || $this->isFooterOrPageNumber($text)) {
+                continue;
+            }
+            $line['text'] = $text;
+            $out[] = $line;
+        }
+
+        return $out;
+    }
+
+    protected function joinWrappedText(string $prev, string $next): string
+    {
+        $prev = trim($prev);
+        $next = trim($next);
+        if ($prev === '') {
+            return $next;
+        }
+        if ($next === '') {
+            return $prev;
+        }
+        if (preg_match('/[A-Za-z0-9]-$/', $prev) === 1 && preg_match('/^[A-Za-z0-9]/', $next) === 1) {
+            return $prev . $next;
+        }
+
+        return $prev . ' ' . $next;
     }
 
     protected function sliceSection(string $text, string $startPattern, string $endPattern): string
@@ -915,12 +1626,16 @@ class ContentPlanBlueprintExtractor
         $labelAlt = implode('|', array_map(static fn (string $l): string => preg_quote($l, '/'), $labels));
         $stopAlt = implode('|', $stopLabels);
 
-        $rx = '/(?:^|\n)\s*[•\-*]?\s*(?:' . $labelAlt . ')\s*[:\-]?\s*(.+?)(?=(?:\n\s*[•\-*]?\s*(?:' . $stopAlt . ')\b)|$)/isu';
+        $rx = '/(?:^|\n)\s*[•\-*]?\s*(?:' . $labelAlt . ')(?:\s*(\([^)\n]{1,45}\)))?\s*[:\-]?\s*(.+?)(?=(?:\n\s*[•\-*]?\s*(?:' . $stopAlt . ')\b)|$)/isu';
         if (preg_match($rx, $section, $m)) {
-            $val = trim(preg_replace('/\s+/', ' ', $m[1]) ?? $m[1]);
+            $parenNote = trim((string) ($m[1] ?? ''));
+            $val = trim(preg_replace('/\s+/', ' ', $m[2]) ?? $m[2]);
             $val = trim($val, " \t\n\r-:|•");
+            if ($val === '') {
+                return null;
+            }
 
-            return $val !== '' ? $val : null;
+            return $parenNote !== '' ? "{$parenNote} — {$val}" : $val;
         }
 
         return null;

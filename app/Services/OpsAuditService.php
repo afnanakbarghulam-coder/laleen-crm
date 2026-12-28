@@ -333,7 +333,7 @@ class OpsAuditService
                 if ($day) {
                     $slots = $day->slots;
                     $pub = $slots->where('status', MonthlyStorySlot::STATUS_PUBLISHED)->count();
-                    $ready = $slots->where('status', MonthlyStorySlot::STATUS_READY)->count();
+                    $edited = $slots->whereIn('status', [MonthlyStorySlot::STATUS_EDITED, MonthlyStorySlot::STATUS_READY])->count();
                     $pending = $slots->where('status', MonthlyStorySlot::STATUS_PENDING)->count();
 
                     $unpublished = $slots
@@ -341,7 +341,7 @@ class OpsAuditService
                         ->map(fn (MonthlyStorySlot $s) => [
                             'slot_number' => (int) $s->slot_number,
                             'time' => (string) ($s->scheduled_time ?? ''),
-                            'status' => (string) ($s->status ?? 'pending'),
+                            'status' => MonthlyStorySlot::normalizedStatus($s->status),
                             'template' => (string) ($s->template_code ?? ''),
                         ])
                         ->values()
@@ -352,7 +352,8 @@ class OpsAuditService
                         'theme' => $day->theme,
                         'scheduled_count' => $slots->count(),
                         'published_count' => $pub,
-                        'ready_count' => $ready,
+                        'edited_count' => $edited,
+                        'ready_count' => $edited,
                         'pending_count' => $pending,
                         'unpublished_slots' => $unpublished,
                     ];

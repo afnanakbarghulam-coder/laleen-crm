@@ -174,8 +174,8 @@ class ContentPlanPdfParser
         );
 
         $blueprint = $planType === ContentCalendarBrand::PLAN_REELS
-            ? $this->blueprintExtractor->extractReelsBlueprint($text, $normalizedStream)
-            : $this->blueprintExtractor->extractStoriesBlueprint($text, $normalizedStream);
+            ? $this->blueprintExtractor->extractReelsBlueprint($text, $normalizedStream, $pagesTokens)
+            : $this->blueprintExtractor->extractStoriesBlueprint($text, $normalizedStream, $pagesTokens);
 
         $blueprintBadges = $this->blueprintExtractor->buildPreviewBadges($planType, $result, $blueprint);
 
@@ -330,7 +330,7 @@ class ContentPlanPdfParser
             $pages = $pdf->getPages();
 
             foreach ($pages as $page) {
-                $tokens = [];
+                $rawEntries = [];
                 try {
                     $dataTm = $page->getDataTm();
                     foreach ($dataTm as $entry) {
@@ -339,18 +339,20 @@ class ContentPlanPdfParser
                         }
                         $tm = is_array($entry[0]) ? $entry[0] : [];
                         $rawStr = $this->cleanTokenString((string) $entry[1]);
-                        if (trim($rawStr) === '') {
+                        if ($rawStr === '') {
                             continue;
                         }
-                        $tokens[] = [
+                        $rawEntries[] = [
                             'x' => (float) ($tm[4] ?? 0.0),
                             'y' => (float) ($tm[5] ?? 0.0),
                             'text' => $rawStr,
                         ];
                     }
                 } catch (Throwable) {
-                    $tokens = [];
+                    $rawEntries = [];
                 }
+
+                $tokens = $this->coalescePerGlyphPageTokens($rawEntries);
 
                 if (! empty($tokens)) {
                     $tokens = $this->normalizePageCoordinateOrientation($tokens);
@@ -393,6 +395,144 @@ class ContentPlanPdfParser
     }
 
     /**
+     * Coalesce per-glyph `getDataTm()` PDF streams (e.g. Chromium / Skia / Playwright / WeasyPrint exports
+     * that emit 1 character per token plus explicit `" "` space tokens) into intact cell/phrase tokens,
+     * splitting strictly on real table column gutters (`dx > max(14.0, medianGlyphStep * 2.55)`).
+     * Non-per-glyph PDFs (Dompdf, ReportLab, Canva phrase runs) simply have blank whitespace tokens stripped.
+     *
+     * @param  list<array{x: float, y: float, text: string}>  $rawEntries
+     * @return list<array{x: float, y: float, text: string}>
+     */
+    protected function coalescePerGlyphPageTokens(array $rawEntries): array
+    {
+        if (empty($rawEntries)) {
+            return [];
+        }
+
+        $shortCount = 0;
+        $nonEmptyCount = 0;
+        foreach ($rawEntries as $e) {
+            if ($e['text'] === '') {
+                continue;
+            }
+            $nonEmptyCount++;
+            if (mb_strlen($e['text']) <= 2) {
+                $shortCount++;
+            }
+        }
+
+        $isPerGlyph = $nonEmptyCount >= 25 && ($shortCount / $nonEmptyCount) >= 0.55;
+
+        if (! $isPerGlyph) {
+            $filtered = [];
+            foreach ($rawEntries as $e) {
+                if (trim($e['text']) === '') {
+                    continue;
+                }
+                $filtered[] = $e;
+            }
+
+            return $filtered;
+        }
+
+        // Group raw glyph entries (including explicit space tokens) by visual baseline Y, preserving top-to-bottom stream order
+        $yGroups = [];
+        foreach ($rawEntries as $e) {
+            $placed = false;
+            $lastIdx = count($yGroups) - 1;
+            if ($lastIdx >= 0 && abs($yGroups[$lastIdx]['y'] - $e['y']) <= 2.5) {
+                $yGroups[$lastIdx]['items'][] = $e;
+                $placed = true;
+            } else {
+                // Check recent nearby Y groups in case multi-column drawing jumped back to an already-seen baseline
+                for ($g = $lastIdx - 1; $g >= max(0, $lastIdx - 25); $g--) {
+                    if (abs($yGroups[$g]['y'] - $e['y']) <= 2.5) {
+                        $yGroups[$g]['items'][] = $e;
+                        $placed = true;
+                        break;
+                    }
+                }
+            }
+            if (! $placed) {
+                $yGroups[] = [
+                    'y' => $e['y'],
+                    'items' => [$e],
+                ];
+            }
+        }
+
+        $coalesced = [];
+        foreach ($yGroups as $group) {
+            $items = $group['items'];
+            usort($items, static fn (array $a, array $b): int => $a['x'] <=> $b['x']);
+
+            // Estimate typical glyph advance on this specific line so large headings (22pt) never split mid-word
+            // while body/table lines (8-10pt) split cleanly across column gutters (>= 14pt).
+            $steps = [];
+            $itemCount = count($items);
+            for ($i = 1; $i < $itemCount; $i++) {
+                $dx = $items[$i]['x'] - $items[$i - 1]['x'];
+                if ($dx >= 1.5 && $dx <= 26.0) {
+                    $steps[] = $dx;
+                }
+            }
+
+            $medianStep = 5.5;
+            if (! empty($steps)) {
+                sort($steps);
+                $medianStep = $steps[(int) floor(count($steps) / 2)];
+                $medianStep = max(3.5, min(22.0, $medianStep));
+            }
+            $columnSplitThreshold = max(14.0, $medianStep * 2.55);
+
+            $segStartX = null;
+            $segY = $group['y'];
+            $segText = '';
+            $prevX = null;
+
+            foreach ($items as $it) {
+                if ($prevX !== null) {
+                    $dx = $it['x'] - $prevX;
+                    if ($dx > $columnSplitThreshold) {
+                        $trimmedSeg = trim(preg_replace('/[ \t]+/', ' ', $segText) ?? $segText);
+                        if ($trimmedSeg !== '' && $segStartX !== null) {
+                            $coalesced[] = [
+                                'x' => $segStartX,
+                                'y' => $segY,
+                                'text' => $trimmedSeg,
+                            ];
+                        }
+                        $segStartX = null;
+                        $segText = '';
+                    }
+                }
+
+                if ($segStartX === null) {
+                    if (trim($it['text']) === '') {
+                        $prevX = $it['x'];
+                        continue;
+                    }
+                    $segStartX = $it['x'];
+                }
+
+                $segText .= $it['text'];
+                $prevX = $it['x'];
+            }
+
+            $trimmedSeg = trim(preg_replace('/[ \t]+/', ' ', $segText) ?? $segText);
+            if ($trimmedSeg !== '' && $segStartX !== null) {
+                $coalesced[] = [
+                    'x' => $segStartX,
+                    'y' => $segY,
+                    'text' => $trimmedSeg,
+                ];
+            }
+        }
+
+        return $coalesced;
+    }
+
+    /**
      * Ensure descending Y always corresponds to top-to-bottom reading order on a page.
      * Uses real vertical reading-order anchors FIRST so negative Y coordinates that are
      * already in descending order (e.g. header=-100, D1=-150, D2=-250) are never flipped upside-down.
@@ -408,6 +548,8 @@ class ContentPlanPdfParser
 
         $negativeCount = 0;
         $headerY = null;
+        $topHeadingY = null;
+        $footerY = null;
         $day1Y = null;
         $day2Y = null;
         $day3Y = null;
@@ -420,8 +562,14 @@ class ContentPlanPdfParser
                 $negativeCount++;
             }
             $t = trim($tok['text']);
-            if ($headerY === null && preg_match('/^(?:Story\s*1|Theme|Pillar|Finalized\s+Reel|0-3s\s+Hook|Day\s*[&\/]\s*Date|Recommended\s+Cover)/i', $t)) {
+            if ($headerY === null && preg_match('/^(?:Story\s*1|Theme|Pillar|Finalized\s+Reel|0[-–]3s\s+Hook|Day\s*[&\/]\s*Date|Day\s*&|Recommended\s+Cover|Content\s+Pillar|Swatch\s+Role)/i', $t)) {
                 $headerY = $tok['y'];
+            }
+            if ($topHeadingY === null && preg_match('/^(?:Part\s*[1-4]\b|Section\s*[1-4]\b|[1-4]\.\s*(?:Brand\s+Color|Video\s+Motion|Finalized|Locked\s+Cover)|Approved\s+Visual\s+Reference|Compliance\b|30-Day\b)/i', $t)) {
+                $topHeadingY = $tok['y'];
+            }
+            if (preg_match('/\bPage\s+\d+\s+of\s+\d+\b/i', $t)) {
+                $footerY = $tok['y'];
             }
             if ($day1Y === null && preg_match('/^(?:Day\s*1\b|D1(?:\b|\d{2}\s))/i', $t)) {
                 $day1Y = $tok['y'];
@@ -447,6 +595,8 @@ class ContentPlanPdfParser
         //   topY > bottomY + 5 => already descending (top-to-bottom), do NOT invert
         //   topY < bottomY - 5 => ascending (top-to-bottom), MUST invert
         $pairs = [
+            [$topHeadingY, $footerY],
+            [$headerY, $footerY],
             [$headerY, $day1Y],
             [$headerY, $day2Y],
             [$day1Y, $day2Y],
@@ -473,9 +623,17 @@ class ContentPlanPdfParser
             $invertY = true;
         } elseif ($descendingVotes > 0) {
             $invertY = false;
-        } elseif ($negativeCount > count($tokens) * 0.6) {
-            // Only fall back to negative-Y heuristic when no reading-order anchor pairs were present
-            $invertY = true;
+        } else {
+            // Stream-order fallback: check first vs last token Y before falling back to negative-Y heuristic
+            $firstY = $tokens[0]['y'];
+            $lastY = $tokens[count($tokens) - 1]['y'];
+            if ($firstY > $lastY + 25.0) {
+                $invertY = false;
+            } elseif ($firstY < $lastY - 25.0) {
+                $invertY = true;
+            } elseif ($negativeCount > count($tokens) * 0.6) {
+                $invertY = true;
+            }
         }
 
         if (! $invertY) {
@@ -808,7 +966,12 @@ class ContentPlanPdfParser
 
     protected function isPageNumberLine(string $trimmed): bool
     {
-        return preg_match('/^(?:page\s+\d+(?:\s*(?:of|\/)\s*\d+)?|\d+\s*\/\s*\d+|-\s*\d+\s*-)$/i', $trimmed) === 1;
+        if (preg_match('/^(?:page\s+\d+(?:\s*(?:of|\/)\s*\d+)?|\d+\s*\/\s*\d+|-\s*\d+\s*-)$/i', $trimmed) === 1) {
+            return true;
+        }
+
+        // Running document footer lines ending with "Page N of M" (e.g. "Laleen Beauty Salon · Old Airport & Al Wakrah, Doha Page 3 of 5")
+        return preg_match('/\bpage\s+\d+\s+of\s+\d+\s*$/i', $trimmed) === 1;
     }
 
     protected function normalizeText(string $raw): string
@@ -888,6 +1051,9 @@ class ContentPlanPdfParser
             },
             $out
         ) ?? $out;
+
+        // 3. Rejoin hyphenated compound words broken across a line wrap (e.g. "Self-\nCare" -> "Self-Care", "color-\nmatched" -> "color-matched")
+        $out = preg_replace('/([A-Za-z0-9])-\s*\n\s*([A-Za-z])/', '$1-$2', $out) ?? $out;
 
         return $out;
     }
@@ -1514,7 +1680,7 @@ class ContentPlanPdfParser
     protected function isSalonStoryTableHeaderLine(string $line): bool
     {
         return preg_match(
-            '/^(?:Slot(?:\s*\/\s*Time)?\s+(?:Time\s+)?Template\b|Slot\s+Template\s+(?:Footage|Content|Details)|Time\s+Template\s+Footage|Laleen\s+(?:Beauty\s+Salon|Rituals)\s*[-—–]\s*30-Day\s+5-Story)/i',
+            '/^(?:Slot(?:\s*[&\/]\s*Time(?:\s*\([^)]+\))?)?\s*(?:Time\s+)?Template\b|Slot\s*Template\s*(?:Footage|Content|Details|What\'s\s+Inside)|Time\s+Template\s+Footage|Laleen\s+(?:Beauty\s+Salon|Rituals)\s*[-—–]\s*30-Day\s+5-Story)/i',
             $line
         ) === 1;
     }
@@ -1582,9 +1748,9 @@ class ContentPlanPdfParser
         $seenDayNumbers = [];
         $duplicatesSkipped = 0;
 
-        // Cut off Section 3 (Locked Template Reference) so 1A-5D reference rows never bleed into Day 30
+        // Cut off Locked Template Reference section (whether numbered Section 3, 3., 6., etc.) so 1A-5D reference rows never bleed into Day 30
         $workingText = $text;
-        if (preg_match('/(?:^|\n)\s*(?:Section\s*3\b|3\s*[.:\-)]\s*(?:Locked\s+)?(?:\d+\-)?Template\s+Reference|Locked\s+(?:\d+\-)?Template\s+Reference)/iu', $workingText, $s3Cut, PREG_OFFSET_CAPTURE)) {
+        if (preg_match('/(?:^|\n)\s*(?:(?:Section\s*\d+\b|\d+\s*[.:\-)])\s*(?:Locked\s+)?(?:\d+\-)?Template\s+Reference|Locked\s+(?:\d+\-)?Template\s+Reference)/iu', $workingText, $s3Cut, PREG_OFFSET_CAPTURE)) {
             $workingText = trim(substr($workingText, 0, $s3Cut[0][1]));
         }
 
@@ -1602,9 +1768,9 @@ class ContentPlanPdfParser
         }
         $cleanText = implode("\n", $cleanLines);
 
-        // Track Week 1..5 banners with their character offsets so each Day gets its Week Theme cleanly
+        // Track Week 1..5 banners (with optional leading section number e.g. "2. Week 1 ...")
         $weekBanners = [];
-        if (preg_match_all('/(?:^|\n)\s*(Week\s*[1-5])\b[^\n]*/i', $cleanText, $wbMatches, PREG_OFFSET_CAPTURE)) {
+        if (preg_match_all('/(?:^|\n)\s*(?:\d+\.\s*)?(Week\s*[1-5])\b[^\n]*/i', $cleanText, $wbMatches, PREG_OFFSET_CAPTURE)) {
             foreach ($wbMatches[0] as $idx => $wb) {
                 $weekBanners[] = [
                     'offset' => $wb[1],
@@ -1613,10 +1779,11 @@ class ContentPlanPdfParser
             }
         }
 
-        // Locate every Day N header — tolerates wrapped date "(5 Jan)" on the next line,
-        // split tables across page breaks (Days 16, 19, 28, 29), and wrapped theme/Stack/DM lines
+        // Locate every Day N header — tolerates optional weekday "(Sat, 26 Dec)", wrapped date "(5 Jan)",
+        // split tables across page breaks (Days 16, 19, 28, 29), and wrapped theme/Stack/DM/Link lines
+        $weekdayOpt = '(?:(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)[a-z]*,?\s+)?';
         $dateFrag = '(?:\d{1,2}\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*(?:\s+\d{4})?|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\s+\d{1,2}(?:,?\s+\d{4})?)';
-        $pattern = '/(?:^|\n)\s*Day\s+(\d{1,2})\s*(?:\n\s*)?(?:\(\s*(' . $dateFrag . ')\s*\)|[-:|·•]\s*(' . $dateFrag . '))\s*(?:[-:|·•]\s*)?([^\n]*)/iu';
+        $pattern = '/(?:^|\n)\s*Day\s+(\d{1,2})\s*(?:\n\s*)?(?:\(\s*' . $weekdayOpt . '(' . $dateFrag . ')\s*\)|[-:|·•]\s*' . $weekdayOpt . '(' . $dateFrag . '))\s*(?:[-:|·•]\s*)?([^\n]*)/iu';
         preg_match_all($pattern, $cleanText, $matches, PREG_OFFSET_CAPTURE);
 
         $totalMatches = count($matches[0]);
@@ -1635,8 +1802,8 @@ class ContentPlanPdfParser
             $blockEnd = ($i + 1 < $totalMatches) ? $matches[0][$i + 1][1] : strlen($cleanText);
             $blockBody = trim(substr($cleanText, $blockStart, $blockEnd - $blockStart));
 
-            // Strip any trailing "Week N: ..." banner belonging to the NEXT day from the tail of this block
-            if (preg_match('/\n\s*Week\s*[1-5]\b[^\n]*$/i', $blockBody, $tailWeek, PREG_OFFSET_CAPTURE)) {
+            // Strip any trailing "Week N (Days ...) — ..." banner belonging to the NEXT day (never match prose like "WEEK 4 SHINE)")
+            if (preg_match('/\n\s*(?:\d+\.\s*)?Week\s*[1-5]\s*(?:\([^)\n]+\)|[:\-—])[\s\S]*$/i', $blockBody, $tailWeek, PREG_OFFSET_CAPTURE)) {
                 $blockBody = trim(substr($blockBody, 0, $tailWeek[0][1]));
             }
 
@@ -1653,7 +1820,7 @@ class ContentPlanPdfParser
                 }
             }
 
-            // Combine header line + any immediately wrapped theme/Stack/DM lines before S1 / Story 1
+            // Combine header line + any immediately wrapped theme/Stack/DM/Link lines before S1 / Story 1
             $preSlotText = $headerRest;
             $slotsBody = $blockBody;
             if (preg_match('/^(.*?)(?=(?:^|\n)\s*(?:S[1-5]\b|Story\s*[1-5]\b))/is', $blockBody, $preMatch)) {
@@ -1664,20 +1831,29 @@ class ContentPlanPdfParser
                 $slotsBody = trim(substr($blockBody, strlen($preMatch[0])));
             }
 
+            // Strip any table header row noise from $preSlotText BEFORE extracting Stack / DM / Link
+            $preSlotText = trim((string) preg_replace('/\bSlot(?:\s*[&\/]\s*Time(?:\s*\([^)]+\))?)?\s*Template\b.*$/i', '', $preSlotText));
+
             $stackCode = null;
-            if (preg_match('/(?:[·•|]\s*)?Stack\s*:\s*([0-9A-Za-z\s,+\/·•\-]{2,50}?)(?=\s*(?:[·•|]\s*)?DM\s*:|\s*$|\n)/iu', $preSlotText, $sm)) {
+            if (preg_match('/(?:[·•|]\s*)?Stack\s*:\s*([0-9A-Za-z*\s,+\/·•\-]{2,60}?)(?=\s*(?:[·•|]\s*)?(?:DM|Link|System)\s*:|\s*$|\n)/iu', $preSlotText, $sm)) {
                 $stackRaw = preg_replace('/[·•|]+/', ' ', $sm[1]) ?? $sm[1];
                 $stackCode = trim(preg_replace('/\s+/', ' ', $stackRaw) ?? $stackRaw);
                 $preSlotText = trim(str_replace($sm[0], ' ', $preSlotText));
             }
 
             $dmKeyword = null;
-            if (preg_match('/(?:[·•|]\s*)?DM\s*:\s*([A-Za-z0-9_\-\s]{1,32}?)(?=\s*(?:[·•|]\s*)?Stack\s*:|\s*$|\n)/iu', $preSlotText, $dm)) {
+            if (preg_match('/(?:[·•|]\s*)?DM\s*:\s*([A-Za-z0-9_\-]{2,28})\b/iu', $preSlotText, $dm)) {
                 $dmKeyword = strtoupper(trim($dm[1]));
                 $preSlotText = trim(str_replace($dm[0], ' ', $preSlotText));
+            } elseif (preg_match('/(?:[·•|]\s*)?Link\s*:\s*([A-Za-z0-9_\-\/\s]{2,36}?)(?=\s*(?:[·•|]|Stack\s*:|System\s*:|DM\s*:)|$)/iu', $preSlotText, $lm)) {
+                $dmKeyword = trim($lm[1]);
+                $preSlotText = trim(str_replace($lm[0], ' ', $preSlotText));
             }
 
-            // Strip any table header noise or leading/trailing separators from theme
+            // Strip optional "System: /rituals-story" (even if line-wrapped as "/rituals- story") from theme
+            $preSlotText = trim((string) preg_replace('/(?:[·•|]\s*)?System\s*:\s*\/?[A-Za-z0-9_\-\/]+(?:\s*-\s*[A-Za-z0-9_]+)?/iu', ' ', $preSlotText));
+
+            // Strip any remaining table header noise or leading/trailing separators from theme
             $theme = trim((string) preg_replace('/\b(?:Slot|Time|Template|Footage|On-Screen Copy|Copy|Review|Sticker)\b.*$/i', '', $preSlotText));
             $theme = trim(preg_replace('/\s+/', ' ', $theme) ?? $theme);
             $theme = trim($theme, " \t\n\r-:|·•");
@@ -1738,8 +1914,9 @@ class ContentPlanPdfParser
     ): array {
         $blockBody = $this->normalizeStorySlotText($blockBody);
 
-        // Match slot anchors S1..S5 or Story 1..Story 5 at line start
-        $slotPattern = '/(?:^|\n)\s*(?:S|Story\s*)([1-5])\b(?:\s*(?:\n\s*)?[·•\-:|]?\s*\(?\s*(\d{1,2}:\d{2}\s*(?:AM|PM)(?:\s*(?:QAT|AST|PKT))?)\s*\)?)?\s*[·•\-:|]?\s*/iu';
+        // Match slot anchors S1..S5 or Story 1..Story 5 at line start (supporting single or dual TZ times e.g. "2:00 PM / 12:00 PM")
+        $timeFrag = '\d{1,2}:\d{2}\s*(?:AM|PM)(?:\s*\/\s*\d{1,2}:\d{2}\s*(?:AM|PM))?(?:\s*(?:QAT|AST|PKT))?';
+        $slotPattern = '/(?:^|\n)\s*(?:S|Story\s*)([1-5])\b(?:\s*(?:\n\s*)?[·•\-:|]?\s*\(?\s*(' . $timeFrag . ')\s*\)?)?\s*[·•\-:|]?\s*/iu';
         preg_match_all($slotPattern, $blockBody, $slotMatches, PREG_OFFSET_CAPTURE);
 
         $rawEntries = [];
@@ -1757,11 +1934,11 @@ class ContentPlanPdfParser
             $slotBody = trim(substr($blockBody, $startPos, $endPos - $startPos));
 
             // Stop cleanly at any section or week divider
-            if (preg_match('/\n\s*(?:Phase\s*[12]\s*[:\-]|Part\s*\d+\s*[:\-]|Section\s*3\b|Week\s*[1-5]\b\s*[:\-—(])/i', $slotBody, $cut, PREG_OFFSET_CAPTURE)) {
+            if (preg_match('/\n\s*(?:Phase\s*[12]\s*[:\-]|Part\s*\d+\s*[:\-]|Section\s*3\b|(?:\d+\.\s*)?Week\s*[1-5]\b\s*[:\-—(])/i', $slotBody, $cut, PREG_OFFSET_CAPTURE)) {
                 $slotBody = trim(substr($slotBody, 0, $cut[0][1]));
             }
 
-            if ($rawTime === '' && preg_match('/^[·•\-:|]?\s*\(?\s*(\d{1,2}:\d{2}\s*(?:AM|PM)(?:\s*(?:QAT|AST|PKT))?)\s*\)?\s*[·•\-:|]?\s*/iu', $slotBody, $tm)) {
+            if ($rawTime === '' && preg_match('/^[·•\-:|]?\s*\(?\s*(' . $timeFrag . ')\s*\)?\s*[·•\-:|]?\s*/iu', $slotBody, $tm)) {
                 $rawTime = trim($tm[1]);
                 $slotBody = trim(substr($slotBody, strlen($tm[0])));
             }
@@ -1771,8 +1948,8 @@ class ContentPlanPdfParser
                 : ($defaultTimes[$slotNum] ?? null);
 
             $templateCode = null;
-            if (preg_match('/^(?:Template\s*:\s*)?([1-5][A-Z]{1,2})\b(?:\s*\([^)\n]{2,28}\))?\s*[·•\-:|]?\s*/iu', $slotBody, $tcm)) {
-                $templateCode = strtoupper(trim($tcm[1]));
+            if (preg_match('/^(?:Template\s*:\s*)?([1-5][A-Z]{1,2}\*?(?:\s*\/\s*[1-5][A-Z]{1,2})?)(?:\s*\([^)\n]{2,28}\))?(?=\s|[·•\-:|]|$)\s*[·•\-:|]?\s*/iu', $slotBody, $tcm)) {
+                $templateCode = strtoupper(trim(preg_replace('/\s+/', ' ', $tcm[1]) ?? $tcm[1]));
                 $slotBody = trim(substr($slotBody, strlen($tcm[0])));
             } elseif (! empty($stackTokens[$slotNum - 1])) {
                 $templateCode = strtoupper($stackTokens[$slotNum - 1]);
@@ -2235,12 +2412,12 @@ class ContentPlanPdfParser
             $working = $this->removeSpan($working, $m[0][1], strlen($m[0][0]));
         }
 
-        // 3. Extract Verified 5★ Review (handles BOTH "Verified 5★ Review: ..." AND "Verified 5★ (Branch - Reviewer): \"Quote\" + logo outro")
+        // 3. Extract Verified 5★ / 5-Star Buyer Review (handles Salon "Verified 5★ (Branch - Reviewer): ..." AND Rituals "Verified 5-Star Buyer (...): ...")
         $stopAfterReview = '(?=\s+(?:Copy|On-Screen\s*(?:Copy|Text)|Footage|Visual|Engagement\s+Sticker|Sticker|Offer|Price\/Offer)\s*:|$)';
-        if (preg_match('/\b(Verified\s*5\s*[★*☆]?(?:\s*Review)?(?:\s*\([^)]+\))?\s*:\s*.+?)' . $stopAfterReview . '/iu', $working, $m, PREG_OFFSET_CAPTURE)) {
+        if (preg_match('/\b(Verified\s*5(?:\s*[★*☆]|\s*-?\s*Star(?:\s+Buyer)?)?(?:\s*Review)?(?:\s*\([^)]+\))?\s*:\s*.+?)' . $stopAfterReview . '/iu', $working, $m, PREG_OFFSET_CAPTURE)) {
             $review = $this->sanitizeSlotFieldValue($m[1][0]);
             $working = $this->removeSpan($working, $m[0][1], strlen($m[0][0]));
-        } elseif (preg_match('/\b(?:5★|5-Star|5\*)\s*Review\s*:\s*(.+?)' . $stopAfterReview . '/iu', $working, $m, PREG_OFFSET_CAPTURE)) {
+        } elseif (preg_match('/\b(?:5★|5-Star|5\*)\s*(?:Review|Buyer)\s*:\s*(.+?)' . $stopAfterReview . '/iu', $working, $m, PREG_OFFSET_CAPTURE)) {
             $review = $this->sanitizeSlotFieldValue($m[1][0]);
             $working = $this->removeSpan($working, $m[0][1], strlen($m[0][0]));
         }
@@ -2846,8 +3023,19 @@ class ContentPlanPdfParser
             } elseif (! empty($byRole['pillar_service'])) {
                 $psLines = array_values(array_filter(array_map('trim', explode("\n", $byRole['pillar_service']))));
                 if (count($psLines) >= 2 && ! str_contains($psLines[0], '|') && ! str_contains($psLines[0], ':')) {
-                    $pillar = $psLines[0];
-                    $serviceOrTopic = trim(implode(' ', array_slice($psLines, 1)));
+                    // Handle 2-line pillar headers like "Approved\nGiveaway", "Problem-Solving &\nEducation", "Luxury Aesthetic &\nASMR"
+                    $isTwoLinePillar = count($psLines) >= 3 && (
+                        preg_match('/^(?:Approved|UGC\s*&\s*Social|Problem-Solving\s*&|Luxury\s+Aesthetic\s*&|Transformations\s*&|Social|Community\s*&)$/i', $psLines[0]) === 1
+                        || preg_match('/[&\/]$/', $psLines[0]) === 1
+                        || preg_match('/^(?:Giveaway|Proof|Education|ASMR|Awareness|Conversion)$/i', $psLines[1]) === 1
+                    );
+                    if ($isTwoLinePillar) {
+                        $pillar = trim($psLines[0] . ' ' . $psLines[1]);
+                        $serviceOrTopic = trim(implode(' ', array_slice($psLines, 2)));
+                    } else {
+                        $pillar = $psLines[0];
+                        $serviceOrTopic = trim(implode(' ', array_slice($psLines, 1)));
+                    }
                 } else {
                     $flatPs = trim(preg_replace('/\s+/', ' ', $byRole['pillar_service']) ?? '');
                     [$pillar, $serviceOrTopic] = $this->splitPillarAndTopic($flatPs, $byRole['pillar_service'], $dayNum);
@@ -3305,8 +3493,16 @@ class ContentPlanPdfParser
             }
             $pair = trim($t . ' ' . $nextSameLine);
 
-            if (! isset($anchors['day_date']) && preg_match('/^(?:Day(?:\s*[&\/]\s*Date)?|Day\s*&|Reel|D#)\b/i', $t)) {
+            if (! isset($anchors['day_date']) && preg_match('/^(?:Day(?:\s*[&\/]\s*Date)?|Day\s*&|D#)\b/i', $t)) {
                 $anchors['day_date'] = $x;
+                continue;
+            }
+            if (! isset($anchors['reel']) && preg_match('/^Reel\b/i', $t)) {
+                if (isset($anchors['day_date']) && ($x - $anchors['day_date']) >= 18.0) {
+                    $anchors['reel'] = $x;
+                } elseif (! isset($anchors['day_date'])) {
+                    $anchors['day_date'] = $x;
+                }
                 continue;
             }
             if (! isset($anchors['date']) && preg_match('/^Date\b/i', $t)) {
