@@ -161,7 +161,7 @@ class OpsTaskCreator
         if (str_contains($ownerLower, 'rhea')) {
             return 'Al Wakrah';
         }
-        if (str_contains($ownerLower, 'ayan') || str_contains($ownerLower, 'sana') || str_contains($ownerLower, 'laden')) {
+        if (str_contains($ownerLower, 'ayan') || str_contains($ownerLower, 'laden')) {
             return 'Marketing & Ads';
         }
 

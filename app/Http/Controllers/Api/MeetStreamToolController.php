@@ -283,7 +283,7 @@ class MeetStreamToolController extends Controller
     /**
      * Tool 3: `POST /api/ea/tools/staff-kpi` (`get_staff_kpi`)
      *
-     * Accepts `staff_name` (e.g. Ahana, Rhea, Laden, Zoya, Areeba, Sana, Ayan) and `period` (`today`, `7d`, `30d`; default `7d`).
+     * Accepts `staff_name` (e.g. Afnan, Ahana, Rhea, Laden, Zoya, Areeba, Ayan) and `period` (`today`, `7d`, `30d`; default `7d`).
      * Queries real CRM activity + monthly KPI scorecard without fabricating missing numbers or leaking salary/PIN data.
      */
     public function staffKpi(Request $request): JsonResponse
@@ -296,7 +296,7 @@ class MeetStreamToolController extends Controller
         if ($staffName === '') {
             return response()->json([
                 'ok' => false,
-                'error' => 'staff_name is required (e.g. Ahana, Rhea, Laden, Zoya, Areeba, Sana, Ayan).',
+                'error' => 'staff_name is required (e.g. Afnan, Ahana, Rhea, Laden, Zoya, Areeba, Ayan).',
             ], 422);
         }
 
@@ -569,9 +569,9 @@ class MeetStreamToolController extends Controller
             $recordCount += $totalAdLeads;
         }
 
-        // Content Creator / Social Media Editor: Sana (or Afnan)
-        if (str_contains($needle, 'sana') || str_contains($needle, 'afnan')) {
-            $metrics['role'] = str_contains($needle, 'sana') ? 'Content Creator' : 'Owner / Content Oversight';
+        // Owner & Social Media Editor: Afnan (handles content/reels/stories)
+        if (str_contains($needle, 'afnan')) {
+            $metrics['role'] = 'Owner & Social Media Editor';
             $reelsDue = 0;
             $reelsPub = 0;
             $storiesDue = 0;
@@ -699,7 +699,7 @@ class MeetStreamToolController extends Controller
         if (str_contains($ownerLower, 'rhea')) {
             return 'Al Wakrah';
         }
-        if (str_contains($ownerLower, 'ayan') || str_contains($ownerLower, 'sana') || str_contains($ownerLower, 'laden')) {
+        if (str_contains($ownerLower, 'ayan') || str_contains($ownerLower, 'laden')) {
             return 'Marketing & Ads';
         }
 

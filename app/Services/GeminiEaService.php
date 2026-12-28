@@ -549,7 +549,7 @@ Analyze the {$kind} transcript below under the Leila Hormozi COO Standard and re
   "action_items": [
     {
       "title": "Concrete action task including exact metric & realistic future deadline",
-      "owner": "Exact team member name from the official roster (Afnan, Ahana, Rhea, Laden, Zoya, Areeba, Sana, Ayan)",
+      "owner": "Exact team member name from the official roster (Afnan, Ahana, Rhea, Laden, Zoya, Areeba, Ayan)",
       "scope": "Old Airport|Al Wakrah|Marketing & Ads|Laleen Rituals|CRM & General",
       "priority": "normal|urgent"
     }

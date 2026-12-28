@@ -2020,7 +2020,7 @@ PROMPT;
                     'type' => 'OBJECT',
                     'properties' => [
                         'title' => ['type' => 'STRING', 'description' => 'Clear, actionable task title with the exact metric or deliverable (max 200 chars).'],
-                        'owner' => ['type' => 'STRING', 'description' => 'Assigned team member from the official roster: Afnan, Ahana, Rhea, Laden, Zoya, Areeba, Sana, or Ayan.'],
+                        'owner' => ['type' => 'STRING', 'description' => 'Assigned team member from the official roster: Afnan, Ahana, Rhea, Laden, Zoya, Areeba, or Ayan.'],
                         'deadline' => ['type' => 'STRING', 'description' => 'Future deadline in Asia/Qatar time (e.g., "Tomorrow, 10:00 AM AST", "Tomorrow, 12:00 PM AST", "2026-12-29 10:00", or "24h"). NEVER a time in the past.'],
                         'branch' => ['type' => 'STRING', 'description' => 'Optional branch or scope: Old Airport, Al Wakrah, Marketing & Ads, Laleen Rituals, or CRM & General.'],
                         'priority' => ['type' => 'STRING', 'description' => 'normal or urgent (default normal).'],

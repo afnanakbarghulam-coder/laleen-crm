@@ -131,13 +131,13 @@ class GeminiLiveVoiceService
             [
                 'type' => 'function',
                 'name' => 'get_staff_kpi_status',
-                'description' => 'Fetch live current-month KPI status and bottleneck flags for key Laleen team members (Afnan, Ahana, Rhea, Laden, Zoya, Areeba, Sana, Ayan) without any confidential salary or PIN data.',
+                'description' => 'Fetch live current-month KPI status and bottleneck flags for key Laleen team members (Afnan, Ahana, Rhea, Laden, Zoya, Areeba, Ayan) without any confidential salary or PIN data.',
                 'parameters' => [
                     'type' => 'object',
                     'properties' => [
                         'staff_name' => [
                             'type' => 'string',
-                            'description' => 'Optional team member name or role (e.g. Afnan, Ahana, Rhea, Laden, Zoya, Areeba, Sana, Ayan). Leave empty for all key owners.',
+                            'description' => 'Optional team member name or role (e.g. Afnan, Ahana, Rhea, Laden, Zoya, Areeba, Ayan). Leave empty for all key owners.',
                         ],
                     ],
                 ],
@@ -155,7 +155,7 @@ class GeminiLiveVoiceService
                         ],
                         'assigned_to' => [
                             'type' => 'string',
-                            'description' => 'Owner/staff assignee name (e.g. Ahana, Rhea, Laden, Zoya, Areeba, Sana, Ayan, Afnan).',
+                            'description' => 'Owner/staff assignee name (e.g. Afnan, Ahana, Rhea, Laden, Zoya, Areeba, Ayan).',
                         ],
                         'scope' => [
                             'type' => 'string',
@@ -655,9 +655,9 @@ SYS;
                 'role' => 'Paid Ads',
                 'kpi' => $this->compactScorecardEntry($scorecard['ayan'] ?? []),
             ],
-            'sana' => [
-                'name' => 'Sana',
-                'role' => 'Content Creator / Video Editor',
+            'afnan' => [
+                'name' => 'Afnan',
+                'role' => 'Owner & Social Media Editor',
                 'kpi' => $this->compactScorecardEntry($scorecard['sana'] ?? []),
                 'monthly_content_execution' => $audit['content_and_offers']['content_execution'] ?? [],
             ],

@@ -353,14 +353,13 @@ class CommandCenterTest extends TestCase
             $this->assertStringContainsString('PAST branch closing time (22:00 AST)', $sysPrompt);
             $this->assertStringContainsString('Tomorrow, 10:00 AM AST', $sysPrompt);
 
-            // 2. Clean official roster — zero stale Arbab or "Social Media Editor (Afnan)" references
+            // 2. Clean official roster — zero stale Sana or Arbab references
             $this->assertStringNotContainsString('Arbab', $sysPrompt);
-            $this->assertStringNotContainsString('Social Media Editor (Afnan)', $sysPrompt);
-            $this->assertStringNotContainsString('currently covered by Afnan', $sysPrompt);
-            foreach (['Afnan', 'Ahana', 'Rhea', 'Laden', 'Zoya', 'Areeba', 'Sana', 'Ayan'] as $officialMember) {
+            $this->assertStringNotContainsString('Sana', $sysPrompt);
+            foreach (['Afnan', 'Ahana', 'Rhea', 'Laden', 'Zoya', 'Areeba', 'Ayan'] as $officialMember) {
                 $this->assertStringContainsString($officialMember, $sysPrompt);
             }
-            $this->assertStringContainsString('Content Creator / Video Editor', $sysPrompt);
+            $this->assertStringContainsString('Owner & Social Media Editor', $sysPrompt);
 
             // 3. Warm human COO phrasing — zero robotic governance language
             $this->assertStringNotContainsString('Per our data governance rules', $sysPrompt);
