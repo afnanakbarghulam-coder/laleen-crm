@@ -66,6 +66,7 @@ class CommandCenterController extends Controller
             'voiceSessions' => $voiceSessions,
             'meetings' => $meetings,
             'meetStreamConfigured' => $meetStreamService->isConfigured(),
+            'meetStreamVoiceAgentConfigured' => $meetStreamService->hasVoiceAgent(),
             'meetStreamBotName' => $meetStreamService->botName(),
             'meetStreamWebhookUrl' => $meetStreamService->webhookUrl(),
         ]));

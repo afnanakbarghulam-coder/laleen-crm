@@ -611,4 +611,130 @@ class AiChiefOfStaffPhaseTwoVoiceAndMeetingsTest extends TestCase
             && (int) ($req->data()['message_thread_id'] ?? 0) === 102
             && str_contains((string) ($req->data()['text'] ?? ''), 'Google Meet Brief: Weekly Branch Sync'));
     }
+
+    /**
+     * Test 4: MeetStream hosted MIA Realtime Voice Agent (`agent_config_id`) is included ONLY
+     * when the voice bridge toggle is enabled AND `MEETSTREAM_AGENT_CONFIG_ID` is configured,
+     * and never sends conflicting `live_audio_required` or `socket_connection_url` keys.
+     */
+    public function test_meetstream_mia_voice_agent_config_id_toggles_cleanly(): void
+    {
+        config()->set('services.meetstream.api_key', 'test-meetstream-api-key-777');
+        config()->set('services.meetstream.base_url', 'https://api.meetstream.ai/api/v1');
+        config()->set('services.meetstream.bot_name', 'Laleen EA (Chief of Staff)');
+        config()->set('services.meetstream.agent_config_id', 'agent_mia_sulafat_001');
+        config()->set('services.telegram.bot_token', '999999:FAKE_TOKEN');
+
+        TelegramConfig::create([
+            'owner_chat_id' => 9171548773,
+            'bot_enabled' => true,
+        ]);
+
+        Http::fake([
+            'api.meetstream.ai/api/v1/bots/create_bot' => Http::sequence()
+                ->push(['bot_id' => 'ms_voice_on_1', 'transcript_id' => 'ms_tx_on_1', 'status' => 'joining'], 201)
+                ->push(['bot_id' => 'ms_voice_off_2', 'transcript_id' => 'ms_tx_off_2', 'status' => 'joining'], 201)
+                ->push(['bot_id' => 'ms_voice_tg_3', 'transcript_id' => 'ms_tx_tg_3', 'status' => 'joining'], 201)
+                ->push(['bot_id' => 'ms_voice_empty_4', 'transcript_id' => 'ms_tx_empty_4', 'status' => 'joining'], 201),
+            'api.telegram.org/*' => Http::response(['ok' => true, 'result' => ['message_id' => 955]], 200),
+        ]);
+
+        // 1. Voice toggle ON + agent_config_id configured -> sends agent_config_id, omits live_audio_required & socket_connection_url
+        $this->actingAs($this->admin)
+            ->postJson(route('ai-ea.meetings.store'), [
+                'meet_url' => 'https://meet.google.com/mia-on-call',
+                'title' => 'MIA Voice Enabled Call',
+                'voice_enabled' => true,
+            ])
+            ->assertOk()
+            ->assertJsonPath('ok', true)
+            ->assertJsonPath('voice_agent_attached', true)
+            ->assertJsonPath('bot_id', 'ms_voice_on_1');
+
+        // 2. Voice toggle OFF -> omits agent_config_id even when MEETSTREAM_AGENT_CONFIG_ID is configured
+        $this->actingAs($this->admin)
+            ->postJson(route('ai-ea.meetings.store'), [
+                'meet_url' => 'https://meet.google.com/mia-off-call',
+                'title' => 'Silent Transcript Only Call',
+                'voice_enabled' => false,
+            ])
+            ->assertOk()
+            ->assertJsonPath('ok', true)
+            ->assertJsonPath('voice_agent_attached', false)
+            ->assertJsonPath('bot_id', 'ms_voice_off_2');
+
+        // 3. Telegram /join_meet (voice_enabled defaults true) -> sends agent_config_id & confirms MIA voice in reply
+        $this->postJson('/api/telegram/webhook', [
+            'message' => [
+                'message_id' => 77,
+                'chat' => ['id' => 9171548773, 'type' => 'private'],
+                'from' => ['id' => 9171548773, 'first_name' => 'Afnan'],
+                'text' => '/join_meet https://meet.google.com/mia-tg-call Executive Review',
+            ],
+        ])->assertOk();
+
+        // 4. Voice toggle ON but agent_config_id NOT configured -> cleanly omits agent_config_id
+        config()->set('services.meetstream.agent_config_id', '');
+        $this->actingAs($this->admin)
+            ->postJson(route('ai-ea.meetings.store'), [
+                'meet_url' => 'https://meet.google.com/mia-unconfigured',
+                'title' => 'No Agent Config Set',
+                'voice_enabled' => true,
+            ])
+            ->assertOk()
+            ->assertJsonPath('ok', true)
+            ->assertJsonPath('voice_agent_attached', false)
+            ->assertJsonPath('bot_id', 'ms_voice_empty_4');
+
+        // Verify exact payloads for all 4 dispatches
+        Http::assertSent(function (HttpClientRequest $req) {
+            if ($req->url() !== 'https://api.meetstream.ai/api/v1/bots/create_bot') {
+                return false;
+            }
+            $d = $req->data();
+
+            return ($d['meeting_link'] ?? null) === 'https://meet.google.com/mia-on-call'
+                && ($d['agent_config_id'] ?? null) === 'agent_mia_sulafat_001'
+                && ! array_key_exists('live_audio_required', $d)
+                && ! array_key_exists('socket_connection_url', $d);
+        });
+
+        Http::assertSent(function (HttpClientRequest $req) {
+            if ($req->url() !== 'https://api.meetstream.ai/api/v1/bots/create_bot') {
+                return false;
+            }
+            $d = $req->data();
+
+            return ($d['meeting_link'] ?? null) === 'https://meet.google.com/mia-off-call'
+                && ! array_key_exists('agent_config_id', $d)
+                && ! array_key_exists('live_audio_required', $d)
+                && ! array_key_exists('socket_connection_url', $d);
+        });
+
+        Http::assertSent(function (HttpClientRequest $req) {
+            if ($req->url() !== 'https://api.meetstream.ai/api/v1/bots/create_bot') {
+                return false;
+            }
+            $d = $req->data();
+
+            return ($d['meeting_link'] ?? null) === 'https://meet.google.com/mia-tg-call'
+                && ($d['agent_config_id'] ?? null) === 'agent_mia_sulafat_001'
+                && ! array_key_exists('live_audio_required', $d)
+                && ! array_key_exists('socket_connection_url', $d);
+        });
+
+        Http::assertSent(function (HttpClientRequest $req) {
+            if ($req->url() !== 'https://api.meetstream.ai/api/v1/bots/create_bot') {
+                return false;
+            }
+            $d = $req->data();
+
+            return ($d['meeting_link'] ?? null) === 'https://meet.google.com/mia-unconfigured'
+                && ! array_key_exists('agent_config_id', $d);
+        });
+
+        Http::assertSent(fn (HttpClientRequest $req) => str_contains($req->url(), '/sendMessage')
+            && (int) ($req->data()['chat_id'] ?? 0) === 9171548773
+            && str_contains((string) ($req->data()['text'] ?? ''), 'MeetStream MIA (Sulafat) active'));
+    }
 }

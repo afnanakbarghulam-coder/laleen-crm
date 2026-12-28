@@ -50,6 +50,16 @@ class MeetStreamService
         return trim((string) config('services.meetstream.bot_name', 'Laleen EA (Chief of Staff)')) ?: 'Laleen EA (Chief of Staff)';
     }
 
+    public function agentConfigId(): string
+    {
+        return trim((string) config('services.meetstream.agent_config_id', ''));
+    }
+
+    public function hasVoiceAgent(): bool
+    {
+        return $this->agentConfigId() !== '';
+    }
+
     public function baseUrl(): string
     {
         $configured = rtrim(trim((string) config('services.meetstream.base_url', self::DEFAULT_BASE_URL)), '/');
@@ -115,10 +125,14 @@ class MeetStreamService
     /**
      * Dispatch a MeetStream.ai bot into a Google Meet call via `POST /bots/create_bot`.
      *
+     * When `$enableVoiceAgent` is true and `MEETSTREAM_AGENT_CONFIG_ID` is configured,
+     * attaches `agent_config_id` for the hosted MeetStream MIA Realtime Voice Agent and
+     * strictly omits `live_audio_required` and `socket_connection_url` (per MeetStream MIA rules).
+     *
      * @param  array<string, mixed>  $customAttributes
-     * @return array{ok: bool, bot_id: string|null, transcript_id: string|null, status: string, error: string|null, raw: array<string, mixed>|null}
+     * @return array{ok: bool, bot_id: string|null, transcript_id: string|null, status: string, voice_agent_attached: bool, error: string|null, raw: array<string, mixed>|null}
      */
-    public function dispatchBot(string $meetUrl, string $title, array $customAttributes = []): array
+    public function dispatchBot(string $meetUrl, string $title, array $customAttributes = [], bool $enableVoiceAgent = false): array
     {
         if (! $this->isConfigured()) {
             return [
@@ -126,6 +140,7 @@ class MeetStreamService
                 'bot_id' => null,
                 'transcript_id' => null,
                 'status' => AiEaMeeting::STATUS_FAILED,
+                'voice_agent_attached' => false,
                 'error' => 'MEETSTREAM_API_KEY is not configured in server environment.',
                 'raw' => null,
             ];
@@ -153,6 +168,16 @@ class MeetStreamService
             ], $customAttributes),
         ];
 
+        $agentConfigId = $this->agentConfigId();
+        $voiceAgentAttached = false;
+        if ($enableVoiceAgent && $agentConfigId !== '') {
+            $payload['agent_config_id'] = $agentConfigId;
+            // Per MeetStream MIA API contract: never send live_audio_required or socket_connection_url
+            // alongside agent_config_id, or the hosted MIA voice agent stays silent.
+            unset($payload['live_audio_required'], $payload['socket_connection_url']);
+            $voiceAgentAttached = true;
+        }
+
         try {
             $resp = $this->httpClient()
                 ->withHeaders(['Idempotency-Key' => $idempotencyKey])
@@ -168,6 +193,7 @@ class MeetStreamService
                     'bot_id' => null,
                     'transcript_id' => null,
                     'status' => AiEaMeeting::STATUS_FAILED,
+                    'voice_agent_attached' => $voiceAgentAttached,
                     'error' => $err,
                     'raw' => null,
                 ];
@@ -182,6 +208,7 @@ class MeetStreamService
                 'bot_id' => $botId !== '' ? $botId : null,
                 'transcript_id' => $transcriptId !== '' ? $transcriptId : null,
                 'status' => AiEaMeeting::STATUS_JOINING,
+                'voice_agent_attached' => $voiceAgentAttached,
                 'error' => null,
                 'raw' => $json,
             ];
@@ -193,6 +220,7 @@ class MeetStreamService
                 'bot_id' => null,
                 'transcript_id' => null,
                 'status' => AiEaMeeting::STATUS_FAILED,
+                'voice_agent_attached' => $voiceAgentAttached,
                 'error' => 'MeetStream connection error: ' . $e->getMessage(),
                 'raw' => null,
             ];
@@ -203,10 +231,12 @@ class MeetStreamService
      * Dispatch a MeetStream bot for a persisted `AiEaMeeting` record and store `bot_id` + `transcript_id`.
      *
      * @param  array<string, mixed>  $customAttributes
-     * @return array{ok: bool, bot_id: string|null, transcript_id: string|null, status: string, error: string|null}
+     * @return array{ok: bool, bot_id: string|null, transcript_id: string|null, status: string, voice_agent_attached: bool, error: string|null}
      */
-    public function dispatchForMeeting(AiEaMeeting $meeting, array $customAttributes = []): array
+    public function dispatchForMeeting(AiEaMeeting $meeting, array $customAttributes = [], ?bool $enableVoiceAgent = null): array
     {
+        $useVoiceAgent = $enableVoiceAgent ?? (bool) $meeting->voice_enabled;
+
         $res = $this->dispatchBot(
             meetUrl: $meeting->meet_url,
             title: $meeting->title,
@@ -214,7 +244,8 @@ class MeetStreamService
                 'crm_meeting_id' => (string) $meeting->id,
                 'voice_model' => (string) config('services.gemini.live_model', 'gemini-live-1'),
                 'voice_name' => (string) config('services.gemini.live_voice', 'Nika'),
-            ], $customAttributes)
+            ], $customAttributes),
+            enableVoiceAgent: $useVoiceAgent
         );
 
         if (! $res['ok']) {
@@ -229,6 +260,7 @@ class MeetStreamService
                 'bot_id' => null,
                 'transcript_id' => null,
                 'status' => AiEaMeeting::STATUS_FAILED,
+                'voice_agent_attached' => false,
                 'error' => $res['error'],
             ];
         }
@@ -245,9 +277,11 @@ class MeetStreamService
         $this->geminiEa->recordLog(
             direction: AiEaLog::DIRECTION_OUT,
             channel: AiEaLog::CHANNEL_DM,
-            modelUsed: 'meetstream:bot-dispatch',
+            modelUsed: $res['voice_agent_attached'] ? 'meetstream:mia-voice-dispatch' : 'meetstream:bot-dispatch',
             promptSummary: "Dispatched MeetStream bot to {$meeting->title} ({$meeting->meet_url})",
-            responseSummary: 'Bot ID: ' . ($res['bot_id'] ?? 'n/a') . ' · Transcript ID: ' . ($res['transcript_id'] ?? 'pending')
+            responseSummary: 'Bot ID: ' . ($res['bot_id'] ?? 'n/a')
+                . ' · Transcript ID: ' . ($res['transcript_id'] ?? 'pending')
+                . ($res['voice_agent_attached'] ? ' · MIA Voice Agent attached' : ' · Transcript-only')
         );
 
         return [
@@ -255,6 +289,7 @@ class MeetStreamService
             'bot_id' => $res['bot_id'],
             'transcript_id' => $res['transcript_id'],
             'status' => AiEaMeeting::STATUS_JOINING,
+            'voice_agent_attached' => (bool) $res['voice_agent_attached'],
             'error' => null,
         ];
     }

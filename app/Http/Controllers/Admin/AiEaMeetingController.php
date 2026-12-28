@@ -67,7 +67,10 @@ class AiEaMeetingController extends Controller
             'voice_enabled' => $request->has('voice_enabled') ? $request->boolean('voice_enabled') : true,
         ]);
 
-        $dispatch = $this->meetStream->dispatchForMeeting($meeting);
+        $dispatch = $this->meetStream->dispatchForMeeting(
+            meeting: $meeting,
+            enableVoiceAgent: (bool) $meeting->voice_enabled
+        );
         $meeting->refresh();
 
         if ($request->expectsJson()) {
@@ -76,6 +79,7 @@ class AiEaMeetingController extends Controller
                 'meeting' => $meeting,
                 'bot_id' => $dispatch['bot_id'],
                 'transcript_id' => $dispatch['transcript_id'],
+                'voice_agent_attached' => (bool) ($dispatch['voice_agent_attached'] ?? false),
                 'error' => $dispatch['error'],
             ], $dispatch['ok'] ? 200 : 422);
         }
@@ -85,8 +89,10 @@ class AiEaMeetingController extends Controller
                 ->with('error', 'Meeting saved, but MeetStream.ai dispatch failed: ' . ($dispatch['error'] ?: 'Unknown error'));
         }
 
+        $voiceNote = ! empty($dispatch['voice_agent_attached']) ? ' · MIA Voice Agent active' : '';
+
         return redirect()->route('command-center.index', ['tab' => 'meetings'])
-            ->with('success', "Dispatched Laleen EA (Chief of Staff) to \"{$meeting->title}\" via MeetStream.ai (Bot {$dispatch['bot_id']}).");
+            ->with('success', "Dispatched Laleen EA (Chief of Staff) to \"{$meeting->title}\" via MeetStream.ai (Bot {$dispatch['bot_id']}{$voiceNote}).");
     }
 
     /**

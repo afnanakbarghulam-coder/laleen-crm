@@ -308,7 +308,10 @@ class TelegramWebhookController extends Controller
                 'voice_enabled' => true,
             ]);
 
-            $dispatch = $this->meetStream->dispatchForMeeting($meeting);
+            $dispatch = $this->meetStream->dispatchForMeeting(
+                meeting: $meeting,
+                enableVoiceAgent: (bool) $meeting->voice_enabled
+            );
             $meeting->refresh();
 
             if (! $dispatch['ok']) {
@@ -322,12 +325,17 @@ class TelegramWebhookController extends Controller
                 return;
             }
 
+            $voiceLine = ! empty($dispatch['voice_agent_attached'])
+                ? "• <b>Voice Agent:</b> MeetStream MIA (Sulafat) active\n"
+                : '';
+
             $this->telegram->sendMessage(
                 $chatId,
                 "🎥 <b>Laleen EA (Chief of Staff) Joining Google Meet</b>\n"
                 . '• <b>Title:</b> ' . e($meeting->title) . "\n"
                 . '• <b>Link:</b> ' . e($meeting->meet_url) . "\n"
                 . '• <b>MeetStream Bot ID:</b> <code>' . e((string) ($dispatch['bot_id'] ?? 'pending')) . "</code>\n"
+                . $voiceLine
                 . '• Once the call ends, I will send your Executive Meeting Brief &amp; Action Items right here.'
             );
         }

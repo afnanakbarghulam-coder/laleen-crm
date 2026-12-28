@@ -89,8 +89,13 @@
                     </label>
                     <label class="form-check form-switch d-inline-flex align-items-center gap-2 m-0" style="cursor:pointer;">
                         <input type="hidden" name="voice_enabled" value="0">
-                        <input type="checkbox" class="form-check-input m-0" name="voice_enabled" value="1" checked>
-                        <span class="small" style="color: #e5d5ce;">Enable {{ $liveVoiceName }} voice bridge</span>
+                        <input type="checkbox" class="form-check-input m-0" name="voice_enabled" value="1" {{ old('voice_enabled', '1') ? 'checked' : '' }}>
+                        <span class="small" style="color: #e5d5ce;">
+                            Enable MeetStream MIA Voice Agent (Sulafat)
+                            @if (empty($meetStreamVoiceAgentConfigured))
+                                <span style="color: #9e8a84;">(set <code>MEETSTREAM_AGENT_CONFIG_ID</code>)</span>
+                            @endif
+                        </span>
                     </label>
                 </div>
 
