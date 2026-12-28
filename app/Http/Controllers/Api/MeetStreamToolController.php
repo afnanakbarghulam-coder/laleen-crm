@@ -15,6 +15,7 @@ use App\Models\OpsActionItem;
 use App\Models\StaffComplaint;
 use App\Models\User;
 use App\Services\Ea\GeminiLiveVoiceService;
+use App\Services\Ea\OpsTaskCreator;
 use App\Services\GeminiEaService;
 use App\Services\OpsAuditService;
 use App\Support\ContentCalendarBrand;
@@ -376,88 +377,22 @@ class MeetStreamToolController extends Controller
             ], 422);
         }
 
-        if (! Schema::hasTable('ops_action_items')) {
-            return response()->json([
-                'ok' => false,
-                'error' => 'ops_action_items table is unavailable.',
-            ], 500);
-        }
-
-        $now = now(OpsAuditService::TIMEZONE);
-        $dueAt = $this->parseDeadline($deadlineRaw, $now);
-        $slaHours = max(1, (int) ceil($now->diffInMinutes($dueAt, false) / 60));
-        if ($dueAt->lte($now)) {
-            $slaHours = 24;
-        }
-
-        $scope = $this->mapBranchToOpsScope($branchRaw, $owner);
-        $priority = $priorityRaw === 'urgent' ? 'urgent' : 'normal';
-
-        // Link matching User ID when present (without failing if external/non-user name)
-        $matchedUserIds = [];
-        if (Schema::hasTable('users')) {
-            $matchedUser = User::query()
-                ->whereRaw('LOWER(name) LIKE ?', ['%' . strtolower($owner) . '%'])
-                ->orderBy('id')
-                ->first(['id']);
-            if ($matchedUser) {
-                $matchedUserIds[] = (int) $matchedUser->id;
-            }
-        }
-
-        $notesParts = [];
-        if ($notesRaw !== '') {
-            $notesParts[] = $notesRaw;
-        }
-        $notesParts[] = "Deadline requested: {$deadlineRaw} (via MeetStream MIA Voice Agent).";
-
-        $task = OpsActionItem::create([
-            'title' => Str::limit($title, 200, ''),
-            'notes' => implode(' ', $notesParts),
-            'scope' => $scope,
-            'priority' => $priority,
-            'assigned_user_ids' => $matchedUserIds,
-            'assigned_names' => [$owner],
-            'pending_with_name' => $owner,
-            'sla_hours' => $slaHours,
-            'ball_assigned_at' => $now,
-            'due_at' => $dueAt,
-            'week_start_date' => $now->copy()->startOfWeek(Carbon::MONDAY)->toDateString(),
-            'is_completed' => false,
-        ]);
-
-        $summary = sprintf(
-            'Created Ops Tracker task #%d: "%s" owned by %s (%s), due %s AST.',
-            (int) $task->id,
-            $task->title,
-            $owner,
-            $scope,
-            $dueAt->copy()->timezone(OpsAuditService::TIMEZONE)->format('D, j M Y g:i A')
+        $result = app(OpsTaskCreator::class)->create(
+            title: $title,
+            owner: $owner,
+            deadlineRaw: $deadlineRaw,
+            branchRaw: $branchRaw,
+            priorityRaw: $priorityRaw,
+            notesRaw: $notesRaw,
+            sourceLabel: 'MeetStream MIA Voice Agent',
+            modelUsed: 'meetstream:mia-tool-create-ops'
         );
 
-        $this->geminiEa->recordLog(
-            direction: AiEaLog::DIRECTION_IN,
-            channel: AiEaLog::CHANNEL_DM,
-            modelUsed: 'meetstream:mia-tool-create-ops',
-            promptSummary: "MIA create_ops_task: {$task->title} (owner={$owner}, deadline={$deadlineRaw})",
-            responseSummary: $summary
-        );
+        if (empty($result['ok'])) {
+            return response()->json($result, 500);
+        }
 
-        return response()->json([
-            'ok' => true,
-            'tool' => 'create_ops_task',
-            'task_id' => (int) $task->id,
-            'summary' => $summary,
-            'task' => [
-                'id' => (int) $task->id,
-                'title' => (string) $task->title,
-                'owner' => $owner,
-                'scope' => $scope,
-                'priority' => $priority,
-                'due_at' => $dueAt->toIso8601String(),
-                'due_label' => $dueAt->copy()->timezone(OpsAuditService::TIMEZONE)->format('D, j M Y g:i A') . ' AST',
-            ],
-        ]);
+        return response()->json($result);
     }
 
     /**

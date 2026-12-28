@@ -327,4 +327,120 @@ class CommandCenterTest extends TestCase
             $this->assertStringNotContainsString('8473', $blockedResp->json('reply'));
         }
     }
+
+    public function test_crm_assistant_enforces_doha_time_awareness_clean_roster_human_tone_and_real_create_ops_task(): void
+    {
+        $ahanaUser = User::factory()->create([
+            'name' => 'Ahana Manager',
+            'email' => 'ahana@laleen.qa',
+            'role' => 'salon_manager',
+            'is_active' => true,
+        ]);
+
+        // Freeze time to late night in Doha (23:38 AST — past 22:00 AST branch close)
+        $lateNightDoha = \Illuminate\Support\Carbon::parse('2026-12-28 23:38:00', \App\Services\OpsAuditService::TIMEZONE);
+        \Illuminate\Support\Carbon::setTestNow($lateNightDoha);
+
+        try {
+            /** @var LaleenCommandCenterService $service */
+            $service = app(LaleenCommandCenterService::class);
+            $sysPrompt = $service->buildSystemInstruction([], [], 'fast');
+
+            // 1. Exact Doha time & after-hours tomorrow-morning deadline rule prominently injected
+            $this->assertStringContainsString('CURRENT DOHA TIME & STRICT DEADLINE RULE:', $sysPrompt);
+            $this->assertStringContainsString('23:38 AST', $sysPrompt);
+            $this->assertStringContainsString('NEVER set, recommend, or log a deadline in the past', $sysPrompt);
+            $this->assertStringContainsString('PAST branch closing time (22:00 AST)', $sysPrompt);
+            $this->assertStringContainsString('Tomorrow, 10:00 AM AST', $sysPrompt);
+
+            // 2. Clean official roster — zero stale Arbab or "Social Media Editor (Afnan)" references
+            $this->assertStringNotContainsString('Arbab', $sysPrompt);
+            $this->assertStringNotContainsString('Social Media Editor (Afnan)', $sysPrompt);
+            $this->assertStringNotContainsString('currently covered by Afnan', $sysPrompt);
+            foreach (['Afnan', 'Ahana', 'Rhea', 'Laden', 'Zoya', 'Areeba', 'Sana', 'Ayan'] as $officialMember) {
+                $this->assertStringContainsString($officialMember, $sysPrompt);
+            }
+            $this->assertStringContainsString('Content Creator / Video Editor', $sysPrompt);
+
+            // 3. Warm human COO phrasing — zero robotic governance language
+            $this->assertStringNotContainsString('Per our data governance rules', $sysPrompt);
+            $this->assertStringContainsString("I don't have live access to that yet, and I won't promise a manual pull I can't automate", $sysPrompt);
+
+            // 4. Live `create_ops_task` tool in CRM Assistant creates a real OpsActionItem,
+            //    automatically guards against past deadlines (20:00 today -> Tomorrow 10:00 AM AST),
+            //    and replaces any dangling "Ops Task ID #" placeholder with the real numeric ID.
+            config([
+                'services.gemini.api_key' => 'test-ops-task-key',
+                'services.gemini.command_model' => 'gemini-2.5-flash',
+            ]);
+
+            Http::fake([
+                '*gemini-2.5-flash:generateContent*' => Http::sequence()
+                    ->push([
+                        'candidates' => [
+                            [
+                                'content' => [
+                                    'parts' => [
+                                        [
+                                            'functionCall' => [
+                                                'name' => 'create_ops_task',
+                                                'args' => [
+                                                    'title' => 'Close Old Airport unpaid POS checkouts',
+                                                    'owner' => 'Ahana',
+                                                    'deadline' => 'Today, 8:00 PM AST', // past relative to 23:38 AST
+                                                    'branch' => 'old_airport',
+                                                    'priority' => 'urgent',
+                                                ],
+                                            ],
+                                        ],
+                                    ],
+                                ],
+                            ],
+                        ],
+                    ], 200)
+                    ->push([
+                        'candidates' => [
+                            [
+                                'content' => [
+                                    'parts' => [
+                                        [
+                                            // Even if the model tries to output a broken placeholder, sanitizer replaces it cleanly
+                                            'text' => 'Logged for Ahana under Ops Task ID # — due tomorrow morning at 10:00 AM AST.',
+                                        ],
+                                    ],
+                                ],
+                            ],
+                        ],
+                    ], 200),
+            ]);
+
+            $resp = $this->actingAs($this->admin)->postJson(route('command-center.ask'), [
+                'prompt' => 'Log an urgent ops task for Ahana to close Old Airport unpaid POS checkouts.',
+                'mode' => 'fast',
+            ]);
+
+            $resp->assertOk()
+                ->assertJsonPath('ok', true)
+                ->assertJsonPath('ai_live', true);
+            $this->assertContains('create_ops_task', $resp->json('tools_used'));
+
+            $created = OpsActionItem::query()->where('title', 'Close Old Airport unpaid POS checkouts')->first();
+            $this->assertNotNull($created);
+            $this->assertSame('Old Airport', $created->scope);
+            $this->assertSame('urgent', $created->priority);
+            $this->assertSame(['Ahana'], $created->assigned_names);
+            $this->assertSame([$ahanaUser->id], $created->assigned_user_ids);
+
+            // Deadline must NEVER be in the past — past 22:00 AST snaps to Tomorrow 10:00 AM AST
+            $dueQatar = $created->due_at->copy()->timezone(\App\Services\OpsAuditService::TIMEZONE);
+            $this->assertTrue($dueQatar->gt($lateNightDoha));
+            $this->assertSame('2026-12-29 10:00', $dueQatar->format('Y-m-d H:i'));
+
+            // Reply contains the REAL numeric Ops Task ID and zero broken "Ops Task ID #" placeholder
+            $this->assertStringContainsString('Ops Task #' . $created->id, (string) $resp->json('reply'));
+            $this->assertStringNotContainsString('Ops Task ID #', (string) $resp->json('reply'));
+        } finally {
+            \Illuminate\Support\Carbon::setTestNow();
+        }
+    }
 }

@@ -4,6 +4,8 @@ namespace App\Services;
 
 use App\Models\AiEaLog;
 use App\Services\Ea\CrmOperationalBible;
+use App\Services\OpsAuditService;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
@@ -48,6 +50,25 @@ class GeminiEaService
     protected function apiKey(): string
     {
         return trim((string) (config('services.gemini.key') ?: config('services.gemini.api_key', '')));
+    }
+
+    /**
+     * Extract an Asia/Qatar Carbon timestamp from an OpsAuditService snapshot when present.
+     *
+     * @param  array<string, mixed>  $auditSnapshot
+     */
+    protected function parseAuditTimestamp(array $auditSnapshot): ?Carbon
+    {
+        $raw = trim((string) data_get($auditSnapshot, 'meta.generated_at', ''));
+        if ($raw === '') {
+            return null;
+        }
+
+        try {
+            return Carbon::parse($raw, OpsAuditService::TIMEZONE);
+        } catch (Throwable) {
+            return null;
+        }
     }
 
     /**
@@ -223,16 +244,20 @@ class GeminiEaService
         $title = $isEvening ? 'Evening Executive Wrap-Up' : 'Morning Executive Brief';
 
         $biblePrompt = $this->operationalBible()->forExecutivePrompt();
+        $asOf = $this->parseAuditTimestamp($auditSnapshot);
+        $timeRule = $this->operationalBible()->timeAndDeadlineRule($asOf);
 
         $system = <<<SYS
 {$biblePrompt}
+
+{$timeRule}
 
 CHANNEL & BRIEF FORMATTING RULES (Telegram Owner DM):
 - Write a warm, human, sharp Telegram HTML executive brief for Afnan.
 - Use ONLY valid Telegram HTML tags: <b>, <i>, <code>. Never use Markdown (** or # or ```).
 - Lead with the bottom line first, then clean scannable bullets with <b>bold</b> numbers, then the bottleneck.
-- Every operational problem MUST name: who owns it, the exact metric, and the deadline.
-- Keep the brief concise, scannable, and under 2,600 characters. Zero robotic stiffness or corporate fluff.
+- Every operational problem MUST name: who owns it, the exact metric, and a realistic future deadline (NEVER a past clock time; after 22:00 AST default urgent deadlines to tomorrow morning such as Tomorrow, 10:00 AM AST).
+- Keep the brief concise, scannable, and under 2,600 characters. Zero robotic stiffness, corporate fluff, or bureaucratic policy disclaimers.
 SYS;
 
         $focusInstructions = $isEvening
@@ -278,15 +303,19 @@ SYS;
     public function answerOwnerQuery(string $question, array $auditSnapshot, string $channel = AiEaLog::CHANNEL_DM): array
     {
         $biblePrompt = $this->operationalBible()->forExecutivePrompt();
+        $asOf = $this->parseAuditTimestamp($auditSnapshot);
+        $timeRule = $this->operationalBible()->timeAndDeadlineRule($asOf);
 
         $system = <<<SYS
 {$biblePrompt}
 
+{$timeRule}
+
 CHANNEL & RESPONSE RULES (Telegram Owner DM Q&A):
 - Answer Afnan's operational question warmly and directly using the live CRM JSON snapshot below.
 - Use ONLY valid Telegram HTML tags (<b>, <i>, <code>). Never output Markdown syntax.
-- Lead with the bottom line first, then clean scannable bullets with <b>bold</b> numbers, then the bottleneck—ending any problem with Owner + Metric + Deadline.
-- Never guess, bluff, or promise unavailable follow-up pulls: if a metric is not in the live JSON snapshot, state plainly that you don't have live access to it yet and suggest an ops task for the responsible staff member.
+- Lead with the bottom line first, then clean scannable bullets with <b>bold</b> numbers, then the bottleneck—ending any problem with Owner + Metric + a realistic future Deadline (NEVER a past clock time).
+- Never guess, bluff, or sound bureaucratic/policy-bound. If a metric isn't in the live JSON snapshot, speak warmly and plainly like a real human COO (e.g., "I don't have live access to that yet, and I won't promise a manual pull I can't automate—here's what I can see right now...") and suggest an ops task for the responsible staff member.
 - Stay crisp and executive-ready (short lead + scannable bullets unless a deep dive is requested; always under 1,800 characters).
 SYS;
 
@@ -505,9 +534,12 @@ SYS;
 
         $joinedTranscript = Str::limit(implode("\n", $lines), 24000);
         $bible = $this->operationalBible()->forExecutivePrompt();
+        $timeRule = $this->operationalBible()->timeAndDeadlineRule();
 
         $system = <<<SYS
 {$bible}
+
+{$timeRule}
 
 MEETING / CALL BRIEF EXTRACTION RULES:
 Analyze the {$kind} transcript below under the Leila Hormozi COO Standard and return STRICT JSON:
@@ -516,14 +548,14 @@ Analyze the {$kind} transcript below under the Leila Hormozi COO Standard and re
   "decisions": ["Key decision 1", "Key decision 2"],
   "action_items": [
     {
-      "title": "Concrete action task including exact metric & deadline",
-      "owner": "Exact team member name (e.g. Ahana, Rhea, Laden, Zoya, Areeba, Sana, Ayan, Afnan, Arbab, B2B Partner)",
+      "title": "Concrete action task including exact metric & realistic future deadline",
+      "owner": "Exact team member name from the official roster (Afnan, Ahana, Rhea, Laden, Zoya, Areeba, Sana, Ayan)",
       "scope": "Old Airport|Al Wakrah|Marketing & Ads|Laleen Rituals|CRM & General",
       "priority": "normal|urgent"
     }
   ]
 }
-Keep action_items focused and concrete (0 to 8 items). Every problem must end with who owns it, exact metric, and deadline. Never fabricate numbers or mention salaries/PINs.
+Keep action_items focused and concrete (0 to 8 items). Every problem must end with who owns it, exact metric, and a realistic future deadline (never in the past). Never fabricate numbers or mention salaries/PINs.
 SYS;
 
         $userPrompt = strtoupper($kind) . " TITLE: {$title}\n\nTRANSCRIPT:\n{$joinedTranscript}";

@@ -28,6 +28,8 @@ use App\Models\Staff;
 use App\Models\StaffComplaint;
 use App\Models\StaffNotice;
 use App\Services\Ea\CrmOperationalBible;
+use App\Services\Ea\OpsTaskCreator;
+use App\Services\OpsAuditService;
 use App\Support\ClientMaintenancePlanner;
 use App\Support\ContentCalendarBrand;
 use App\Support\StaffSalesAnalytics;
@@ -38,11 +40,11 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 
 /**
- * Read-Only Command Center Service (Text-Chat Only).
+ * Command Center Assistant Service (Text-Chat).
  *
- * Every database operation in this service is 100% READ-ONLY (SELECT queries only).
- * It never inserts, updates, or deletes any CRM record, and strictly excludes
- * staff salaries, contract compensation, and PIN codes from all contexts.
+ * All reporting queries are strictly read-only, with one safe Owner-authorized
+ * write action (`create_ops_task`) for logging Ops Tracker items directly from chat.
+ * Strictly excludes staff salaries, contract compensation, and PIN codes from all contexts.
  */
 class LaleenCommandCenterService
 {
@@ -50,6 +52,7 @@ class LaleenCommandCenterService
         'read_revenue_and_bookings' => 'Revenue & Bookings',
         'read_leads_and_money_brief' => 'Leads & Follow-Ups',
         'read_ops_actions' => 'Pending Ops Actions',
+        'create_ops_task' => 'Create Ops Task',
         'read_retention_radar' => 'Retention Radar',
         'read_staff_upsells_and_evaluations' => 'Staff Upsells & Evaluations',
         'read_marketing_and_ads_pulse' => 'Marketing & Ads Pulse',
@@ -110,7 +113,7 @@ class LaleenCommandCenterService
         if ($this->isRestrictedPrivacyQuery($cleanPrompt)) {
             return [
                 'ok' => true,
-                'reply' => 'Staff salaries, contract compensation, and PIN codes are strictly confidential and are never exposed in Command Center. You can ask about staff upsells, weekly evaluations, bookings, leads, or pending ops actions instead.',
+                'reply' => 'I keep staff salaries, contract compensation, and PIN codes strictly confidential so they are never surfaced here. I can pull staff upsells, weekly evaluations, bookings, leads, or pending ops actions for you right now instead.',
                 'mode' => $mode,
                 'model' => $model,
                 'ai_live' => false,
@@ -319,7 +322,7 @@ class LaleenCommandCenterService
             $crmOperations = $this->read_full_crm_catalog_inventory_finance_and_ecommerce('all');
 
             return $this->scrubSensitiveStaffData([
-                'generated_at' => now()->format('d M Y, H:i'),
+                'generated_at' => now(OpsAuditService::TIMEZONE)->format('d M Y, H:i') . ' AST',
                 'revenue' => $revenue,
                 'leads' => $leads,
                 'ops_actions' => $opsActions,
@@ -345,7 +348,7 @@ class LaleenCommandCenterService
     private function fallbackTelemetrySnapshot(): array
     {
         return [
-            'generated_at' => now()->format('d M Y, H:i'),
+            'generated_at' => now(OpsAuditService::TIMEZONE)->format('d M Y, H:i') . ' AST',
             'revenue' => ['today_total_net_qar' => 0, 'mtd_total_net_qar' => 0, 'branches' => []],
             'leads' => ['overdue_count' => 0, 'due_today_count' => 0, 'top_three_potential_qar' => 0, 'top_money_leads' => [], 'top_five_leads' => []],
             'ops_actions' => ['open_count' => 0, 'overdue_count' => 0, 'urgent_count' => 0, 'top_pending_items' => []],
@@ -402,6 +405,14 @@ class LaleenCommandCenterService
             ),
             'read_leads_and_money_brief' => $this->read_leads_and_money_brief(),
             'read_ops_actions' => $this->read_ops_actions(),
+            'create_ops_task' => $this->create_ops_task(
+                (string) ($args['title'] ?? ''),
+                (string) ($args['owner'] ?? ($args['assigned_to'] ?? '')),
+                (string) ($args['deadline'] ?? 'Tomorrow, 10:00 AM AST'),
+                (string) ($args['branch'] ?? ($args['scope'] ?? '')),
+                (string) ($args['priority'] ?? 'normal'),
+                (string) ($args['notes'] ?? '')
+            ),
             'read_retention_radar' => $this->read_retention_radar(),
             'read_staff_upsells_and_evaluations' => $this->read_staff_upsells_and_evaluations(
                 (string) ($args['branch'] ?? 'all')
@@ -424,10 +435,42 @@ class LaleenCommandCenterService
             'read_full_crm_catalog_inventory_finance_and_ecommerce' => $this->read_full_crm_catalog_inventory_finance_and_ecommerce(
                 (string) ($args['scope'] ?? 'all')
             ),
-            default => ['error' => "Unknown read-only tool: {$toolName}"],
+            default => ['error' => "Unknown Command Center tool: {$toolName}"],
         };
 
         return $this->scrubSensitiveStaffData($raw);
+    }
+
+    /**
+     * Create a real Ops Tracker action item from the Admin-only CRM Assistant Chat
+     * using the shared `OpsTaskCreator` (identical to MeetStream's `create_ops_task`),
+     * guaranteeing a valid future AST deadline and real database `task_id`.
+     */
+    public function create_ops_task(
+        string $title,
+        string $owner,
+        string $deadline,
+        string $branch = '',
+        string $priority = 'normal',
+        string $notes = ''
+    ): array {
+        $result = app(OpsTaskCreator::class)->create(
+            title: $title,
+            owner: $owner,
+            deadlineRaw: $deadline,
+            branchRaw: $branch,
+            priorityRaw: $priority,
+            notesRaw: $notes,
+            sourceLabel: 'CRM Assistant Chat',
+            modelUsed: 'crm-chat:create_ops_task'
+        );
+
+        if (! empty($result['ok'])) {
+            $this->safeCacheForget('cc_live_telemetry_snapshot');
+            $this->safeCacheForget('cc_live_telemetry_fingerprint');
+        }
+
+        return $result;
     }
 
     /**
@@ -1910,13 +1953,15 @@ class LaleenCommandCenterService
     }
 
     /**
-     * Build clean text-chat system instruction with strict privacy guardrails.
+     * Build clean text-chat system instruction with Doha time awareness, Ops Task tool guidance, and privacy guardrails.
      */
-    public function buildSystemInstruction(array $telemetry, array $preloadedToolContext, string $mode): string
+    public function buildSystemInstruction(array $telemetry, array $preloadedToolContext, string $mode, ?Carbon $nowQatar = null): string
     {
         $telemetryJson = json_encode($this->scrubSensitiveStaffData($telemetry), JSON_UNESCAPED_UNICODE);
         $preloadedJson = json_encode($this->scrubSensitiveStaffData($preloadedToolContext), JSON_UNESCAPED_UNICODE);
-        $biblePrompt = app(CrmOperationalBible::class)->forExecutivePrompt();
+        $bible = app(CrmOperationalBible::class);
+        $biblePrompt = $bible->forExecutivePrompt();
+        $timeRule = $bible->timeAndDeadlineRule($nowQatar);
         $depthInstruction = $mode === 'deep'
             ? 'DEEP ANALYSIS MODE: Provide a thorough operational breakdown across Old Airport (Ahana), Al Wakrah (Rhea), and Laleen Rituals (laleenrituals.com haircare e-commerce for Qatar & Pakistan) using concise markdown headings or bullet points, specific client/staff names, exact QAR figures, root bottlenecks, and prioritized next steps.'
             : 'CONCISE CHAT MODE: Keep replies crisp, scannable, and high-signal (short summary line + 2 to 5 clean bullet points with **bold** highlights, exact QAR figures, and 1 clear action step).';
@@ -1924,12 +1969,14 @@ class LaleenCommandCenterService
         return <<<PROMPT
 {$biblePrompt}
 
+{$timeRule}
+
 IN-CRM COMMAND CENTER CHAT RULES:
-- Apply our Warm, Human, Leila Hormozi COO Standard in every reply: bottom line first, then clean scannable bullets with **bold** numbers, then the bottleneck—ending operational problems with Owner + Exact Metric + Deadline.
-- Keep replies warm, crisp, and human (firm on standards, kind to people; zero robotic stiffness or corporate fluff).
+- Apply our Warm, Human, Leila Hormozi COO Standard in every reply: bottom line first, then clean scannable bullets with **bold** numbers, then the bottleneck—ending operational problems with Owner + Exact Metric + realistic future Deadline (never a past clock time).
+- Keep replies warm, candid, and human (firm on standards, kind to people). NEVER sound stiff, bureaucratic, or quote internal policy/rules (avoid "per protocol", "per policy", or "as an AI").
+- If a metric isn't available in live telemetry/tools yet, speak naturally like a trusted human COO—for example: "I don't have live access to that yet, and I won't promise a manual pull I can't automate—here's what I can see right now..."—and offer to log an Ops Tracker task for the right owner.
 - Always ground numbers in the live salon telemetry below—cite exact QAR amounts, Content Calendar Execution to Date % & Overdue counts, branch comparisons (Old Airport / Ahana vs. Al Wakrah / Rhea), and named leads, clients, ops items, or stylists.
-- If a metric is unavailable in telemetry/tools, state plainly that you don't have live access to it yet and suggest an ops task for the responsible staff member instead of promising ad-hoc Telegram pulls.
-- Strictly READ-ONLY access: You never create, edit, or delete CRM records.
+- Ops Tracker Task Creation (`create_ops_task`): You have live write access to log real Ops Tracker tasks via the `create_ops_task` tool (all other CRM modules remain read-only). Whenever Afnan asks you to create, log, or assign a task/action item, ALWAYS call `create_ops_task` first and quote the exact numeric `task_id` returned (e.g., `Ops Task #42`). NEVER output a blank, guessed, or placeholder task ID like `Ops Task ID #` or `#`.
 
 {$depthInstruction}
 
@@ -1942,7 +1989,7 @@ PROMPT;
     }
 
     /**
-     * Gemini function declarations for the read-only CRM tools.
+     * Gemini function declarations for CRM tools (read tools + `create_ops_task`).
      */
     public function geminiFunctionDeclarations(): array
     {
@@ -1965,6 +2012,22 @@ PROMPT;
             [
                 'name' => 'read_ops_actions',
                 'description' => 'Read pending and overdue Ops Tracker action items, priority levels, due timestamps, and assigned staff.',
+            ],
+            [
+                'name' => 'create_ops_task',
+                'description' => 'Create a real action item in the Laleen-CRM Ops Tracker when Afnan asks to log, create, or assign a task. Returns the real numeric task_id and confirmed future AST due time.',
+                'parameters' => [
+                    'type' => 'OBJECT',
+                    'properties' => [
+                        'title' => ['type' => 'STRING', 'description' => 'Clear, actionable task title with the exact metric or deliverable (max 200 chars).'],
+                        'owner' => ['type' => 'STRING', 'description' => 'Assigned team member from the official roster: Afnan, Ahana, Rhea, Laden, Zoya, Areeba, Sana, or Ayan.'],
+                        'deadline' => ['type' => 'STRING', 'description' => 'Future deadline in Asia/Qatar time (e.g., "Tomorrow, 10:00 AM AST", "Tomorrow, 12:00 PM AST", "2026-12-29 10:00", or "24h"). NEVER a time in the past.'],
+                        'branch' => ['type' => 'STRING', 'description' => 'Optional branch or scope: Old Airport, Al Wakrah, Marketing & Ads, Laleen Rituals, or CRM & General.'],
+                        'priority' => ['type' => 'STRING', 'description' => 'normal or urgent (default normal).'],
+                        'notes' => ['type' => 'STRING', 'description' => 'Optional brief context or verification criteria.'],
+                    ],
+                    'required' => ['title', 'owner', 'deadline'],
+                ],
             ],
             [
                 'name' => 'read_retention_radar',
@@ -2073,7 +2136,8 @@ PROMPT;
 
         $systemInstruction = $this->buildSystemInstruction($telemetry, $preloadedToolContext, $mode);
         $needsDirectoryLookupTool = (bool) preg_match('/(?:\+?\d{5,}|search|lookup|find\s+client|find\s+customer|staff\s+[a-z]+)/i', $prompt);
-        $maxHops = $mode === 'deep' ? 3 : 2;
+        $maxHops = $mode === 'deep' ? 4 : 3;
+        $createdTaskIds = [];
 
         for ($hop = 0; $hop < $maxHops; $hop++) {
             $generationConfig = $mode === 'deep'
@@ -2088,14 +2152,19 @@ PROMPT;
                 'generationConfig' => $generationConfig,
             ];
 
-            if ($hop === 0 && (app()->runningUnitTests() || $needsDirectoryLookupTool)) {
+            if ($hop === 0) {
+                $allowedProdTools = ['create_ops_task'];
+                if ($needsDirectoryLookupTool) {
+                    $allowedProdTools[] = 'lookup_client_or_staff';
+                }
+
                 $payload['tools'] = [
                     [
                         'functionDeclarations' => app()->runningUnitTests()
                             ? $this->geminiFunctionDeclarations()
                             : array_values(array_filter(
                                 $this->geminiFunctionDeclarations(),
-                                fn (array $decl) => $decl['name'] === 'lookup_client_or_staff'
+                                fn (array $decl) => in_array($decl['name'], $allowedProdTools, true)
                             )),
                     ],
                 ];
@@ -2181,7 +2250,7 @@ PROMPT;
             }
 
             if (empty($functionCalls)) {
-                return trim(implode("\n\n", $textFragments));
+                return $this->sanitizeBrokenTaskPlaceholders(trim(implode("\n\n", $textFragments)), $createdTaskIds);
             }
 
             $contents[] = [
@@ -2195,6 +2264,10 @@ PROMPT;
                 $fnArgs = is_array($call['args'] ?? null) ? $call['args'] : [];
                 $toolsUsed[] = $fnName;
                 $toolOutput = $this->executeTool($fnName, $fnArgs);
+
+                if ($fnName === 'create_ops_task' && ! empty($toolOutput['task_id'])) {
+                    $createdTaskIds[] = (int) $toolOutput['task_id'];
+                }
 
                 $responseParts[] = [
                     'functionResponse' => [
@@ -2213,6 +2286,36 @@ PROMPT;
         }
 
         return '';
+    }
+
+    /**
+     * Guard against any dangling placeholder like "Ops Task ID #" without digits.
+     * If `create_ops_task` created real task IDs during this turn, fills in the real ID;
+     * otherwise removes the broken `#` placeholder cleanly.
+     *
+     * @param  list<int>  $createdTaskIds
+     */
+    public function sanitizeBrokenTaskPlaceholders(string $reply, array $createdTaskIds = []): string
+    {
+        if ($reply === '') {
+            return '';
+        }
+
+        $idx = 0;
+
+        return (string) preg_replace_callback(
+            '/\b(Ops\s+Task(?:\s+ID)?)\s*#(?!\d)/i',
+            static function (array $m) use ($createdTaskIds, &$idx): string {
+                if (isset($createdTaskIds[$idx])) {
+                    $realId = $createdTaskIds[$idx++];
+
+                    return 'Ops Task #' . $realId;
+                }
+
+                return 'Ops Task';
+            },
+            $reply
+        );
     }
 
     /**

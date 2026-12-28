@@ -131,13 +131,13 @@ class GeminiLiveVoiceService
             [
                 'type' => 'function',
                 'name' => 'get_staff_kpi_status',
-                'description' => 'Fetch live current-month KPI status and bottleneck flags for key Laleen team members (Ahana, Rhea, Laden, Zoya, Areeba, Sana, Ayan, Afnan, Arbab, Sundus) without any confidential salary or PIN data.',
+                'description' => 'Fetch live current-month KPI status and bottleneck flags for key Laleen team members (Afnan, Ahana, Rhea, Laden, Zoya, Areeba, Sana, Ayan) without any confidential salary or PIN data.',
                 'parameters' => [
                     'type' => 'object',
                     'properties' => [
                         'staff_name' => [
                             'type' => 'string',
-                            'description' => 'Optional team member name or role (e.g. Ahana, Rhea, Laden, Zoya, Areeba, Sana, Ayan, Afnan, Arbab, Sundus). Leave empty for all key owners.',
+                            'description' => 'Optional team member name or role (e.g. Afnan, Ahana, Rhea, Laden, Zoya, Areeba, Sana, Ayan). Leave empty for all key owners.',
                         ],
                     ],
                 ],
@@ -155,7 +155,7 @@ class GeminiLiveVoiceService
                         ],
                         'assigned_to' => [
                             'type' => 'string',
-                            'description' => 'Owner/staff assignee name (e.g. Ahana, Rhea, Laden, Zoya, Areeba, Sana, Ayan, Arbab, Afnan).',
+                            'description' => 'Owner/staff assignee name (e.g. Ahana, Rhea, Laden, Zoya, Areeba, Sana, Ayan, Afnan).',
                         ],
                         'scope' => [
                             'type' => 'string',
@@ -195,17 +195,20 @@ class GeminiLiveVoiceService
     {
         $voiceName = $this->liveVoice();
         $biblePrompt = $this->bible->forVoicePrompt();
+        $timeRule = $this->bible->timeAndDeadlineRule();
         $conciseSnapshot = $this->buildConciseVoiceSnapshot($auditSnapshot);
         $snapshotJson = json_encode($conciseSnapshot, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
 
         return <<<SYS
 {$biblePrompt}
 
+{$timeRule}
+
 IN-CRM CALLING / VOICE DELIVERY RULES (Voice: {$voiceName}):
 - Speak naturally with zero markdown, asterisks, bullet symbols, underscores, URLs, or raw JSON keys read aloud. Say "Qatari Riyals" or "QAR" naturally and round long decimals cleanly.
 - If Afnan interrupts you mid-sentence, stop immediately and answer the new question directly.
-- Call your live tools (`get_live_ops_audit`, `get_branch_pulse`, `get_staff_kpi_status`) whenever Afnan asks for deeper breakdowns or refreshed numbers; if a metric isn't available via your tools, say plainly that you don't have live access to it yet and offer to create an ops task for the responsible staff member instead (never promise ad-hoc post-call Telegram pulls).
-- Confirm owner, exact metric/task, and deadline verbally with Afnan before calling `create_ops_action_item` with `confirmed_by_owner=true`.
+- Call your live tools (`get_live_ops_audit`, `get_branch_pulse`, `get_staff_kpi_status`) whenever Afnan asks for deeper breakdowns or refreshed numbers; if a metric isn't available via your tools, speak warmly and plainly ("I don't have live access to that yet, and I won't promise a manual pull I can't automate—here's what I can see right now...") and offer to create an ops task for the responsible staff member instead. Never sound bureaucratic or quote policy disclaimers.
+- Confirm owner, exact metric/task, and a realistic future deadline verbally with Afnan before calling `create_ops_action_item` with `confirmed_by_owner=true`.
 - On call connect, greet Afnan warmly by name in 1–2 crisp sentences leading with the top live priority from today's snapshot.
 
 LIVE CRM SNAPSHOT AT CALL START ({$auditSnapshot['meta']['date_label']} · {$auditSnapshot['meta']['time_label']}):
@@ -649,22 +652,12 @@ SYS;
             ],
             'ayan' => [
                 'name' => 'Ayan',
-                'role' => 'Marketing Specialist / Paid Ads',
+                'role' => 'Paid Ads',
                 'kpi' => $this->compactScorecardEntry($scorecard['ayan'] ?? []),
             ],
-            'arbab' => [
-                'name' => 'Arbab',
-                'role' => 'Ops Lead',
-                'kpi' => $this->compactScorecardEntry($scorecard['arbab'] ?? []),
-            ],
-            'sundus' => [
-                'name' => 'Sundus',
-                'role' => 'Admin / Branch Auditor',
-                'kpi' => $this->compactScorecardEntry($scorecard['sundus'] ?? []),
-            ],
-            'sana_afnan_content' => [
-                'name' => 'Afnan / Sana (Social Media & Content)',
-                'role' => 'Social Media Editor',
+            'sana' => [
+                'name' => 'Sana',
+                'role' => 'Content Creator / Video Editor',
                 'kpi' => $this->compactScorecardEntry($scorecard['sana'] ?? []),
                 'monthly_content_execution' => $audit['content_and_offers']['content_execution'] ?? [],
             ],
