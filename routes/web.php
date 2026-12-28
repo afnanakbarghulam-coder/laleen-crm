@@ -767,6 +767,8 @@ Route::middleware(['auth', 'active', 'portal-isolated'])->group(function () {
         Route::middleware('module:operations|kpis,edit')->patch('/content-calendar/monthly/reels/{reel}', [ContentCalendarController::class, 'updateReelItem'])->whereNumber('reel')->name('content-calendar.monthly.reels.update');
         Route::middleware('module:operations|kpis,edit')->delete('/content-calendar/monthly/reels/{reel}', [ContentCalendarController::class, 'destroyReelItem'])->whereNumber('reel')->name('content-calendar.monthly.reels.destroy');
         Route::middleware(['role:admin', 'module:operations|kpis,edit'])->delete('/content-calendar/monthly/plan', [ContentCalendarController::class, 'destroyMonthlyPlan'])->name('content-calendar.monthly.plan.destroy');
+        Route::get('/content-calendar/monthly/blueprint/{blueprint}/pdf', [ContentCalendarController::class, 'streamBlueprintPdf'])->whereNumber('blueprint')->name('content-calendar.monthly.blueprint.pdf');
+        Route::get('/content-calendar/monthly/blueprint/{blueprint}/visual', [ContentCalendarController::class, 'streamBlueprintVisual'])->whereNumber('blueprint')->name('content-calendar.monthly.blueprint.visual');
         Route::middleware('module:operations|kpis,edit')->patch('/content-calendar/week-meta', [ContentCalendarController::class, 'updateWeekMeta'])->name('content-calendar.update-meta');
         Route::middleware('module:operations|kpis,edit')->patch('/content-calendar/daily-stories', [ContentCalendarController::class, 'updateDailyStories'])->name('content-calendar.daily-stories');
         Route::middleware('module:operations|kpis,edit')->post('/content-calendar/add-item', [ContentCalendarController::class, 'addDayItem'])->name('content-calendar.add-item');

@@ -39,6 +39,13 @@ class ContentPlanPdfParser
         'AM', 'PM', 'AST', 'QAT', 'PART', 'ONLY', 'WITH', 'YOUR', 'THIS', 'THAT',
     ];
 
+    private ContentPlanBlueprintExtractor $blueprintExtractor;
+
+    public function __construct(?ContentPlanBlueprintExtractor $blueprintExtractor = null)
+    {
+        $this->blueprintExtractor = $blueprintExtractor ?? new ContentPlanBlueprintExtractor();
+    }
+
     /**
      * Extract text + X/Y coordinates from an uploaded PDF (using smalot/pdfparser getDataTm()
      * with pdftotext -layout fallback) and parse it into structured Stories or Reels records.
@@ -166,6 +173,12 @@ class ContentPlanPdfParser
             $result['date_range_end'] ?? null
         );
 
+        $blueprint = $planType === ContentCalendarBrand::PLAN_REELS
+            ? $this->blueprintExtractor->extractReelsBlueprint($text, $normalizedStream)
+            : $this->blueprintExtractor->extractStoriesBlueprint($text, $normalizedStream);
+
+        $blueprintBadges = $this->blueprintExtractor->buildPreviewBadges($planType, $result, $blueprint);
+
         return array_merge($result, [
             'brand' => $brand,
             'brand_label' => $brandMeta['label'],
@@ -174,10 +187,54 @@ class ContentPlanPdfParser
             'detected_plan_type' => $detectedPlanType,
             'auto_recovered_plan_type' => $autoRecoveredPlanType,
             'date_range_label' => $dateRangeLabel,
+            'blueprint' => $blueprint,
+            'blueprint_badges' => $blueprintBadges,
             'start_year' => $startYear,
             'inferred_year' => $inferredYear,
             'extraction_method' => $method,
         ]);
+    }
+
+    /**
+     * Detect whether a Stories PDF uses the legacy Laleen Rituals 4-Story 6-column format
+     * rather than the Unified 30-Day 5-Story Daily Content Plan standard.
+     *
+     * @param  list<list<array{x: float, y: float, text: string}>>  $pagesTokens
+     */
+    protected function isLegacyFourStoryFormat(string $brand, string $text, array $pagesTokens): bool
+    {
+        if ($brand !== ContentCalendarBrand::RITUALS) {
+            return false;
+        }
+
+        $lower = mb_strtolower($text);
+
+        // Explicit Unified 5-Story markers always take precedence over legacy 4-Story format
+        if (str_contains($lower, '5-story')
+            || str_contains($lower, 'weekly master rotation')
+            || str_contains($lower, 'template reference')
+            || preg_match('/(?:^|\n)\s*S5\s*(?:\d{1,2}\s*:\s*\d{2}|[·•\-:|]?\s*10:30|5[A-D]\b)/im', $text) === 1
+            || preg_match('/\bStack\s*:\s*1[A-D]\s+2[A-D]\s+3[A-D]\s+4[A-D]\s+5[A-D]\b/i', $text) === 1) {
+            return false;
+        }
+
+        if (str_contains($lower, '4-story')) {
+            return true;
+        }
+
+        if (str_contains($lower, 'story 1') && str_contains($lower, 'story 2') && str_contains($lower, 'story 3') && str_contains($lower, 'story 4')) {
+            return true;
+        }
+
+        foreach ($pagesTokens as $pageTokens) {
+            foreach ($this->groupTokensIntoLines($pageTokens, 4.0) as $line) {
+                if ($this->detectRitualsHeaderColumns($line['tokens']) !== null) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -215,7 +272,8 @@ class ContentPlanPdfParser
             return $textResult;
         }
 
-        if ($brand === ContentCalendarBrand::RITUALS) {
+        // Preserve full backward compatibility for legacy 4-Story Laleen Rituals 6-column PDFs
+        if ($this->isLegacyFourStoryFormat($brand, $text, $pagesTokens)) {
             if (! empty($pagesTokens)) {
                 $coordResult = $this->parseRitualsStoriesFromCoordinates($pagesTokens, $startYear);
                 if ($coordResult !== null && $coordResult['days_count'] > 0 && $coordResult['items_count'] > 0) {
@@ -226,14 +284,28 @@ class ContentPlanPdfParser
             return $this->parseRitualsStoriesPlan($text, $startYear);
         }
 
+        // Unified 30-Day 5-Story Daily Content Plan (identical standard for BOTH Salon & Rituals)
+        $best = null;
         if (! empty($pagesTokens)) {
-            $coordResult = $this->parseSalonStoriesFromCoordinates($pagesTokens, $startYear);
+            $coordResult = $this->parseSalonStoriesFromCoordinates($pagesTokens, $startYear, $brand);
             if ($coordResult !== null && $coordResult['days_count'] > 0 && $coordResult['items_count'] > 0) {
-                return $coordResult;
+                $best = $coordResult;
             }
         }
 
-        return $this->parseSalonStoriesPlan($text, $startYear);
+        $textResult = $this->parseSalonStoriesPlan($text, $startYear, $brand);
+        if ($best === null || $textResult['items_count'] > $best['items_count']) {
+            $best = $textResult;
+        }
+
+        if ($streamText !== '' && $streamText !== $text && ($best === null || $best['items_count'] < 150)) {
+            $streamResult = $this->parseSalonStoriesPlan($streamText, $startYear, $brand);
+            if ($best === null || $streamResult['items_count'] > $best['items_count']) {
+                $best = $streamResult;
+            }
+        }
+
+        return $best ?? $textResult;
     }
 
     // =========================================================================
@@ -1397,18 +1469,21 @@ class ContentPlanPdfParser
     }
 
     // =========================================================================
-    // FORMAT 1 — LALEEN BEAUTY SALON 30-DAY 5-STORY PLAN (ZERO BLEED / DUPLICATION)
+    // UNIFIED 30-DAY 5-STORY PLAN (SALON + RITUALS, QUIRK-HARDENED)
     // =========================================================================
 
     /**
-     * Reconstruct clean page-ordered lines from coordinates for Salon 5-Story PDFs,
-     * preserving wrapped Day banners and page-split S3/S4 rows, then parse cleanly.
+     * Reconstruct clean page-ordered lines from coordinates for Unified 5-Story PDFs,
+     * preserving wrapped Day banners and page-split multi-slot rows, then parse cleanly.
      *
      * @param  list<list<array{x: float, y: float, text: string}>>  $pagesTokens
      * @return array<string, mixed>|null
      */
-    protected function parseSalonStoriesFromCoordinates(array $pagesTokens, int $startYear): ?array
-    {
+    protected function parseSalonStoriesFromCoordinates(
+        array $pagesTokens,
+        int $startYear,
+        string $brand = ContentCalendarBrand::SALON
+    ): ?array {
         $reconstructedLines = [];
 
         foreach ($pagesTokens as $pageTokens) {
@@ -1418,7 +1493,7 @@ class ContentPlanPdfParser
                 if ($t === '') {
                     continue;
                 }
-                // Strip repeated table header lines that can split Day 29's S3/S4 across a page break
+                // Strip repeated table header lines that can split Day 16/19/28/29 across page breaks
                 if ($this->isSalonStoryTableHeaderLine($t)) {
                     continue;
                 }
@@ -1431,30 +1506,94 @@ class ContentPlanPdfParser
         }
 
         $joined = $this->normalizeText(implode("\n", $reconstructedLines));
-        $parsed = $this->parseSalonStoriesPlan($joined, $startYear);
+        $parsed = $this->parseSalonStoriesPlan($joined, $startYear, $brand);
 
         return $parsed['days_count'] > 0 ? $parsed : null;
     }
 
     protected function isSalonStoryTableHeaderLine(string $line): bool
     {
-        return preg_match('/^(?:Slot(?:\s*\/\s*Time)?\s+(?:Time\s+)?Template\b|Slot\s+Template\s+(?:Footage|Content|Details)|Time\s+Template\s+Footage|Laleen\s+Beauty\s+Salon\s*[-—–]\s*30-Day\s+5-Story)/i', $line) === 1;
+        return preg_match(
+            '/^(?:Slot(?:\s*\/\s*Time)?\s+(?:Time\s+)?Template\b|Slot\s+Template\s+(?:Footage|Content|Details)|Time\s+Template\s+Footage|Laleen\s+(?:Beauty\s+Salon|Rituals)\s*[-—–]\s*30-Day\s+5-Story)/i',
+            $line
+        ) === 1;
+    }
+
+    /**
+     * Normalize PDF story-slot extraction quirks before splitting slots:
+     *  - Missing/broken spaces between slot code & time: S23:00 PM -> S2 3:00 PM, S36:30 PM -> S3 6:30 PM,
+     *    S49:30 PM -> S4 9:30 PM, S49 :30 PM -> S4 9:30 PM, S36 :30 PM -> S3 6:30 PM, S510:30 PM -> S5 10:30 PM
+     *  - Reversed AM/PM across wrap: "PM S3 6:30" -> "S3 6:30 PM"
+     *  - Mid-line merged slot boundaries: "... S4 9:30 PM ..." -> newline before S4
+     */
+    public function normalizeStorySlotText(string $raw): string
+    {
+        $out = str_replace(["\r\n", "\r"], "\n", $raw);
+
+        // 1. Fix reversed "PM S3 6:30" / "AM S2 3:00" tokens (no trailing AM/PM)
+        $out = preg_replace(
+            '/\b(AM|PM)\s+S([1-5])\s*(\d{1,2})\s*:\s*(\d{2})(?!\s*(?:AM|PM)\b)/i',
+            "\nS$2 $3:$4 $1",
+            $out
+        ) ?? $out;
+
+        // 2. Fix fused slot + time with optional split colon:
+        //    S111:30 AM, S23:00 PM, S36:30 PM, S49:30 PM, S49 :30 PM, S36 :30 PM, S510:30 PM
+        $out = preg_replace_callback(
+            '/(?<![A-Za-z0-9])S([1-5])\s*(\d{1,2})\s*:\s*(\d{2})\s*(AM|PM)\b/i',
+            static function (array $m): string {
+                return 'S' . $m[1] . ' ' . $m[2] . ':' . $m[3] . ' ' . strtoupper($m[4]);
+            },
+            $out
+        ) ?? $out;
+
+        // 3. Fix spaced colon in regular times ("9 :30 PM" -> "9:30 PM")
+        $out = preg_replace('/\b(\d{1,2})\s*:\s*(\d{2})\s*(AM|PM)\b/i', '$1:$2 $3', $out) ?? $out;
+
+        // 4. Split inline merged slots onto distinct lines when S[1-5] + time or S[1-5] + template code appears mid-line
+        $out = preg_replace(
+            '/([^\n])\s+(S[1-5]\s+(?:\d{1,2}:\d{2}\s*(?:AM|PM)|[1-5][A-D]\b))/i',
+            "$1\n$2",
+            $out
+        ) ?? $out;
+
+        // 5. Split inline "Day N (date)" headers that glued onto the end of a previous slot across a page break
+        $monthAlt = '(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*';
+        $out = preg_replace(
+            '/([^\n])\s+(Day\s+\d{1,2}\s*(?:\(\s*(?:\d{1,2}\s+' . $monthAlt . '|' . $monthAlt . '\s+\d{1,2})\s*\)|[-:|·•]\s*(?:\d{1,2}\s+' . $monthAlt . '|' . $monthAlt . '\s+\d{1,2})))/iu',
+            "$1\n$2",
+            $out
+        ) ?? $out;
+
+        return $out;
     }
 
     /**
      * @return array<string, mixed>
      */
-    protected function parseSalonStoriesPlan(string $text, int $startYear): array
-    {
-        $defaults = ContentCalendarBrand::meta(ContentCalendarBrand::SALON)['default_slot_times'];
+    protected function parseSalonStoriesPlan(
+        string $text,
+        int $startYear,
+        string $brand = ContentCalendarBrand::SALON
+    ): array {
+        $defaults = ContentCalendarBrand::meta($brand)['default_slot_times'];
         $notes = [];
         $days = [];
         $seenDayNumbers = [];
         $duplicatesSkipped = 0;
 
-        // Clean repeated table headers that might appear mid-day (e.g. Day 29 split across pages)
+        // Cut off Section 3 (Locked Template Reference) so 1A-5D reference rows never bleed into Day 30
+        $workingText = $text;
+        if (preg_match('/(?:^|\n)\s*(?:Section\s*3\b|3\s*[.:\-)]\s*(?:Locked\s+)?(?:\d+\-)?Template\s+Reference|Locked\s+(?:\d+\-)?Template\s+Reference)/iu', $workingText, $s3Cut, PREG_OFFSET_CAPTURE)) {
+            $workingText = trim(substr($workingText, 0, $s3Cut[0][1]));
+        }
+
+        // Normalize missing-space slot anchors, reversed AM/PM, and glued Day headers
+        $workingText = $this->normalizeStorySlotText($workingText);
+
+        // Clean repeated table headers while tracking Week 1–4 theme banner offsets
         $cleanLines = [];
-        foreach (explode("\n", $text) as $rawLine) {
+        foreach (explode("\n", $workingText) as $rawLine) {
             $t = trim($rawLine);
             if ($this->isSalonStoryTableHeaderLine($t)) {
                 continue;
@@ -1463,8 +1602,19 @@ class ContentPlanPdfParser
         }
         $cleanText = implode("\n", $cleanLines);
 
-        // Locate every Day N header — tolerates wrapped date "(5 Jan)" on the next line
-        // and wrapped theme/Stack/DM lines on Days 14, 16, 17, 19, 28, 29
+        // Track Week 1..5 banners with their character offsets so each Day gets its Week Theme cleanly
+        $weekBanners = [];
+        if (preg_match_all('/(?:^|\n)\s*(Week\s*[1-5])\b[^\n]*/i', $cleanText, $wbMatches, PREG_OFFSET_CAPTURE)) {
+            foreach ($wbMatches[0] as $idx => $wb) {
+                $weekBanners[] = [
+                    'offset' => $wb[1],
+                    'label' => ucwords(strtolower(trim(preg_replace('/\s+/', ' ', $wbMatches[1][$idx][0]) ?? $wbMatches[1][$idx][0]))),
+                ];
+            }
+        }
+
+        // Locate every Day N header — tolerates wrapped date "(5 Jan)" on the next line,
+        // split tables across page breaks (Days 16, 19, 28, 29), and wrapped theme/Stack/DM lines
         $dateFrag = '(?:\d{1,2}\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*(?:\s+\d{4})?|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\s+\d{1,2}(?:,?\s+\d{4})?)';
         $pattern = '/(?:^|\n)\s*Day\s+(\d{1,2})\s*(?:\n\s*)?(?:\(\s*(' . $dateFrag . ')\s*\)|[-:|·•]\s*(' . $dateFrag . '))\s*(?:[-:|·•]\s*)?([^\n]*)/iu';
         preg_match_all($pattern, $cleanText, $matches, PREG_OFFSET_CAPTURE);
@@ -1480,15 +1630,28 @@ class ContentPlanPdfParser
 
             $rawDate = trim((string) ($matches[2][$i][0] ?: $matches[3][$i][0]));
             $headerRest = trim((string) $matches[4][$i][0]);
-            $blockStart = $matches[0][$i][1] + strlen($matches[0][$i][0]);
+            $matchOffset = $matches[0][$i][1];
+            $blockStart = $matchOffset + strlen($matches[0][$i][0]);
             $blockEnd = ($i + 1 < $totalMatches) ? $matches[0][$i + 1][1] : strlen($cleanText);
             $blockBody = trim(substr($cleanText, $blockStart, $blockEnd - $blockStart));
+
+            // Strip any trailing "Week N: ..." banner belonging to the NEXT day from the tail of this block
+            if (preg_match('/\n\s*Week\s*[1-5]\b[^\n]*$/i', $blockBody, $tailWeek, PREG_OFFSET_CAPTURE)) {
+                $blockBody = trim(substr($blockBody, 0, $tailWeek[0][1]));
+            }
 
             if (isset($seenDayNumbers[$dayNum])) {
                 $duplicatesSkipped++;
                 continue;
             }
             $seenDayNumbers[$dayNum] = true;
+
+            $weekLabel = null;
+            foreach ($weekBanners as $wb) {
+                if ($wb['offset'] <= $matchOffset) {
+                    $weekLabel = $wb['label'];
+                }
+            }
 
             // Combine header line + any immediately wrapped theme/Stack/DM lines before S1 / Story 1
             $preSlotText = $headerRest;
@@ -1527,7 +1690,7 @@ class ContentPlanPdfParser
             $days[] = [
                 'day_number' => $dayNum,
                 'scheduled_date' => $scheduledDate->toDateString(),
-                'phase' => null,
+                'phase' => $weekLabel,
                 'theme' => $theme !== '' ? $theme : "Day {$dayNum} Stories",
                 'stack_code' => $stackCode,
                 'dm_keyword' => $dmKeyword,
@@ -1543,7 +1706,7 @@ class ContentPlanPdfParser
         [$rangeStart, $rangeEnd] = $this->computeDateRange($days);
 
         if (empty($days)) {
-            $notes[] = 'No Salon 5-Story day headers (e.g. "Day 1 (23 Dec) - Theme") were detected in this PDF.';
+            $notes[] = 'No 5-Story day headers (e.g. "Day 1 (23 Dec) - Theme") were detected in this PDF.';
         }
 
         return [
@@ -1559,7 +1722,9 @@ class ContentPlanPdfParser
     }
 
     /**
-     * Extract Salon S1–S5 slots with zero prefix bleed and zero S3 review duplication.
+     * Extract Unified S1–S5 slots with zero prefix bleed, zero S3 review duplication,
+     * and automatic expansion of stacked/merged multi-slot PDF cells
+     * (e.g., S4+S5 on Day 4, S2+S3 on Days 13–14, S3+S4+S5 on Day 20, S3+S4 on Day 21).
      *
      * @param  array<int, string>  $defaultTimes
      * @param  list<string>  $stackTokens
@@ -1571,17 +1736,18 @@ class ContentPlanPdfParser
         array $stackTokens,
         ?string $dayDmKeyword
     ): array {
-        // Match slot anchors S1..S5 or Story 1..Story 5 at line start (tolerating ·/•/-/: between S3 and 6:30 PM,
-        // and tolerating newline wrap between "S3" and "· 6:30 PM 3A")
+        $blockBody = $this->normalizeStorySlotText($blockBody);
+
+        // Match slot anchors S1..S5 or Story 1..Story 5 at line start
         $slotPattern = '/(?:^|\n)\s*(?:S|Story\s*)([1-5])\b(?:\s*(?:\n\s*)?[·•\-:|]?\s*\(?\s*(\d{1,2}:\d{2}\s*(?:AM|PM)(?:\s*(?:QAT|AST|PKT))?)\s*\)?)?\s*[·•\-:|]?\s*/iu';
         preg_match_all($slotPattern, $blockBody, $slotMatches, PREG_OFFSET_CAPTURE);
 
-        $slotsByNumber = [];
+        $rawEntries = [];
         $count = count($slotMatches[0]);
 
         for ($j = 0; $j < $count; $j++) {
             $slotNum = (int) $slotMatches[1][$j][0];
-            if ($slotNum < 1 || $slotNum > 5 || isset($slotsByNumber[$slotNum])) {
+            if ($slotNum < 1 || $slotNum > 5) {
                 continue;
             }
 
@@ -1590,12 +1756,11 @@ class ContentPlanPdfParser
             $endPos = ($j + 1 < $count) ? $slotMatches[0][$j + 1][1] : strlen($blockBody);
             $slotBody = trim(substr($blockBody, $startPos, $endPos - $startPos));
 
-            // Stop cleanly at any section divider
-            if (preg_match('/\n\s*(?:Phase\s*[12]\s*[:\-]|Part\s*\d+\s*[:\-])/i', $slotBody, $cut, PREG_OFFSET_CAPTURE)) {
+            // Stop cleanly at any section or week divider
+            if (preg_match('/\n\s*(?:Phase\s*[12]\s*[:\-]|Part\s*\d+\s*[:\-]|Section\s*3\b|Week\s*[1-5]\b\s*[:\-—(])/i', $slotBody, $cut, PREG_OFFSET_CAPTURE)) {
                 $slotBody = trim(substr($slotBody, 0, $cut[0][1]));
             }
 
-            // Strip any leading bullets/time/template prefixes cleanly before field splitting
             if ($rawTime === '' && preg_match('/^[·•\-:|]?\s*\(?\s*(\d{1,2}:\d{2}\s*(?:AM|PM)(?:\s*(?:QAT|AST|PKT))?)\s*\)?\s*[·•\-:|]?\s*/iu', $slotBody, $tm)) {
                 $rawTime = trim($tm[1]);
                 $slotBody = trim(substr($slotBody, strlen($tm[0])));
@@ -1613,15 +1778,66 @@ class ContentPlanPdfParser
                 $templateCode = strtoupper($stackTokens[$slotNum - 1]);
             }
 
-            // Strip any lingering leaked prefix like "· 6:30 PM 3A" or "S3 · 6:30 PM" inside the body
-            $slotBody = $this->stripSalonSlotPrefixBleed($slotBody);
+            $rawEntries[] = [
+                'slot_number' => $slotNum,
+                'scheduled_time' => $scheduledTime,
+                'template_code' => $templateCode,
+                'body' => trim($slotBody),
+            ];
+        }
 
+        // Pass 1 (Case A): Expand stacked/merged multi-slot cells where consecutive slot headers
+        // (e.g. S4\nS5 or S3\nS4\nS5) have empty bodies followed by a single trailing combined body.
+        $expanded = [];
+        $entryCount = count($rawEntries);
+        for ($idx = 0; $idx < $entryCount; $idx++) {
+            $curr = $rawEntries[$idx];
+            if ($curr['body'] !== '' || $idx + 1 >= $entryCount) {
+                $expanded[] = $curr;
+                continue;
+            }
+
+            $group = [$curr];
+            $k = $idx + 1;
+            while ($k < $entryCount && count($group) < 5) {
+                $group[] = $rawEntries[$k];
+                if ($rawEntries[$k]['body'] !== '') {
+                    break;
+                }
+                $k++;
+            }
+
+            $last = $group[count($group) - 1];
+            if (count($group) >= 2 && $last['body'] !== '') {
+                $distributed = $this->distributeStackedSlotGroup($group, $stackTokens);
+                foreach ($distributed as $item) {
+                    $expanded[] = $item;
+                }
+                $idx = $k;
+            } else {
+                $expanded[] = $curr;
+            }
+        }
+
+        // Pass 2 (Case B): Heal visual Y-line misalignment inside merged multi-slot PDF cells
+        // (e.g. S3+S4+S5 sharing one table row where Col 3 wraps across Y lines, splitting S3 mid-parenthesis
+        // onto S4's line and pushing S4+S5's Footage blocks onto S5's line).
+        $expanded = $this->healMisalignedStackedSlotEntries($expanded, $stackTokens);
+
+        $slotsByNumber = [];
+        foreach ($expanded as $entry) {
+            $slotNum = (int) $entry['slot_number'];
+            if ($slotNum < 1 || $slotNum > 5 || isset($slotsByNumber[$slotNum])) {
+                continue;
+            }
+
+            $slotBody = $this->stripSalonSlotPrefixBleed((string) $entry['body']);
             $parsedFields = $this->splitSalonSlotFieldsCleanly($slotBody, $dayDmKeyword);
 
             $slotsByNumber[$slotNum] = array_merge([
                 'slot_number' => $slotNum,
-                'scheduled_time' => $scheduledTime,
-                'template_code' => $templateCode,
+                'scheduled_time' => $entry['scheduled_time'],
+                'template_code' => $entry['template_code'] ?: (! empty($stackTokens[$slotNum - 1]) ? strtoupper($stackTokens[$slotNum - 1]) : null),
                 'phase' => null,
             ], $parsedFields);
         }
@@ -1629,6 +1845,317 @@ class ContentPlanPdfParser
         ksort($slotsByNumber);
 
         return array_values($slotsByNumber);
+    }
+
+    /**
+     * Pair stacked slot headers (e.g. `S4 9:30 PM` + `S5 10:30 PM` or `S3` + `S4` + `S5`)
+     * with their stacked template codes (`3A`, `4A`, `5A`) and content blocks inside a merged PDF cell.
+     *
+     * @param  list<array{slot_number: int, scheduled_time: ?string, template_code: ?string, body: string}>  $group
+     * @param  list<string>  $stackTokens
+     * @return list<array{slot_number: int, scheduled_time: ?string, template_code: ?string, body: string}>
+     */
+    protected function distributeStackedSlotGroup(array $group, array $stackTokens): array
+    {
+        $m = count($group);
+        $combinedBody = trim($group[$m - 1]['body']);
+
+        // 1. Collect any stacked template codes leading the combined body (e.g. "4A\n5A\n..." or "3A 4A 5A\n...")
+        $foundCodesBySlot = [];
+        foreach ($group as $g) {
+            if (! empty($g['template_code']) && preg_match('/^([1-5])[A-D]$/', $g['template_code'], $gm)) {
+                $foundCodesBySlot[(int) $gm[1]] = $g['template_code'];
+            }
+        }
+
+        while (preg_match('/^([1-5][A-D])\b(?:\s*\([^)\n]{2,28}\))?\s*[·•\-:|]?\s*/u', $combinedBody, $cm)) {
+            $code = strtoupper($cm[1]);
+            $digit = (int) $code[0];
+            // Only peel off if this code belongs to one of the stacked slots AND hasn't been seen with content yet
+            $belongsToGroup = in_array($digit, array_column($group, 'slot_number'), true);
+            if (! $belongsToGroup) {
+                break;
+            }
+            $foundCodesBySlot[$digit] = $code;
+            $combinedBody = trim(substr($combinedBody, strlen($cm[0])));
+        }
+
+        foreach ($group as &$g) {
+            $sn = $g['slot_number'];
+            if (isset($foundCodesBySlot[$sn])) {
+                $g['template_code'] = $foundCodesBySlot[$sn];
+            } elseif (! empty($stackTokens[$sn - 1])) {
+                $g['template_code'] = strtoupper($stackTokens[$sn - 1]);
+            }
+        }
+        unset($g);
+
+        // 2. Priority A: Split combined body at inline/line-start template codes matching the stacked slots (e.g. "3A ... 4A ... 5A ...")
+        $slotDigits = array_map(static fn (array $g): int => (int) $g['slot_number'], $group);
+        $digitClass = implode('', array_unique($slotDigits));
+        if (preg_match_all('/(?:^|\n|\s)([' . $digitClass . '][A-D])\b\s*[·•\-:|]?\s*/u', $combinedBody, $codeSplits, PREG_OFFSET_CAPTURE)
+            && count($codeSplits[0]) >= $m - 1) {
+            $chunksBySlot = [];
+            $prefixChunk = trim(substr($combinedBody, 0, $codeSplits[0][0][1]));
+            if ($prefixChunk !== '') {
+                $chunksBySlot[$slotDigits[0]] = $prefixChunk;
+            }
+            $cCount = count($codeSplits[0]);
+            for ($c = 0; $c < $cCount; $c++) {
+                $code = strtoupper($codeSplits[1][$c][0]);
+                $d = (int) $code[0];
+                $foundCodesBySlot[$d] = $code;
+                $sPos = $codeSplits[0][$c][1] + strlen($codeSplits[0][$c][0]);
+                $ePos = ($c + 1 < $cCount) ? $codeSplits[0][$c + 1][1] : strlen($combinedBody);
+                $chunksBySlot[$d] = trim(substr($combinedBody, $sPos, $ePos - $sPos));
+            }
+            if (count($chunksBySlot) >= $m) {
+                foreach ($group as &$g) {
+                    $sn = $g['slot_number'];
+                    $g['template_code'] = $foundCodesBySlot[$sn] ?? $g['template_code'];
+                    $g['body'] = $chunksBySlot[$sn] ?? '';
+                }
+                unset($g);
+
+                return $group;
+            }
+        }
+
+        // 3. Priority B: Split by coherent slot-start field markers (Footage:, Verified 5★, standalone Copy:/Offer:/Sticker:)
+        $chunks = $this->splitCombinedBodyIntoSlotChunks($combinedBody, $m);
+
+        for ($i = 0; $i < $m; $i++) {
+            $group[$i]['body'] = $chunks[$i] ?? '';
+        }
+
+        return $group;
+    }
+
+    /**
+     * Detect and heal visual Y-line misalignment across consecutive stacked slots (e.g. S3+S4+S5 in one merged cell)
+     * without ever altering clean, properly aligned slot rows.
+     *
+     * @param  list<array{slot_number: int, scheduled_time: ?string, template_code: ?string, body: string}>  $entries
+     * @param  list<string>  $stackTokens
+     * @return list<array{slot_number: int, scheduled_time: ?string, template_code: ?string, body: string}>
+     */
+    protected function healMisalignedStackedSlotEntries(array $entries, array $stackTokens): array
+    {
+        $n = count($entries);
+        if ($n < 2) {
+            return $entries;
+        }
+
+        $result = [];
+        $i = 0;
+
+        while ($i < $n) {
+            $groupEnd = $i;
+
+            // Check if a misaligned multi-slot run begins at `$i`:
+            //  - Case B1: `$entries[$i]` has an unclosed `(` or `"` continued on `$entries[$i + 1]`
+            //  - Case B2: `$entries[$i + 1]` has leading wrapped continuation text before its own `Footage:`/`Visual:` block
+            //             (e.g. `"4 slot.\nFootage: Day 4 evening poll card..."`)
+            //  - Case B3: `$entries[$i + 1]` holds 2+ `Footage:`/`Visual:` blocks while `$entries[$i]` has none,
+            //             or `$entries[$i]` holds 2+ blocks while `$entries[$i + 1]` is empty.
+            $startsRun = false;
+            if ($i + 1 < $n) {
+                if ($this->hasUnclosedSyntaxSplit($entries[$i]['body'], $entries[$i + 1]['body'])
+                    || $this->hasLeadingContinuationBeforeFootage($entries[$i + 1]['body'])) {
+                    $startsRun = true;
+                } elseif ($this->countSlotLeadMarkers($entries[$i + 1]['body']) >= 2
+                    && $this->countSlotLeadMarkers($entries[$i]['body']) === 0) {
+                    $startsRun = true;
+                } elseif ($this->countSlotLeadMarkers($entries[$i]['body']) >= 2
+                    && trim($entries[$i + 1]['body']) === '') {
+                    $startsRun = true;
+                }
+            }
+
+            if (! $startsRun) {
+                $result[] = $entries[$i];
+                $i++;
+                continue;
+            }
+
+            $groupEnd = $i + 1;
+            while ($groupEnd + 1 < $n) {
+                $currBody = $entries[$groupEnd]['body'];
+                $nextBody = $entries[$groupEnd + 1]['body'];
+
+                if ($this->hasUnclosedSyntaxSplit($currBody, $nextBody)
+                    || $this->hasLeadingContinuationBeforeFootage($nextBody)
+                    || $this->countSlotLeadMarkers($nextBody) >= 2
+                    || trim($nextBody) === '') {
+                    $groupEnd++;
+                    continue;
+                }
+                break;
+            }
+
+            $slice = array_slice($entries, $i, $groupEnd - $i + 1);
+            $combined = trim(implode("\n", array_filter(
+                array_map(static fn (array $e): string => trim($e['body']), $slice),
+                static fn (string $b): bool => $b !== ''
+            )));
+
+            // Place the combined payload on the last element of `$slice` so `distributeStackedSlotGroup`
+            // cleanly extracts template codes and splits coherent slot chunks across all slots in the run.
+            $sliceCount = count($slice);
+            for ($s = 0; $s < $sliceCount - 1; $s++) {
+                $slice[$s]['body'] = '';
+            }
+            $slice[$sliceCount - 1]['body'] = $combined;
+
+            foreach ($this->distributeStackedSlotGroup($slice, $stackTokens) as $healed) {
+                $result[] = $healed;
+            }
+
+            $i = $groupEnd + 1;
+        }
+
+        return $result;
+    }
+
+    protected function hasUnclosedSyntaxSplit(string $prevBody, string $nextBody): bool
+    {
+        $prev = trim($prevBody);
+        $next = trim($nextBody);
+        if ($prev === '' || $next === '') {
+            return false;
+        }
+
+        // Unclosed "(" in previous slot AND ")" appearing before any "(" in next slot
+        $openParens = substr_count($prev, '(') - substr_count($prev, ')');
+        if ($openParens > 0 && preg_match('/^[^(\n]*\)/', $next) === 1) {
+            return true;
+        }
+
+        // Unclosed double quote in previous slot closed in next slot (without next slot starting a new Footage:/Copy: block)
+        if ((substr_count($prev, '"') % 2) === 1
+            && str_contains($next, '"')
+            && preg_match('/^(?:Footage|Visual|Video|Copy|On-Screen|Verified\s*5|5★|Offer|Sticker)\s*:/iu', $next) !== 1) {
+            return true;
+        }
+
+        // Trailing colon in previous slot (e.g. `Verified 5★ (Lahore - Ayesha K.):` or `Copy:`)
+        // whose value wrapped onto the next slot's visual Y-line (without starting a new labeled field)
+        if (str_ends_with($prev, ':')
+            && preg_match('/^(?:Footage|Visual|Video|Copy|On-Screen|Verified\s*5|5★|Offer|Sticker)\s*:/iu', $next) !== 1) {
+            return true;
+        }
+
+        return false;
+    }
+
+    protected function hasLeadingContinuationBeforeFootage(string $body): bool
+    {
+        $trimmed = trim($body);
+        if ($trimmed === '') {
+            return false;
+        }
+
+        if (! preg_match('/(?:^|\n|\s)(?:Footage|Visual)\s*:/iu', $trimmed, $m, PREG_OFFSET_CAPTURE)) {
+            return false;
+        }
+
+        $prefix = trim(substr($trimmed, 0, $m[0][1]));
+        if ($prefix === '') {
+            return false;
+        }
+
+        // If the text before Footage: does not start its own labeled slot field, it is a wrapped tail from the previous slot
+        return preg_match('/^(?:On-Screen\s*Copy|Copy|Verified\s*5|5★|Price\/Offer|Offer|Engagement\s+Sticker|Sticker)\s*:/iu', $prefix) !== 1;
+    }
+
+    protected function countSlotLeadMarkers(string $body): int
+    {
+        if (trim($body) === '') {
+            return 0;
+        }
+
+        return (int) preg_match_all('/(?:^|\n|\s)(?:Footage|Visual)\s*:/iu', $body);
+    }
+
+    /**
+     * Split a merged multi-slot cell body into `$count` individual slot payloads cleanly.
+     *
+     * @return list<string>
+     */
+    protected function splitCombinedBodyIntoSlotChunks(string $body, int $count): array
+    {
+        if ($count <= 1) {
+            return [$body];
+        }
+
+        // Tokenize by major labeled sections while keeping each label attached to its segment
+        $markerRx = '/(?=(?:^|\n|\s)(?:Footage|Visual|Verified\s*5\s*[★*☆]?(?:\s*Review)?(?:\s*\([^)\n]{1,70}\))?|5★\s*Review|On-Screen\s*Copy|Copy|Price\/Offer|Offer|Engagement\s+Sticker|Sticker)\s*:)/iu';
+        $parts = array_values(array_filter(array_map('trim', preg_split($markerRx, $body) ?: []), static fn (string $p): bool => $p !== ''));
+
+        if (count($parts) >= $count) {
+            // Group complementary parts belonging to the SAME slot (e.g., Footage + Copy, Copy + Offer, Copy + Sticker)
+            $slots = [];
+            foreach ($parts as $part) {
+                $isFootage = preg_match('/^(?:Footage|Visual)\s*:/i', $part) === 1;
+                $isReview = preg_match('/^(?:Verified\s*5|5★)/i', $part) === 1;
+                $isCopy = preg_match('/^(?:On-Screen\s*Copy|Copy)\s*:/i', $part) === 1;
+                $isOffer = preg_match('/^(?:Price\/Offer|Offer)\s*:/i', $part) === 1;
+                $isSticker = preg_match('/^(?:Engagement\s+Sticker|Sticker)\s*:/i', $part) === 1;
+
+                if (empty($slots)) {
+                    $slots[] = $part;
+                    continue;
+                }
+
+                $lastIdx = count($slots) - 1;
+                $last = $slots[$lastIdx];
+                $lastHasCopy = preg_match('/\b(?:On-Screen\s*Copy|Copy)\s*:/i', $last) === 1;
+                $lastHasFootage = preg_match('/\b(?:Footage|Visual)\s*:/i', $last) === 1;
+                $lastHasReview = preg_match('/\b(?:Verified\s*5|5★)/i', $last) === 1;
+                $lastHasOffer = preg_match('/\b(?:Price\/Offer|Offer)\s*:/i', $last) === 1;
+                $lastHasSticker = preg_match('/\b(?:Engagement\s+Sticker|Sticker)\s*:/i', $last) === 1;
+
+                // Attach Copy to a preceding Footage-only slot, Offer to a Copy/Footage slot, Sticker to a Copy/Footage slot
+                if ($isCopy && $lastHasFootage && ! $lastHasCopy && ! $lastHasReview && ! $lastHasOffer && ! $lastHasSticker) {
+                    $slots[$lastIdx] .= ' ' . $part;
+                } elseif ($isOffer && ! $lastHasOffer && ! $lastHasSticker && ! $lastHasReview) {
+                    $slots[$lastIdx] .= ' ' . $part;
+                } elseif ($isSticker && ! $lastHasSticker && ! $lastHasOffer && ! $lastHasReview) {
+                    $slots[$lastIdx] .= ' ' . $part;
+                } elseif ($isReview && $lastHasFootage && ! $lastHasCopy && ! $lastHasReview) {
+                    $slots[$lastIdx] .= ' ' . $part;
+                } else {
+                    $slots[] = $part;
+                }
+            }
+
+            if (count($slots) >= $count) {
+                $out = array_slice($slots, 0, $count - 1);
+                $out[] = trim(implode(' ', array_slice($slots, $count - 1)));
+
+                return $out;
+            }
+        }
+
+        // Fallback: split non-empty lines evenly across the `$count` stacked slots
+        $lines = array_values(array_filter(array_map('trim', explode("\n", $body)), static fn (string $l): bool => $l !== ''));
+        if (count($lines) >= $count) {
+            $per = (int) floor(count($lines) / $count);
+            $out = [];
+            for ($i = 0; $i < $count; $i++) {
+                $slice = ($i === $count - 1)
+                    ? array_slice($lines, $i * $per)
+                    : array_slice($lines, $i * $per, $per);
+                $out[] = trim(implode(' ', $slice));
+            }
+
+            return $out;
+        }
+
+        $out = array_fill(0, $count, '');
+        $out[0] = $body;
+
+        return $out;
     }
 
     /**
@@ -2059,7 +2586,7 @@ class ContentPlanPdfParser
     protected function isCoverScheduleHeading(string $line): bool
     {
         return preg_match(
-            '/^\s*(?:(?:Part\s*4|Section\s*4|4\s*[.:\-)])\s*[^\n]{0,45}Cover\s*(?:Schedule|Lockup|Plan)|Part\s*4\b\s*[:\-—]|Locked\s+Cover\s+Schedule|IG\s+Cover\s+Lockup\s+Schedule)/iu',
+            '/^\s*(?:(?:Part\s*4|Section\s*4|4\s*[.:\-)]|Part\s*3\.4|Section\s*3\.4|3\.4\s*[.:\-)]?)\s*[^\n]{0,45}Cover\s*(?:Schedule|Lockup|Plan)|Part\s*(?:4|3\.4)\b\s*[:\-—]|Locked\s+Cover\s+Schedule|IG\s+Cover\s+Lockup\s+Schedule)/iu',
             $line
         ) === 1;
     }
@@ -2082,7 +2609,7 @@ class ContentPlanPdfParser
     protected function extractCoverSectionFromText(string $text): string
     {
         if (preg_match(
-            '/(?:^|\n)\s*(?:(?:Part\s*4|Section\s*4|4\s*[.:\-)])\s*[^\n]{0,45}Cover\s*(?:Schedule|Lockup|Plan)[^\n]*|Part\s*4\b\s*[:\-—][^\n]*|Locked\s+Cover\s+Schedule[^\n]*|IG\s+Cover\s+Lockup\s+Schedule[^\n]*)/iu',
+            '/(?:^|\n)\s*(?:(?:Part\s*4|Section\s*4|4\s*[.:\-)]|Part\s*3\.4|Section\s*3\.4|3\.4\s*[.:\-)]?)\s*[^\n]{0,45}Cover\s*(?:Schedule|Lockup|Plan)[^\n]*|Part\s*(?:4|3\.4)\b\s*[:\-—][^\n]*|Locked\s+Cover\s+Schedule[^\n]*|IG\s+Cover\s+Lockup\s+Schedule[^\n]*)/iu',
             $text,
             $m,
             PREG_OFFSET_CAPTURE
@@ -2833,7 +3360,7 @@ class ContentPlanPdfParser
         $mainText = $text;
         $coverSectionText = '';
         if (preg_match(
-            '/(?:^|\n)\s*(?:(?:Part\s*4|Section\s*4|4\s*[.:\-)])\s*[^\n]{0,45}Cover\s*(?:Schedule|Lockup|Plan)[^\n]*|Part\s*4\b\s*[:\-—][^\n]*|Locked\s+Cover\s+Schedule[^\n]*|IG\s+Cover\s+Lockup\s+Schedule[^\n]*)/iu',
+            '/(?:^|\n)\s*(?:(?:Part\s*4|Section\s*4|4\s*[.:\-)]|Part\s*3\.4|Section\s*3\.4|3\.4\s*[.:\-)]?)\s*[^\n]{0,45}Cover\s*(?:Schedule|Lockup|Plan)[^\n]*|Part\s*(?:4|3\.4)\b\s*[:\-—][^\n]*|Locked\s+Cover\s+Schedule[^\n]*|IG\s+Cover\s+Lockup\s+Schedule[^\n]*)/iu',
             $text,
             $partMatch,
             PREG_OFFSET_CAPTURE

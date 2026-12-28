@@ -17,6 +17,16 @@
     $dayDetailsMap = $mc['day_details_map'] ?? [];
     $lastStoriesImport = $mc['last_stories_import'] ?? null;
     $lastReelsImport = $mc['last_reels_import'] ?? null;
+    $reelsBlueprint = $mc['reels_blueprint'] ?? null;
+    $storiesBlueprint = $mc['stories_blueprint'] ?? null;
+    $weeklyThemesByLabel = [];
+    if ($storiesBlueprint && is_array($storiesBlueprint->weekly_themes)) {
+        foreach ($storiesBlueprint->weekly_themes as $wt) {
+            if (! empty($wt['week_label'])) {
+                $weeklyThemesByLabel[strtolower(trim((string) $wt['week_label']))] = $wt;
+            }
+        }
+    }
     $storiesPerDay = (int) ($brandMeta['stories_per_day'] ?? 5);
     $availableMonths = $mc['available_months'] ?? [];
     $isRituals = $activeBrand === \App\Support\ContentCalendarBrand::RITUALS;
@@ -62,10 +72,10 @@
         $defaultExpandedDate = $storyDays[0]['scheduled_date'] ?? null;
     }
 
-    // Concise phase classifier for Laleen Rituals ("Pre-Launch" | "Launch")
+    // Concise phase classifier for legacy Laleen Rituals 4-Story plans ("Pre-Launch" | "Launch")
     $classifyPhase = static function (?string $rawPhase, ?int $dayNumber = null): ?array {
         $clean = strtolower(trim((string) $rawPhase));
-        if ($clean === '') {
+        if ($clean === '' || str_starts_with($clean, 'week ')) {
             return null;
         }
         if (str_contains($clean, 'phase 1') || str_contains($clean, 'pre-launch') || str_contains($clean, 'warm-up') || str_contains($clean, 'waitlist')) {
@@ -335,7 +345,7 @@
                 <div class="mcc-empty-icon"><i class="bx bx-layer"></i></div>
                 <h2 class="mcc-empty-title">No 30-Day Stories Plan for {{ $brandMeta['label'] }} yet</h2>
                 <p class="mcc-empty-desc">
-                    Upload your {{ $brandMeta['label'] }} {{ $storiesPerDay }}-Story PDF plan to populate all 30 days automatically, or add story slots manually.
+                    Upload your {{ $brandMeta['label'] }} Unified 5-Story Daily Plan PDF to populate all 30 days automatically, or add story slots manually.
                 </p>
                 @if ($canEdit)
                     <div class="d-flex align-items-center justify-content-center flex-wrap gap-2">
@@ -409,19 +419,55 @@
                 </div>
             </div>
 
+            @if ($storiesBlueprint && $storiesBlueprint->hasAnyStoriesContent())
+                @include('kpi.content-calendar.partials._stories-blueprint-panel', ['storiesBlueprint' => $storiesBlueprint])
+            @endif
+
             <section class="mcc-list-surface" id="mccStoriesAccordion" aria-label="30-Day Stories Plan">
+                @php $renderedWeekHeader = null; @endphp
                 @foreach ($storyDays as $sDay)
                     @php
                         $isExpanded = ($sDay['scheduled_date'] ?? '') === $defaultExpandedDate;
                         $slotCount = (int) ($sDay['total_slots'] ?? 0);
                         $pubCount = (int) ($sDay['published_count'] ?? 0);
-                        $targetCount = max($slotCount, $storiesPerDay);
+                        $targetCount = $slotCount > 0 ? $slotCount : $storiesPerDay;
                         $allDone = $slotCount > 0 && $pubCount >= $targetCount;
                         $shortDateLabel = \Carbon\Carbon::parse($sDay['scheduled_date'])->format('D, j M');
                         $phaseInfo = $isRituals
                             ? $classifyPhase($sDay['phase'] ?? null, isset($sDay['day_number']) ? (int) $sDay['day_number'] : null)
                             : null;
+
+                        // Group cleanly under extracted Week 1–4 Theme headers when blueprint has weekly_themes
+                        $dayWeekKey = null;
+                        $dayWeekInfo = null;
+                        if (! empty($weeklyThemesByLabel)) {
+                            $rawPhaseLower = strtolower(trim((string) ($sDay['phase'] ?? '')));
+                            if ($rawPhaseLower !== '' && isset($weeklyThemesByLabel[$rawPhaseLower])) {
+                                $dayWeekKey = $rawPhaseLower;
+                                $dayWeekInfo = $weeklyThemesByLabel[$rawPhaseLower];
+                            } elseif (! empty($sDay['day_number'])) {
+                                $wkNum = min(count($weeklyThemesByLabel), (int) ceil(((int) $sDay['day_number']) / 7));
+                                $wkGuess = 'week ' . max(1, $wkNum);
+                                if (isset($weeklyThemesByLabel[$wkGuess])) {
+                                    $dayWeekKey = $wkGuess;
+                                    $dayWeekInfo = $weeklyThemesByLabel[$wkGuess];
+                                }
+                            }
+                        }
+                        $showWeekDivider = $dayWeekKey !== null && $dayWeekKey !== $renderedWeekHeader;
+                        if ($showWeekDivider) {
+                            $renderedWeekHeader = $dayWeekKey;
+                        }
                     @endphp
+                    @if ($showWeekDivider && $dayWeekInfo)
+                        <div class="mcc-week-group-head">
+                            <span class="mcc-week-group-tag">{{ $dayWeekInfo['week_label'] }}</span>
+                            @if (! empty($dayWeekInfo['date_range']))
+                                <span class="mcc-week-group-range mcc-num">{{ $dayWeekInfo['date_range'] }}</span>
+                            @endif
+                            <span class="mcc-week-group-theme">{{ $dayWeekInfo['theme'] }}</span>
+                        </div>
+                    @endif
                     <article class="mcc-story-day-block {{ $isExpanded ? 'is-open' : '' }}"
                              data-story-day-date="{{ $sDay['scheduled_date'] }}"
                              data-story-phase-key="{{ $phaseInfo['key'] ?? '' }}">
@@ -610,6 +656,10 @@
                 </div>
             </div>
 
+            @if ($reelsBlueprint && $reelsBlueprint->hasAnyReelsContent())
+                @include('kpi.content-calendar.partials._reels-blueprint-panel', ['reelsBlueprint' => $reelsBlueprint])
+            @endif
+
             <section class="mcc-list-surface" aria-label="30-Day Reels Plan">
                 @foreach ($reels as $reel)
                     @php
@@ -760,7 +810,7 @@
         <div class="mcc-modal-head">
             <div>
                 <h2 class="mcc-modal-title" id="mccPdfModalTitle">Upload Monthly Content Plan PDF</h2>
-                <p class="mcc-modal-sub">Supports Laleen Beauty Salon (5-Story &amp; Reels + Covers) and Laleen Rituals (4-Story &amp; Reels).</p>
+                <p class="mcc-modal-sub">Supports Laleen Beauty Salon &amp; Laleen Rituals (Unified 5-Story Daily Plan &amp; 30-Day Reels + Editorial Moodboard).</p>
             </div>
             <button type="button" class="mcc-modal-close" id="mccClosePdfModalBtn" aria-label="Close">&times;</button>
         </div>
@@ -829,6 +879,7 @@
         {{-- STEP 2: IMPORT PREVIEW --}}
         <div id="mccPdfStep2" class="mcc-modal-body d-none">
             <div class="mcc-preview-summary" id="mccPreviewSummary"></div>
+            <div id="mccPreviewBadges" class="mcc-preview-badges d-none"></div>
             <div id="mccPreviewNotes" class="mcc-preview-notes d-none"></div>
             <div id="mccPreviewEmptyWarn" class="mcc-alert-error d-none mt-2" role="alert"></div>
 
@@ -1307,6 +1358,257 @@
     }
     .mcc-btn-danger-solid:disabled { opacity: 0.5; cursor: not-allowed; }
     .mcc-btn-danger-ghost.mcc-btn-xs { padding: 4px 11px; font-size: 0.74rem; }
+
+    /* Unified Blueprint Panels (Creative Bible & Story Standards — Single-Level Luxury Surface) */
+    .mcc-bp-surface {
+        background: linear-gradient(180deg, rgba(34, 22, 27, 0.92) 0%, rgba(21, 14, 18, 0.96) 100%);
+        border: 1px solid rgba(229, 184, 168, 0.16);
+        border-radius: 16px;
+        overflow: hidden;
+    }
+    .mcc-bp-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 12px;
+        padding: 14px 18px;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+    }
+    .mcc-bp-head-left {
+        display: flex;
+        align-items: center;
+        gap: 11px;
+    }
+    .mcc-bp-icon {
+        width: 34px;
+        height: 34px;
+        border-radius: 10px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        background: rgba(229, 184, 168, 0.12);
+        color: #e5b8a8;
+        font-size: 1.05rem;
+        flex-shrink: 0;
+    }
+    .mcc-bp-title {
+        font-size: 0.96rem;
+        font-weight: 700;
+        color: #f8efe6;
+        margin: 0;
+    }
+    .mcc-bp-sub {
+        font-size: 0.76rem;
+        color: #b8a29a;
+        margin: 2px 0 0;
+    }
+    .mcc-bp-head-right {
+        display: inline-flex;
+        align-items: center;
+        gap: 10px;
+        flex-wrap: wrap;
+    }
+    .mcc-bp-body { padding: 14px 18px 18px; }
+    .mcc-bp-tabs {
+        display: inline-flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 4px;
+        padding: 3px;
+        margin-bottom: 14px;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.04);
+        border: 1px solid rgba(255, 255, 255, 0.07);
+    }
+    .mcc-bp-tab {
+        appearance: none;
+        border: none;
+        background: transparent;
+        color: #b8a29a;
+        font-size: 0.76rem;
+        font-weight: 600;
+        padding: 5px 13px;
+        border-radius: 999px;
+        cursor: pointer;
+        transition: all 0.15s ease;
+    }
+    .mcc-bp-tab:hover { color: #f8efe6; }
+    .mcc-bp-tab.is-active {
+        background: rgba(229, 184, 168, 0.18);
+        color: #f8efe6;
+        font-weight: 700;
+    }
+    .mcc-bp-eyebrow {
+        font-size: 0.68rem;
+        font-weight: 700;
+        letter-spacing: 0.07em;
+        text-transform: uppercase;
+        color: #d4a373;
+        margin-bottom: 5px;
+    }
+    .mcc-bp-prose-block { margin-bottom: 12px; }
+    .mcc-bp-prose {
+        font-size: 0.82rem;
+        color: #e5d5ce;
+        line-height: 1.58;
+        margin: 0;
+    }
+    .mcc-bp-hairline {
+        border-top: 1px solid rgba(255, 255, 255, 0.06);
+        margin: 14px 0;
+    }
+    .mcc-bp-table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+    .mcc-bp-table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 0.8rem;
+    }
+    .mcc-bp-table th {
+        text-align: left;
+        font-size: 0.68rem;
+        font-weight: 700;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        color: #9b857e;
+        padding: 8px 10px;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    }
+    .mcc-bp-table td {
+        padding: 9px 10px;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+        vertical-align: top;
+    }
+    .mcc-bp-table tbody tr:last-child td { border-bottom: none; }
+    .mcc-swatch-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+        gap: 12px;
+    }
+    .mcc-swatch-item {
+        display: flex;
+        align-items: flex-start;
+        gap: 10px;
+        padding: 6px 2px;
+    }
+    .mcc-swatch-circle {
+        width: 28px;
+        height: 28px;
+        border-radius: 50%;
+        border: 1px solid rgba(255, 255, 255, 0.24);
+        flex-shrink: 0;
+        margin-top: 2px;
+    }
+    .mcc-swatch-top {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        flex-wrap: wrap;
+    }
+    .mcc-swatch-role { font-size: 0.8rem; font-weight: 600; color: #f8efe6; }
+    .mcc-swatch-hex {
+        font-size: 0.72rem;
+        color: #f3d9a4;
+        background: rgba(255, 255, 255, 0.05);
+        padding: 1px 6px;
+        border-radius: 6px;
+    }
+    .mcc-swatch-usage { font-size: 0.74rem; color: #b8a29a; margin-top: 2px; line-height: 1.45; }
+    .mcc-bp-kv-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(270px, 1fr));
+        gap: 12px 18px;
+    }
+    .mcc-bp-kv { display: flex; flex-direction: column; gap: 3px; }
+    .mcc-bp-kv-key {
+        font-size: 0.72rem;
+        font-weight: 700;
+        color: #e5b8a8;
+    }
+    .mcc-bp-kv-val {
+        font-size: 0.8rem;
+        color: #e5d5ce;
+        line-height: 1.5;
+    }
+    .mcc-bp-visual-ref img {
+        max-width: 100%;
+        max-height: 360px;
+        border-radius: 12px;
+        border: 1px solid rgba(229, 184, 168, 0.18);
+    }
+    .mcc-campaign-banner {
+        display: flex;
+        align-items: baseline;
+        flex-wrap: wrap;
+        gap: 10px;
+        padding: 10px 14px;
+        margin-bottom: 14px;
+        border-radius: 12px;
+        background: rgba(212, 163, 115, 0.10);
+        border: 1px solid rgba(212, 163, 115, 0.28);
+    }
+    .mcc-campaign-tag {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        font-size: 0.7rem;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+        color: #f3d9a4;
+        flex-shrink: 0;
+    }
+    .mcc-campaign-copy { font-size: 0.82rem; color: #f8efe6; line-height: 1.45; }
+    .mcc-week-group-head {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 8px;
+        padding: 10px 16px;
+        background: rgba(212, 163, 115, 0.07);
+        border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+        border-top: 1px solid rgba(255, 255, 255, 0.06);
+    }
+    .mcc-week-group-head:first-child { border-top: none; }
+    .mcc-week-group-tag {
+        font-size: 0.7rem;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.07em;
+        color: #f3d9a4;
+    }
+    .mcc-week-group-range { font-size: 0.74rem; color: #9b857e; }
+    .mcc-week-group-theme { font-size: 0.8rem; font-weight: 600; color: #f8efe6; }
+    .mcc-preview-badges {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        margin-top: 10px;
+    }
+    .mcc-preview-badge-pill {
+        display: inline-flex;
+        align-items: center;
+        padding: 3px 10px;
+        border-radius: 999px;
+        font-size: 0.73rem;
+        font-weight: 600;
+        background: rgba(110, 231, 183, 0.11);
+        border: 1px solid rgba(110, 231, 183, 0.28);
+        color: #6ee7b7;
+    }
+    select.mcc-control {
+        appearance: none !important;
+        -webkit-appearance: none !important;
+        white-space: nowrap !important;
+        overflow: hidden !important;
+        text-overflow: ellipsis !important;
+        padding-right: 2.1rem !important;
+        background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 16 16' fill='none'%3E%3Cpath d='M4 6l4 4 4-4' stroke='%23e5b8a8' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") !important;
+        background-repeat: no-repeat !important;
+        background-position: right 0.65rem center !important;
+        background-size: 12px 12px !important;
+    }
+    select.mcc-control::picker-icon { display: none !important; }
     .mcc-quick-months {
         display: inline-flex;
         align-items: center;
@@ -2541,6 +2843,7 @@
     const analyzeBtn = document.getElementById('mccAnalyzePdfBtn');
     const applyBtn = document.getElementById('mccApplyPdfBtn');
     const previewSummary = document.getElementById('mccPreviewSummary');
+    const previewBadges = document.getElementById('mccPreviewBadges');
     const previewNotes = document.getElementById('mccPreviewNotes');
     const previewThead = document.getElementById('mccPreviewThead');
     const previewTbody = document.getElementById('mccPreviewTbody');
@@ -2706,6 +3009,13 @@
                     <div><div class="mcc-prev-stat-lbl">Date Range</div><div class="mcc-prev-stat-val mcc-num">${escapeHtml(rangeLabel)}</div></div>
                     <div><div class="mcc-prev-stat-lbl">Extracted</div><div class="mcc-prev-stat-val mcc-num">${escapeHtml(countLabel)}</div></div>
                 `;
+            }
+            if (previewBadges) {
+                const badgesList = Array.isArray(data.blueprint_badges) ? data.blueprint_badges.filter(Boolean) : [];
+                previewBadges.classList.toggle('d-none', badgesList.length === 0);
+                previewBadges.innerHTML = badgesList
+                    .map(b => `<span class="mcc-preview-badge-pill">${escapeHtml(b)}</span>`)
+                    .join('');
             }
             if (previewNotes) {
                 const notesList = Array.isArray(data.notes) ? data.notes.filter(Boolean) : [];
@@ -3003,6 +3313,32 @@
         }
     });
     @endif
+
+    // Collapsible Blueprint Panels (Brand Creative Bible & Story Blueprint) + Internal Sub-Tabs
+    document.querySelectorAll('.js-mcc-bp-collapse').forEach(btn => {
+        btn.addEventListener('click', () => {
+            const panel = btn.closest('.mcc-bp-surface');
+            const body = panel?.querySelector('.mcc-bp-body');
+            if (!body) return;
+            const willHide = !body.classList.contains('d-none');
+            body.classList.toggle('d-none', willHide);
+            btn.setAttribute('aria-expanded', willHide ? 'false' : 'true');
+            btn.textContent = willHide ? 'Expand' : 'Collapse';
+        });
+    });
+
+    document.querySelectorAll('[data-bp-tab-group]').forEach(group => {
+        const panel = group.closest('.mcc-bp-surface');
+        group.querySelectorAll('[data-bp-tab]').forEach(tabBtn => {
+            tabBtn.addEventListener('click', () => {
+                const target = tabBtn.dataset.bpTab;
+                group.querySelectorAll('[data-bp-tab]').forEach(b => b.classList.toggle('is-active', b === tabBtn));
+                panel?.querySelectorAll('[data-bp-pane]').forEach(p => {
+                    p.classList.toggle('d-none', p.dataset.bpPane !== target);
+                });
+            });
+        });
+    });
 
     document.addEventListener('keydown', (e) => {
         if (e.key !== 'Escape') return;

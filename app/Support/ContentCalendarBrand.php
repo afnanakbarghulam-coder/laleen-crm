@@ -46,12 +46,13 @@ class ContentCalendarBrand
             'subtitle' => 'Pakistan E-Commerce',
             'timezone' => 'Asia/Karachi',
             'timezone_short' => 'PKT',
-            'stories_per_day' => 4,
+            'stories_per_day' => 5,
             'default_slot_times' => [
-                1 => '11:00 AM',
-                2 => '2:30 PM',
-                3 => '6:00 PM',
+                1 => '11:30 AM',
+                2 => '3:00 PM',
+                3 => '6:30 PM',
                 4 => '9:30 PM',
+                5 => '10:30 PM',
             ],
         ],
     ];

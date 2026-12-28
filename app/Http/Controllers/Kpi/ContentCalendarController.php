@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Kpi;
 
 use App\Http\Controllers\Controller;
 use App\Models\ContentPlanImport;
+use App\Models\MonthlyContentPlanBlueprint;
 use App\Models\MonthlyReelItem;
 use App\Models\MonthlyStoryDay;
 use App\Models\MonthlyStorySlot;
@@ -12,6 +13,7 @@ use App\Models\SocialContentWeek;
 use App\Models\SocialDailyStoryLog;
 use App\Models\SocialLateReplyLog;
 use App\Models\User;
+use App\Services\ContentPlanBlueprintExtractor;
 use App\Services\ContentPlanPdfParser;
 use App\Services\WeeklyContentPlanPdfParser;
 use App\Support\ContentCalendarBrand;
@@ -22,6 +24,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Throwable;
@@ -1822,6 +1825,13 @@ class ContentCalendarController extends Controller
         $lastStoriesImport = $imports->firstWhere('plan_type', ContentCalendarBrand::PLAN_STORIES);
         $lastReelsImport = $imports->firstWhere('plan_type', ContentCalendarBrand::PLAN_REELS);
 
+        $reelsBlueprint = null;
+        $storiesBlueprint = null;
+        if (Schema::hasTable('monthly_content_plan_blueprints')) {
+            $reelsBlueprint = $this->resolveBlueprintForBrand($brand, ContentCalendarBrand::PLAN_REELS, $activeMonth);
+            $storiesBlueprint = $this->resolveBlueprintForBrand($brand, ContentCalendarBrand::PLAN_STORIES, $activeMonth);
+        }
+
         $prevMonth = $monthStart->copy()->subMonth()->format('Y-m');
         $nextMonth = $monthStart->copy()->addMonth()->format('Y-m');
 
@@ -1866,6 +1876,8 @@ class ContentCalendarController extends Controller
             'imports' => $imports,
             'last_stories_import' => $lastStoriesImport,
             'last_reels_import' => $lastReelsImport,
+            'reels_blueprint' => $reelsBlueprint,
+            'stories_blueprint' => $storiesBlueprint,
             'kpi_hub_url' => $kpiHubUrl,
             'default_year' => (int) $monthStart->year,
             'tab_urls' => [
@@ -1921,8 +1933,21 @@ class ContentCalendarController extends Controller
         $previewToken = Str::uuid()->toString();
         $cacheKey = $this->pdfPreviewCacheKey((int) $request->user()->id, $previewToken);
 
+        // Stage uploaded PDF temporarily so Apply can archive it into storage/app/public/content-plans/
+        $stagedPdfPath = null;
+        try {
+            $rawBytes = @file_get_contents($pdfFile->getRealPath());
+            if (is_string($rawBytes) && $rawBytes !== '') {
+                $stagedPdfPath = "content-plan-previews/{$previewToken}.pdf";
+                Storage::disk('local')->put($stagedPdfPath, $rawBytes);
+            }
+        } catch (Throwable) {
+            $stagedPdfPath = null;
+        }
+
         $payloadToCache = array_merge($parsed, [
             'original_filename' => $originalFilename,
+            'staged_pdf_path' => $stagedPdfPath,
         ]);
 
         Cache::put($cacheKey, $payloadToCache, now()->addMinutes(30));
@@ -1946,16 +1971,18 @@ class ContentCalendarController extends Controller
             'items_count' => $parsed['items_count'],
             'duplicates_skipped' => $parsed['duplicates_skipped'],
             'notes' => $parsed['notes'],
+            'blueprint' => $parsed['blueprint'] ?? [],
+            'blueprint_badges' => $parsed['blueprint_badges'] ?? [],
             'days' => $parsed['days'],
             'reels' => $parsed['reels'],
         ]);
     }
 
     /**
-     * Step 3 of PDF Import Modal: Persist analyzed (or directly uploaded) plan into MySQL in a transaction
-     * and record an entry in `content_plan_imports`.
+     * Step 3 of PDF Import Modal: Persist analyzed (or directly uploaded) plan + blueprint + source PDF
+     * into the database in a transaction and record an entry in `content_plan_imports`.
      */
-    public function applyPlanPdf(Request $request, ContentPlanPdfParser $parser)
+    public function applyPlanPdf(Request $request, ContentPlanPdfParser $parser, ContentPlanBlueprintExtractor $blueprintExtractor)
     {
         $this->requireCalendarEdit($request);
 
@@ -1972,7 +1999,7 @@ class ContentCalendarController extends Controller
             'pdf' => ['required_without_all:preview_token,plan_pdf', 'nullable', 'file', 'mimes:pdf', 'max:20480'],
             'brand' => ['nullable', Rule::in(ContentCalendarBrand::keys())],
             'plan_type' => ['nullable', Rule::in([ContentCalendarBrand::PLAN_STORIES, ContentCalendarBrand::PLAN_REELS])],
-            'start_year' => ['nullable', 'integer', 'min:2020', 'max:2040'],
+            'start_year' => ['nullable', 'integer', 'min:2020', 'max:2048'],
             'import_mode' => ['nullable', Rule::in(['merge', 'replace'])],
         ]);
 
@@ -1980,6 +2007,8 @@ class ContentCalendarController extends Controller
         $userId = (int) $request->user()->id;
         $parsed = null;
         $originalFilename = 'content-plan.pdf';
+        $stagedPdfPath = null;
+        $directPdfBytes = null;
 
         if (! empty($validated['preview_token'])) {
             $cacheKey = $this->pdfPreviewCacheKey($userId, (string) $validated['preview_token']);
@@ -1992,10 +2021,12 @@ class ContentCalendarController extends Controller
             }
             $parsed = $cached;
             $originalFilename = (string) ($cached['original_filename'] ?? $originalFilename);
+            $stagedPdfPath = isset($cached['staged_pdf_path']) ? (string) $cached['staged_pdf_path'] : null;
             Cache::forget($cacheKey);
         } else {
             $pdfFile = $request->file('plan_pdf') ?? $request->file('pdf');
             $originalFilename = Str::limit((string) $pdfFile->getClientOriginalName(), 255, '');
+            $directPdfBytes = @file_get_contents($pdfFile->getRealPath()) ?: null;
             try {
                 $parsed = $parser->parseFile($pdfFile, [
                     'brand' => $validated['brand'] ?? null,
@@ -2044,7 +2075,38 @@ class ContentCalendarController extends Controller
             ], 422);
         }
 
+        // Archive original source PDF to storage/app/public/content-plans/ and extract embedded reference image if present
+        $storedPdfPath = null;
+        $storedVisualPath = null;
+        $pdfBytesToSave = $directPdfBytes;
+        if ($pdfBytesToSave === null && $stagedPdfPath !== null && Storage::disk('local')->exists($stagedPdfPath)) {
+            $pdfBytesToSave = Storage::disk('local')->get($stagedPdfPath);
+        }
+        if (is_string($pdfBytesToSave) && $pdfBytesToSave !== '') {
+            $stem = Str::slug(pathinfo($originalFilename, PATHINFO_FILENAME)) ?: 'content-plan';
+            $uid = Str::lower(Str::random(8));
+            $monthSlug = ! empty($parsed['date_range_start']) ? substr((string) $parsed['date_range_start'], 0, 7) : now()->format('Y-m');
+            $storedPdfPath = "content-plans/{$brand}/{$planType}/{$monthSlug}-{$stem}-{$uid}.pdf";
+            Storage::disk('public')->put($storedPdfPath, $pdfBytesToSave);
+
+            try {
+                $fullStoredPath = Storage::disk('public')->path($storedPdfPath);
+                $extractedImg = $blueprintExtractor->extractEmbeddedVisualReferenceImage($fullStoredPath);
+                if ($extractedImg !== null && ! empty($extractedImg['bytes'])) {
+                    $ext = $extractedImg['extension'] ?: 'jpg';
+                    $storedVisualPath = "content-plans/{$brand}/{$planType}/visual-{$monthSlug}-{$uid}.{$ext}";
+                    Storage::disk('public')->put($storedVisualPath, $extractedImg['bytes']);
+                }
+            } catch (Throwable) {
+                $storedVisualPath = null;
+            }
+        }
+        if ($stagedPdfPath !== null && Storage::disk('local')->exists($stagedPdfPath)) {
+            Storage::disk('local')->delete($stagedPdfPath);
+        }
+
         $importRecord = null;
+        $blueprintRecord = null;
         $daysImported = 0;
         $itemsImported = 0;
 
@@ -2057,7 +2119,10 @@ class ContentCalendarController extends Controller
             $days,
             $reels,
             $userId,
+            $storedPdfPath,
+            $storedVisualPath,
             &$importRecord,
+            &$blueprintRecord,
             &$daysImported,
             &$itemsImported
         ) {
@@ -2206,6 +2271,57 @@ class ContentCalendarController extends Controller
                 'days_imported' => $daysImported,
                 'items_imported' => $itemsImported,
             ]);
+
+            if (Schema::hasTable('monthly_content_plan_blueprints')) {
+                $bpData = is_array($parsed['blueprint'] ?? null) ? $parsed['blueprint'] : [];
+                $monthKey = $dateStart ? substr((string) $dateStart, 0, 7) : null;
+
+                $existingBp = MonthlyContentPlanBlueprint::where('brand', $brand)
+                    ->where('plan_type', $planType)
+                    ->when($monthKey !== null, fn ($q) => $q->where('month_key', $monthKey))
+                    ->orderByDesc('id')
+                    ->first();
+
+                $bpPayload = [
+                    'brand' => $brand,
+                    'plan_type' => $planType,
+                    'date_from' => $dateStart,
+                    'date_to' => $dateEnd,
+                    'month_key' => $monthKey,
+                    'import_id' => $importRecord->id,
+                    'title' => $bpData['title'] ?? null,
+                    'subtitle' => $bpData['subtitle'] ?? null,
+                    'compliance_standard' => $bpData['compliance_standard'] ?? null,
+                    'campaign_banner' => $bpData['campaign_banner'] ?? null,
+                    'pillar_architecture' => ! empty($bpData['pillar_architecture']) ? $bpData['pillar_architecture'] : null,
+                    'editorial_moodboard' => ! empty($bpData['editorial_moodboard']) ? $bpData['editorial_moodboard'] : null,
+                    'weekly_master_rotation' => ! empty($bpData['weekly_master_rotation']) ? $bpData['weekly_master_rotation'] : null,
+                    'weekly_themes' => ! empty($bpData['weekly_themes']) ? $bpData['weekly_themes'] : null,
+                    'template_reference' => ! empty($bpData['template_reference']) ? $bpData['template_reference'] : null,
+                    'source_pdf_filename' => $originalFilename,
+                    'updated_by' => $userId,
+                ];
+
+                if ($storedPdfPath !== null) {
+                    $bpPayload['source_pdf_path'] = $storedPdfPath;
+                }
+                if ($storedVisualPath !== null) {
+                    $bpPayload['visual_reference_image_path'] = $storedVisualPath;
+                }
+
+                if ($existingBp) {
+                    if ($storedPdfPath !== null && $existingBp->source_pdf_path && $existingBp->source_pdf_path !== $storedPdfPath) {
+                        Storage::disk('public')->delete($existingBp->source_pdf_path);
+                    }
+                    if ($storedVisualPath !== null && $existingBp->visual_reference_image_path && $existingBp->visual_reference_image_path !== $storedVisualPath) {
+                        Storage::disk('public')->delete($existingBp->visual_reference_image_path);
+                    }
+                    $existingBp->update($bpPayload);
+                    $blueprintRecord = $existingBp->fresh();
+                } else {
+                    $blueprintRecord = MonthlyContentPlanBlueprint::create($bpPayload);
+                }
+            }
         });
 
         $brandLabel = ContentCalendarBrand::label($brand);
@@ -2226,6 +2342,8 @@ class ContentCalendarController extends Controller
             'days_imported' => $daysImported,
             'items_imported' => $itemsImported,
             'import_id' => $importRecord?->id,
+            'blueprint_id' => $blueprintRecord?->id,
+            'blueprint_badges' => $parsed['blueprint_badges'] ?? [],
             'redirect_url' => route('kpi.content-calendar.index', [
                 'brand' => $brand,
                 'month' => $targetMonth,
@@ -2572,8 +2690,20 @@ class ContentCalendarController extends Controller
 
         $deletedDays = 0;
         $deletedItems = 0;
+        $deletedBlueprints = 0;
+        $blueprintsToCleanupFiles = [];
 
-        DB::transaction(function () use ($brand, $planType, $startStr, $endStr, &$deletedDays, &$deletedItems): void {
+        DB::transaction(function () use (
+            $brand,
+            $planType,
+            $startStr,
+            $endStr,
+            $activeMonth,
+            &$deletedDays,
+            &$deletedItems,
+            &$deletedBlueprints,
+            &$blueprintsToCleanupFiles
+        ): void {
             if ($planType === ContentCalendarBrand::PLAN_STORIES) {
                 $dayIds = Schema::hasTable('monthly_story_days')
                     ? MonthlyStoryDay::where('brand', $brand)
@@ -2623,7 +2753,42 @@ class ContentCalendarController extends Controller
                         ->delete();
                 }
             }
+
+            // Delete matching blueprint records (and queue stored PDF/visual files for removal) strictly scoped to brand + plan_type + range
+            if (Schema::hasTable('monthly_content_plan_blueprints')) {
+                $remainingCount = $planType === ContentCalendarBrand::PLAN_STORIES
+                    ? (Schema::hasTable('monthly_story_days') ? MonthlyStoryDay::where('brand', $brand)->count() : 0)
+                    : (Schema::hasTable('monthly_reel_items') ? MonthlyReelItem::where('brand', $brand)->count() : 0);
+
+                $bpQuery = MonthlyContentPlanBlueprint::where('brand', $brand)
+                    ->where('plan_type', $planType);
+
+                if ($remainingCount > 0) {
+                    $bpQuery->where(function ($q) use ($startStr, $endStr, $activeMonth): void {
+                        $q->where(function ($rq) use ($startStr, $endStr): void {
+                            $rq->whereNotNull('date_from')
+                                ->whereNotNull('date_to')
+                                ->whereDate('date_from', '<=', $endStr)
+                                ->whereDate('date_to', '>=', $startStr);
+                        });
+                        if ($activeMonth) {
+                            $q->orWhere('month_key', $activeMonth);
+                        }
+                    });
+                }
+
+                $matchingBlueprints = $bpQuery->get();
+                foreach ($matchingBlueprints as $bp) {
+                    $blueprintsToCleanupFiles[] = $bp;
+                    $bp->delete();
+                    $deletedBlueprints++;
+                }
+            }
         });
+
+        foreach ($blueprintsToCleanupFiles as $bp) {
+            $bp->deleteStoredFiles();
+        }
 
         $brandLabel = ContentCalendarBrand::label($brand);
         $planLabel = $planType === ContentCalendarBrand::PLAN_REELS ? 'Reels' : 'Stories';
@@ -2638,6 +2803,7 @@ class ContentCalendarController extends Controller
             'date_to' => $endStr,
             'deleted_days' => $deletedDays,
             'deleted_items' => $deletedItems,
+            'deleted_blueprints' => $deletedBlueprints,
             'message' => "Deleted {$deletedItems} {$planLabel} for {$brandLabel} ({$rangePretty}).",
             'redirect_url' => route('kpi.content-calendar.index', [
                 'brand' => $brand,
@@ -2645,6 +2811,73 @@ class ContentCalendarController extends Controller
                 'tab' => $planType === ContentCalendarBrand::PLAN_REELS ? 'reels' : 'stories',
             ]),
         ]);
+    }
+
+    /**
+     * Stream the stored original PDF for a Monthly Content Plan Blueprint inline in the browser.
+     */
+    public function streamBlueprintPdf(MonthlyContentPlanBlueprint $blueprint)
+    {
+        if (! $blueprint->hasSourcePdf()) {
+            abort(404, 'Original plan PDF not found.');
+        }
+
+        $path = Storage::disk('public')->path((string) $blueprint->source_pdf_path);
+        $filename = $blueprint->source_pdf_filename ?: basename($path);
+
+        return response()->file($path, [
+            'Content-Type' => 'application/pdf',
+            'Content-Disposition' => 'inline; filename="' . addslashes($filename) . '"',
+        ]);
+    }
+
+    /**
+     * Stream an extracted visual reference image (e.g. approved IG 3-column grid preview) for a Blueprint.
+     */
+    public function streamBlueprintVisual(MonthlyContentPlanBlueprint $blueprint)
+    {
+        if (! $blueprint->hasVisualReferenceImage()) {
+            abort(404, 'Visual reference image not found.');
+        }
+
+        $path = Storage::disk('public')->path((string) $blueprint->visual_reference_image_path);
+
+        return response()->file($path, [
+            'Content-Type' => 'image/jpeg',
+            'Cache-Control' => 'private, max-age=3600',
+        ]);
+    }
+
+    /**
+     * Resolve the active Blueprint for a brand + plan_type, preferring one matching the active month.
+     */
+    private function resolveBlueprintForBrand(string $brand, string $planType, string $activeMonth): ?MonthlyContentPlanBlueprint
+    {
+        $monthStart = Carbon::createFromFormat('Y-m', $activeMonth)->startOfMonth()->toDateString();
+        $monthEnd = Carbon::createFromFormat('Y-m', $activeMonth)->endOfMonth()->toDateString();
+
+        $matching = MonthlyContentPlanBlueprint::where('brand', $brand)
+            ->where('plan_type', $planType)
+            ->where(function ($q) use ($activeMonth, $monthStart, $monthEnd): void {
+                $q->where('month_key', $activeMonth)
+                    ->orWhere(function ($rq) use ($monthStart, $monthEnd): void {
+                        $rq->whereNotNull('date_from')
+                            ->whereNotNull('date_to')
+                            ->whereDate('date_from', '<=', $monthEnd)
+                            ->whereDate('date_to', '>=', $monthStart);
+                    });
+            })
+            ->orderByDesc('id')
+            ->first();
+
+        if ($matching) {
+            return $matching;
+        }
+
+        return MonthlyContentPlanBlueprint::where('brand', $brand)
+            ->where('plan_type', $planType)
+            ->orderByDesc('id')
+            ->first();
     }
 
     /**
