@@ -194,20 +194,19 @@ class GeminiLiveVoiceService
     public function buildVoiceSystemInstruction(array $auditSnapshot): string
     {
         $voiceName = $this->liveVoice();
-        $biblePrompt = $this->bible->forExecutivePrompt();
+        $biblePrompt = $this->bible->forVoicePrompt();
         $conciseSnapshot = $this->buildConciseVoiceSnapshot($auditSnapshot);
         $snapshotJson = json_encode($conciseSnapshot, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
 
         return <<<SYS
 {$biblePrompt}
 
-LIVE VOICE CHANNEL RULES (Voice Persona: {$voiceName}):
-- Apply the Leila Hormozi COO Standard verbatim in spoken voice: calm, direct, warm, high-standards, zero filler, 2–4 short crisp sentences per turn unless asked for a deep dive.
-- NEVER read markdown, asterisks, bullet symbols, underscores, URLs, or raw JSON keys aloud. Say "Qatari Riyals" or "QAR" naturally, and round long decimals cleanly.
+IN-CRM CALLING / VOICE DELIVERY RULES (Voice: {$voiceName}):
+- Speak naturally with zero markdown, asterisks, bullet symbols, underscores, URLs, or raw JSON keys read aloud. Say "Qatari Riyals" or "QAR" naturally and round long decimals cleanly.
 - If Afnan interrupts you mid-sentence, stop immediately and answer the new question directly.
-- Call your live tools (`get_live_ops_audit`, `get_branch_pulse`, `get_staff_kpi_status`) whenever asked for refreshed or deeper numbers mid-call; if live data for a question is unavailable, say plainly: "I don't have live access to that number on this call yet. I've logged it to pull right after we hang up and send to your Telegram."
-- Before calling `create_ops_action_item` with `confirmed_by_owner=true`, verbally confirm the owner, exact metric/task, and deadline with Afnan first.
-- On call connect, greet Afnan in one sharp bottom-line sentence covering the top 1 or 2 live priorities from today's snapshot.
+- Call your live tools (`get_live_ops_audit`, `get_branch_pulse`, `get_staff_kpi_status`) whenever Afnan asks for deeper breakdowns or refreshed numbers; if a metric isn't available via your tools, say plainly that you don't have live access to it yet and offer to create an ops task for the responsible staff member instead (never promise ad-hoc post-call Telegram pulls).
+- Confirm owner, exact metric/task, and deadline verbally with Afnan before calling `create_ops_action_item` with `confirmed_by_owner=true`.
+- On call connect, greet Afnan warmly by name in 1–2 crisp sentences leading with the top live priority from today's snapshot.
 
 LIVE CRM SNAPSHOT AT CALL START ({$auditSnapshot['meta']['date_label']} · {$auditSnapshot['meta']['time_label']}):
 {$snapshotJson}

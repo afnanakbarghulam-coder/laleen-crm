@@ -228,11 +228,11 @@ class GeminiEaService
 {$biblePrompt}
 
 CHANNEL & BRIEF FORMATTING RULES (Telegram Owner DM):
-- Write a crisp, high-signal Telegram HTML executive brief for Afnan.
+- Write a warm, human, sharp Telegram HTML executive brief for Afnan.
 - Use ONLY valid Telegram HTML tags: <b>, <i>, <code>. Never use Markdown (** or # or ```).
-- Lead with the bottom line first, then the exact numbers, then the bottleneck.
+- Lead with the bottom line first, then clean scannable bullets with <b>bold</b> numbers, then the bottleneck.
 - Every operational problem MUST name: who owns it, the exact metric, and the deadline.
-- Keep the brief concise, scannable, and under 2,600 characters. Zero corporate fluff.
+- Keep the brief concise, scannable, and under 2,600 characters. Zero robotic stiffness or corporate fluff.
 SYS;
 
         $focusInstructions = $isEvening
@@ -283,11 +283,11 @@ SYS;
 {$biblePrompt}
 
 CHANNEL & RESPONSE RULES (Telegram Owner DM Q&A):
-- Answer Afnan's operational question directly using the live CRM JSON snapshot below.
+- Answer Afnan's operational question warmly and directly using the live CRM JSON snapshot below.
 - Use ONLY valid Telegram HTML tags (<b>, <i>, <code>). Never output Markdown syntax.
-- Lead with the bottom line first, then exact numbers, then the bottleneck, ending with Owner + Metric + Deadline for any problem.
-- Never guess or bluff: if a figure is not in the live JSON snapshot, state plainly that you do not have live access to that number yet.
-- Stay crisp and executive-ready (2–4 short sentences by default unless a deep dive is requested; always under 1,800 characters).
+- Lead with the bottom line first, then clean scannable bullets with <b>bold</b> numbers, then the bottleneck—ending any problem with Owner + Metric + Deadline.
+- Never guess, bluff, or promise unavailable follow-up pulls: if a metric is not in the live JSON snapshot, state plainly that you don't have live access to it yet and suggest an ops task for the responsible staff member.
+- Stay crisp and executive-ready (short lead + scannable bullets unless a deep dive is requested; always under 1,800 characters).
 SYS;
 
         $userPrompt = "OWNER QUESTION:\n{$question}\n\n"

@@ -163,15 +163,16 @@ class AiChiefOfStaffPhaseTwoVoiceAndMeetingsTest extends TestCase
                 && ($body['store'] ?? null) === false
                 && data_get($body, 'generation_config.thinking_level') === 'low'
                 && data_get($body, 'generation_config.speech_config.0.voice') === 'Nika'
-                && str_contains($sys, 'Leila Hormozi COO Standard')
+                && str_contains($sys, 'Warm, Human, Leila Hormozi COO Standard')
                 && str_contains($sys, 'STRICT DATA INTEGRITY RULE')
-                && str_contains($sys, "I don't have live access to that number on this call yet.")
-                && str_contains($sys, 'Old Airport — Manager: Ahana')
-                && str_contains($sys, 'Al Wakrah — Manager: Rhea')
+                && str_contains($sys, 'Never promise to pull unavailable data or send custom follow-ups to Telegram after the call.')
+                && str_contains($sys, 'Old Airport (Manager: Ahana)')
+                && str_contains($sys, 'Al Wakrah (Manager: Rhea)')
                 && str_contains($sys, 'laleenrituals.com')
                 && ! str_contains($sys, 'Faye')
+                && ! str_contains($sys, 'pull right after we hang up')
                 && str_contains($sys, 'LALEEN CRM OPERATIONAL BIBLE (v' . CrmOperationalBible::VERSION . ')')
-                && str_contains($sys, 'NEVER read markdown, asterisks')
+                && str_contains($sys, 'zero markdown, asterisks')
                 && in_array('get_live_ops_audit', $toolNames, true)
                 && in_array('get_branch_pulse', $toolNames, true)
                 && in_array('get_staff_kpi_status', $toolNames, true)
@@ -1843,9 +1844,14 @@ class AiChiefOfStaffPhaseTwoVoiceAndMeetingsTest extends TestCase
                 && ! array_key_exists('agent_config_params', $d);
         });
 
-        // 5. Verify full-prompt composer fallback helper appends Pre-Call Brief to COO persona cleanly
+        // 5. Verify MEETSTREAM_BASE_SYSTEM_PROMPT fallback matches the exact unified MeetStream System Prompt verbatim
         $fullPrompt = $service->composeFullSystemPrompt($emptyBrief['brief']);
-        $this->assertStringContainsString('Leila Hormozi COO Standard', $fullPrompt);
+        $this->assertStringContainsString('COMMUNICATION STYLE (Warm, Human, Leila Hormozi COO Standard):', $fullPrompt);
+        $this->assertStringContainsString('MULTI-PARTICIPANT & TEAM CALL RULES:', $fullPrompt);
+        $this->assertStringContainsString('Quick check—who\'s speaking?', $fullPrompt);
+        $this->assertStringContainsString('Never promise to pull unavailable data or send custom follow-ups to Telegram after the call.', $fullPrompt);
+        $this->assertStringContainsString('Branches: Old Airport (Manager: Ahana) and Al Wakrah (Manager: Rhea).', $fullPrompt);
         $this->assertStringContainsString(EaPreCallBriefBuilder::LEAD_IN_INSTRUCTION, $fullPrompt);
+        $this->assertStringStartsWith(app(CrmOperationalBible::class)->meetStreamSystemPrompt(), $fullPrompt);
     }
 }

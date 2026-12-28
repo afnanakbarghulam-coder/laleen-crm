@@ -57,13 +57,13 @@ class MeetStreamService
 
     /**
      * Compose a full COO system prompt with the Pre-Call Executive Brief appended,
-     * using `MEETSTREAM_BASE_SYSTEM_PROMPT` (or `CrmOperationalBible::personaOperatingSystem()`).
+     * using `MEETSTREAM_BASE_SYSTEM_PROMPT` (or the exact verbatim `CrmOperationalBible::meetStreamSystemPrompt()`).
      */
     public function composeFullSystemPrompt(string $preCallBrief): string
     {
         $base = trim((string) config('services.meetstream.base_system_prompt', ''));
         if ($base === '') {
-            $base = app(CrmOperationalBible::class)->personaOperatingSystem();
+            $base = app(CrmOperationalBible::class)->meetStreamSystemPrompt();
         }
 
         return trim($base) . "\n\n" . trim($preCallBrief);

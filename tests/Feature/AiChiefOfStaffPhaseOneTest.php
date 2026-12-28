@@ -1049,14 +1049,16 @@ class AiChiefOfStaffPhaseOneTest extends TestCase
             $sys = (string) data_get($req->data(), 'system_instruction.parts.0.text', '');
             $usr = (string) data_get($req->data(), 'contents.0.parts.0.text', '');
 
-            return str_contains($sys, 'Leila Hormozi COO Standard')
+            return str_contains($sys, 'Warm, Human, Leila Hormozi COO Standard')
                 && str_contains($sys, 'STRICT DATA INTEGRITY RULE')
-                && str_contains($sys, 'Old Airport — Manager: Ahana')
-                && str_contains($sys, 'Al Wakrah — Manager: Rhea')
+                && str_contains($sys, 'Old Airport (Manager: Ahana)')
+                && str_contains($sys, 'Al Wakrah (Manager: Rhea)')
+                && str_contains($sys, 'clean scannable bullets with bold numbers')
                 && str_contains($sys, 'laleenrituals.com')
                 && str_contains($sys, 'NOT in-salon treatments')
                 && str_contains($sys, 'does NOT manage staff or manual lead tracking')
                 && ! str_contains($sys, 'Faye')
+                && ! str_contains($sys, 'pull right after we hang up')
                 && str_contains($sys, 'LALEEN CRM OPERATIONAL BIBLE (v' . CrmOperationalBible::VERSION . ')')
                 && str_contains($sys, '14-Day Rolling Ad Attribution')
                 && str_contains($sys, 'Monthly Offers')
