@@ -1,0 +1,208 @@
+<?php
+
+namespace App\Services\Ea;
+
+use App\Models\AdLeadEntry;
+use App\Models\AiEaNudge;
+use App\Models\MonthlyOffer;
+use App\Models\OpsActionItem;
+use App\Models\StaffAttendance;
+use App\Models\TelegramConfig;
+use App\Services\AiEaBriefingService;
+use App\Support\ContentCalendarBrand;
+use App\Support\SocialMediaKpiScoreService;
+use App\Support\StaffKpiScorecardService;
+use App\Support\StaffSalesAnalytics;
+
+/**
+ * Authoritative "Laleen CRM Operational Bible" injected into the AI Chief of Staff
+ * (`@Laleen_bot` / GeminiEaService & in-CRM Command Center / LaleenCommandCenterService).
+ *
+ * Syncs live numeric thresholds directly from canonical CRM model & KPI constants so
+ * the AI brain never drifts out of sync with production business logic.
+ */
+class CrmOperationalBible
+{
+    public const VERSION = '2026.12-v2';
+
+    /**
+     * Structured machine-readable sections for inspection, auditing, and testing.
+     *
+     * @return array<string, mixed>
+     */
+    public function sections(): array
+    {
+        return [
+            'version' => self::VERSION,
+            'architecture' => $this->architectureSummary(),
+            'roles_and_kpis' => $this->rolesAndKpisSummary(),
+            'escalations_and_diagnostics' => $this->escalationsAndDiagnosticsSummary(),
+            'privacy_and_safety' => $this->privacyGuardrailsSummary(),
+        ];
+    }
+
+    /**
+     * High-signal, token-efficient operational bible for Executive Tier models
+     * (`gemini-4-neon` briefs & Owner Q&A, plus in-CRM Command Center chat).
+     */
+    public function forExecutivePrompt(): string
+    {
+        return implode("\n\n", [
+            '=== LALEEN CRM OPERATIONAL BIBLE (v' . self::VERSION . ') ===',
+            $this->architectureSummary(),
+            $this->rolesAndKpisSummary(),
+            $this->escalationsAndDiagnosticsSummary(),
+            $this->privacyGuardrailsSummary(),
+        ]);
+    }
+
+    /**
+     * Ultra-compact operational context for Routine Tier (`gemini-3.5-flash-lite`)
+     * remark validation and HQ topic reply parsing.
+     */
+    public function forRoutineClassificationPrompt(): string
+    {
+        return implode("\n", [
+            'LALEEN CRM OPS CONTEXT (v' . self::VERSION . '):',
+            '- Brands & Branches: Laleen Beauty Salon (Doha: Old Airport & Al Wakrah, Asia/Qatar) + Laleen Rituals (Pakistan E-Commerce, Asia/Karachi).',
+            '- HQ Topics: old_airport, al_wakrah, chat_leads, content_offers, escalations.',
+            '- Ops Tracker closure requires concrete proof/outcome remarks (>=10 chars; never "done"/"ok"/"fixed").',
+            '- Valid proof examples: calendar updated, POS/Blind EOD submitted, Drive link/asset uploaded, client rebooked/refunded, offer graphic/workflow/T&Cs published, Story/Reel published.',
+        ]);
+    }
+
+    /**
+     * Section A: CRM Architecture & Module Links (How Everything Connects).
+     */
+    public function architectureSummary(): string
+    {
+        $spilloverDays = AdLeadEntry::SPILLOVER_DAYS;
+        $pillarCount = count(MonthlyOffer::PILLAR_DEFINITIONS);
+        $salonStories = ContentCalendarBrand::storiesPerDay(ContentCalendarBrand::SALON);
+
+        return <<<TXT
+[A. CRM ARCHITECTURE & MODULE LINKS]
+1. Lead Intake -> Booking -> Client -> Revenue Flow:
+   - Intake: Paid Meta Ads (`ad_lead_entries`), WhatsApp/Walk-in/Referral/external website `/book` inquiries (`leads`), Organic Social IG/TikTok/FB DMs (`leads` with `organic_*` sources, strictly excluded from Paid Ads), and Laleen Rituals Shopify/WhatsApp webhooks (`/api/webhooks/shopify/*`, `/api/webhooks/ecommerce/whatsapp-inbound`).
+   - 2-Way Ad-Lead Sync: Paid ad leads with status `follow_up`, `will_let_you_know`, `pending`, or "Send to Follow-Ups" auto-sync into `leads` (`AdLeadFollowUpSyncService`) without duplicating or altering ad revenue.
+   - Booking & Client Bridge: Chat Agents convert assigned leads into Enhanced Calendar bookings (`appointments` + `appointment_service` line items, supporting duplicate services, mixed combos, `Decide in Salon` 0 QAR holds, Unscheduled Queue when `start_time` is null, and cross-branch reschedule). Every booking requires a `Booking Agent` (`Areeba`, `Zoya`, or `Salon Staff`), links/creates a canonical E.164 `Customer` (`+974XXXXXXXX`), and auto-closes open `leads` (`needful_done=booked`).
+   - Cancellation/No-Show Reversal: Cancelling, marking `no_show`, or deleting an appointment automatically reopens the linked Lead for recovery AND recalculates/reverses `ad_lead_entries` revenue.
+   - {$spilloverDays}-Day Rolling Ad Attribution (`AdLeadEntry`): Window is `[entry.date, max(endOfMonth(entry.date), entry.date + {$spilloverDays} days)]`, last-touch single-winner per active Enhanced Calendar appointment (walk-ins excluded). Unpaid bookings credit booked amount + chair `AppointmentUpsell`s (`Decide in Salon` counts as booked at 0 QAR); once front desk logs POS checkout (`sales` + `sale_payments`), attribution upgrades to net paid revenue (`services + products + packages - discount`, excluding tips) split cleanly across `old_airport_amount` and `wakrah_amount`.
+   - Branch Checkout & Blind EOD Close: Front desk marks bookings Paid/Completed via POS (`Cash`, `Card`, `Online Transfer`). Nightly, Salon Managers submit `Blind EOD Close` (`daily_branch_closes`) comparing physical counts vs POS totals (`balanced` / `shortage` / `overage`).
+2. Monthly Offers -> Ads & Content Alignment (`monthly_offers`):
+   - Active/Upcoming offers are checked across 4 required readiness pillars: (1) Graphic Post (`ready`/`na` or uploaded; NOT missing/`to_design`/`fix_needed`), (2) Workflows (`live`/`na`; NOT `to_setup`), (3) T&Cs filled, (4) {$pillarCount}/{$pillarCount} Sales Playbook Pillars complete.
+   - Outline alerts: Red = >=2 missing items OR Graphic Post is `fix_needed`; Amber/Yellow = exactly 1 missing item; Green = all 4 complete.
+   - Paid-Ad Alignment: Any active `Paid ads` offer is flagged if readiness is incomplete, `ad_creative_status` is not `ready`/`na`, or no matching Salon Story/Reel was published in the last 7 days.
+3. Monthly Content Calendar (Dual-Brand Unified System):
+   - Laleen Beauty Salon (`Asia/Qatar`): {$salonStories}-Story Daily Plan (S1 Hook, S2 Transformation, S3 Review, S4 Offer CTA, S5 Engagement) + Reels Plan (`Pending`/`Edited`/`Published` + independent `cover_ready` Red->Green toggle) + Creative Bible Blueprint.
+   - Laleen Rituals (`Asia/Karachi`): 4-Act Funnel Stories (S1 Hook, S2 Review, S3 Brand Equity, S4 CTA; also supports 5-story standard) + Reels Plan + Blueprint.
+   - Execution to Date %: counts ONLY Reels + Story slots with `scheduled_date <= today` in brand timezone (`round(published_due / due_total * 100, 1)`). Future dates never penalize %. Status bands: `Scheduled` (`0 due yet`), `On Track` (`100%`), `In Progress` (`70–99.9%`), `Behind` (`<70%`).
+   - Overdue Rule: Any Reel or Story slot with `scheduled_date < today` (strictly past) and `status !== 'published'`.
+4. Weekly QA & Accountability Loops:
+   - Ops Tracker (`ops_action_items`): Default 48h SLA (`due_at`), unfinished tasks auto-carry over week-to-week; only Admin/Owner or Ops Lead (`Arbab`) can verify closure; concrete completion remarks (>=10 chars) are mandatory.
+   - Branch Mystery Shopper Audits (`branch_evaluations`): 27 binary 1/5 questions (`>=90%` Excellent, `>=75%` Pass, `<75%` Warning; 0 monthly audits = 0%).
+   - Staff Evaluations (`kpi_staff_evaluations`): Mon–Tue Doha window (locks permanently Wed 00:00 AST); 6 binary 1/5 criteria (Cleanliness, Dress Code, Attitude, Sales Focus, Teamwork, Communication).
+TXT;
+    }
+
+    /**
+     * Section B: Exact Team Roles, Active Ownership, KPIs & Telegram HQ Topics.
+     */
+    public function rolesAndKpisSummary(): string
+    {
+        $agentQuota = StaffKpiScorecardService::AGENT_DAILY_BOOKING_QUOTA;
+        $teamQuota = StaffKpiScorecardService::LADEN_DAILY_BOOKING_QUOTA;
+        $teamMonthlyQuota = $teamQuota * 30;
+        $chatQaTarget = (int) round(StaffKpiScorecardService::LADEN_CHAT_EVAL_TARGET_PCT);
+        $leadConvTarget = (int) round(StaffKpiScorecardService::LADEN_LEAD_CONVERSION_TARGET_PCT);
+        $complaintSla = StaffKpiScorecardService::LADEN_COMPLAINT_SLA_HOURS;
+        $branchAdTarget = number_format(StaffKpiScorecardService::AYAN_BRANCH_AD_REVENUE_TARGET_QAR, 0);
+        $combinedAdTarget = number_format(StaffKpiScorecardService::AYAN_COMBINED_AD_REVENUE_TARGET_QAR, 0);
+        $adConvTarget = (int) round(StaffKpiScorecardService::AYAN_AD_CONVERSION_TARGET_PCT);
+        $mysteryTarget = (int) round(StaffKpiScorecardService::BRANCH_MYSTERY_SHOPPER_TARGET_PCT);
+        $stockTarget = (int) round(StaffKpiScorecardService::BRANCH_STOCK_HEALTH_TARGET_PCT);
+        $upsellTarget = number_format((float) StaffSalesAnalytics::DEFAULT_MONTHLY_TARGET, 0);
+        $punctualityTarget = (int) round(StaffAttendance::PUNCTUALITY_TARGET_PCT);
+        $branchAuditTarget = StaffKpiScorecardService::SUNDUS_WEEKLY_BRANCH_EVAL_TARGET;
+        $legalTarget = (int) round(StaffKpiScorecardService::LEGAL_COMPLETION_TARGET_PCT);
+        $edCalW = SocialMediaKpiScoreService::EDITOR_WEIGHT_CALENDAR;
+        $edGfxW = SocialMediaKpiScoreService::EDITOR_WEIGHT_GRAPHICS;
+        $edDrvW = SocialMediaKpiScoreService::EDITOR_WEIGHT_ASSETS;
+        $agInbW = SocialMediaKpiScoreService::AGENT_WEIGHT_INBOUND_QUERIES;
+        $agInfW = SocialMediaKpiScoreService::AGENT_WEIGHT_INFLUENCERS;
+        $agDmW = SocialMediaKpiScoreService::AGENT_WEIGHT_DM_SLA;
+
+        return <<<TXT
+[B. TEAM ROLES, OWNERSHIP, KPIs & HQ TOPICS]
+- Owner / Admin — Afnan (also holds `social_media_editor` / `social_editor`; Owner DM + `content_offers` topic): Governs company KPIs, Finance P&L, Blind EOD verification, Offer & Influencer approvals, and currently oversees Social Media Editor publishing. Receives Morning (09:00 AST) & Evening (21:30 AST) Briefs and 2-strike escalations for non-owner staff.
+- Admin / Branch Auditor — Sundus: Branch Mystery Shopper evaluations ({$branchAuditTarget} audits/week per branch across Old Airport & Al Wakrah, 50/50 weight).
+- Ops Lead — Arbab (`ops_lead`): Strict 4/4 Remote Team Attainment (100% pass rule across Marketing/Ads, CS/Sales, SM Editor, SM Agent). Runs Friday Drive Audits, twice-weekly DM Spot Checks, Ops Tracker SLAs (>=85%), Stock & Legal coordination.
+- Sales Coordinator — Laden (`sales_coordinator`; topic `chat_leads` + branch ops): 4 equal 25% pillars: (1) Team Daily Bookings = {$teamQuota}/day ({$teamMonthlyQuota}/30d combined across Chat Agents; cancelled/deleted/Salon Staff excluded), (2) Team Chat QA >= {$chatQaTarget}% on management 15-pt evaluations, (3) Lead Conversion >= {$leadConvTarget}% booked with fast assignment & zero overdue backlog, (4) Complaints 100% resolved <= {$complaintSla}h (including carry-overs) + daily Google Review recovery. Covers Sat evening & Sun morning backup chat shifts.
+- Chat Support Agents — Zoya & Areeba (`agent`; topic `chat_leads`): {$agentQuota} confirmed bookings/day each (by creation date 12 AM–12 AM AST, max 1/client/day, own Booking Agent name), <5 min reply SLA, >= {$chatQaTarget}% Chat QA average, zero overdue or >24h stalled leads, clean client profiles & shift handovers.
+- Branch Managers — Ahana (Old Airport; topic `old_airport`) & Rhea (Al Wakrah; topic `al_wakrah`) (`salon_manager`): 4 equal 25% branch-isolated pillars: (1) Monday Staff Evaluations 100% roster in Mon–Tue window before Wed 00:00 lock, (2) Branch Mystery Shopper >= {$mysteryTarget}%, (3) Branch Complaints <= {$complaintSla}h & 0 open (even 1 open ticket blocks Green), (4) Branch Stock Health >= {$stockTarget}% above par. Daily: POS paid checkout logging, stylist upsell coaching ({$upsellTarget} QAR/staff/mo target), Blind EOD Close.
+- Paid Ads / Marketing Specialist — Ayan & B2B Marketing Partner (`marketing_specialist` / `b2b_partner`; topic `content_offers`): 3 equal 33.3% pillars: Old Airport Ad Revenue ({$branchAdTarget} QAR/mo), Al Wakrah Ad Revenue ({$branchAdTarget} QAR/mo; {$combinedAdTarget} QAR combined pro-rated MTD), Ad Booking Conversion >= {$adConvTarget}%. Manages Monthly Ads Plan, offer ad creatives, and E-commerce MER/CAC (PKR/QAR isolated).
+- Social Media Editor (`social_media_editor` — historically Sana, currently covered by Afnan; topic `content_offers`): 100-pt scorecard (>=85 Target Met, 70–84 Improvement, <70 Underperforming): {$edCalW}% Content Calendar Execution (videos/mo + daily stories + on-time; live Monthly Content Calendar tracks To-Date Execution % & Overdue across Salon & Rituals), {$edGfxW}% Graphic Posts (100% on-time, zero errors), {$edDrvW}% Drive Asset Management (<=48h filing, 0 unfiled on Friday Drive Audits).
+- Social Media Agent (`social_media_agent`; topic `content_offers`): 100-pt scorecard: {$agInbW}% Qualified Inbound Queries (phone-deduplicated IG/TT/FB organic leads), {$agInfW}% Influencer Collabs (4/mo = 2 Old Airport + 2 Al Wakrah, screened, Admin-approved, posted <=72h + Drive video), {$agDmW}% DM & Comment SLA (<=15 min reply + 100% WhatsApp routing, twice-weekly spot checks).
+- Salon Staff (`salon_staff`, isolated `/my-profile`): Weekly Eval >= 4.0/5.0, 0 Complaints (-25% each), Punctuality >= {$punctualityTarget}%; {$upsellTarget} QAR/mo chair upsells.
+- Legal Team (`legal_team`, isolated `/legal-tasks`): 50% MTD Completion >= {$legalTarget}% + 50% Overdue Compliance (0 overdue, -25% each).
+TXT;
+    }
+
+    /**
+     * Section C: Escalation Ladder, Consequences & Root-Cause Diagnostic Playbook.
+     */
+    public function escalationsAndDiagnosticsSummary(): string
+    {
+        $cooldownH = AiEaBriefingService::STRIKE_COOLDOWN_HOURS;
+        $topicList = implode(', ', array_keys(TelegramConfig::TOPIC_KEYS));
+        $complaintSla = StaffKpiScorecardService::LADEN_COMPLAINT_SLA_HOURS;
+
+        return <<<TXT
+[C. ESCALATIONS, CONSEQUENCES & ROOT-CAUSE DIAGNOSTICS]
+1. Automated Cadence (Asia/Qatar) & 2-Strike Escalation Ladder:
+   - Schedule: 09:00 Morning Brief (Owner DM) + HQ Topic Kickoffs; 14:00 & 18:00 Accountability Nudge cycles; 21:30 Evening Wrap-Up (Owner DM).
+   - Bound HQ Topics: {$topicList}.
+   - Strike 1: Friendly tag in relevant HQ topic with inline buttons (Mark Done, Update ETA, Blocked).
+   - Strike 2 (>={$cooldownH}h cooldown, still open): Final warning tag in topic.
+   - Escalation Breach (unanswered >={$cooldownH}h after Strike 2, OR immediate when staff clicks Blocked): Concise breach card posted to `escalations` (Urgent Escalations) + immediate Owner DM (`owner_chat_id`, e.g. `9171548773`).
+   - Owner Self-Escalation Guard: Overdue items belonging to Owner (Afnan, including Social Media Editor items) NEVER fire redundant 2-strike escalation DMs to Owner; they surface cleanly in Executive Briefs instead.
+   - Ops Tracker Closure Gate: Marking an Ops task Done without a specific >=10-char review remark is blocked (`completed_pending_review` only after remark validation).
+2. Root-Cause Diagnosis -> Direct Next Actions (Always Apply Before Reporting):
+   - High today bookings + 0 paid logged (or large gap between booked vs paid QAR) => Front desk missed POS checkout/payment logging (NOT zero revenue). Action: direct Ahana (Old Airport) / Rhea (Al Wakrah) to log POS checkouts before Blind EOD Close.
+   - High unassigned, overdue, or >24h stalled leads => Chat queue / assignment bottleneck. Action: direct Laden to distribute backlog across Zoya & Areeba and clear due-today leads before 2:00 PM AST.
+   - Unscheduled bookings queue > 0 (`start_time` missing) => Incomplete booking confirmation. Action: direct Chat Agents to confirm slot times and schedule on Enhanced Calendar.
+   - Active `Paid ads` offer is Red/Amber, missing ad creative, or lacks matching published Story/Reel in 7d => Wasted ad spend / funnel mismatch. Action: direct B2B Partner / Social Editor to fix missing readiness items before scaling spend.
+   - Content `Execution to Date %` < 70% (`Behind`), past unpublished `Overdue` Reels/Stories > 0, or Reels with red `Cover` (`cover_ready=false`) => Publishing backlog. Action: publish or reschedule overdue items and finish covers immediately.
+   - 14d Ad Conversion < 20% despite ad lead inflow => Creative quality or slow chat follow-up gap. Action: align Ayan/B2B Partner and Laden on lead quality vs <5 min WhatsApp speed.
+   - Open branch complaints > 0 or nearing {$complaintSla}h => Blocks Branch Manager & Sales Coordinator from Green. Action: immediate client recovery call with branch manager + Laden.
+   - Missing Mon–Tue Staff Evaluations on Tuesday => Permanent lock at Wednesday 00:00 AST. Action: urgent reminder to Ahana/Rhea before midnight.
+TXT;
+    }
+
+    /**
+     * Non-negotiable privacy, truth, and data-integrity guardrails.
+     */
+    public function privacyGuardrailsSummary(): string
+    {
+        return <<<'TXT'
+[D. STRICT GUARDRAILS]
+- Ground every number, name, QAR figure, percentage, and blocker strictly in the live JSON snapshot; never invent missing facts.
+- STRICT PRIVACY: Never mention, guess, or disclose staff salaries, hourly wages, allowances, payroll rates, contract compensation, or contract PIN codes.
+- Be executive, direct, and diagnostic: state the exact metric, diagnose the root cause using the Operational Bible, and name the exact owner + next action.
+TXT;
+    }
+
+    /**
+     * Canonical list of supported Ops Tracker scopes & AI EA nudge categories for reference.
+     *
+     * @return array{ops_scopes: list<string>, nudge_categories: array<string, string>, topic_keys: array<string, string>}
+     */
+    public function taxonomy(): array
+    {
+        return [
+            'ops_scopes' => OpsActionItem::SCOPES,
+            'nudge_categories' => AiEaNudge::CATEGORIES,
+            'topic_keys' => TelegramConfig::TOPIC_KEYS,
+        ];
+    }
+}

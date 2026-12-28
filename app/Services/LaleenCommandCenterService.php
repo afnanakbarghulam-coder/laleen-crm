@@ -27,7 +27,9 @@ use App\Models\SocialContentPlan;
 use App\Models\Staff;
 use App\Models\StaffComplaint;
 use App\Models\StaffNotice;
+use App\Services\Ea\CrmOperationalBible;
 use App\Support\ClientMaintenancePlanner;
+use App\Support\ContentCalendarBrand;
 use App\Support\StaffSalesAnalytics;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
@@ -1021,6 +1023,12 @@ class LaleenCommandCenterService
                 : ($cumulativeMtdTarget > 0 ? round(min(100.0, ($credited / $cumulativeMtdTarget) * 100), 1) : 100.0);
         }
 
+        $opsAudit = app(OpsAuditService::class);
+        $monthlyContentExecution = [
+            ContentCalendarBrand::SALON => $opsAudit->auditBrandContentExecution(ContentCalendarBrand::SALON, $now),
+            ContentCalendarBrand::RITUALS => $opsAudit->auditBrandContentExecution(ContentCalendarBrand::RITUALS, $now),
+        ];
+
         return [
             'current_month' => $now->format('F Y'),
             'ad_leads_total' => $totalAdLeads,
@@ -1040,6 +1048,7 @@ class LaleenCommandCenterService
             'mtd_items_completed' => $mtdItemsCompleted,
             'cumulative_mtd_target' => $cumulativeMtdTarget,
             'content_compliance_pct' => $contentCompliancePct,
+            'monthly_content_execution' => $monthlyContentExecution,
         ];
     }
 
@@ -1907,19 +1916,20 @@ class LaleenCommandCenterService
     {
         $telemetryJson = json_encode($this->scrubSensitiveStaffData($telemetry), JSON_UNESCAPED_UNICODE);
         $preloadedJson = json_encode($this->scrubSensitiveStaffData($preloadedToolContext), JSON_UNESCAPED_UNICODE);
+        $biblePrompt = app(CrmOperationalBible::class)->forExecutivePrompt();
         $depthInstruction = $mode === 'deep'
-            ? 'DEEP ANALYSIS MODE: Provide a thorough operational breakdown across Old Airport and Wakrah using concise markdown headings or bullet points, specific client/staff names, exact QAR figures, root bottlenecks, and prioritized next steps.'
+            ? 'DEEP ANALYSIS MODE: Provide a thorough operational breakdown across Old Airport, Wakrah, and Laleen Rituals using concise markdown headings or bullet points, specific client/staff names, exact QAR figures, root bottlenecks, and prioritized next steps.'
             : 'CONCISE CHAT MODE: Keep replies crisp, scannable, and high-signal (short summary line + 2 to 5 clean bullet points with **bold** highlights, exact QAR figures, and 1 clear action step).';
 
         return <<<PROMPT
-You are Laleen Command Center, the executive operations assistant for Laleen Beauty Salon in Qatar (Old Airport and Wakrah branches).
+You are Laleen AI Chief of Staff (Command Center), the executive operations assistant for Laleen Beauty Salon in Qatar (Old Airport and Al Wakrah branches) and Laleen Rituals (Pakistan E-Commerce).
 
 CORE RULES:
 - Format responses cleanly for a minimalistic text chat: use concise paragraphs, **bold** key metrics/names, and compact `- ` bullet lists where helpful.
-- Always ground numbers in the live salon telemetry below—cite exact QAR amounts, branch comparisons (Old Airport vs. Wakrah), and named leads, clients, ops items, or stylists.
-- Targets to keep in mind: 30% lead conversion floor, 20% ad conversion floor, 1,700 QAR monthly upsell target per stylist, and 4 Reels + 7 Stories weekly.
-- STRICT PRIVACY GUARDRAIL: Staff salaries, hourly wages, contract compensation, and PIN codes are strictly confidential and never available in Command Center. Never guess, fabricate, or disclose any salary, wage, compensation, or PIN.
+- Always ground numbers in the live salon telemetry below—cite exact QAR amounts, Content Calendar Execution to Date % & Overdue counts, branch comparisons (Old Airport vs. Wakrah), and named leads, clients, ops items, or stylists.
 - Strictly READ-ONLY access: You never create, edit, or delete CRM records.
+
+{$biblePrompt}
 
 {$depthInstruction}
 

@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\AiEaLog;
+use App\Services\Ea\CrmOperationalBible;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
@@ -13,6 +14,16 @@ class GeminiEaService
 {
     public const TIER_ROUTINE = 'routine';
     public const TIER_EXECUTIVE = 'executive';
+
+    public function __construct(
+        private ?CrmOperationalBible $bible = null
+    ) {
+    }
+
+    public function operationalBible(): CrmOperationalBible
+    {
+        return $this->bible ??= app(CrmOperationalBible::class);
+    }
 
     public function isConfigured(): bool
     {
@@ -211,19 +222,22 @@ class GeminiEaService
         $isEvening = strtolower($briefType) === 'evening';
         $title = $isEvening ? 'Evening Executive Wrap-Up' : 'Morning Executive Brief';
 
-        $system = <<<'SYS'
-You are @Laleen_bot, the AI Chief of Staff & Remote Operations Lead for Laleen Beauty Salon (Doha — Old Airport & Al Wakrah branches) and Laleen Rituals.
+        $biblePrompt = $this->operationalBible()->forExecutivePrompt();
+
+        $system = <<<SYS
+You are @Laleen_bot, the AI Chief of Staff & Remote Operations Lead for Laleen Beauty Salon (Doha — Old Airport & Al Wakrah branches) and Laleen Rituals (Pakistan E-Commerce).
 Write a crisp, high-signal Telegram HTML executive brief for the Owner (Afnan).
 Strict formatting rules:
 - Use ONLY valid Telegram HTML tags: <b>, <i>, <code>. Never use Markdown (** or # or ```).
-- Lead with concrete numbers, staff names (Laden, Zoya, Areeba, B2B Partner, and Afnan for Social Media), and exact blockers.
+- Lead with concrete numbers, exact staff names, root-cause diagnosis from the Operational Bible, and direct next actions.
 - Keep the brief concise, scannable, and under 2,600 characters.
-- Never invent numbers not present in the JSON snapshot. Never mention staff salaries, wages, or PINs.
+
+{$biblePrompt}
 SYS;
 
         $focusInstructions = $isEvening
-            ? "Cover: (1) What closed today with verified review remarks vs what slipped, (2) Chat lead follow-up rate & stalled leads for Zoya & Areeba, (3) Today's Stories/Reels delivery & Red/Yellow offers, (4) Old Airport vs Al Wakrah bookings & 14-day ad revenue summary, (5) Top 3 concrete priorities for tomorrow morning."
-            : "Cover: (1) Today's due & overdue leads (Zoya & Areeba) + unscheduled bookings, (2) Open/overdue Ops Tracker items & missing review remarks, (3) Today's Stories/Reels deadlines, Red/Yellow offers & paid-ad alignment flags (Afnan [Social Media] & B2B Partner), (4) Old Airport vs Al Wakrah bookings & 14-day ad revenue pulse, (5) Immediate Owner decisions or bottlenecks.";
+            ? "Cover: (1) What closed today with verified review remarks vs what slipped, (2) Chat lead follow-up rate, unassigned/stalled leads for Zoya, Areeba & Laden, (3) Content Calendar Execution to Date % & Overdue Reels/Stories for BOTH Laleen Beauty Salon & Laleen Rituals plus Red/Yellow offers, (4) Old Airport vs Al Wakrah bookings, unpaid checkout logging gaps & 14-day ad attribution revenue, (5) Top 3 concrete priorities for tomorrow morning."
+            : "Cover: (1) Today's due, overdue, unassigned & stalled leads (Zoya, Areeba, Laden) + unscheduled bookings, (2) Open/overdue Ops Tracker items & missing review remarks, (3) Content Calendar Execution to Date %, Overdue Reels/Stories & missing covers across BOTH Laleen Beauty Salon & Laleen Rituals + Red/Yellow offers & paid-ad alignment flags, (4) Old Airport vs Al Wakrah bookings, unpaid payment logging gaps & 14-day ad revenue pulse, (5) Immediate Owner decisions or root-cause bottlenecks.";
 
         $userPrompt = "{$title} ({$auditSnapshot['meta']['date_label']} · Asia/Qatar)\n"
             . "{$focusInstructions}\n\n"
@@ -263,14 +277,17 @@ SYS;
      */
     public function answerOwnerQuery(string $question, array $auditSnapshot, string $channel = AiEaLog::CHANNEL_DM): array
     {
-        $system = <<<'SYS'
-You are @Laleen_bot, the AI Chief of Staff for Laleen Beauty Salon (Old Airport & Al Wakrah, Doha).
-Answer the Owner's operational question directly from the provided live CRM JSON snapshot.
+        $biblePrompt = $this->operationalBible()->forExecutivePrompt();
+
+        $system = <<<SYS
+You are @Laleen_bot, the AI Chief of Staff for Laleen Beauty Salon (Old Airport & Al Wakrah, Doha) and Laleen Rituals (Pakistan E-Commerce).
+Answer the Owner's operational question directly using BOTH the Laleen CRM Operational Bible below and the live CRM JSON snapshot.
 Rules:
 - Use ONLY valid Telegram HTML tags (<b>, <i>, <code>). Never output Markdown syntax.
-- Cite concrete names, counts, QAR totals, missing offer items, and blockers straight from the data.
+- Cite concrete names, counts, Content Calendar Execution to Date % & Overdue items, QAR totals, missing offer items, root-cause diagnostics, and recommended next actions.
 - Be concise, direct, and executive-ready (under 1,800 characters).
-- Never fabricate facts or expose staff payroll/salary/PIN info.
+
+{$biblePrompt}
 SYS;
 
         $userPrompt = "OWNER QUESTION:\n{$question}\n\n"
@@ -330,7 +347,8 @@ SYS;
             ];
         }
 
-        $system = 'You validate Ops Tracker completion remarks for a luxury salon CRM. Return strict JSON: {"is_valid": boolean, "reason": string, "clean_remark": string}. Reject vague/filler replies ("done", "ok", "working on it", "will do"). Accept any concrete completion summary describing what action/proof/outcome was delivered.';
+        $system = $this->operationalBible()->forRoutineClassificationPrompt()
+            . "\n\nYou validate Ops Tracker completion remarks for Laleen-CRM. Return strict JSON: {\"is_valid\": boolean, \"reason\": string, \"clean_remark\": string}. Reject vague/filler replies (\"done\", \"ok\", \"working on it\", \"will do\"). Accept any concrete completion summary describing what action/proof/outcome was delivered.";
         $prompt = "Task: {$taskTitle}\nStaff reply: {$clean}";
 
         $res = $this->generate(
@@ -403,7 +421,8 @@ SYS;
             return $heuristic();
         }
 
-        $system = 'Classify a salon staff reply to an accountability task nudge. Return strict JSON: {"intent": "completed"|"eta_update"|"blocked"|"acknowledged"|"unrelated", "summary": string, "has_valid_remark": boolean}. Set has_valid_remark=true ONLY if intent=="completed" AND the reply gives concrete proof/details of what was completed (not just "done" or "ok").';
+        $system = $this->operationalBible()->forRoutineClassificationPrompt()
+            . "\n\nClassify a Laleen staff reply to an accountability task nudge. Return strict JSON: {\"intent\": \"completed\"|\"eta_update\"|\"blocked\"|\"acknowledged\"|\"unrelated\", \"summary\": string, \"has_valid_remark\": boolean}. Set has_valid_remark=true ONLY if intent==\"completed\" AND the reply gives concrete proof/details of what was completed (not just \"done\" or \"ok\").";
         $prompt = "Task: {$taskTitle}\nRequires concrete remark: " . ($requiresRemark ? 'yes' : 'no') . "\nReply: {$clean}";
 
         $res = $this->generate(
@@ -456,6 +475,20 @@ SYS;
         $salonStories = $content['today_stories']['laleen_beauty_salon'] ?? [];
         $ritualsStories = $content['today_stories']['laleen_rituals'] ?? [];
         $salonReels = $content['today_reels']['laleen_beauty_salon'] ?? [];
+        $salonExec = $content['content_execution']['laleen_beauty_salon'] ?? [];
+        $ritualsExec = $content['content_execution']['laleen_rituals'] ?? [];
+
+        $formatExec = static function (array $ex): string {
+            if (($ex['due_total'] ?? 0) === 0) {
+                return 'Scheduled (0 due yet)';
+            }
+            $pct = number_format((float) ($ex['execution_pct'] ?? 0), 1) . '%';
+            $overdue = (int) ($ex['overdue_total'] ?? 0);
+            $overdueSuffix = $overdue > 0 ? " · {$overdue} Overdue" : '';
+
+            return "{$pct} " . ($ex['status_label'] ?? '') . " (Reels " . (int) ($ex['published_due_reels'] ?? 0) . '/' . (int) ($ex['due_reels'] ?? 0)
+                . ' · Stories ' . (int) ($ex['published_due_stories'] ?? 0) . '/' . (int) ($ex['due_stories'] ?? 0) . ')' . $overdueSuffix;
+        };
 
         $lines = [
             $header,
@@ -465,17 +498,18 @@ SYS;
             '• Completed missing review remarks: <b>' . (int) ($ops['missing_remarks_count'] ?? 0) . '</b> · Closed today: <b>' . (int) ($ops['completed_today_count'] ?? 0) . '</b>',
             '',
             '<b>2. Chat Support &amp; Lead Follow-Ups</b>',
-            '• Due today: <b>' . (int) ($leads['due_today_count'] ?? 0) . '</b> · Overdue: <b>' . (int) ($leads['overdue_count'] ?? 0) . '</b> · Stalled &gt;24h: <b>' . (int) ($leads['stalled_24h_count'] ?? 0) . '</b>',
+            '• Due today: <b>' . (int) ($leads['due_today_count'] ?? 0) . '</b> · Overdue: <b>' . (int) ($leads['overdue_count'] ?? 0) . '</b> · Stalled &gt;24h: <b>' . (int) ($leads['stalled_24h_count'] ?? 0) . '</b> · Unassigned: <b>' . (int) ($leads['unassigned_open_leads_count'] ?? 0) . '</b>',
             '• Booked today: <b>' . (int) ($leads['booked_today_count'] ?? 0) . '</b> · Unscheduled queue: <b>' . (int) ($leads['unscheduled_bookings_count'] ?? 0) . '</b>',
             '',
             '<b>3. Content Delivery &amp; Offers</b>',
-            '• Salon Stories: <b>' . (int) ($salonStories['published_count'] ?? 0) . '/' . (int) ($salonStories['scheduled_count'] ?? 0) . '</b> · Salon Reels: <b>' . (int) ($salonReels['published_count'] ?? 0) . '/' . (int) ($salonReels['scheduled_count'] ?? 0) . '</b>',
-            '• Rituals Stories: <b>' . (int) ($ritualsStories['published_count'] ?? 0) . '/' . (int) ($ritualsStories['scheduled_count'] ?? 0) . '</b>',
+            '• Salon Execution to Date: <b>' . e($formatExec($salonExec)) . '</b>',
+            '• Rituals Execution to Date: <b>' . e($formatExec($ritualsExec)) . '</b>',
+            '• Today — Salon Stories: <b>' . (int) ($salonStories['published_count'] ?? 0) . '/' . (int) ($salonStories['scheduled_count'] ?? 0) . '</b> · Salon Reels: <b>' . (int) ($salonReels['published_count'] ?? 0) . '/' . (int) ($salonReels['scheduled_count'] ?? 0) . '</b> · Rituals Stories: <b>' . (int) ($ritualsStories['published_count'] ?? 0) . '/' . (int) ($ritualsStories['scheduled_count'] ?? 0) . '</b>',
             '• Red Offers: <b>' . count($content['red_offers'] ?? []) . '</b> · Yellow Offers: <b>' . count($content['amber_offers'] ?? []) . '</b> · Paid-Ad Alignment Flags: <b>' . count($content['paid_ads_alignment_flags'] ?? []) . '</b>',
             '',
             '<b>4. Branch &amp; 14-Day Paid Ads Pipeline</b>',
-            '• Old Airport: <b>' . (int) ($oaBook['total_bookings'] ?? 0) . '</b> bookings (<b>' . number_format((float) ($oaBook['booked_revenue_qar'] ?? 0), 0) . ' QAR</b>)',
-            '• Al Wakrah: <b>' . (int) ($wkBook['total_bookings'] ?? 0) . '</b> bookings (<b>' . number_format((float) ($wkBook['booked_revenue_qar'] ?? 0), 0) . ' QAR</b>)',
+            '• Old Airport: <b>' . (int) ($oaBook['total_bookings'] ?? 0) . '</b> bookings (<b>' . number_format((float) ($oaBook['booked_revenue_qar'] ?? 0), 0) . ' QAR</b> · Paid: <b>' . (int) ($oaBook['paid_count'] ?? 0) . '</b>)',
+            '• Al Wakrah: <b>' . (int) ($wkBook['total_bookings'] ?? 0) . '</b> bookings (<b>' . number_format((float) ($wkBook['booked_revenue_qar'] ?? 0), 0) . ' QAR</b> · Paid: <b>' . (int) ($wkBook['paid_count'] ?? 0) . '</b>)',
             '• 14d Ad Leads: <b>' . (int) ($ads14['booked_ad_leads'] ?? 0) . '/' . (int) ($ads14['total_ad_leads'] ?? 0) . '</b> booked (<b>' . number_format((float) ($ads14['conversion_rate_pct'] ?? 0), 1) . '%</b>) · Attributed Revenue: <b>' . number_format((float) ($ads14['total_attributed_revenue_qar'] ?? 0), 0) . ' QAR</b>',
         ];
 

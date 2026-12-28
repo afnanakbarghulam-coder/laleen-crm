@@ -176,12 +176,18 @@ class OpsAuditService
         $dueTodayCount = 0;
         $overdueCount = 0;
         $stalledCount = 0;
+        $unassignedOpenCount = 0;
         $bookedTodayCount = 0;
         $byAgent = [];
         $dueTodaySample = [];
         $stalledSample = [];
 
         if (Schema::hasTable('leads')) {
+            $unassignedOpenCount = Lead::query()
+                ->open()
+                ->whereNull('assigned_agent_id')
+                ->count();
+
             $dueTodayLeads = Lead::query()
                 ->with(['agent:id,name', 'customer:id,name'])
                 ->whereDate('next_followup_date', $todayStr)
@@ -290,6 +296,7 @@ class OpsAuditService
             'due_today_count' => $dueTodayCount,
             'overdue_count' => $overdueCount,
             'stalled_24h_count' => $stalledCount,
+            'unassigned_open_leads_count' => $unassignedOpenCount,
             'booked_today_count' => $bookedTodayCount,
             'unscheduled_bookings_count' => count($unscheduledBookings),
             'by_agent' => array_values($byAgent),
@@ -312,8 +319,17 @@ class OpsAuditService
 
         $todayStories = [];
         $todayReels = [];
+        $contentExecution = [];
+        $totalOverdueContentItems = 0;
 
         foreach (ContentCalendarBrand::keys() as $brandKey) {
+            $brandTz = ContentCalendarBrand::timezone($brandKey);
+            $brandTodayStr = $nowQatar->copy()->timezone($brandTz)->toDateString();
+
+            $execSnapshot = $this->auditBrandContentExecution($brandKey, $nowQatar);
+            $contentExecution[$brandKey] = $execSnapshot;
+            $totalOverdueContentItems += (int) ($execSnapshot['overdue_total'] ?? 0);
+
             $todayStories[$brandKey] = [
                 'brand_label' => ContentCalendarBrand::label($brandKey),
                 'theme' => null,
@@ -327,7 +343,7 @@ class OpsAuditService
             if (Schema::hasTable('monthly_story_days') && Schema::hasTable('monthly_story_slots')) {
                 $day = MonthlyStoryDay::with('slots')
                     ->where('brand', $brandKey)
-                    ->where('scheduled_date', $todayStr)
+                    ->where('scheduled_date', $brandTodayStr)
                     ->first();
 
                 if ($day) {
@@ -372,7 +388,7 @@ class OpsAuditService
             if (Schema::hasTable('monthly_reel_items')) {
                 $reelRows = MonthlyReelItem::query()
                     ->where('brand', $brandKey)
-                    ->where('scheduled_date', $todayStr)
+                    ->where('scheduled_date', $brandTodayStr)
                     ->orderBy('id')
                     ->get();
 
@@ -387,6 +403,7 @@ class OpsAuditService
                         'topic' => (string) ($r->service_or_topic ?: 'Reel'),
                         'pillar' => (string) ($r->pillar ?? ''),
                         'status' => (string) ($r->status ?: 'pending'),
+                        'cover_ready' => (bool) ($r->cover_ready ?? false),
                         'asset' => (string) ($r->asset_filename ?? ''),
                     ])->values()->all(),
                 ];
@@ -489,9 +506,186 @@ class OpsAuditService
         return [
             'today_stories' => $todayStories,
             'today_reels' => $todayReels,
+            'content_execution' => $contentExecution,
+            'total_overdue_content_items' => $totalOverdueContentItems,
             'red_offers' => $redOffers,
             'amber_offers' => $amberOffers,
             'paid_ads_alignment_flags' => $paidAdsAlignmentFlags,
+        ];
+    }
+
+    /**
+     * Compute authoritative To-Date Execution % (`scheduled_date <= today` in brand timezone)
+     * and Overdue counts (`scheduled_date < today` and `status !== 'published'`) for a brand.
+     * Matches `ContentCalendarController::buildBrandExecutionSnapshot()` exactly.
+     *
+     * @return array<string, mixed>
+     */
+    public function auditBrandContentExecution(string $brandKey, ?Carbon $asOf = null): array
+    {
+        $brand = ContentCalendarBrand::normalize($brandKey);
+        $tz = ContentCalendarBrand::timezone($brand);
+        $todayStr = ($asOf ? $asOf->copy()->timezone($tz) : Carbon::now($tz))->toDateString();
+
+        $dueReels = 0;
+        $publishedDueReels = 0;
+        $overdueReelsCount = 0;
+        $reelsMissingCoverCount = 0;
+        $overdueReelsSample = [];
+
+        if (Schema::hasTable('monthly_reel_items')) {
+            $hasCoverReadyCol = Schema::hasColumn('monthly_reel_items', 'cover_ready');
+            $cols = ['id', 'scheduled_date', 'service_or_topic', 'status'];
+            if ($hasCoverReadyCol) {
+                $cols[] = 'cover_ready';
+            }
+
+            $reelsDue = MonthlyReelItem::query()
+                ->where('brand', $brand)
+                ->whereDate('scheduled_date', '<=', $todayStr)
+                ->orderBy('scheduled_date')
+                ->orderBy('id')
+                ->get($cols);
+
+            foreach ($reelsDue as $reel) {
+                $dueReels++;
+                $dateStr = $reel->dateString();
+                $isPublished = $reel->status === MonthlyReelItem::STATUS_PUBLISHED;
+                $coverReady = $hasCoverReadyCol ? (bool) ($reel->cover_ready ?? false) : false;
+
+                if ($isPublished) {
+                    $publishedDueReels++;
+                } elseif ($dateStr < $todayStr) {
+                    $overdueReelsCount++;
+                    if (count($overdueReelsSample) < 5) {
+                        $overdueReelsSample[] = [
+                            'id' => (int) $reel->id,
+                            'date' => $dateStr,
+                            'topic' => (string) ($reel->service_or_topic ?: 'Reel'),
+                            'status' => (string) ($reel->status ?: MonthlyReelItem::STATUS_PENDING),
+                            'cover_ready' => $coverReady,
+                        ];
+                    }
+                }
+
+                if ($hasCoverReadyCol && ! $coverReady) {
+                    $reelsMissingCoverCount++;
+                }
+            }
+        }
+
+        $dueStories = 0;
+        $publishedDueStories = 0;
+        $overdueStoriesCount = 0;
+        $overdueStoryDaysCount = 0;
+        $overdueStoryDaysSample = [];
+
+        if (Schema::hasTable('monthly_story_slots')) {
+            $slotsDue = MonthlyStorySlot::query()
+                ->where('brand', $brand)
+                ->whereDate('scheduled_date', '<=', $todayStr)
+                ->orderBy('scheduled_date')
+                ->orderBy('slot_number')
+                ->get(['id', 'monthly_story_day_id', 'scheduled_date', 'slot_number', 'status']);
+
+            $pastDayBuckets = [];
+            foreach ($slotsDue as $slot) {
+                $dueStories++;
+                $dateStr = $slot->dateString();
+                $isPublished = $slot->status === MonthlyStorySlot::STATUS_PUBLISHED;
+
+                if ($isPublished) {
+                    $publishedDueStories++;
+                } elseif ($dateStr < $todayStr) {
+                    $overdueStoriesCount++;
+                }
+
+                if ($dateStr < $todayStr) {
+                    if (! isset($pastDayBuckets[$dateStr])) {
+                        $pastDayBuckets[$dateStr] = [
+                            'day_id' => $slot->monthly_story_day_id ? (int) $slot->monthly_story_day_id : null,
+                            'total' => 0,
+                            'published' => 0,
+                        ];
+                    }
+                    $pastDayBuckets[$dateStr]['total']++;
+                    if ($isPublished) {
+                        $pastDayBuckets[$dateStr]['published']++;
+                    }
+                }
+            }
+
+            $overdueDayIds = [];
+            $overdueDayDates = [];
+            foreach ($pastDayBuckets as $dateStr => $bucket) {
+                if ($bucket['published'] < $bucket['total']) {
+                    $overdueStoryDaysCount++;
+                    $overdueDayDates[$dateStr] = $bucket;
+                    if ($bucket['day_id']) {
+                        $overdueDayIds[] = $bucket['day_id'];
+                    }
+                }
+            }
+
+            $dayMetaById = (! empty($overdueDayIds) && Schema::hasTable('monthly_story_days'))
+                ? MonthlyStoryDay::whereIn('id', $overdueDayIds)->get(['id', 'day_number', 'theme'])->keyBy('id')
+                : collect();
+
+            foreach (array_slice($overdueDayDates, 0, 5, true) as $dateStr => $bucket) {
+                $dayMeta = $bucket['day_id'] ? $dayMetaById->get($bucket['day_id']) : null;
+                $overdueStoryDaysSample[] = [
+                    'date' => $dateStr,
+                    'day_number' => $dayMeta?->day_number ? (int) $dayMeta->day_number : null,
+                    'theme' => $dayMeta?->theme ? (string) $dayMeta->theme : null,
+                    'published_count' => $bucket['published'],
+                    'total_slots' => $bucket['total'],
+                    'unpublished_count' => $bucket['total'] - $bucket['published'],
+                ];
+            }
+        }
+
+        $dueTotal = $dueReels + $dueStories;
+        $publishedDueTotal = $publishedDueReels + $publishedDueStories;
+        $overdueTotal = $overdueReelsCount + $overdueStoriesCount;
+        $pct = $dueTotal > 0
+            ? round(($publishedDueTotal / $dueTotal) * 100, 1)
+            : null;
+
+        if ($dueTotal === 0) {
+            $statusKey = 'scheduled';
+            $statusLabel = 'Scheduled';
+        } elseif ($pct >= 100.0) {
+            $statusKey = 'on_track';
+            $statusLabel = 'On Track';
+        } elseif ($pct >= 70.0) {
+            $statusKey = 'in_progress';
+            $statusLabel = 'In Progress';
+        } else {
+            $statusKey = 'behind';
+            $statusLabel = 'Behind';
+        }
+
+        return [
+            'brand' => $brand,
+            'brand_label' => ContentCalendarBrand::label($brand),
+            'timezone' => $tz,
+            'today_date' => $todayStr,
+            'due_reels' => $dueReels,
+            'published_due_reels' => $publishedDueReels,
+            'overdue_reels_count' => $overdueReelsCount,
+            'reels_missing_cover_count' => $reelsMissingCoverCount,
+            'due_stories' => $dueStories,
+            'published_due_stories' => $publishedDueStories,
+            'overdue_stories_count' => $overdueStoriesCount,
+            'overdue_story_days_count' => $overdueStoryDaysCount,
+            'due_total' => $dueTotal,
+            'published_due_total' => $publishedDueTotal,
+            'overdue_total' => $overdueTotal,
+            'execution_pct' => $pct,
+            'status_key' => $statusKey,
+            'status_label' => $statusLabel,
+            'overdue_reels_sample' => $overdueReelsSample,
+            'overdue_story_days_sample' => $overdueStoryDaysSample,
         ];
     }
 
@@ -510,17 +704,21 @@ class OpsAuditService
                 'branch_label' => 'Old Airport',
                 'total_bookings' => 0,
                 'paid_count' => 0,
+                'unpaid_count' => 0,
                 'cancelled_or_no_show' => 0,
                 'booked_revenue_qar' => 0.0,
                 'paid_revenue_qar' => 0.0,
+                'unpaid_revenue_qar' => 0.0,
             ],
             'wakrah' => [
                 'branch_label' => 'Al Wakrah',
                 'total_bookings' => 0,
                 'paid_count' => 0,
+                'unpaid_count' => 0,
                 'cancelled_or_no_show' => 0,
                 'booked_revenue_qar' => 0.0,
                 'paid_revenue_qar' => 0.0,
+                'unpaid_revenue_qar' => 0.0,
             ],
         ];
 
@@ -549,6 +747,9 @@ class OpsAuditService
                 if ($ap->paid_at !== null || in_array($status, ['paid', 'completed'], true)) {
                     $todayBookings[$key]['paid_count']++;
                     $todayBookings[$key]['paid_revenue_qar'] = round($todayBookings[$key]['paid_revenue_qar'] + $price, 2);
+                } else {
+                    $todayBookings[$key]['unpaid_count']++;
+                    $todayBookings[$key]['unpaid_revenue_qar'] = round($todayBookings[$key]['unpaid_revenue_qar'] + $price, 2);
                 }
             }
         }

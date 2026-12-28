@@ -353,9 +353,19 @@ class AiEaBriefingService
         $salonSt = $content['today_stories']['laleen_beauty_salon'] ?? [];
         $ritualsSt = $content['today_stories']['laleen_rituals'] ?? [];
         $salonRl = $content['today_reels']['laleen_beauty_salon'] ?? [];
+        $salonExec = $content['content_execution']['laleen_beauty_salon'] ?? [];
+        $ritualsExec = $content['content_execution']['laleen_rituals'] ?? [];
+
+        $salonExecLine = ($salonExec['due_total'] ?? 0) > 0
+            ? number_format((float) ($salonExec['execution_pct'] ?? 0), 1) . '% ' . ($salonExec['status_label'] ?? '') . ' (' . (int) ($salonExec['overdue_total'] ?? 0) . ' overdue)'
+            : 'Scheduled';
+        $ritualsExecLine = ($ritualsExec['due_total'] ?? 0) > 0
+            ? number_format((float) ($ritualsExec['execution_pct'] ?? 0), 1) . '% ' . ($ritualsExec['status_label'] ?? '') . ' (' . (int) ($ritualsExec['overdue_total'] ?? 0) . ' overdue)'
+            : 'Scheduled';
 
         $contentMsg = "🎬 <b>Daily Content &amp; Offers Kickoff ({$audit['meta']['date_label']})</b>\n"
             . "{$contentMentions}\n\n"
+            . '• Execution to Date — Salon: <b>' . e($salonExecLine) . '</b> · Rituals: <b>' . e($ritualsExecLine) . "</b>\n"
             . '• Salon Stories today: <b>' . (int) ($salonSt['published_count'] ?? 0) . '/' . (int) ($salonSt['scheduled_count'] ?? 0) . '</b>'
             . (! empty($salonSt['theme']) ? ' (' . e((string) $salonSt['theme']) . ')' : '') . "\n"
             . '• Salon Reels today: <b>' . (int) ($salonRl['published_count'] ?? 0) . '/' . (int) ($salonRl['scheduled_count'] ?? 0) . "</b>\n"

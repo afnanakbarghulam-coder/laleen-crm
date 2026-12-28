@@ -17,7 +17,9 @@ use App\Models\OpsActionItem;
 use App\Models\TelegramConfig;
 use App\Models\User;
 use App\Services\AiEaBriefingService;
+use App\Services\Ea\CrmOperationalBible;
 use App\Services\GeminiEaService;
+use App\Services\LaleenCommandCenterService;
 use App\Services\OpsAuditService;
 use App\Services\TelegramBotService;
 use App\Support\ContentCalendarBrand;
@@ -855,5 +857,250 @@ class AiChiefOfStaffPhaseOneTest extends TestCase
 
         Http::assertSent(fn (HttpClientRequest $req) => str_contains($req->url(), '/sendMessage')
             && (int) ($req->data()['chat_id'] ?? 0) === 7770001);
+    }
+
+    // =========================================================================
+    // 7. OPERATIONAL BIBLE INJECTION & DUAL-BRAND CONTENT EXECUTION TELEMETRY
+    // =========================================================================
+
+    public function test_operational_bible_prompt_injection_and_dual_brand_content_execution_overdue_telemetry(): void
+    {
+        $now = Carbon::create(2026, 12, 28, 14, 0, 0, 'Asia/Qatar');
+
+        // 1. Seed Laleen Beauty Salon Reels & Stories: mix of past (overdue), today (due), and future (excluded)
+        MonthlyReelItem::create([
+            'brand' => ContentCalendarBrand::SALON,
+            'day_number' => 1,
+            'scheduled_date' => '2026-12-26', // past & unpublished -> OVERDUE + missing cover
+            'service_or_topic' => 'Caramel Lob Reveal',
+            'status' => MonthlyReelItem::STATUS_PENDING,
+            'cover_ready' => false,
+        ]);
+        MonthlyReelItem::create([
+            'brand' => ContentCalendarBrand::SALON,
+            'day_number' => 2,
+            'scheduled_date' => '2026-12-28', // today & published -> due & on time
+            'service_or_topic' => 'Bridal Glam Showcase',
+            'status' => MonthlyReelItem::STATUS_PUBLISHED,
+            'cover_ready' => true,
+        ]);
+        MonthlyReelItem::create([
+            'brand' => ContentCalendarBrand::SALON,
+            'day_number' => 3,
+            'scheduled_date' => '2026-12-30', // future -> MUST NOT penalize to-date execution %
+            'service_or_topic' => 'NYE Blowout',
+            'status' => MonthlyReelItem::STATUS_PENDING,
+            'cover_ready' => false,
+        ]);
+
+        $salonPastDay = MonthlyStoryDay::create([
+            'brand' => ContentCalendarBrand::SALON,
+            'day_number' => 1,
+            'scheduled_date' => '2026-12-27',
+            'theme' => 'Hair Treatment Push',
+        ]);
+        MonthlyStorySlot::create([
+            'monthly_story_day_id' => $salonPastDay->id,
+            'brand' => ContentCalendarBrand::SALON,
+            'scheduled_date' => '2026-12-27',
+            'slot_number' => 1,
+            'status' => MonthlyStorySlot::STATUS_PUBLISHED,
+        ]);
+        MonthlyStorySlot::create([
+            'monthly_story_day_id' => $salonPastDay->id,
+            'brand' => ContentCalendarBrand::SALON,
+            'scheduled_date' => '2026-12-27',
+            'slot_number' => 2,
+            'status' => MonthlyStorySlot::STATUS_EDITED, // past & unpublished -> OVERDUE
+        ]);
+
+        $salonFutureDay = MonthlyStoryDay::create([
+            'brand' => ContentCalendarBrand::SALON,
+            'day_number' => 2,
+            'scheduled_date' => '2026-12-31',
+            'theme' => 'Future NYE',
+        ]);
+        MonthlyStorySlot::create([
+            'monthly_story_day_id' => $salonFutureDay->id,
+            'brand' => ContentCalendarBrand::SALON,
+            'scheduled_date' => '2026-12-31',
+            'slot_number' => 1,
+            'status' => MonthlyStorySlot::STATUS_PENDING,
+        ]);
+
+        // 2. Seed Laleen Rituals (4-Act Funnel): today fully published (100% On Track, 0 overdue) + future day excluded
+        $ritualsToday = MonthlyStoryDay::create([
+            'brand' => ContentCalendarBrand::RITUALS,
+            'day_number' => 1,
+            'scheduled_date' => '2026-12-28',
+            'theme' => 'Harsh Shampoo Detox',
+        ]);
+        for ($s = 1; $s <= 4; $s++) {
+            MonthlyStorySlot::create([
+                'monthly_story_day_id' => $ritualsToday->id,
+                'brand' => ContentCalendarBrand::RITUALS,
+                'scheduled_date' => '2026-12-28',
+                'slot_number' => $s,
+                'status' => MonthlyStorySlot::STATUS_PUBLISHED,
+            ]);
+        }
+        $ritualsFuture = MonthlyStoryDay::create([
+            'brand' => ContentCalendarBrand::RITUALS,
+            'day_number' => 2,
+            'scheduled_date' => '2026-12-30',
+            'theme' => 'Future Rituals',
+        ]);
+        MonthlyStorySlot::create([
+            'monthly_story_day_id' => $ritualsFuture->id,
+            'brand' => ContentCalendarBrand::RITUALS,
+            'scheduled_date' => '2026-12-30',
+            'slot_number' => 1,
+            'status' => MonthlyStorySlot::STATUS_PENDING,
+        ]);
+
+        // 3. Seed unassigned open lead + unpaid today booking for root-cause diagnostic telemetry
+        Lead::create([
+            'phone' => '+97455889900',
+            'assigned_agent_id' => null,
+            'branch' => 'old_airport',
+            'category' => 'inquiry',
+            'next_followup_date' => '2026-12-28',
+            'needful_done' => null,
+        ]);
+        Appointment::create([
+            'customer_name' => 'Unpaid Client OA',
+            'phone' => '+97455889911',
+            'branch' => 'old_airport',
+            'booking_date' => '2026-12-28',
+            'start_time' => '15:00',
+            'appointment_datetime' => $now->copy()->setTime(15, 0),
+            'service_name' => 'Haircut',
+            'price' => 350,
+            'status' => 'confirmed',
+            'paid_at' => null,
+        ]);
+
+        // 4. Verify live OpsAuditService telemetry captures dual-brand execution %, overdue counts, unassigned leads & unpaid bookings
+        $audit = app(OpsAuditService::class)->runFullAudit($now);
+
+        $salonExec = $audit['content_and_offers']['content_execution'][ContentCalendarBrand::SALON];
+        $this->assertSame(2, $salonExec['due_reels']);
+        $this->assertSame(1, $salonExec['published_due_reels']);
+        $this->assertSame(1, $salonExec['overdue_reels_count']);
+        $this->assertSame(1, $salonExec['reels_missing_cover_count']);
+        $this->assertSame(2, $salonExec['due_stories']);
+        $this->assertSame(1, $salonExec['published_due_stories']);
+        $this->assertSame(1, $salonExec['overdue_stories_count']);
+        $this->assertSame(1, $salonExec['overdue_story_days_count']);
+        $this->assertSame(4, $salonExec['due_total']);
+        $this->assertSame(2, $salonExec['published_due_total']);
+        $this->assertSame(2, $salonExec['overdue_total']);
+        $this->assertSame(50.0, $salonExec['execution_pct']);
+        $this->assertSame('behind', $salonExec['status_key']);
+        $this->assertSame('Behind', $salonExec['status_label']);
+        $this->assertCount(1, $salonExec['overdue_reels_sample']);
+        $this->assertCount(1, $salonExec['overdue_story_days_sample']);
+
+        $ritualsExec = $audit['content_and_offers']['content_execution'][ContentCalendarBrand::RITUALS];
+        $this->assertSame(4, $ritualsExec['due_total']);
+        $this->assertSame(4, $ritualsExec['published_due_total']);
+        $this->assertSame(0, $ritualsExec['overdue_total']);
+        $this->assertSame(100.0, $ritualsExec['execution_pct']);
+        $this->assertSame('on_track', $ritualsExec['status_key']);
+        $this->assertSame('On Track', $ritualsExec['status_label']);
+
+        $this->assertSame(2, $audit['content_and_offers']['total_overdue_content_items']);
+        $this->assertSame(1, $audit['chat_leads']['unassigned_open_leads_count']);
+        $this->assertSame(1, $audit['branch_and_kpi_pipeline']['today_bookings']['old_airport']['unpaid_count']);
+        $this->assertSame(350.0, $audit['branch_and_kpi_pipeline']['today_bookings']['old_airport']['unpaid_revenue_qar']);
+
+        // 5. Verify CrmOperationalBible injection into GeminiEaService (Brief, Owner Q&A & Flash-Lite routine)
+        Http::fake([
+            'generativelanguage.googleapis.com/v1beta/models/gemini-4-neon:generateContent*' => Http::response([
+                'candidates' => [
+                    ['content' => ['parts' => [['text' => '<b>Diagnostic Answer:</b> Old Airport has 1 unpaid booking (350 QAR); Salon content execution is 50.0% (2 overdue).']]]],
+                ],
+                'usageMetadata' => ['promptTokenCount' => 620, 'candidatesTokenCount' => 42],
+            ], 200),
+            'generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent*' => Http::response([
+                'candidates' => [
+                    ['content' => ['parts' => [['text' => json_encode(['is_valid' => true, 'reason' => 'Concrete.', 'clean_remark' => 'Logged POS checkout and submitted Blind EOD Close.'])]]]],
+                ],
+                'usageMetadata' => ['promptTokenCount' => 110, 'candidatesTokenCount' => 22],
+            ], 200),
+        ]);
+
+        $gemini = app(GeminiEaService::class);
+        $briefRes = $gemini->generateExecutiveBrief('morning', $audit, AiEaLog::CHANNEL_CRON);
+        $this->assertTrue($briefRes['ok']);
+        $this->assertSame('gemini-4-neon', $briefRes['model_used']);
+
+        $qaRes = $gemini->answerOwnerQuery('Why is Old Airport paid revenue 0 and how is our content execution?', $audit, AiEaLog::CHANNEL_DM);
+        $this->assertTrue($qaRes['ok']);
+
+        $remarkRes = $gemini->validateReviewRemark('Close Old Airport EOD', 'Logged POS checkout and submitted Blind EOD Close');
+        $this->assertTrue($remarkRes['is_valid']);
+
+        // Verify Executive system prompt embeds the full Operational Bible AND live content_execution JSON
+        Http::assertSent(function (HttpClientRequest $req) {
+            if (! str_contains($req->url(), 'gemini-4-neon:generateContent')) {
+                return false;
+            }
+            $sys = (string) data_get($req->data(), 'system_instruction.parts.0.text', '');
+            $usr = (string) data_get($req->data(), 'contents.0.parts.0.text', '');
+
+            return str_contains($sys, 'LALEEN CRM OPERATIONAL BIBLE (v' . CrmOperationalBible::VERSION . ')')
+                && str_contains($sys, '14-Day Rolling Ad Attribution')
+                && str_contains($sys, 'Monthly Offers')
+                && str_contains($sys, 'Laleen Beauty Salon')
+                && str_contains($sys, 'Laleen Rituals')
+                && str_contains($sys, 'Execution to Date %')
+                && str_contains($sys, 'Overdue Rule')
+                && str_contains($sys, 'Laden')
+                && str_contains($sys, 'Zoya & Areeba')
+                && str_contains($sys, 'Ahana (Old Airport')
+                && str_contains($sys, 'Rhea (Al Wakrah')
+                && str_contains($sys, 'Ayan')
+                && str_contains($sys, 'Sana')
+                && str_contains($sys, 'Arbab')
+                && str_contains($sys, '9171548773')
+                && str_contains($sys, 'Front desk missed POS checkout/payment logging')
+                && str_contains($usr, '"content_execution"')
+                && str_contains($usr, '"execution_pct":50')
+                && str_contains($usr, '"overdue_reels_count":1')
+                && str_contains($usr, '"overdue_stories_count":1')
+                && str_contains($usr, '"execution_pct":100');
+        });
+
+        // Verify Routine Flash-Lite prompt includes compact ops context and stays token-efficient
+        Http::assertSent(function (HttpClientRequest $req) {
+            if (! str_contains($req->url(), 'gemini-3.5-flash-lite:generateContent')) {
+                return false;
+            }
+            $sys = (string) data_get($req->data(), 'system_instruction.parts.0.text', '');
+
+            return str_contains($sys, 'LALEEN CRM OPS CONTEXT (v' . CrmOperationalBible::VERSION . ')')
+                && mb_strlen($sys) < 1200;
+        });
+
+        // Verify deterministic fallback brief includes Salon & Rituals Execution to Date % and Overdue counts
+        $fallbackHtml = $gemini->buildDeterministicBriefHtml('morning', $audit);
+        $this->assertStringContainsString('Salon Execution to Date', $fallbackHtml);
+        $this->assertStringContainsString('50.0% Behind', $fallbackHtml);
+        $this->assertStringContainsString('2 Overdue', $fallbackHtml);
+        $this->assertStringContainsString('Rituals Execution to Date', $fallbackHtml);
+        $this->assertStringContainsString('100.0% On Track', $fallbackHtml);
+
+        // 6. Verify in-CRM Command Center also receives Operational Bible + dual-brand monthly_content_execution telemetry
+        $cc = app(LaleenCommandCenterService::class);
+        $marketingPulse = $cc->read_marketing_and_ads_pulse();
+        $this->assertSame(50.0, $marketingPulse['monthly_content_execution'][ContentCalendarBrand::SALON]['execution_pct']);
+        $this->assertSame(2, $marketingPulse['monthly_content_execution'][ContentCalendarBrand::SALON]['overdue_total']);
+        $this->assertSame(100.0, $marketingPulse['monthly_content_execution'][ContentCalendarBrand::RITUALS]['execution_pct']);
+        $this->assertSame(0, $marketingPulse['monthly_content_execution'][ContentCalendarBrand::RITUALS]['overdue_total']);
+
+        $ccSys = $cc->buildSystemInstruction(['marketing' => $marketingPulse], [], 'fast');
+        $this->assertStringContainsString('LALEEN CRM OPERATIONAL BIBLE (v' . CrmOperationalBible::VERSION . ')', $ccSys);
+        $this->assertStringContainsString('Front desk missed POS checkout/payment logging', $ccSys);
     }
 }
