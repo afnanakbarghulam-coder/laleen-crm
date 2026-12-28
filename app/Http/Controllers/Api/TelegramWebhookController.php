@@ -10,7 +10,7 @@ use App\Models\AiEaStaffMapping;
 use App\Models\OpsActionItem;
 use App\Models\TelegramConfig;
 use App\Services\AiEaBriefingService;
-use App\Services\Ea\RecallAiService;
+use App\Services\Ea\MeetStreamService;
 use App\Services\GeminiEaService;
 use App\Services\OpsAuditService;
 use App\Services\TelegramBotService;
@@ -25,7 +25,7 @@ class TelegramWebhookController extends Controller
         private readonly GeminiEaService $gemini,
         private readonly OpsAuditService $auditService,
         private readonly AiEaBriefingService $briefingService,
-        private readonly RecallAiService $recallService
+        private readonly MeetStreamService $meetStream
     ) {
     }
 
@@ -284,7 +284,7 @@ class TelegramWebhookController extends Controller
             $argParts = preg_split('/\s+/', trim($arg), 2) ?: [];
             $rawUrl = trim((string) ($argParts[0] ?? ''));
             $customTitle = trim((string) ($argParts[1] ?? ''));
-            $normalizedUrl = RecallAiService::normalizeGoogleMeetUrl($rawUrl);
+            $normalizedUrl = MeetStreamService::normalizeGoogleMeetUrl($rawUrl);
 
             if ($normalizedUrl === null) {
                 $this->telegram->sendMessage(
@@ -303,11 +303,12 @@ class TelegramWebhookController extends Controller
                 'meet_url' => $normalizedUrl,
                 'title' => $title,
                 'status' => AiEaMeeting::STATUS_SCHEDULED,
+                'provider' => 'meetstream',
                 'auto_create_ops_tasks' => false,
                 'voice_enabled' => true,
             ]);
 
-            $dispatch = $this->recallService->dispatchBot($meeting);
+            $dispatch = $this->meetStream->dispatchForMeeting($meeting);
             $meeting->refresh();
 
             if (! $dispatch['ok']) {
@@ -326,7 +327,7 @@ class TelegramWebhookController extends Controller
                 "🎥 <b>Laleen EA (Chief of Staff) Joining Google Meet</b>\n"
                 . '• <b>Title:</b> ' . e($meeting->title) . "\n"
                 . '• <b>Link:</b> ' . e($meeting->meet_url) . "\n"
-                . '• <b>Recall Bot ID:</b> <code>' . e((string) ($dispatch['bot_id'] ?? 'pending')) . "</code>\n"
+                . '• <b>MeetStream Bot ID:</b> <code>' . e((string) ($dispatch['bot_id'] ?? 'pending')) . "</code>\n"
                 . '• Once the call ends, I will send your Executive Meeting Brief &amp; Action Items right here.'
             );
         }

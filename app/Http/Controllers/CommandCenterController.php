@@ -6,7 +6,7 @@ use App\Http\Controllers\Admin\AiEaAdminController;
 use App\Models\AiEaMeeting;
 use App\Models\AiEaVoiceSession;
 use App\Services\Ea\GeminiLiveVoiceService;
-use App\Services\Ea\RecallAiService;
+use App\Services\Ea\MeetStreamService;
 use App\Services\LaleenCommandCenterService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
@@ -25,7 +25,7 @@ class CommandCenterController extends Controller
         Request $request,
         AiEaAdminController $aiEaController,
         GeminiLiveVoiceService $liveVoiceService,
-        RecallAiService $recallService
+        MeetStreamService $meetStreamService
     ) {
         abort_unless(
             $request->user()?->isAdmin(),
@@ -65,10 +65,9 @@ class CommandCenterController extends Controller
             'liveVoiceLanguage' => $liveVoiceService->liveLanguage(),
             'voiceSessions' => $voiceSessions,
             'meetings' => $meetings,
-            'recallConfigured' => $recallService->isConfigured(),
-            'recallRegion' => $recallService->region(),
-            'recallBotName' => $recallService->botName(),
-            'recallWebhookUrl' => rtrim((string) config('app.url', ''), '/') . '/api/webhooks/recall',
+            'meetStreamConfigured' => $meetStreamService->isConfigured(),
+            'meetStreamBotName' => $meetStreamService->botName(),
+            'meetStreamWebhookUrl' => $meetStreamService->webhookUrl(),
         ]));
     }
 

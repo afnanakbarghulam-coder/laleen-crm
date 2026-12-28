@@ -11,6 +11,7 @@ use App\Models\Staff;
 use App\Models\TelegramConfig;
 use App\Models\User;
 use App\Services\Ea\CrmOperationalBible;
+use App\Services\Ea\MeetStreamService;
 use App\Support\ContentCalendarBrand;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request as HttpClientRequest;
@@ -45,10 +46,10 @@ class AiChiefOfStaffPhaseTwoVoiceAndMeetingsTest extends TestCase
             'services.telegram.bot_token' => '123456:TEST_TELEGRAM_BOT_TOKEN',
             'services.telegram.webhook_secret' => '',
             'services.telegram.api_base' => 'https://api.telegram.org',
-            'services.recall.api_key' => 'test-recall-api-key-777',
-            'services.recall.region' => 'us-west-2',
-            'services.recall.bot_name' => 'Laleen EA (Chief of Staff)',
-            'services.recall.webhook_secret' => '',
+            'services.meetstream.api_key' => 'test-meetstream-api-key-777',
+            'services.meetstream.base_url' => 'https://api.meetstream.ai/api/v1',
+            'services.meetstream.bot_name' => 'Laleen EA (Chief of Staff)',
+            'services.meetstream.webhook_secret' => '',
         ]);
 
         $this->admin = User::factory()->create([
@@ -354,23 +355,51 @@ class AiChiefOfStaffPhaseTwoVoiceAndMeetingsTest extends TestCase
     }
 
     // =========================================================================
-    // 3. GOOGLE MEET DISPATCH (CRM UI + /join_meet) & RECALL.AI POST-MEETING WEBHOOK
+    // 3. GOOGLE MEET DISPATCH (CRM UI + /join_meet) & MEETSTREAM.AI WEBHOOK
     // =========================================================================
 
-    public function test_google_meet_dispatch_from_ui_and_telegram_and_recall_webhook_automation(): void
+    public function test_google_meet_dispatch_from_ui_and_telegram_and_meetstream_webhook_automation(): void
     {
-        config(['services.recall.webhook_secret' => 'recall-secret-2026']);
+        $webhookSecret = 'meetstream-secret-2026';
+        config(['services.meetstream.webhook_secret' => $webhookSecret]);
 
         Http::fake([
-            'us-west-2.recall.ai/api/v1/bot/' => Http::sequence()
+            'api.meetstream.ai/api/v1/bots/create_bot' => Http::sequence()
                 ->push([
-                    'id' => 'bot_recall_xyz_001',
-                    'status_changes' => [['code' => 'joining_call']],
+                    'bot_id' => 'ms_bot_001',
+                    'transcript_id' => 'ms_tx_001',
+                    'status' => 'joining',
                 ], 201)
                 ->push([
-                    'id' => 'bot_recall_tg_002',
-                    'status_changes' => [['code' => 'joining_call']],
+                    'bot_id' => 'ms_bot_tg_002',
+                    'transcript_id' => 'ms_tx_tg_002',
+                    'status' => 'joining',
                 ], 201),
+            'api.meetstream.ai/api/v1/bots/ms_bot_001/status' => Http::response([
+                'bot_id' => 'ms_bot_001',
+                'status' => 'inmeeting',
+            ], 200),
+            'api.meetstream.ai/api/v1/bots/ms_bot_tg_002/remove_bot' => Http::response([
+                'ok' => true,
+            ], 200),
+            'api.meetstream.ai/api/v1/transcript/ms_tx_001/get_transcript' => Http::response([
+                [
+                    'participant' => ['name' => 'Afnan'],
+                    'words' => [
+                        ['text' => 'Rhea'],
+                        ['text' => 'please'],
+                        ['text' => 'finish'],
+                        ['text' => 'evaluations'],
+                        ['text' => 'before'],
+                        ['text' => 'Wednesday.'],
+                    ],
+                ],
+                [
+                    'speaker' => 'Laden',
+                    'transcript' => 'I will clear the 12 overdue chat leads with Zoya and Areeba before 2 PM.',
+                    'start_time' => 14.2,
+                ],
+            ], 200),
             'api.telegram.org/*' => Http::response(['ok' => true, 'result' => ['message_id' => 912]], 200),
             'generativelanguage.googleapis.com/v1beta/models/gemini-4-neon:generateContent*' => Http::response([
                 'candidates' => [[
@@ -397,7 +426,7 @@ class AiChiefOfStaffPhaseTwoVoiceAndMeetingsTest extends TestCase
             ])
             ->assertStatus(422);
 
-        // 2. Admin dispatches "Laleen EA (Chief of Staff)" from CRM UI
+        // 2. Admin dispatches "Laleen EA (Chief of Staff)" from CRM UI via MeetStream.ai
         $createResp = $this->actingAs($this->admin)
             ->postJson(route('ai-ea.meetings.store'), [
                 'meet_url' => 'https://meet.google.com/abc-defg-hij',
@@ -407,18 +436,39 @@ class AiChiefOfStaffPhaseTwoVoiceAndMeetingsTest extends TestCase
             ])
             ->assertOk()
             ->assertJsonPath('ok', true)
-            ->assertJsonPath('bot_id', 'bot_recall_xyz_001');
+            ->assertJsonPath('bot_id', 'ms_bot_001')
+            ->assertJsonPath('transcript_id', 'ms_tx_001');
 
         $meeting = AiEaMeeting::findOrFail($createResp->json('meeting.id'));
+        $this->assertSame('meetstream', $meeting->provider);
         $this->assertSame(AiEaMeeting::STATUS_JOINING, $meeting->status);
-        $this->assertSame('bot_recall_xyz_001', $meeting->recall_bot_id);
+        $this->assertSame('ms_bot_001', $meeting->recall_bot_id);
+        $this->assertSame('ms_tx_001', $meeting->transcript_id);
 
-        Http::assertSent(fn (HttpClientRequest $req) => $req->url() === 'https://us-west-2.recall.ai/api/v1/bot/'
-            && $req->hasHeader('Authorization', 'Token test-recall-api-key-777')
-            && ($req->data()['bot_name'] ?? null) === 'Laleen EA (Chief of Staff)'
-            && ($req->data()['meeting_url'] ?? null) === 'https://meet.google.com/abc-defg-hij');
+        // Verify exact MeetStream API v1 contract: `Token` auth header, `Idempotency-Key`, `meeting_link` (NOT `meeting_url`), recording_config.transcript.provider = meetstream
+        Http::assertSent(function (HttpClientRequest $req) {
+            if ($req->url() !== 'https://api.meetstream.ai/api/v1/bots/create_bot') {
+                return false;
+            }
+            $data = $req->data();
 
-        // 3. Telegram /join_meet from non-owner is blocked; from Owner DM (9171548773) dispatches Recall bot
+            return $req->hasHeader('Authorization', 'Token test-meetstream-api-key-777')
+                && ! empty($req->header('Idempotency-Key'))
+                && ($data['meeting_link'] ?? null) === 'https://meet.google.com/abc-defg-hij'
+                && ! array_key_exists('meeting_url', $data)
+                && ($data['bot_name'] ?? null) === 'Laleen EA (Chief of Staff)'
+                && ($data['video_required'] ?? null) === false
+                && ($data['audio_separate_streams'] ?? null) === true
+                && data_get($data, 'recording_config.transcript.provider') === 'meetstream'
+                && ! empty(data_get($data, 'custom_attributes.crm_meeting_id'));
+        });
+
+        // Verify getBotStatus() helper hits GET /bots/{bot_id}/status with Token header
+        $statusRes = app(MeetStreamService::class)->getBotStatus('ms_bot_001');
+        $this->assertTrue($statusRes['ok']);
+        $this->assertSame('inmeeting', $statusRes['status']);
+
+        // 3. Telegram /join_meet from non-owner is blocked; from Owner DM (9171548773) dispatches MeetStream bot
         $this->postJson('/api/telegram/webhook', [
             'message' => [
                 'message_id' => 40,
@@ -438,68 +488,119 @@ class AiChiefOfStaffPhaseTwoVoiceAndMeetingsTest extends TestCase
             ],
         ])->assertOk();
 
-        $this->assertDatabaseHas('ai_ea_meetings', [
-            'meet_url' => 'https://meet.google.com/xyz-uvwx-rst',
-            'title' => 'Paid Ads Sync',
-            'status' => AiEaMeeting::STATUS_JOINING,
-        ]);
+        $tgMeeting = AiEaMeeting::where('recall_bot_id', 'ms_bot_tg_002')->firstOrFail();
+        $this->assertSame('ms_tx_tg_002', $tgMeeting->transcript_id);
+        $this->assertSame('Paid Ads Sync', $tgMeeting->title);
 
-        // 4. Recall.ai Webhook secret check -> 403 when wrong
-        $this->postJson('/api/webhooks/recall', ['event' => 'bot.in_call_recording'], [
-            'X-Recall-Webhook-Secret' => 'wrong-secret',
+        // Verify removeBot() via POST /ai-ea/meetings/{meeting}/leave -> GET /bots/{bot_id}/remove_bot
+        $this->actingAs($this->admin)
+            ->postJson(route('ai-ea.meetings.leave', $tgMeeting))
+            ->assertOk()
+            ->assertJsonPath('ok', true);
+
+        Http::assertSent(fn (HttpClientRequest $req) => $req->url() === 'https://api.meetstream.ai/api/v1/bots/ms_bot_tg_002/remove_bot'
+            && $req->method() === 'GET'
+            && $req->hasHeader('Authorization', 'Token test-meetstream-api-key-777'));
+
+        // Helper to sign raw JSON payload with HMAC-SHA256 `X-MeetStream-Signature`
+        $postSignedWebhook = function (array $payload) use ($webhookSecret) {
+            $raw = json_encode($payload, JSON_UNESCAPED_SLASHES);
+            $sig = 'sha256=' . hash_hmac('sha256', $raw, $webhookSecret);
+
+            return $this->call(
+                'POST',
+                '/api/webhooks/meetstream',
+                [],
+                [],
+                [],
+                [
+                    'CONTENT_TYPE' => 'application/json',
+                    'HTTP_ACCEPT' => 'application/json',
+                    'HTTP_X_MEETSTREAM_SIGNATURE' => $sig,
+                ],
+                $raw
+            );
+        };
+
+        // 4. MeetStream Webhook HMAC verification rejects missing or invalid signature with 403
+        $this->postJson('/api/webhooks/meetstream', ['event' => 'bot.inmeeting', 'bot_id' => 'ms_bot_001'], [
+            'X-MeetStream-Signature' => 'sha256=deadbeef',
         ])->assertForbidden();
 
-        $whHeaders = ['X-Recall-Webhook-Secret' => 'recall-secret-2026'];
+        // 5. Unknown event returns 200 OK gracefully without erroring
+        $postSignedWebhook([
+            'event' => 'workspace.ping',
+            'bot_id' => 'ms_bot_001',
+        ])
+            ->assertOk()
+            ->assertJsonPath('ignored', true);
 
-        // 5. Recall.ai Webhook: live in_call + transcript.data chunk
-        $this->postJson('/api/webhooks/recall', [
-            'event' => 'bot.in_call_recording',
-            'data' => [
-                'bot' => ['id' => 'bot_recall_xyz_001'],
-                'data' => ['code' => 'in_call_recording'],
-            ],
-        ], $whHeaders)
+        // 6. Real-time status updates (`bot_event ?? event`): bot.in_waiting_room -> bot.inmeeting -> bot.stopped
+        $postSignedWebhook([
+            'event' => 'bot.status',
+            'bot_event' => 'bot.in_waiting_room',
+            'bot_id' => 'ms_bot_001',
+        ])
+            ->assertOk()
+            ->assertJsonPath('status', AiEaMeeting::STATUS_JOINING);
+
+        $postSignedWebhook([
+            'event' => 'bot.inmeeting',
+            'bot_id' => 'ms_bot_001',
+        ])
             ->assertOk()
             ->assertJsonPath('status', AiEaMeeting::STATUS_IN_CALL);
 
-        $this->postJson('/api/webhooks/recall', [
-            'event' => 'transcript.data',
-            'data' => [
-                'bot' => ['id' => 'bot_recall_xyz_001'],
-                'data' => [
-                    'participant' => ['name' => 'Afnan'],
-                    'words' => [['text' => 'Rhea'], ['text' => 'please'], ['text' => 'finish'], ['text' => 'evaluations'], ['text' => 'before'], ['text' => 'Wednesday.']],
-                ],
-            ],
-        ], $whHeaders)
+        $postSignedWebhook([
+            'event' => 'bot.stopped',
+            'bot_event' => 'bot.stopped',
+            'bot_id' => 'ms_bot_001',
+        ])
             ->assertOk()
-            ->assertJsonPath('transcript_turns', 1);
+            ->assertJsonPath('status', AiEaMeeting::STATUS_PROCESSING);
 
-        // 6. Recall.ai Webhook: bot.done -> auto-summarizes via gemini-4-neon, creates 2 OpsActionItems & sends to Owner DM + Al Wakrah topic
-        $this->postJson('/api/webhooks/recall', [
-            'event' => 'bot.done',
-            'data' => [
-                'bot' => ['id' => 'bot_recall_xyz_001'],
-                'data' => ['code' => 'done'],
-            ],
-        ], $whHeaders)
+        // 7. `transcription.processed` fetches diarized transcript via GET /transcript/ms_tx_001/get_transcript,
+        //    saves transcript_json, runs GeminiEaService, creates 2 OpsActionItems, and sends Owner DM + Al Wakrah topic
+        $postSignedWebhook([
+            'event' => 'transcription.processed',
+            'bot_id' => 'ms_bot_001',
+            'transcript_id' => 'ms_tx_001',
+        ])
             ->assertOk()
             ->assertJsonPath('status', AiEaMeeting::STATUS_DONE)
+            ->assertJsonPath('transcript_turns', 2)
             ->assertJsonPath('summarized', true)
             ->assertJsonPath('owner_notified', true)
             ->assertJsonPath('created_ops_tasks', 2);
 
+        // 8. Subsequent `bot.done` is strictly idempotent (does NOT re-summarize or duplicate Ops tasks / Owner DM)
+        $postSignedWebhook([
+            'event' => 'bot.done',
+            'bot_id' => 'ms_bot_001',
+        ])
+            ->assertOk()
+            ->assertJsonPath('status', AiEaMeeting::STATUS_DONE)
+            ->assertJsonPath('summarized', false)
+            ->assertJsonPath('created_ops_tasks', 0);
+
         $meeting->refresh();
+        $this->assertCount(2, $meeting->transcript_json ?? []);
+        $this->assertSame('Afnan', $meeting->transcript_json[0]['speaker']);
+        $this->assertStringContainsString('finish evaluations before Wednesday', $meeting->transcript_json[0]['text']);
+        $this->assertSame('Laden', $meeting->transcript_json[1]['speaker']);
         $this->assertStringContainsString('Weekly Branch Sync', (string) $meeting->summary);
         $this->assertCount(2, $meeting->action_items_json ?? []);
         $this->assertNotNull($meeting->summary_sent_to_owner_at);
+
         $this->assertDatabaseHas('ops_action_items', [
             'title' => 'Submit Al Wakrah staff evaluations before Wed 00:00',
             'scope' => 'Al Wakrah',
             'priority' => 'urgent',
         ]);
 
-        // Verify Owner DM (9171548773) AND Al Wakrah topic (thread 102) both received the brief
+        Http::assertSent(fn (HttpClientRequest $req) => $req->url() === 'https://api.meetstream.ai/api/v1/transcript/ms_tx_001/get_transcript'
+            && $req->hasHeader('Authorization', 'Token test-meetstream-api-key-777'));
+
         Http::assertSent(fn (HttpClientRequest $req) => str_contains($req->url(), '/sendMessage')
             && (int) ($req->data()['chat_id'] ?? 0) === 9171548773
             && str_contains((string) ($req->data()['text'] ?? ''), 'Google Meet Brief: Weekly Branch Sync'));

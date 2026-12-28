@@ -1,4 +1,4 @@
-{{-- Phase 2B: Google Meet Live Participant (Recall.ai + Gemini Live Voice Bridge) --}}
+{{-- Phase 2B: Google Meet Live Participant (MeetStream.ai + Gemini Live Voice Pipeline) --}}
 <div class="ea-meetings-wrap">
 
     @if (session('success'))
@@ -8,27 +8,27 @@
         <div class="ea-flash is-error mb-3">{{ session('error') }}</div>
     @endif
 
-    {{-- RECALL.AI STATUS STRIP --}}
-    <section class="ea-p2-surface mb-4" aria-label="Recall.ai Integration Status">
+    {{-- MEETSTREAM.AI STATUS STRIP --}}
+    <section class="ea-p2-surface mb-4" aria-label="MeetStream.ai Integration Status">
         <div class="ea-p2-status-strip">
             <div class="ea-p2-stat-item">
-                <span class="ea-p2-eyebrow">Recall.ai Bridge</span>
+                <span class="ea-p2-eyebrow">MeetStream.ai API</span>
                 <div class="ea-p2-stat-val">
-                    <span class="ea-voice-dot {{ $recallConfigured ? 'is-live' : 'is-error' }}"></span>
-                    <span>{{ $recallConfigured ? 'Connected (' . $recallRegion . ')' : 'RECALL_API_KEY Missing' }}</span>
+                    <span class="ea-voice-dot {{ $meetStreamConfigured ? 'is-live' : 'is-error' }}"></span>
+                    <span>{{ $meetStreamConfigured ? 'Connected (API v1)' : 'MEETSTREAM_API_KEY Missing' }}</span>
                 </div>
             </div>
             <div class="ea-p2-stat-item">
                 <span class="ea-p2-eyebrow">Participant Name</span>
-                <div class="ea-p2-stat-val">{{ $recallBotName }}</div>
+                <div class="ea-p2-stat-val">{{ $meetStreamBotName }}</div>
             </div>
             <div class="ea-p2-stat-item">
                 <span class="ea-p2-eyebrow">Telegram Shortcut</span>
                 <div class="ea-p2-stat-val"><code>/join_meet &lt;url&gt;</code></div>
             </div>
             <div class="ea-p2-stat-item">
-                <span class="ea-p2-eyebrow">Recall Webhook</span>
-                <div class="ea-p2-stat-val"><code class="small">{{ $recallWebhookUrl }}</code></div>
+                <span class="ea-p2-eyebrow">MeetStream Webhook</span>
+                <div class="ea-p2-stat-val"><code class="small">{{ $meetStreamWebhookUrl }}</code></div>
             </div>
         </div>
     </section>
@@ -39,7 +39,7 @@
             <div>
                 <h2 class="ea-p2-title mb-0">Join Google Meet</h2>
                 <p class="ea-p2-sub mt-1 mb-0">
-                    Paste any <code>meet.google.com</code> link to send <strong>{{ $recallBotName }}</strong> into the call for live transcription, voice participation ({{ $liveVoiceModel }} · {{ $liveVoiceName }}), and automated post-meeting briefs to Owner DM.
+                    Paste any <code>meet.google.com</code> link to dispatch <strong>{{ $meetStreamBotName }}</strong> via MeetStream.ai for diarized transcription and automated post-meeting executive briefs to Owner DM.
                 </p>
             </div>
         </div>
@@ -107,7 +107,7 @@
         <div class="ea-p2-head">
             <div>
                 <h2 class="ea-p2-title mb-0">Meeting History &amp; Automated Briefs</h2>
-                <p class="ea-p2-sub mt-1 mb-0">Live Recall.ai status updates, transcripts, and Gemini executive summaries.</p>
+                <p class="ea-p2-sub mt-1 mb-0">Live MeetStream.ai status updates, diarized transcripts, and Gemini executive summaries.</p>
             </div>
             <span class="ea-p2-chip ea-num">{{ $meetings->count() }} Meetings</span>
         </div>
@@ -124,7 +124,10 @@
                             <span class="ea-p2-row-title">{{ $m->title }}</span>
                             <span class="ea-p2-status is-{{ $m->status }}">{{ $m->statusLabel() }}</span>
                             @if ($m->recall_bot_id)
-                                <code class="ea-p2-bot-code">{{ \Illuminate\Support\Str::limit($m->recall_bot_id, 18) }}</code>
+                                <code class="ea-p2-bot-code" title="MeetStream Bot ID">{{ \Illuminate\Support\Str::limit($m->recall_bot_id, 18) }}</code>
+                            @endif
+                            @if ($m->transcript_id)
+                                <code class="ea-p2-bot-code" title="Transcript ID">tx:{{ \Illuminate\Support\Str::limit($m->transcript_id, 14) }}</code>
                             @endif
                             @if ($m->target_topic_key)
                                 <span class="ea-badge-soft">+ {{ $topicLabels[$m->target_topic_key] ?? $m->target_topic_key }}</span>
@@ -180,6 +183,14 @@
                     </div>
 
                     <div class="d-flex align-items-center gap-2 flex-wrap flex-shrink-0">
+                        @if (in_array($m->status, ['joining', 'in_call'], true) && $m->recall_bot_id)
+                            <form action="{{ route('ai-ea.meetings.leave', $m) }}" method="POST" class="m-0">
+                                @csrf
+                                <button type="submit" class="ea-p2-btn-danger ea-p2-btn-sm">
+                                    <i class="bx bx-log-out-circle"></i> Leave Call
+                                </button>
+                            </form>
+                        @endif
                         @if (! empty($mActions))
                             <form action="{{ route('ai-ea.meetings.create-ops', $m) }}" method="POST" class="m-0">
                                 @csrf

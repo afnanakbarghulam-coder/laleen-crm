@@ -5,7 +5,7 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\AiEaMeeting;
 use App\Models\TelegramConfig;
-use App\Services\Ea\RecallAiService;
+use App\Services\Ea\MeetStreamService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -14,7 +14,7 @@ use Illuminate\Validation\Rule;
 class AiEaMeetingController extends Controller
 {
     public function __construct(
-        private readonly RecallAiService $recallService
+        private readonly MeetStreamService $meetStream
     ) {
     }
 
@@ -28,7 +28,7 @@ class AiEaMeetingController extends Controller
     }
 
     /**
-     * Create a Google Meet record and dispatch Recall.ai ("Laleen EA (Chief of Staff)").
+     * Create a Google Meet record and dispatch MeetStream.ai ("Laleen EA (Chief of Staff)").
      */
     public function store(Request $request): JsonResponse|RedirectResponse
     {
@@ -42,7 +42,7 @@ class AiEaMeetingController extends Controller
             'voice_enabled' => ['nullable', 'boolean'],
         ]);
 
-        $normalizedUrl = RecallAiService::normalizeGoogleMeetUrl((string) $validated['meet_url']);
+        $normalizedUrl = MeetStreamService::normalizeGoogleMeetUrl((string) $validated['meet_url']);
         if ($normalizedUrl === null) {
             if ($request->expectsJson()) {
                 return response()->json([
@@ -61,12 +61,13 @@ class AiEaMeetingController extends Controller
             'meet_url' => $normalizedUrl,
             'title' => trim($validated['title']),
             'status' => AiEaMeeting::STATUS_SCHEDULED,
+            'provider' => 'meetstream',
             'target_topic_key' => filled($validated['target_topic_key'] ?? null) ? (string) $validated['target_topic_key'] : null,
             'auto_create_ops_tasks' => $request->boolean('auto_create_ops_tasks', false),
             'voice_enabled' => $request->has('voice_enabled') ? $request->boolean('voice_enabled') : true,
         ]);
 
-        $dispatch = $this->recallService->dispatchBot($meeting);
+        $dispatch = $this->meetStream->dispatchForMeeting($meeting);
         $meeting->refresh();
 
         if ($request->expectsJson()) {
@@ -74,17 +75,50 @@ class AiEaMeetingController extends Controller
                 'ok' => $dispatch['ok'],
                 'meeting' => $meeting,
                 'bot_id' => $dispatch['bot_id'],
+                'transcript_id' => $dispatch['transcript_id'],
                 'error' => $dispatch['error'],
             ], $dispatch['ok'] ? 200 : 422);
         }
 
         if (! $dispatch['ok']) {
             return redirect()->route('command-center.index', ['tab' => 'meetings'])
-                ->with('error', 'Meeting saved, but Recall.ai dispatch failed: ' . ($dispatch['error'] ?: 'Unknown error'));
+                ->with('error', 'Meeting saved, but MeetStream.ai dispatch failed: ' . ($dispatch['error'] ?: 'Unknown error'));
         }
 
         return redirect()->route('command-center.index', ['tab' => 'meetings'])
-            ->with('success', "Dispatched Laleen EA (Chief of Staff) to \"{$meeting->title}\" (Bot {$dispatch['bot_id']}).");
+            ->with('success', "Dispatched Laleen EA (Chief of Staff) to \"{$meeting->title}\" via MeetStream.ai (Bot {$dispatch['bot_id']}).");
+    }
+
+    /**
+     * Ask the active MeetStream.ai bot to leave the call (`GET /bots/{bot_id}/remove_bot`).
+     */
+    public function leave(Request $request, AiEaMeeting $meeting): JsonResponse|RedirectResponse
+    {
+        $this->ensureAdmin($request);
+
+        $botId = $meeting->botId();
+        if (! $botId) {
+            $msg = 'This meeting does not have an active MeetStream bot ID.';
+
+            return $request->expectsJson()
+                ? response()->json(['ok' => false, 'message' => $msg], 422)
+                : redirect()->route('command-center.index', ['tab' => 'meetings'])->with('error', $msg);
+        }
+
+        $res = $this->meetStream->removeBot($botId);
+        if ($res['ok']) {
+            $meeting->update(['status' => AiEaMeeting::STATUS_PROCESSING]);
+        }
+
+        if ($request->expectsJson()) {
+            return response()->json([
+                'ok' => $res['ok'],
+                'message' => $res['ok'] ? 'Requested MeetStream bot to leave the call.' : ($res['error'] ?: 'Could not remove bot.'),
+            ], $res['ok'] ? 200 : 422);
+        }
+
+        return redirect()->route('command-center.index', ['tab' => 'meetings'])
+            ->with($res['ok'] ? 'success' : 'error', $res['ok'] ? 'Requested Laleen EA to leave the call.' : ($res['error'] ?: 'Could not remove bot.'));
     }
 
     /**
@@ -94,7 +128,7 @@ class AiEaMeetingController extends Controller
     {
         $this->ensureAdmin($request);
 
-        $res = $this->recallService->sendSummaryToTelegram($meeting, force: true);
+        $res = $this->meetStream->sendSummaryToTelegram($meeting, force: true);
 
         if ($request->expectsJson()) {
             return response()->json([
@@ -116,7 +150,7 @@ class AiEaMeetingController extends Controller
     {
         $this->ensureAdmin($request);
 
-        $res = $this->recallService->createOpsTasksFromMeeting($meeting);
+        $res = $this->meetStream->createOpsTasksFromMeeting($meeting);
 
         if ($request->expectsJson()) {
             return response()->json([

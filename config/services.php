@@ -53,13 +53,12 @@ return [
         'verify_ssl' => env('GEMINI_VERIFY_SSL', true),
     ],
 
-    'recall' => [
-        'api_key' => env('RECALL_API_KEY'),
-        'region' => env('RECALL_REGION', 'us-west-2'),
-        'webhook_secret' => env('RECALL_WEBHOOK_SECRET'),
-        'bot_name' => env('RECALL_BOT_NAME', 'Laleen EA (Chief of Staff)'),
-        'output_media_url' => env('RECALL_OUTPUT_MEDIA_URL'),
-        'verify_ssl' => env('RECALL_VERIFY_SSL', true),
+    'meetstream' => [
+        'api_key' => env('MEETSTREAM_API_KEY'),
+        'webhook_secret' => env('MEETSTREAM_WEBHOOK_SECRET'),
+        'bot_name' => env('MEETSTREAM_BOT_NAME', 'Laleen EA (Chief of Staff)'),
+        'base_url' => env('MEETSTREAM_BASE_URL', 'https://api.meetstream.ai/api/v1'),
+        'verify_ssl' => env('MEETSTREAM_VERIFY_SSL', true),
     ],
 
     'telegram' => [

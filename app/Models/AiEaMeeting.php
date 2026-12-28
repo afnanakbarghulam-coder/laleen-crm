@@ -30,7 +30,9 @@ class AiEaMeeting extends Model
         'meet_url',
         'title',
         'status',
+        'provider',
         'recall_bot_id',
+        'transcript_id',
         'recall_region',
         'target_topic_key',
         'auto_create_ops_tasks',
@@ -63,5 +65,10 @@ class AiEaMeeting extends Model
     public function statusLabel(): string
     {
         return self::STATUS_LABELS[$this->status] ?? ucfirst((string) $this->status);
+    }
+
+    public function botId(): ?string
+    {
+        return filled($this->recall_bot_id) ? (string) $this->recall_bot_id : null;
     }
 }

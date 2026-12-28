@@ -210,8 +210,9 @@ Route::middleware(['auth', 'active', 'portal-isolated'])->group(function () {
         Route::post('/ai-ea/voice/sessions/{voiceSession}/send-owner-dm', [AiEaVoiceController::class, 'sendSummaryToOwnerDm'])->whereNumber('voiceSession')->name('ai-ea.voice.send-dm');
         Route::post('/ai-ea/voice/sessions/{voiceSession}/create-ops-tasks', [AiEaVoiceController::class, 'createOpsTasks'])->whereNumber('voiceSession')->name('ai-ea.voice.create-ops');
 
-        // Phase 2: Google Meet Live Participant (Recall.ai)
+        // Phase 2: Google Meet Live Participant (MeetStream.ai)
         Route::post('/ai-ea/meetings', [AiEaMeetingController::class, 'store'])->name('ai-ea.meetings.store');
+        Route::post('/ai-ea/meetings/{meeting}/leave', [AiEaMeetingController::class, 'leave'])->whereNumber('meeting')->name('ai-ea.meetings.leave');
         Route::post('/ai-ea/meetings/{meeting}/send-summary', [AiEaMeetingController::class, 'sendSummary'])->whereNumber('meeting')->name('ai-ea.meetings.send-summary');
         Route::post('/ai-ea/meetings/{meeting}/create-ops-tasks', [AiEaMeetingController::class, 'createOpsTasks'])->whereNumber('meeting')->name('ai-ea.meetings.create-ops');
         Route::delete('/ai-ea/meetings/{meeting}', [AiEaMeetingController::class, 'destroy'])->whereNumber('meeting')->name('ai-ea.meetings.destroy');
