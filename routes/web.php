@@ -1,6 +1,8 @@
 <?php
 
 use App\Http\Controllers\Admin\AiEaAdminController;
+use App\Http\Controllers\Admin\AiEaMeetingController;
+use App\Http\Controllers\Admin\AiEaVoiceController;
 use App\Http\Controllers\AiScriptController;
 use App\Http\Controllers\AppointmentController;
 use App\Http\Controllers\ComboController;
@@ -195,11 +197,24 @@ Route::middleware(['auth', 'active', 'portal-isolated'])->group(function () {
             ->whereNumber('idea')
             ->name('guide.ideas.convert');
     });
-    // ---- AI Chief of Staff (Command Center & @Laleen_bot) — Strict Admin-Only ----
+    // ---- AI Chief of Staff (Command Center, Live Voice, Google Meet & @Laleen_bot) — Strict Admin-Only ----
     Route::middleware('role:admin')->group(function () {
         Route::get('/command-center', [CommandCenterController::class, 'index'])->name('command-center.index');
         Route::get('/command-center/telemetry', [CommandCenterController::class, 'telemetry'])->name('command-center.telemetry');
         Route::post('/command-center/ask', [CommandCenterController::class, 'ask'])->middleware('throttle:20,1')->name('command-center.ask');
+
+        // Phase 2: Real-Time Live Voice (`gemini-live-1` + `Nika`)
+        Route::post('/ai-ea/voice/session', [AiEaVoiceController::class, 'createSession'])->middleware('throttle:20,1')->name('ai-ea.voice.session');
+        Route::post('/ai-ea/voice/tool', [AiEaVoiceController::class, 'executeTool'])->middleware('throttle:60,1')->name('ai-ea.voice.tool');
+        Route::post('/ai-ea/voice/sessions/{voiceSession}/complete', [AiEaVoiceController::class, 'completeSession'])->whereNumber('voiceSession')->name('ai-ea.voice.complete');
+        Route::post('/ai-ea/voice/sessions/{voiceSession}/send-owner-dm', [AiEaVoiceController::class, 'sendSummaryToOwnerDm'])->whereNumber('voiceSession')->name('ai-ea.voice.send-dm');
+        Route::post('/ai-ea/voice/sessions/{voiceSession}/create-ops-tasks', [AiEaVoiceController::class, 'createOpsTasks'])->whereNumber('voiceSession')->name('ai-ea.voice.create-ops');
+
+        // Phase 2: Google Meet Live Participant (Recall.ai)
+        Route::post('/ai-ea/meetings', [AiEaMeetingController::class, 'store'])->name('ai-ea.meetings.store');
+        Route::post('/ai-ea/meetings/{meeting}/send-summary', [AiEaMeetingController::class, 'sendSummary'])->whereNumber('meeting')->name('ai-ea.meetings.send-summary');
+        Route::post('/ai-ea/meetings/{meeting}/create-ops-tasks', [AiEaMeetingController::class, 'createOpsTasks'])->whereNumber('meeting')->name('ai-ea.meetings.create-ops');
+        Route::delete('/ai-ea/meetings/{meeting}', [AiEaMeetingController::class, 'destroy'])->whereNumber('meeting')->name('ai-ea.meetings.destroy');
     });
     Route::post('/ai-script/{leadId?}', [AiScriptController::class, 'generate'])->middleware('throttle:20,1')->name('ai-script.generate');
 

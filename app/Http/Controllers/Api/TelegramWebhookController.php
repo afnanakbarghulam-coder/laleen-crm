@@ -4,11 +4,13 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\AiEaLog;
+use App\Models\AiEaMeeting;
 use App\Models\AiEaNudge;
 use App\Models\AiEaStaffMapping;
 use App\Models\OpsActionItem;
 use App\Models\TelegramConfig;
 use App\Services\AiEaBriefingService;
+use App\Services\Ea\RecallAiService;
 use App\Services\GeminiEaService;
 use App\Services\OpsAuditService;
 use App\Services\TelegramBotService;
@@ -22,7 +24,8 @@ class TelegramWebhookController extends Controller
         private readonly TelegramBotService $telegram,
         private readonly GeminiEaService $gemini,
         private readonly OpsAuditService $auditService,
-        private readonly AiEaBriefingService $briefingService
+        private readonly AiEaBriefingService $briefingService,
+        private readonly RecallAiService $recallService
     ) {
     }
 
@@ -257,6 +260,74 @@ class TelegramWebhookController extends Controller
                 . "• <b>HQ Group ID:</b> <code>{$chatId}</code>\n"
                 . '• <b>Thread ID:</b> <code>' . ($threadId ?? 0) . '</code>',
                 $threadId
+            );
+
+            return;
+        }
+
+        if ($rawCmd === '/join_meet') {
+            if ($chatType !== 'private' || ($config->owner_chat_id !== null && $config->owner_chat_id !== $chatId)) {
+                $this->telegram->sendMessage(
+                    $chatId,
+                    '🔒 <code>/join_meet &lt;meet_url&gt;</code> is restricted to the Owner DM.',
+                    $threadId
+                );
+
+                return;
+            }
+
+            if ($config->owner_chat_id === null) {
+                $config->owner_chat_id = $chatId;
+                $config->save();
+            }
+
+            $argParts = preg_split('/\s+/', trim($arg), 2) ?: [];
+            $rawUrl = trim((string) ($argParts[0] ?? ''));
+            $customTitle = trim((string) ($argParts[1] ?? ''));
+            $normalizedUrl = RecallAiService::normalizeGoogleMeetUrl($rawUrl);
+
+            if ($normalizedUrl === null) {
+                $this->telegram->sendMessage(
+                    $chatId,
+                    "⚠️ Please pass a valid Google Meet URL.\nExample: <code>/join_meet https://meet.google.com/abc-defg-hij Weekly Branch Sync</code>"
+                );
+
+                return;
+            }
+
+            $title = $customTitle !== ''
+                ? Str::limit($customTitle, 180, '')
+                : ('Executive Sync · ' . now(OpsAuditService::TIMEZONE)->format('j M, g:i A'));
+
+            $meeting = AiEaMeeting::create([
+                'meet_url' => $normalizedUrl,
+                'title' => $title,
+                'status' => AiEaMeeting::STATUS_SCHEDULED,
+                'auto_create_ops_tasks' => false,
+                'voice_enabled' => true,
+            ]);
+
+            $dispatch = $this->recallService->dispatchBot($meeting);
+            $meeting->refresh();
+
+            if (! $dispatch['ok']) {
+                $this->telegram->sendMessage(
+                    $chatId,
+                    "⚠️ <b>Could not dispatch Laleen EA to Google Meet</b>\n"
+                    . '• <b>Meeting:</b> ' . e($meeting->title) . "\n"
+                    . '• <b>Error:</b> ' . e((string) ($dispatch['error'] ?: 'Unknown error'))
+                );
+
+                return;
+            }
+
+            $this->telegram->sendMessage(
+                $chatId,
+                "🎥 <b>Laleen EA (Chief of Staff) Joining Google Meet</b>\n"
+                . '• <b>Title:</b> ' . e($meeting->title) . "\n"
+                . '• <b>Link:</b> ' . e($meeting->meet_url) . "\n"
+                . '• <b>Recall Bot ID:</b> <code>' . e((string) ($dispatch['bot_id'] ?? 'pending')) . "</code>\n"
+                . '• Once the call ends, I will send your Executive Meeting Brief &amp; Action Items right here.'
             );
         }
     }

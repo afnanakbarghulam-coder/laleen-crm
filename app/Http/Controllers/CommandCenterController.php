@@ -3,9 +3,14 @@
 namespace App\Http\Controllers;
 
 use App\Http\Controllers\Admin\AiEaAdminController;
+use App\Models\AiEaMeeting;
+use App\Models\AiEaVoiceSession;
+use App\Services\Ea\GeminiLiveVoiceService;
+use App\Services\Ea\RecallAiService;
 use App\Services\LaleenCommandCenterService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
 
 class CommandCenterController extends Controller
 {
@@ -16,15 +21,21 @@ class CommandCenterController extends Controller
      * Note: Default `chat` tab makes zero synchronous external API calls on GET render;
      * live Telegram `getMe()` / `getWebhookInfo()` checks run only when viewing the `bot` tab.
      */
-    public function index(Request $request, AiEaAdminController $aiEaController)
-    {
+    public function index(
+        Request $request,
+        AiEaAdminController $aiEaController,
+        GeminiLiveVoiceService $liveVoiceService,
+        RecallAiService $recallService
+    ) {
         abort_unless(
             $request->user()?->isAdmin(),
             403,
             'You do not have permission to access this section.'
         );
 
-        $activeTab = strtolower(trim((string) $request->query('tab', 'chat'))) === 'bot' ? 'bot' : 'chat';
+        $rawTab = strtolower(trim((string) $request->query('tab', 'chat')));
+        $activeTab = in_array($rawTab, ['chat', 'voice', 'meetings', 'bot'], true) ? $rawTab : 'chat';
+
         $apiKey = trim((string) (config('services.gemini.api_key') ?: config('services.gemini.key')));
         $aiConfigured = $apiKey !== '';
         $commandModel = (string) config('services.gemini.command_model', config('services.gemini.model', 'gemini-3.5-flash-lite'));
@@ -35,11 +46,29 @@ class CommandCenterController extends Controller
             forceRefresh: $request->boolean('refresh')
         );
 
+        $voiceSessions = Schema::hasTable('ai_ea_voice_sessions')
+            ? AiEaVoiceSession::with('user:id,name')->orderByDesc('id')->limit(15)->get()
+            : collect();
+
+        $meetings = Schema::hasTable('ai_ea_meetings')
+            ? AiEaMeeting::with('creator:id,name')->orderByDesc('id')->limit(20)->get()
+            : collect();
+
         return view('command-center.index', array_merge($eaData, [
             'activeTab' => $activeTab,
             'aiConfigured' => $aiConfigured,
             'commandModel' => $commandModel,
             'thinkingModel' => $thinkingModel,
+            'liveVoiceConfigured' => $liveVoiceService->isConfigured(),
+            'liveVoiceModel' => $liveVoiceService->liveModel(),
+            'liveVoiceName' => $liveVoiceService->liveVoice(),
+            'liveVoiceLanguage' => $liveVoiceService->liveLanguage(),
+            'voiceSessions' => $voiceSessions,
+            'meetings' => $meetings,
+            'recallConfigured' => $recallService->isConfigured(),
+            'recallRegion' => $recallService->region(),
+            'recallBotName' => $recallService->botName(),
+            'recallWebhookUrl' => rtrim((string) config('app.url', ''), '/') . '/api/webhooks/recall',
         ]));
     }
 

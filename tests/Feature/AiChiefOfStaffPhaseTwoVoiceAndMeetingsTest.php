@@ -1,0 +1,512 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\AiEaMeeting;
+use App\Models\AiEaVoiceSession;
+use App\Models\Appointment;
+use App\Models\MonthlyReelItem;
+use App\Models\OpsActionItem;
+use App\Models\Staff;
+use App\Models\TelegramConfig;
+use App\Models\User;
+use App\Services\Ea\CrmOperationalBible;
+use App\Support\ContentCalendarBrand;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Client\Request as HttpClientRequest;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Http;
+use Tests\TestCase;
+
+class AiChiefOfStaffPhaseTwoVoiceAndMeetingsTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private User $admin;
+    private User $chatAgent;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        Carbon::setTestNow(Carbon::create(2026, 12, 28, 15, 0, 0, 'Asia/Qatar'));
+
+        config([
+            'app.url' => 'https://crm.laleen.qa',
+            'services.gemini.key' => 'super-secret-server-gemini-key-999',
+            'services.gemini.api_key' => 'super-secret-server-gemini-key-999',
+            'services.gemini.ea_fast_model' => 'gemini-3.5-flash-lite',
+            'services.gemini.ea_brief_model' => 'gemini-4-neon',
+            'services.gemini.ea_fallback_model' => 'gemini-3.5-flash-lite',
+            'services.gemini.live_model' => 'gemini-live-1',
+            'services.gemini.live_voice' => 'Nika',
+            'services.gemini.live_language' => 'en-US',
+            'services.gemini.live_thinking_level' => 'low',
+            'services.telegram.bot_token' => '123456:TEST_TELEGRAM_BOT_TOKEN',
+            'services.telegram.webhook_secret' => '',
+            'services.telegram.api_base' => 'https://api.telegram.org',
+            'services.recall.api_key' => 'test-recall-api-key-777',
+            'services.recall.region' => 'us-west-2',
+            'services.recall.bot_name' => 'Laleen EA (Chief of Staff)',
+            'services.recall.webhook_secret' => '',
+        ]);
+
+        $this->admin = User::factory()->create([
+            'name' => 'Afnan Akbar',
+            'email' => 'afnanakbarghulam@gmail.com',
+            'role' => 'admin',
+            'is_active' => true,
+        ]);
+
+        $this->chatAgent = User::factory()->create([
+            'name' => 'Zoya',
+            'email' => 'zoya@laleen.qa',
+            'role' => 'agent',
+            'is_active' => true,
+        ]);
+
+        TelegramConfig::current()->update([
+            'owner_chat_id' => 9171548773,
+            'hq_group_id' => -100999888,
+            'topic_ids' => [
+                'old_airport' => 101,
+                'al_wakrah' => 102,
+                'chat_leads' => 103,
+                'content_offers' => 104,
+                'escalations' => 105,
+            ],
+            'bot_enabled' => true,
+        ]);
+    }
+
+    protected function tearDown(): void
+    {
+        Carbon::setTestNow();
+        parent::tearDown();
+    }
+
+    // =========================================================================
+    // 1. VOICE SESSION EPHEMERAL TOKEN GENERATION, BIBLE INJECTION & AUTH GUARD
+    // =========================================================================
+
+    public function test_voice_session_endpoint_mints_ephemeral_token_injects_bible_and_blocks_non_admins(): void
+    {
+        Http::fake([
+            'generativelanguage.googleapis.com/v1beta/interactions' => Http::response([
+                'id' => 'int_live_laleen_001',
+                'status' => 'in_progress',
+            ], 200),
+            'generativelanguage.googleapis.com/v1beta/interactions/int_live_laleen_001/auth_tokens' => Http::response([
+                'auth_token' => 'auth_tokens/ephemeral_short_lived_abc123',
+                'expires_at' => '2026-12-28T15:30:00Z',
+            ], 200),
+        ]);
+
+        // Unauthenticated & non-admin strictly blocked
+        $this->postJson(route('ai-ea.voice.session'))->assertUnauthorized();
+        $this->actingAs($this->chatAgent)->postJson(route('ai-ea.voice.session'))->assertForbidden();
+        $this->actingAs($this->chatAgent)->postJson(route('ai-ea.voice.tool'), ['tool' => 'get_live_ops_audit'])->assertForbidden();
+        $this->actingAs($this->chatAgent)->postJson(route('ai-ea.meetings.store'), [
+            'meet_url' => 'https://meet.google.com/abc-defg-hij',
+            'title' => 'Unauthorized',
+        ])->assertForbidden();
+
+        // Admin views Live Voice & Meetings tabs cleanly
+        $this->actingAs($this->admin)
+            ->get(route('command-center.index', ['tab' => 'voice']))
+            ->assertOk()
+            ->assertSee('Talk to Laleen EA (Live Voice)')
+            ->assertSee('gemini-live-1')
+            ->assertSee('Nika')
+            ->assertSee('Start Call');
+
+        $this->actingAs($this->admin)
+            ->get(route('command-center.index', ['tab' => 'meetings']))
+            ->assertOk()
+            ->assertSee('Join Google Meet')
+            ->assertSee('Send Laleen EA to Meeting')
+            ->assertSee('Laleen EA (Chief of Staff)');
+
+        // Admin mints ephemeral session
+        $resp = $this->actingAs($this->admin)
+            ->postJson(route('ai-ea.voice.session'))
+            ->assertOk()
+            ->assertJsonPath('ok', true)
+            ->assertJsonPath('interaction_id', 'int_live_laleen_001')
+            ->assertJsonPath('auth_token', 'auth_tokens/ephemeral_short_lived_abc123')
+            ->assertJsonPath('model', 'gemini-live-1')
+            ->assertJsonPath('voice_name', 'Nika')
+            ->assertJsonPath('thinking_level', 'low')
+            ->assertJsonPath('webrtc_url', 'https://generativelanguage.googleapis.com/v1beta/interactions/int_live_laleen_001:webrtc');
+
+        // Security check: server GEMINI_API_KEY is NEVER leaked to the browser
+        $this->assertStringNotContainsString('super-secret-server-gemini-key-999', $resp->getContent());
+
+        // Verify exact Live Interactions API v1beta wire payload (`store: false`, array `speech_config`, lowercase `thinking_level`, Operational Bible + 4 tools)
+        Http::assertSent(function (HttpClientRequest $req) {
+            if ($req->url() !== 'https://generativelanguage.googleapis.com/v1beta/interactions') {
+                return false;
+            }
+            $body = $req->data();
+            $sys = (string) ($body['system_instruction'] ?? '');
+            $toolNames = array_map(fn (array $t) => $t['name'] ?? '', $body['tools'] ?? []);
+
+            return $req->hasHeader('x-goog-api-key', 'super-secret-server-gemini-key-999')
+                && ($body['model'] ?? null) === 'gemini-live-1'
+                && ($body['store'] ?? null) === false
+                && data_get($body, 'generation_config.thinking_level') === 'low'
+                && data_get($body, 'generation_config.speech_config.0.voice') === 'Nika'
+                && str_contains($sys, 'LALEEN CRM OPERATIONAL BIBLE (v' . CrmOperationalBible::VERSION . ')')
+                && str_contains($sys, 'NEVER read markdown, asterisks')
+                && in_array('get_live_ops_audit', $toolNames, true)
+                && in_array('get_branch_pulse', $toolNames, true)
+                && in_array('get_staff_kpi_status', $toolNames, true)
+                && in_array('create_ops_action_item', $toolNames, true);
+        });
+
+        $this->assertDatabaseHas('ai_ea_voice_sessions', [
+            'interaction_id' => 'int_live_laleen_001',
+            'model' => 'gemini-live-1',
+            'voice_name' => 'Nika',
+            'status' => 'active',
+        ]);
+    }
+
+    // =========================================================================
+    // 2. LIVE VOICE TOOL ENDPOINT + HANG-UP SUMMARY + SEND TO OWNER DM
+    // =========================================================================
+
+    public function test_live_voice_tool_calls_complete_summary_and_owner_dm_delivery(): void
+    {
+        $now = Carbon::now('Asia/Qatar');
+
+        // Seed branch unpaid booking + overdue reel + staff with confidential salary (must never leak)
+        Appointment::create([
+            'customer_name' => 'Mariam Doha',
+            'phone' => '+97455110022',
+            'branch' => 'old_airport',
+            'booking_date' => $now->toDateString(),
+            'start_time' => '16:00',
+            'appointment_datetime' => $now->copy()->setTime(16, 0),
+            'service_name' => 'Balayage',
+            'price' => 420,
+            'status' => 'confirmed',
+            'paid_at' => null,
+        ]);
+
+        MonthlyReelItem::create([
+            'brand' => ContentCalendarBrand::SALON,
+            'day_number' => 1,
+            'scheduled_date' => '2026-12-26',
+            'service_or_topic' => 'Caramel Lob Reveal',
+            'status' => MonthlyReelItem::STATUS_PENDING,
+            'cover_ready' => false,
+        ]);
+
+        Staff::create([
+            'name' => 'Ahana Sharma',
+            'branch' => 'old_airport',
+            'employment_type' => 'Salon Manager',
+            'bookable' => false,
+            'base_salary' => 8888.00,
+            'contract_pin' => '9421',
+        ]);
+
+        $voiceSession = AiEaVoiceSession::create([
+            'user_id' => $this->admin->id,
+            'interaction_id' => 'int_live_tool_test',
+            'model' => 'gemini-live-1',
+            'voice_name' => 'Nika',
+            'status' => AiEaVoiceSession::STATUS_ACTIVE,
+            'started_at' => $now,
+        ]);
+
+        // Tool 1: get_live_ops_audit
+        $this->actingAs($this->admin)
+            ->postJson(route('ai-ea.voice.tool'), [
+                'tool' => 'get_live_ops_audit',
+                'voice_session_id' => $voiceSession->id,
+                'call_id' => 'call_1',
+            ])
+            ->assertOk()
+            ->assertJsonPath('ok', true)
+            ->assertJsonPath('result.audit.content_and_offers.content_execution.laleen_beauty_salon.overdue_reels_count', 1);
+
+        // Tool 2: get_branch_pulse (Old Airport unpaid booking diagnostic)
+        $branchResp = $this->actingAs($this->admin)
+            ->postJson(route('ai-ea.voice.tool'), [
+                'tool' => 'get_branch_pulse',
+                'arguments' => ['branch' => 'old_airport'],
+                'voice_session_id' => $voiceSession->id,
+                'call_id' => 'call_2',
+            ])
+            ->assertOk()
+            ->assertJsonPath('ok', true)
+            ->assertJsonPath('result.branches.old_airport.total_bookings', 1)
+            ->assertJsonPath('result.branches.old_airport.paid_count', 0)
+            ->assertJsonPath('result.branches.old_airport.unpaid_count', 1);
+
+        $this->assertStringContainsString('missed POS checkout logging', json_encode($branchResp->json('result.diagnostics')));
+
+        // Tool 3: get_staff_kpi_status (strictly zero salary/PIN leakage)
+        $kpiResp = $this->actingAs($this->admin)
+            ->postJson(route('ai-ea.voice.tool'), [
+                'tool' => 'get_staff_kpi_status',
+                'arguments' => ['staff_name' => 'Zoya'],
+                'voice_session_id' => $voiceSession->id,
+                'call_id' => 'call_3',
+            ])
+            ->assertOk()
+            ->assertJsonPath('ok', true);
+
+        $this->assertStringNotContainsString('8888', $kpiResp->getContent());
+        $this->assertStringNotContainsString('9421', $kpiResp->getContent());
+
+        // Tool 4a: create_ops_action_item WITHOUT owner confirmation is cleanly held for confirmation
+        $this->actingAs($this->admin)
+            ->postJson(route('ai-ea.voice.tool'), [
+                'tool' => 'create_ops_action_item',
+                'arguments' => [
+                    'title' => 'Verify Old Airport POS checkouts before closing',
+                    'assigned_to' => 'Ahana',
+                    'scope' => 'Old Airport',
+                    'confirmed_by_owner' => false,
+                ],
+                'voice_session_id' => $voiceSession->id,
+                'call_id' => 'call_4a',
+            ])
+            ->assertOk()
+            ->assertJsonPath('result.requires_confirmation', true);
+
+        $this->assertSame(0, OpsActionItem::count());
+
+        // Tool 4b: create_ops_action_item WITH confirmed_by_owner = true creates OpsActionItem cleanly
+        $this->actingAs($this->admin)
+            ->postJson(route('ai-ea.voice.tool'), [
+                'tool' => 'create_ops_action_item',
+                'arguments' => [
+                    'title' => 'Verify Old Airport POS checkouts before closing',
+                    'assigned_to' => 'Ahana',
+                    'scope' => 'Old Airport',
+                    'priority' => 'urgent',
+                    'sla_hours' => 24,
+                    'confirmed_by_owner' => true,
+                ],
+                'voice_session_id' => $voiceSession->id,
+                'call_id' => 'call_4b',
+            ])
+            ->assertOk()
+            ->assertJsonPath('ok', true)
+            ->assertJsonPath('result.task.scope', 'Old Airport')
+            ->assertJsonPath('result.task.priority', 'urgent');
+
+        $this->assertDatabaseHas('ops_action_items', [
+            'title' => 'Verify Old Airport POS checkouts before closing',
+            'scope' => 'Old Airport',
+            'priority' => 'urgent',
+        ]);
+
+        // Tool calls recorded on voice session
+        $this->assertCount(5, $voiceSession->fresh()->tool_calls_json);
+
+        // Hang-up completion summarizes transcript via gemini-4-neon + Send Summary to Owner DM
+        Http::fake([
+            'generativelanguage.googleapis.com/v1beta/models/gemini-4-neon:generateContent*' => Http::response([
+                'candidates' => [[
+                    'content' => ['parts' => [[
+                        'text' => json_encode([
+                            'summary' => 'Reviewed Old Airport unpaid checkout gap (420 QAR) and 1 overdue Salon Reel. Created urgent Ops task for Ahana.',
+                            'decisions' => ['Audit Old Airport POS checkouts before Blind EOD Close'],
+                            'action_items' => [
+                                ['title' => 'Publish overdue Caramel Lob Reel', 'owner' => 'Afnan', 'scope' => 'Marketing & Ads', 'priority' => 'normal'],
+                            ],
+                        ]),
+                    ]]],
+                ]],
+                'usageMetadata' => ['promptTokenCount' => 320, 'candidatesTokenCount' => 85],
+            ], 200),
+            'api.telegram.org/*' => Http::response(['ok' => true, 'result' => ['message_id' => 701]], 200),
+        ]);
+
+        $this->actingAs($this->admin)
+            ->postJson(route('ai-ea.voice.complete', $voiceSession), [
+                'duration_seconds' => 145,
+                'transcript' => [
+                    ['source' => 'user', 'text' => 'Nika, why is Old Airport paid revenue zero today?'],
+                    ['source' => 'model', 'text' => 'Old Airport has 1 confirmed booking worth 420 QAR awaiting front-desk POS logging.'],
+                ],
+            ])
+            ->assertOk()
+            ->assertJsonPath('ok', true)
+            ->assertJsonPath('session.duration', '2:25')
+            ->assertJsonPath('session.action_items.0.title', 'Publish overdue Caramel Lob Reel');
+
+        $this->actingAs($this->admin)
+            ->postJson(route('ai-ea.voice.send-dm', $voiceSession))
+            ->assertOk()
+            ->assertJsonPath('ok', true);
+
+        $this->assertNotNull($voiceSession->fresh()->sent_to_owner_at);
+
+        Http::assertSent(fn (HttpClientRequest $req) => str_contains($req->url(), '/sendMessage')
+            && (int) ($req->data()['chat_id'] ?? 0) === 9171548773
+            && str_contains((string) ($req->data()['text'] ?? ''), 'Live Voice Call Brief'));
+    }
+
+    // =========================================================================
+    // 3. GOOGLE MEET DISPATCH (CRM UI + /join_meet) & RECALL.AI POST-MEETING WEBHOOK
+    // =========================================================================
+
+    public function test_google_meet_dispatch_from_ui_and_telegram_and_recall_webhook_automation(): void
+    {
+        config(['services.recall.webhook_secret' => 'recall-secret-2026']);
+
+        Http::fake([
+            'us-west-2.recall.ai/api/v1/bot/' => Http::sequence()
+                ->push([
+                    'id' => 'bot_recall_xyz_001',
+                    'status_changes' => [['code' => 'joining_call']],
+                ], 201)
+                ->push([
+                    'id' => 'bot_recall_tg_002',
+                    'status_changes' => [['code' => 'joining_call']],
+                ], 201),
+            'api.telegram.org/*' => Http::response(['ok' => true, 'result' => ['message_id' => 912]], 200),
+            'generativelanguage.googleapis.com/v1beta/models/gemini-4-neon:generateContent*' => Http::response([
+                'candidates' => [[
+                    'content' => ['parts' => [[
+                        'text' => json_encode([
+                            'summary' => 'Weekly Branch Sync aligned Old Airport and Al Wakrah on Monday evaluation deadlines and clearing 12 overdue leads.',
+                            'decisions' => ['Laden to redistribute overdue leads by 2 PM AST'],
+                            'action_items' => [
+                                ['title' => 'Submit Al Wakrah staff evaluations before Wed 00:00', 'owner' => 'Rhea', 'scope' => 'Al Wakrah', 'priority' => 'urgent'],
+                                ['title' => 'Clear 12 overdue chat leads with Zoya & Areeba', 'owner' => 'Laden', 'scope' => 'CRM & General', 'priority' => 'normal'],
+                            ],
+                        ]),
+                    ]]],
+                ]],
+                'usageMetadata' => ['promptTokenCount' => 410, 'candidatesTokenCount' => 110],
+            ], 200),
+        ]);
+
+        // 1. Invalid non-Google-Meet URL is rejected cleanly
+        $this->actingAs($this->admin)
+            ->postJson(route('ai-ea.meetings.store'), [
+                'meet_url' => 'https://example.com/not-a-meet',
+                'title' => 'Invalid Meeting',
+            ])
+            ->assertStatus(422);
+
+        // 2. Admin dispatches "Laleen EA (Chief of Staff)" from CRM UI
+        $createResp = $this->actingAs($this->admin)
+            ->postJson(route('ai-ea.meetings.store'), [
+                'meet_url' => 'https://meet.google.com/abc-defg-hij',
+                'title' => 'Weekly Branch Sync',
+                'target_topic_key' => 'al_wakrah',
+                'auto_create_ops_tasks' => true,
+            ])
+            ->assertOk()
+            ->assertJsonPath('ok', true)
+            ->assertJsonPath('bot_id', 'bot_recall_xyz_001');
+
+        $meeting = AiEaMeeting::findOrFail($createResp->json('meeting.id'));
+        $this->assertSame(AiEaMeeting::STATUS_JOINING, $meeting->status);
+        $this->assertSame('bot_recall_xyz_001', $meeting->recall_bot_id);
+
+        Http::assertSent(fn (HttpClientRequest $req) => $req->url() === 'https://us-west-2.recall.ai/api/v1/bot/'
+            && $req->hasHeader('Authorization', 'Token test-recall-api-key-777')
+            && ($req->data()['bot_name'] ?? null) === 'Laleen EA (Chief of Staff)'
+            && ($req->data()['meeting_url'] ?? null) === 'https://meet.google.com/abc-defg-hij');
+
+        // 3. Telegram /join_meet from non-owner is blocked; from Owner DM (9171548773) dispatches Recall bot
+        $this->postJson('/api/telegram/webhook', [
+            'message' => [
+                'message_id' => 40,
+                'chat' => ['id' => 5550009, 'type' => 'private'],
+                'from' => ['id' => 5550009, 'first_name' => 'Staff'],
+                'text' => '/join_meet https://meet.google.com/unauth-link',
+            ],
+        ])->assertOk();
+        $this->assertSame(1, AiEaMeeting::count());
+
+        $this->postJson('/api/telegram/webhook', [
+            'message' => [
+                'message_id' => 41,
+                'chat' => ['id' => 9171548773, 'type' => 'private'],
+                'from' => ['id' => 9171548773, 'first_name' => 'Afnan'],
+                'text' => '/join_meet https://meet.google.com/xyz-uvwx-rst Paid Ads Sync',
+            ],
+        ])->assertOk();
+
+        $this->assertDatabaseHas('ai_ea_meetings', [
+            'meet_url' => 'https://meet.google.com/xyz-uvwx-rst',
+            'title' => 'Paid Ads Sync',
+            'status' => AiEaMeeting::STATUS_JOINING,
+        ]);
+
+        // 4. Recall.ai Webhook secret check -> 403 when wrong
+        $this->postJson('/api/webhooks/recall', ['event' => 'bot.in_call_recording'], [
+            'X-Recall-Webhook-Secret' => 'wrong-secret',
+        ])->assertForbidden();
+
+        $whHeaders = ['X-Recall-Webhook-Secret' => 'recall-secret-2026'];
+
+        // 5. Recall.ai Webhook: live in_call + transcript.data chunk
+        $this->postJson('/api/webhooks/recall', [
+            'event' => 'bot.in_call_recording',
+            'data' => [
+                'bot' => ['id' => 'bot_recall_xyz_001'],
+                'data' => ['code' => 'in_call_recording'],
+            ],
+        ], $whHeaders)
+            ->assertOk()
+            ->assertJsonPath('status', AiEaMeeting::STATUS_IN_CALL);
+
+        $this->postJson('/api/webhooks/recall', [
+            'event' => 'transcript.data',
+            'data' => [
+                'bot' => ['id' => 'bot_recall_xyz_001'],
+                'data' => [
+                    'participant' => ['name' => 'Afnan'],
+                    'words' => [['text' => 'Rhea'], ['text' => 'please'], ['text' => 'finish'], ['text' => 'evaluations'], ['text' => 'before'], ['text' => 'Wednesday.']],
+                ],
+            ],
+        ], $whHeaders)
+            ->assertOk()
+            ->assertJsonPath('transcript_turns', 1);
+
+        // 6. Recall.ai Webhook: bot.done -> auto-summarizes via gemini-4-neon, creates 2 OpsActionItems & sends to Owner DM + Al Wakrah topic
+        $this->postJson('/api/webhooks/recall', [
+            'event' => 'bot.done',
+            'data' => [
+                'bot' => ['id' => 'bot_recall_xyz_001'],
+                'data' => ['code' => 'done'],
+            ],
+        ], $whHeaders)
+            ->assertOk()
+            ->assertJsonPath('status', AiEaMeeting::STATUS_DONE)
+            ->assertJsonPath('summarized', true)
+            ->assertJsonPath('owner_notified', true)
+            ->assertJsonPath('created_ops_tasks', 2);
+
+        $meeting->refresh();
+        $this->assertStringContainsString('Weekly Branch Sync', (string) $meeting->summary);
+        $this->assertCount(2, $meeting->action_items_json ?? []);
+        $this->assertNotNull($meeting->summary_sent_to_owner_at);
+        $this->assertDatabaseHas('ops_action_items', [
+            'title' => 'Submit Al Wakrah staff evaluations before Wed 00:00',
+            'scope' => 'Al Wakrah',
+            'priority' => 'urgent',
+        ]);
+
+        // Verify Owner DM (9171548773) AND Al Wakrah topic (thread 102) both received the brief
+        Http::assertSent(fn (HttpClientRequest $req) => str_contains($req->url(), '/sendMessage')
+            && (int) ($req->data()['chat_id'] ?? 0) === 9171548773
+            && str_contains((string) ($req->data()['text'] ?? ''), 'Google Meet Brief: Weekly Branch Sync'));
+
+        Http::assertSent(fn (HttpClientRequest $req) => str_contains($req->url(), '/sendMessage')
+            && (int) ($req->data()['chat_id'] ?? 0) === -100999888
+            && (int) ($req->data()['message_thread_id'] ?? 0) === 102
+            && str_contains((string) ($req->data()['text'] ?? ''), 'Google Meet Brief: Weekly Branch Sync'));
+    }
+}

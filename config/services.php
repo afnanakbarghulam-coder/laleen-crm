@@ -42,11 +42,24 @@ return [
         'ea_fast_model' => env('GEMINI_EA_FAST_MODEL', 'gemini-3.5-flash-lite'),
         'ea_brief_model' => env('GEMINI_EA_BRIEF_MODEL', 'gemini-4-neon'),
         'ea_fallback_model' => env('GEMINI_EA_FALLBACK_MODEL', 'gemini-3.5-flash-lite'),
+        'live_model' => env('GEMINI_LIVE_MODEL', 'gemini-live-1'),
+        'live_voice' => env('GEMINI_LIVE_VOICE', 'Nika'),
+        'live_language' => env('GEMINI_LIVE_LANGUAGE', 'en-US'),
+        'live_thinking_level' => env('GEMINI_LIVE_THINKING_LEVEL', 'low'),
         'command_model' => env('GEMINI_COMMAND_MODEL', 'gemini-2.5-flash'),
         'thinking_model' => env('GEMINI_THINKING_MODEL', 'gemini-3.5-flash'),
         'vision_model' => env('GEMINI_VISION_MODEL', 'gemini-2.5-flash'),
         'tts_model' => env('GEMINI_TTS_MODEL', 'gemini-3.8-flash-tts'),
         'verify_ssl' => env('GEMINI_VERIFY_SSL', true),
+    ],
+
+    'recall' => [
+        'api_key' => env('RECALL_API_KEY'),
+        'region' => env('RECALL_REGION', 'us-west-2'),
+        'webhook_secret' => env('RECALL_WEBHOOK_SECRET'),
+        'bot_name' => env('RECALL_BOT_NAME', 'Laleen EA (Chief of Staff)'),
+        'output_media_url' => env('RECALL_OUTPUT_MEDIA_URL'),
+        'verify_ssl' => env('RECALL_VERIFY_SSL', true),
     ],
 
     'telegram' => [

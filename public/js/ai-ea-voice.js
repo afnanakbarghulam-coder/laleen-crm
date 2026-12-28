@@ -1,0 +1,785 @@
+/**
+ * Laleen AI Chief of Staff — Phase 2 Real-Time Voice Client (`gemini-live-1` + `Nika`).
+ *
+ * Uses the Live Interactions API (`v1beta`) over native browser WebRTC with
+ * server-minted interaction-scoped ephemeral auth tokens (`auth_tokens/...`).
+ * `GEMINI_API_KEY` is NEVER present in the browser.
+ */
+(function () {
+    'use strict';
+
+    const root = document.getElementById('eaVoiceStudio');
+    if (!root) {
+        return;
+    }
+
+    const sessionEndpoint = root.getAttribute('data-session-url') || '';
+    const defaultToolEndpoint = root.getAttribute('data-tool-url') || '';
+    const csrfToken = root.getAttribute('data-csrf') || '';
+    const voiceLabel = root.getAttribute('data-voice-name') || 'Nika';
+
+    const startBtn = document.getElementById('eaVoiceStartBtn');
+    const muteBtn = document.getElementById('eaVoiceMuteBtn');
+    const endBtn = document.getElementById('eaVoiceEndBtn');
+    const bargeForm = document.getElementById('eaVoiceBargeForm');
+    const bargeInput = document.getElementById('eaVoiceBargeInput');
+    const statusDot = document.getElementById('eaVoiceStatusDot');
+    const statusText = document.getElementById('eaVoiceStatusText');
+    const timerEl = document.getElementById('eaVoiceTimer');
+    const errorEl = document.getElementById('eaVoiceErrorBox');
+    const toolBarEl = document.getElementById('eaVoiceToolPills');
+    const transcriptEl = document.getElementById('eaVoiceTranscript');
+    const emptyTranscriptEl = document.getElementById('eaVoiceTranscriptEmpty');
+    const remoteAudioEl = document.getElementById('eaVoiceRemoteAudio');
+    const waveCanvas = document.getElementById('eaVoiceWaveform');
+
+    const postCallCard = document.getElementById('eaVoicePostCallCard');
+    const postCallSummary = document.getElementById('eaVoicePostCallSummary');
+    const postCallActionsList = document.getElementById('eaVoicePostCallActions');
+    const postCallSendDmBtn = document.getElementById('eaVoicePostCallSendDmBtn');
+    const postCallCreateOpsBtn = document.getElementById('eaVoicePostCallCreateOpsBtn');
+    const postCallFeedback = document.getElementById('eaVoicePostCallFeedback');
+
+    const TOOL_LABELS = {
+        get_live_ops_audit: 'Checking live Ops audit...',
+        get_branch_pulse: 'Checking branch bookings & revenue...',
+        get_staff_kpi_status: 'Checking staff KPI status...',
+        create_ops_action_item: 'Updating Ops Tracker...',
+    };
+
+    let pc = null;
+    let eventsChannel = null;
+    let localStream = null;
+    let audioCtx = null;
+    let localAnalyser = null;
+    let remoteAnalyser = null;
+    let rafId = null;
+    let timerInterval = null;
+
+    let activeSession = null;
+    let callStartedAt = null;
+    let isCallActive = false;
+    let isMuted = false;
+    let isModelSpeaking = false;
+
+    const transcriptRowsById = new Map();
+    const transcriptHistory = [];
+
+    function setError(message) {
+        if (!errorEl) return;
+        if (!message) {
+            errorEl.textContent = '';
+            errorEl.classList.add('d-none');
+            return;
+        }
+        errorEl.textContent = message;
+        errorEl.classList.remove('d-none');
+    }
+
+    function setStatus(state, label) {
+        if (statusDot) {
+            statusDot.className = 'ea-voice-dot is-' + state;
+        }
+        if (statusText) {
+            statusText.textContent = label;
+        }
+    }
+
+    function formatClock(totalSeconds) {
+        const secs = Math.max(0, Math.floor(totalSeconds));
+        const m = Math.floor(secs / 60);
+        const s = secs % 60;
+        return String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0');
+    }
+
+    function nowTimeStr() {
+        try {
+            return new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+        } catch (e) {
+            return '';
+        }
+    }
+
+    function escapeHtml(raw) {
+        return String(raw || '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;');
+    }
+
+    function updateControlsUI() {
+        if (startBtn) startBtn.disabled = isCallActive;
+        if (muteBtn) {
+            muteBtn.disabled = !isCallActive;
+            muteBtn.classList.toggle('is-muted', isMuted);
+            muteBtn.innerHTML = isMuted
+                ? '<i class="bx bx-volume-mute"></i><span>Unmute</span>'
+                : '<i class="bx bx-volume-full"></i><span>Mute</span>';
+        }
+        if (endBtn) endBtn.disabled = !isCallActive;
+        if (bargeInput) bargeInput.disabled = !isCallActive;
+    }
+
+    function showToolPill(callId, toolName, args, state) {
+        if (!toolBarEl) return;
+        toolBarEl.classList.remove('d-none');
+
+        let label = TOOL_LABELS[toolName] || ('Running ' + toolName + '...');
+        if (toolName === 'get_branch_pulse' && args && args.branch) {
+            if (String(args.branch).toLowerCase().includes('airport')) {
+                label = 'Checking Old Airport bookings...';
+            } else if (String(args.branch).toLowerCase().includes('wakrah')) {
+                label = 'Checking Al Wakrah bookings...';
+            }
+        } else if (toolName === 'get_staff_kpi_status' && args && args.staff_name) {
+            label = 'Checking ' + args.staff_name + ' KPI status...';
+        }
+
+        const pillId = 'ea-tool-pill-' + String(callId || Date.now()).replace(/[^a-zA-Z0-9_-]/g, '');
+        let pill = document.getElementById(pillId);
+        if (!pill) {
+            pill = document.createElement('span');
+            pill.id = pillId;
+            pill.className = 'ea-voice-tool-pill';
+            toolBarEl.appendChild(pill);
+        }
+
+        if (state === 'done') {
+            pill.classList.remove('is-running');
+            pill.classList.add('is-done');
+            pill.innerHTML = '<i class="bx bx-check"></i><span>' + escapeHtml(label.replace(/\.\.\.$/, '')) + '</span>';
+        } else if (state === 'error') {
+            pill.classList.remove('is-running');
+            pill.classList.add('is-error');
+            pill.innerHTML = '<i class="bx bx-error-circle"></i><span>' + escapeHtml(label) + '</span>';
+        } else {
+            pill.classList.add('is-running');
+            pill.innerHTML = '<span class="ea-voice-spin"></span><span>' + escapeHtml(label) + '</span>';
+        }
+    }
+
+    function upsertTranscriptRow(transcriptId, source, textChunk, isDelta, isFinal) {
+        if (!transcriptEl) return;
+        if (emptyTranscriptEl) {
+            emptyTranscriptEl.classList.add('d-none');
+        }
+
+        const normSource = source === 'model' || source === 'assistant' ? 'model' : 'user';
+        const key = String(transcriptId || (normSource + '_' + Date.now()));
+        let entry = transcriptRowsById.get(key);
+
+        if (!entry) {
+            const row = document.createElement('div');
+            row.className = 'ea-vt-row is-' + normSource;
+
+            const who = document.createElement('div');
+            who.className = 'ea-vt-who';
+            who.textContent = normSource === 'model' ? (voiceLabel + ' · Laleen EA') : 'You (Owner)';
+
+            const body = document.createElement('div');
+            body.className = 'ea-vt-text';
+
+            row.appendChild(who);
+            row.appendChild(body);
+            transcriptEl.appendChild(row);
+
+            entry = {
+                id: key,
+                source: normSource,
+                text: '',
+                ts: nowTimeStr(),
+                row: row,
+                bodyEl: body,
+                savedIndex: null,
+            };
+            transcriptRowsById.set(key, entry);
+        }
+
+        if (textChunk) {
+            entry.text = isDelta ? (entry.text + textChunk) : textChunk;
+            entry.bodyEl.textContent = entry.text;
+        }
+
+        if (isFinal && entry.text.trim() !== '') {
+            entry.row.classList.add('is-final');
+            if (entry.savedIndex === null) {
+                entry.savedIndex = transcriptHistory.length;
+                transcriptHistory.push({
+                    source: entry.source,
+                    text: entry.text.trim(),
+                    ts: entry.ts,
+                });
+            } else {
+                transcriptHistory[entry.savedIndex].text = entry.text.trim();
+            }
+        }
+
+        transcriptEl.scrollTop = transcriptEl.scrollHeight;
+    }
+
+    function sendEvent(payload) {
+        if (eventsChannel && eventsChannel.readyState === 'open') {
+            eventsChannel.send(JSON.stringify(payload));
+            return true;
+        }
+        return false;
+    }
+
+    async function handleToolCallEvent(ev) {
+        const callId = ev.call_id || ev.id || ('call_' + Date.now());
+        const toolName = ev.name || '';
+        const args = (ev.arguments && typeof ev.arguments === 'object') ? ev.arguments : {};
+
+        showToolPill(callId, toolName, args, 'running');
+        setStatus('tool', TOOL_LABELS[toolName] || ('Running ' + toolName + '...'));
+
+        const toolUrl = (activeSession && activeSession.tool_endpoint) || defaultToolEndpoint;
+
+        try {
+            const resp = await fetch(toolUrl, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Accept': 'application/json',
+                    'X-CSRF-TOKEN': csrfToken,
+                },
+                body: JSON.stringify({
+                    tool: toolName,
+                    arguments: args,
+                    call_id: callId,
+                    voice_session_id: activeSession ? activeSession.voice_session_id : null,
+                }),
+            });
+
+            const data = await resp.json().catch(() => ({}));
+            const ok = resp.ok && data && data.ok !== false;
+            showToolPill(callId, toolName, args, ok ? 'done' : 'error');
+
+            sendEvent({
+                event_type: 'function_result',
+                call_id: callId,
+                name: toolName,
+                is_error: !ok,
+                result: data.result || data || { ok: false, error: 'Tool execution failed.' },
+            });
+        } catch (err) {
+            showToolPill(callId, toolName, args, 'error');
+            sendEvent({
+                event_type: 'function_result',
+                call_id: callId,
+                name: toolName,
+                is_error: true,
+                result: { ok: false, error: 'Network error calling CRM tool.' },
+            });
+        } finally {
+            if (isCallActive) {
+                setStatus('live', 'Connected · Listening');
+            }
+        }
+    }
+
+    function handleServerEvent(rawData) {
+        let ev = null;
+        try {
+            ev = JSON.parse(rawData);
+        } catch (e) {
+            return;
+        }
+        if (!ev || !ev.event_type) {
+            return;
+        }
+
+        const type = ev.event_type;
+
+        if (type === 'output.transcript.start') {
+            upsertTranscriptRow(ev.transcript_id, ev.source || 'model', ev.text || '', false, false);
+        } else if (type === 'output.transcript.delta') {
+            const isFinal = ev.transcription_type === 'final';
+            upsertTranscriptRow(ev.transcript_id, ev.source || 'model', ev.text || '', true, isFinal);
+        } else if (type === 'output.transcript.stop') {
+            upsertTranscriptRow(ev.transcript_id, ev.source || 'model', ev.text || '', false, true);
+        } else if (type === 'output.interrupted') {
+            // Immediate barge-in: user interrupted Nika mid-sentence
+            isModelSpeaking = false;
+            setStatus('live', 'Interrupted · Listening...');
+        } else if (type === 'interaction.status_update') {
+            const st = String(ev.status || '').toLowerCase();
+            if (st === 'in_progress') {
+                isModelSpeaking = true;
+                setStatus('speaking', voiceLabel + ' speaking...');
+            } else if (st === 'requires_action') {
+                setStatus('tool', 'Querying live CRM...');
+            } else if (st === 'idle') {
+                isModelSpeaking = false;
+                setStatus('live', isMuted ? 'Muted' : 'Connected · Listening');
+            }
+        } else if (type === 'function_call') {
+            handleToolCallEvent(ev);
+        } else if (type === 'interaction.requires_reconnection') {
+            setStatus('connecting', 'Reconnecting live stream...');
+            reconnectWebRtc().catch(() => {
+                setError('Live voice stream dropped and could not reconnect automatically.');
+                endCall('failed');
+            });
+        } else if (type === 'error') {
+            const msg = (ev.error && ev.error.message) || ev.message || 'Live voice session error.';
+            setError(msg);
+        }
+    }
+
+    function drawWaveformFrame() {
+        if (!waveCanvas) return;
+        const ctx = waveCanvas.getContext('2d');
+        if (!ctx) return;
+
+        const w = waveCanvas.width;
+        const h = waveCanvas.height;
+        ctx.clearRect(0, 0, w, h);
+
+        const bars = 32;
+        const gap = 5;
+        const barW = Math.max(3, Math.floor((w - gap * (bars - 1)) / bars));
+        const startX = Math.floor((w - (barW * bars + gap * (bars - 1))) / 2);
+
+        let dataArr = null;
+        const activeAnalyser = (isModelSpeaking && remoteAnalyser) ? remoteAnalyser : localAnalyser;
+        if (activeAnalyser && isCallActive) {
+            dataArr = new Uint8Array(activeAnalyser.frequencyBinCount);
+            activeAnalyser.getByteFrequencyData(dataArr);
+        }
+
+        const nowMs = Date.now();
+        for (let i = 0; i < bars; i++) {
+            let amp = 0.08;
+            if (dataArr && isCallActive) {
+                const idx = Math.min(dataArr.length - 1, Math.floor((i / bars) * (dataArr.length * 0.65)));
+                amp = Math.max(0.08, (dataArr[idx] || 0) / 255);
+            } else if (isCallActive) {
+                amp = 0.14 + Math.abs(Math.sin(nowMs / 240 + i * 0.45)) * 0.22;
+            }
+
+            const barH = Math.max(4, Math.round(amp * (h - 10)));
+            const x = startX + i * (barW + gap);
+            const y = Math.floor((h - barH) / 2);
+
+            ctx.fillStyle = isModelSpeaking
+                ? 'rgba(110, 231, 183, 0.82)'
+                : (isCallActive && !isMuted ? 'rgba(221, 162, 158, 0.84)' : 'rgba(184, 162, 154, 0.28)');
+
+            if (ctx.roundRect) {
+                ctx.beginPath();
+                ctx.roundRect(x, y, barW, barH, 999);
+                ctx.fill();
+            } else {
+                ctx.fillRect(x, y, barW, barH);
+            }
+        }
+
+        if (isCallActive) {
+            rafId = requestAnimationFrame(drawWaveformFrame);
+        }
+    }
+
+    function waitForIceGatheringComplete(peer) {
+        return new Promise((resolve) => {
+            if (peer.iceGatheringState === 'complete') {
+                resolve();
+                return;
+            }
+            const timer = setTimeout(resolve, 1800);
+            peer.addEventListener('icegatheringstatechange', function onChange() {
+                if (peer.iceGatheringState === 'complete') {
+                    clearTimeout(timer);
+                    peer.removeEventListener('icegatheringstatechange', onChange);
+                    resolve();
+                }
+            });
+        });
+    }
+
+    async function connectWebRtc(sessionConfig) {
+        const peer = new RTCPeerConnection({
+            iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
+        });
+        pc = peer;
+
+        localStream.getTracks().forEach((track) => {
+            peer.addTrack(track, localStream);
+        });
+
+        peer.ontrack = (event) => {
+            const remoteStream = event.streams && event.streams[0] ? event.streams[0] : new MediaStream([event.track]);
+            if (remoteAudioEl) {
+                remoteAudioEl.srcObject = remoteStream;
+                remoteAudioEl.play().catch(() => {});
+            }
+            if (audioCtx) {
+                try {
+                    const src = audioCtx.createMediaStreamSource(remoteStream);
+                    remoteAnalyser = audioCtx.createAnalyser();
+                    remoteAnalyser.fftSize = 128;
+                    src.connect(remoteAnalyser);
+                } catch (e) {
+                    remoteAnalyser = null;
+                }
+            }
+        };
+
+        eventsChannel = peer.createDataChannel('events');
+        eventsChannel.onopen = () => {
+            setStatus('live', 'Connected · ' + voiceLabel + ' Listening');
+        };
+        eventsChannel.onmessage = (e) => {
+            handleServerEvent(e.data);
+        };
+        eventsChannel.onclose = () => {
+            if (isCallActive) {
+                setStatus('idle', 'Stream closed');
+            }
+        };
+
+        const offer = await peer.createOffer({ offerToReceiveAudio: true });
+        await peer.setLocalDescription(offer);
+        await waitForIceGatheringComplete(peer);
+
+        const sdpResp = await fetch(sessionConfig.webrtc_url, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'x-goog-api-key': sessionConfig.auth_token,
+            },
+            body: JSON.stringify({
+                offer_sdp: peer.localDescription.sdp,
+            }),
+        });
+
+        const sdpJson = await sdpResp.json().catch(() => ({}));
+        if (!sdpResp.ok || !sdpJson.answer_sdp) {
+            throw new Error((sdpJson.error && sdpJson.error.message) || ('WebRTC SDP handshake failed (HTTP ' + sdpResp.status + ').'));
+        }
+
+        await peer.setRemoteDescription({
+            type: 'answer',
+            sdp: sdpJson.answer_sdp,
+        });
+    }
+
+    async function reconnectWebRtc() {
+        if (!activeSession || !localStream) return;
+        if (pc) {
+            try { pc.close(); } catch (e) {}
+            pc = null;
+        }
+        await connectWebRtc(activeSession);
+        setStatus('live', 'Reconnected · Listening');
+    }
+
+    async function startCall() {
+        if (isCallActive) return;
+        setError('');
+        if (postCallCard) postCallCard.classList.add('d-none');
+        if (toolBarEl) {
+            toolBarEl.innerHTML = '';
+            toolBarEl.classList.add('d-none');
+        }
+        transcriptRowsById.clear();
+        transcriptHistory.length = 0;
+        if (transcriptEl) {
+            transcriptEl.querySelectorAll('.ea-vt-row').forEach((n) => n.remove());
+        }
+        if (emptyTranscriptEl) emptyTranscriptEl.classList.remove('d-none');
+
+        setStatus('connecting', 'Minting secure live session...');
+        if (startBtn) startBtn.disabled = true;
+
+        try {
+            // 1. Acquire microphone with echo cancellation & noise suppression for clean barge-in
+            const mediaDevices = navigator.mediaDevices;
+            if (!mediaDevices || !mediaDevices.getUserMedia) {
+                throw new Error('Browser microphone access requires HTTPS or localhost.');
+            }
+
+            localStream = await mediaDevices.getUserMedia({
+                audio: {
+                    echoCancellation: true,
+                    noiseSuppression: true,
+                    autoGainControl: true,
+                },
+            });
+
+            const AudioContextCtor = window.AudioContext || window.webkitAudioContext;
+            if (AudioContextCtor) {
+                audioCtx = new AudioContextCtor();
+                const localSrc = audioCtx.createMediaStreamSource(localStream);
+                localAnalyser = audioCtx.createAnalyser();
+                localAnalyser.fftSize = 128;
+                localSrc.connect(localAnalyser);
+            }
+
+            // 2. Mint interaction-scoped ephemeral token from Laravel backend (zero API key in browser)
+            const resp = await fetch(sessionEndpoint, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Accept': 'application/json',
+                    'X-CSRF-TOKEN': csrfToken,
+                },
+                body: JSON.stringify({}),
+            });
+
+            const cfg = await resp.json().catch(() => ({}));
+            if (!resp.ok || !cfg.ok || !cfg.auth_token || !cfg.webrtc_url) {
+                throw new Error(cfg.message || cfg.error || 'Could not initialize Gemini Live voice session.');
+            }
+
+            activeSession = cfg;
+            setStatus('connecting', 'Connecting WebRTC to ' + voiceLabel + '...');
+
+            await connectWebRtc(cfg);
+
+            isCallActive = true;
+            isMuted = false;
+            callStartedAt = Date.now();
+            updateControlsUI();
+
+            if (timerInterval) clearInterval(timerInterval);
+            timerInterval = setInterval(() => {
+                if (timerEl && callStartedAt) {
+                    timerEl.textContent = formatClock((Date.now() - callStartedAt) / 1000);
+                }
+            }, 1000);
+
+            drawWaveformFrame();
+        } catch (err) {
+            setError(err && err.message ? err.message : 'Unable to start live voice call.');
+            cleanupMedia();
+            isCallActive = false;
+            updateControlsUI();
+            setStatus('idle', 'Ready to connect');
+        }
+    }
+
+    function cleanupMedia() {
+        if (rafId) {
+            cancelAnimationFrame(rafId);
+            rafId = null;
+        }
+        if (timerInterval) {
+            clearInterval(timerInterval);
+            timerInterval = null;
+        }
+        if (eventsChannel) {
+            try { eventsChannel.close(); } catch (e) {}
+            eventsChannel = null;
+        }
+        if (pc) {
+            try { pc.close(); } catch (e) {}
+            pc = null;
+        }
+        if (localStream) {
+            localStream.getTracks().forEach((t) => {
+                try { t.stop(); } catch (e) {}
+            });
+            localStream = null;
+        }
+        if (remoteAudioEl) {
+            remoteAudioEl.srcObject = null;
+        }
+        if (audioCtx) {
+            try { audioCtx.close(); } catch (e) {}
+            audioCtx = null;
+            localAnalyser = null;
+            remoteAnalyser = null;
+        }
+        isModelSpeaking = false;
+        drawWaveformFrame();
+    }
+
+    async function endCall(status) {
+        const finalStatus = status || 'completed';
+        const durationSeconds = callStartedAt ? Math.max(1, Math.round((Date.now() - callStartedAt) / 1000)) : 0;
+
+        // Flush any unfinalized transcript rows
+        transcriptRowsById.forEach((entry) => {
+            if (entry.savedIndex === null && entry.text.trim() !== '') {
+                transcriptHistory.push({
+                    source: entry.source,
+                    text: entry.text.trim(),
+                    ts: entry.ts,
+                });
+            }
+        });
+
+        sendEvent({ event_type: 'interaction.complete' });
+        cleanupMedia();
+
+        isCallActive = false;
+        isMuted = false;
+        callStartedAt = null;
+        updateControlsUI();
+        setStatus('saving', 'Saving transcript & generating brief...');
+
+        const sess = activeSession;
+        activeSession = null;
+
+        if (!sess || !sess.complete_endpoint) {
+            setStatus('idle', 'Call ended');
+            return;
+        }
+
+        try {
+            const resp = await fetch(sess.complete_endpoint, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Accept': 'application/json',
+                    'X-CSRF-TOKEN': csrfToken,
+                },
+                body: JSON.stringify({
+                    transcript: transcriptHistory,
+                    duration_seconds: durationSeconds,
+                    status: finalStatus,
+                }),
+            });
+
+            const data = await resp.json().catch(() => ({}));
+            if (resp.ok && data.ok && data.session) {
+                renderPostCallSummary(data.session);
+                setStatus('idle', 'Call saved (' + data.session.duration + ')');
+            } else {
+                setStatus('idle', 'Call ended');
+            }
+        } catch (err) {
+            setStatus('idle', 'Call ended');
+        }
+    }
+
+    function renderPostCallSummary(session) {
+        if (!postCallCard) return;
+        postCallCard.classList.remove('d-none');
+
+        if (postCallSummary) {
+            postCallSummary.textContent = session.summary || 'Call completed.';
+        }
+
+        if (postCallActionsList) {
+            postCallActionsList.innerHTML = '';
+            const items = Array.isArray(session.action_items) ? session.action_items : [];
+            if (items.length === 0) {
+                const li = document.createElement('li');
+                li.className = 'ea-muted-note';
+                li.textContent = 'No action items extracted from this call.';
+                postCallActionsList.appendChild(li);
+            } else {
+                items.forEach((item) => {
+                    const li = document.createElement('li');
+                    li.innerHTML = '<strong>' + escapeHtml(item.title) + '</strong> — '
+                        + escapeHtml(item.owner || 'Ops Team')
+                        + ' <span class="ea-badge-soft">' + escapeHtml(item.scope || 'CRM & General') + '</span>';
+                    postCallActionsList.appendChild(li);
+                });
+            }
+        }
+
+        if (postCallSendDmBtn) {
+            postCallSendDmBtn.setAttribute('data-url', session.send_dm_endpoint || '');
+            postCallSendDmBtn.disabled = false;
+        }
+        if (postCallCreateOpsBtn) {
+            postCallCreateOpsBtn.setAttribute('data-url', session.create_ops_endpoint || '');
+            postCallCreateOpsBtn.disabled = !(Array.isArray(session.action_items) && session.action_items.length > 0);
+        }
+        if (postCallFeedback) {
+            postCallFeedback.textContent = '';
+            postCallFeedback.classList.add('d-none');
+        }
+    }
+
+    if (startBtn) {
+        startBtn.addEventListener('click', () => startCall());
+    }
+
+    if (muteBtn) {
+        muteBtn.addEventListener('click', () => {
+            if (!isCallActive || !localStream) return;
+            isMuted = !isMuted;
+            localStream.getAudioTracks().forEach((t) => {
+                t.enabled = !isMuted;
+            });
+            updateControlsUI();
+            setStatus(isMuted ? 'muted' : 'live', isMuted ? 'Microphone muted' : 'Connected · Listening');
+        });
+    }
+
+    if (endBtn) {
+        endBtn.addEventListener('click', () => endCall('completed'));
+    }
+
+    if (bargeForm && bargeInput) {
+        bargeForm.addEventListener('submit', (e) => {
+            e.preventDefault();
+            const text = String(bargeInput.value || '').trim();
+            if (!text || !isCallActive) return;
+
+            // Text barge-in (`mode: "immediate"`) interrupts Nika immediately on gemini-live-1
+            const sent = sendEvent({
+                event_type: 'input',
+                content: [{ type: 'text', text: text }],
+                mode: 'immediate',
+            });
+
+            if (sent) {
+                upsertTranscriptRow('barge_' + Date.now(), 'user', text, false, true);
+                bargeInput.value = '';
+            }
+        });
+    }
+
+    if (postCallSendDmBtn) {
+        postCallSendDmBtn.addEventListener('click', async () => {
+            const url = postCallSendDmBtn.getAttribute('data-url');
+            if (!url) return;
+            postCallSendDmBtn.disabled = true;
+            try {
+                const resp = await fetch(url, {
+                    method: 'POST',
+                    headers: { 'Accept': 'application/json', 'X-CSRF-TOKEN': csrfToken },
+                });
+                const data = await resp.json().catch(() => ({}));
+                if (postCallFeedback) {
+                    postCallFeedback.textContent = data.message || (resp.ok ? 'Sent to Owner DM.' : 'Failed to send.');
+                    postCallFeedback.classList.remove('d-none');
+                }
+                if (!resp.ok) postCallSendDmBtn.disabled = false;
+            } catch (e) {
+                postCallSendDmBtn.disabled = false;
+            }
+        });
+    }
+
+    if (postCallCreateOpsBtn) {
+        postCallCreateOpsBtn.addEventListener('click', async () => {
+            const url = postCallCreateOpsBtn.getAttribute('data-url');
+            if (!url) return;
+            postCallCreateOpsBtn.disabled = true;
+            try {
+                const resp = await fetch(url, {
+                    method: 'POST',
+                    headers: { 'Accept': 'application/json', 'X-CSRF-TOKEN': csrfToken },
+                });
+                const data = await resp.json().catch(() => ({}));
+                if (postCallFeedback) {
+                    postCallFeedback.textContent = data.message || 'Ops Tracker tasks updated.';
+                    postCallFeedback.classList.remove('d-none');
+                }
+            } catch (e) {
+                postCallCreateOpsBtn.disabled = false;
+            }
+        });
+    }
+
+    // Initial idle waveform render
+    updateControlsUI();
+    drawWaveformFrame();
+})();

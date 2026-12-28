@@ -1,0 +1,145 @@
+<?php
+
+namespace App\Http\Controllers\Admin;
+
+use App\Http\Controllers\Controller;
+use App\Models\AiEaMeeting;
+use App\Models\TelegramConfig;
+use App\Services\Ea\RecallAiService;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
+
+class AiEaMeetingController extends Controller
+{
+    public function __construct(
+        private readonly RecallAiService $recallService
+    ) {
+    }
+
+    protected function ensureAdmin(Request $request): void
+    {
+        abort_unless(
+            $request->user()?->isAdmin(),
+            403,
+            'You do not have permission to access this section.'
+        );
+    }
+
+    /**
+     * Create a Google Meet record and dispatch Recall.ai ("Laleen EA (Chief of Staff)").
+     */
+    public function store(Request $request): JsonResponse|RedirectResponse
+    {
+        $this->ensureAdmin($request);
+
+        $validated = $request->validate([
+            'meet_url' => ['required', 'string', 'max:500'],
+            'title' => ['required', 'string', 'max:200'],
+            'target_topic_key' => ['nullable', 'string', Rule::in(array_keys(TelegramConfig::TOPIC_KEYS))],
+            'auto_create_ops_tasks' => ['nullable', 'boolean'],
+            'voice_enabled' => ['nullable', 'boolean'],
+        ]);
+
+        $normalizedUrl = RecallAiService::normalizeGoogleMeetUrl((string) $validated['meet_url']);
+        if ($normalizedUrl === null) {
+            if ($request->expectsJson()) {
+                return response()->json([
+                    'ok' => false,
+                    'message' => 'Please enter a valid Google Meet link (https://meet.google.com/...).',
+                ], 422);
+            }
+
+            return redirect()->route('command-center.index', ['tab' => 'meetings'])
+                ->withInput()
+                ->with('error', 'Please enter a valid Google Meet link (https://meet.google.com/...).');
+        }
+
+        $meeting = AiEaMeeting::create([
+            'created_by' => $request->user()?->id,
+            'meet_url' => $normalizedUrl,
+            'title' => trim($validated['title']),
+            'status' => AiEaMeeting::STATUS_SCHEDULED,
+            'target_topic_key' => filled($validated['target_topic_key'] ?? null) ? (string) $validated['target_topic_key'] : null,
+            'auto_create_ops_tasks' => $request->boolean('auto_create_ops_tasks', false),
+            'voice_enabled' => $request->has('voice_enabled') ? $request->boolean('voice_enabled') : true,
+        ]);
+
+        $dispatch = $this->recallService->dispatchBot($meeting);
+        $meeting->refresh();
+
+        if ($request->expectsJson()) {
+            return response()->json([
+                'ok' => $dispatch['ok'],
+                'meeting' => $meeting,
+                'bot_id' => $dispatch['bot_id'],
+                'error' => $dispatch['error'],
+            ], $dispatch['ok'] ? 200 : 422);
+        }
+
+        if (! $dispatch['ok']) {
+            return redirect()->route('command-center.index', ['tab' => 'meetings'])
+                ->with('error', 'Meeting saved, but Recall.ai dispatch failed: ' . ($dispatch['error'] ?: 'Unknown error'));
+        }
+
+        return redirect()->route('command-center.index', ['tab' => 'meetings'])
+            ->with('success', "Dispatched Laleen EA (Chief of Staff) to \"{$meeting->title}\" (Bot {$dispatch['bot_id']}).");
+    }
+
+    /**
+     * Send or resend a completed meeting's executive brief & action items to Owner DM (+ optional HQ topic).
+     */
+    public function sendSummary(Request $request, AiEaMeeting $meeting): JsonResponse|RedirectResponse
+    {
+        $this->ensureAdmin($request);
+
+        $res = $this->recallService->sendSummaryToTelegram($meeting, force: true);
+
+        if ($request->expectsJson()) {
+            return response()->json([
+                'ok' => $res['ok'],
+                'owner_sent' => $res['owner_sent'],
+                'topic_sent' => $res['topic_sent'],
+                'message' => $res['ok'] ? 'Meeting brief sent to Telegram.' : ($res['error'] ?: 'Could not deliver brief.'),
+            ], $res['ok'] ? 200 : 422);
+        }
+
+        return redirect()->route('command-center.index', ['tab' => 'meetings'])
+            ->with($res['ok'] ? 'success' : 'error', $res['ok'] ? 'Meeting brief sent to Owner DM.' : ($res['error'] ?: 'Could not deliver meeting brief.'));
+    }
+
+    /**
+     * Create Ops Tracker tasks from extracted meeting action items.
+     */
+    public function createOpsTasks(Request $request, AiEaMeeting $meeting): JsonResponse|RedirectResponse
+    {
+        $this->ensureAdmin($request);
+
+        $res = $this->recallService->createOpsTasksFromMeeting($meeting);
+
+        if ($request->expectsJson()) {
+            return response()->json([
+                'ok' => true,
+                'created_count' => $res['created_count'],
+                'task_ids' => $res['task_ids'],
+            ]);
+        }
+
+        return redirect()->route('command-center.index', ['tab' => 'meetings'])
+            ->with('success', $res['created_count'] > 0
+                ? "Created {$res['created_count']} Ops Tracker item(s) from \"{$meeting->title}\"."
+                : 'All extracted action items are already in Ops Tracker.');
+    }
+
+    public function destroy(Request $request, AiEaMeeting $meeting): RedirectResponse
+    {
+        $this->ensureAdmin($request);
+
+        $title = $meeting->title;
+        $meeting->delete();
+
+        return redirect()->route('command-center.index', ['tab' => 'meetings'])
+            ->with('success', "Removed meeting record \"{$title}\".");
+    }
+}

@@ -452,6 +452,198 @@ SYS;
     }
 
     /**
+     * Generate a concise executive summary + structured action items from a Live Voice call
+     * or Google Meet transcript (`gemini-4-neon` -> fallback `gemini-3.5-flash-lite` -> deterministic fallback).
+     *
+     * @param  list<array<string, mixed>>  $transcript
+     * @return array{
+     *   ok: bool,
+     *   summary: string,
+     *   decisions: list<string>,
+     *   action_items: list<array{title: string, owner: string, scope: string, priority: string}>,
+     *   model_used: string,
+     *   tokens_in: int,
+     *   tokens_out: int
+     * }
+     */
+    public function generateCallOrMeetingSummary(
+        string $kind,
+        string $title,
+        array $transcript,
+        string $channel = AiEaLog::CHANNEL_DM
+    ): array {
+        $lines = [];
+        foreach ($transcript as $turn) {
+            if (! is_array($turn)) {
+                continue;
+            }
+            $speaker = trim((string) ($turn['speaker'] ?? $turn['source'] ?? 'Speaker'));
+            if ($speaker === 'model') {
+                $speaker = 'Nika (Laleen EA)';
+            } elseif ($speaker === 'user') {
+                $speaker = 'Owner (Afnan)';
+            }
+            $text = trim((string) ($turn['text'] ?? ''));
+            if ($text !== '') {
+                $lines[] = "{$speaker}: {$text}";
+            }
+        }
+
+        if (empty($lines)) {
+            return [
+                'ok' => true,
+                'summary' => "Completed {$kind} session ({$title}) with no recorded transcript lines.",
+                'decisions' => [],
+                'action_items' => [],
+                'model_used' => 'rule:empty-transcript',
+                'tokens_in' => 0,
+                'tokens_out' => 0,
+            ];
+        }
+
+        $joinedTranscript = Str::limit(implode("\n", $lines), 24000);
+        $bible = $this->operationalBible()->forExecutivePrompt();
+
+        $system = <<<SYS
+You are @Laleen_bot, the AI Chief of Staff for Laleen Beauty Salon & Laleen Rituals.
+Analyze the {$kind} transcript below using the Laleen CRM Operational Bible and return STRICT JSON:
+{
+  "summary": "Concise 2-4 sentence executive brief highlighting key numbers, outcomes, and bottlenecks (plain text, no markdown).",
+  "decisions": ["Key decision 1", "Key decision 2"],
+  "action_items": [
+    {
+      "title": "Concrete action task title",
+      "owner": "Exact team member name (e.g. Laden, Zoya, Areeba, Ahana, Rhea, Ayan, Afnan, Arbab, B2B Partner)",
+      "scope": "Old Airport|Al Wakrah|Marketing & Ads|Laleen Rituals|CRM & General",
+      "priority": "normal|urgent"
+    }
+  ]
+}
+Keep action_items focused and concrete (0 to 8 items). Never fabricate numbers or mention salaries/PINs.
+
+{$bible}
+SYS;
+
+        $userPrompt = strtoupper($kind) . " TITLE: {$title}\n\nTRANSCRIPT:\n{$joinedTranscript}";
+
+        $res = $this->generate(
+            tier: self::TIER_EXECUTIVE,
+            systemPrompt: $system,
+            userPrompt: $userPrompt,
+            channel: $channel,
+            promptSummary: ucfirst($kind) . ' summary: ' . Str::limit($title, 120),
+            expectJson: true,
+            maxOutputTokens: 2048
+        );
+
+        if ($res['ok']) {
+            $decoded = json_decode($res['text'], true);
+            if (is_array($decoded) && ! empty($decoded['summary'])) {
+                $cleanActions = [];
+                foreach ((array) ($decoded['action_items'] ?? []) as $item) {
+                    if (! is_array($item)) {
+                        continue;
+                    }
+                    $t = trim((string) ($item['title'] ?? ''));
+                    if ($t === '') {
+                        continue;
+                    }
+                    $cleanActions[] = [
+                        'title' => Str::limit($t, 200, ''),
+                        'owner' => trim((string) ($item['owner'] ?? 'Ops Team')) ?: 'Ops Team',
+                        'scope' => trim((string) ($item['scope'] ?? 'CRM & General')) ?: 'CRM & General',
+                        'priority' => strtolower(trim((string) ($item['priority'] ?? 'normal'))) === 'urgent' ? 'urgent' : 'normal',
+                    ];
+                }
+
+                $decisions = array_values(array_filter(array_map(
+                    static fn ($d) => trim((string) $d),
+                    (array) ($decoded['decisions'] ?? [])
+                )));
+
+                return [
+                    'ok' => true,
+                    'summary' => trim((string) $decoded['summary']),
+                    'decisions' => $decisions,
+                    'action_items' => $cleanActions,
+                    'model_used' => $res['model_used'],
+                    'tokens_in' => $res['tokens_in'],
+                    'tokens_out' => $res['tokens_out'],
+                ];
+            }
+        }
+
+        // Deterministic fallback summary when Gemini API is unreachable or unconfigured
+        $turnCount = count($lines);
+        $excerpt = implode(' | ', array_slice($lines, 0, 3));
+        $fallbackActions = [];
+        foreach ($lines as $line) {
+            if (preg_match('/\b(follow up|confirm|upload|publish|send|fix|check|assign|resolve|audit|update)\b/i', $line)) {
+                $fallbackActions[] = [
+                    'title' => Str::limit(preg_replace('/^[^:]{1,40}:\s*/', '', $line) ?? $line, 160, ''),
+                    'owner' => 'Ops Team',
+                    'scope' => 'CRM & General',
+                    'priority' => 'normal',
+                ];
+                if (count($fallbackActions) >= 4) {
+                    break;
+                }
+            }
+        }
+
+        return [
+            'ok' => true,
+            'summary' => ucfirst($kind) . " \"{$title}\" captured {$turnCount} transcript turns. Highlights: " . Str::limit($excerpt, 360),
+            'decisions' => [],
+            'action_items' => $fallbackActions,
+            'model_used' => $res['model_used'] ?: 'fallback:deterministic',
+            'tokens_in' => $res['tokens_in'],
+            'tokens_out' => $res['tokens_out'],
+        ];
+    }
+
+    /**
+     * Format a Voice Call or Google Meet summary + action items into clean Telegram HTML.
+     *
+     * @param  list<array<string, mixed>>  $actionItems
+     */
+    public function formatSummaryForTelegramHtml(
+        string $kind,
+        string $title,
+        string $summary,
+        array $actionItems = [],
+        ?string $metaLine = null
+    ): string {
+        $icon = $kind === 'meeting' ? '🎥' : '🎙️';
+        $label = $kind === 'meeting' ? 'Google Meet Brief' : 'Live Voice Call Brief';
+
+        $lines = [
+            "{$icon} <b>{$label}: " . e($title) . '</b>',
+        ];
+        if ($metaLine) {
+            $lines[] = '<i>' . e($metaLine) . '</i>';
+        }
+        $lines[] = '';
+        $lines[] = '<b>Executive Summary</b>';
+        $lines[] = e($summary);
+
+        if (! empty($actionItems)) {
+            $lines[] = '';
+            $lines[] = '<b>Action Items (' . count($actionItems) . ')</b>';
+            foreach (array_slice($actionItems, 0, 8) as $item) {
+                $t = e((string) ($item['title'] ?? 'Task'));
+                $owner = e((string) ($item['owner'] ?? 'Ops Team'));
+                $scope = e((string) ($item['scope'] ?? 'CRM & General'));
+                $urgentTag = (($item['priority'] ?? 'normal') === 'urgent') ? ' 🔥' : '';
+                $opsRef = ! empty($item['ops_task_id']) ? ' <code>[Ops #' . (int) $item['ops_task_id'] . ']</code>' : '';
+                $lines[] = "• {$t}{$urgentTag} — <b>{$owner}</b> ({$scope}){$opsRef}";
+            }
+        }
+
+        return implode("\n", $lines);
+    }
+
+    /**
      * Build a deterministic HTML executive brief when Gemini is offline or unconfigured.
      *
      * @param  array<string, mixed>  $audit

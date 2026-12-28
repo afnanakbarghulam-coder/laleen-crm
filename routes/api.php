@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Api\RecallWebhookController;
 use App\Http\Controllers\Api\TelegramWebhookController;
 use App\Http\Controllers\Ecommerce\EcommerceAiAgentController;
 use App\Http\Controllers\Ecommerce\ShopifyWebhookController;
@@ -32,4 +33,7 @@ Route::middleware('throttle:120,1')->group(function () {
 
     Route::post('/telegram/webhook', [TelegramWebhookController::class, 'handle'])
         ->name('api.telegram.webhook');
+
+    Route::post('/webhooks/recall', [RecallWebhookController::class, 'handle'])
+        ->name('api.webhooks.recall');
 });
