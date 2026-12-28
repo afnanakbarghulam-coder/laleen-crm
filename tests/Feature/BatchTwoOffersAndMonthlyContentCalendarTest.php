@@ -306,8 +306,162 @@ class BatchTwoOffersAndMonthlyContentCalendarTest extends TestCase
             ->assertSee('Month Calendar')
             ->assertSee('Stories Plan (30 Days)')
             ->assertSee('Reels Plan (30 Days)')
-            ->assertSee('+ Upload Plan PDF')
+            ->assertDontSee('+ Upload Plan PDF')
+            ->assertDontSee('mccOpenPdfModalBtn')
+            ->assertSee('Add Item')
             ->assertSee('View KPIs');
+    }
+
+    public function test_pdf_upload_is_tab_scoped_and_admin_only_delete_plan_strictly_isolates_brand_type_and_range(): void
+    {
+        // Seed Salon Stories (Dec + Jan), Salon Reels (Dec), Rituals Stories (Dec), and Rituals Reels (Dec)
+        $salonDecDay = MonthlyStoryDay::create([
+            'brand' => ContentCalendarBrand::SALON,
+            'day_number' => 1,
+            'scheduled_date' => '2026-12-25',
+            'theme' => 'Salon Dec Hair',
+        ]);
+        MonthlyStorySlot::create([
+            'monthly_story_day_id' => $salonDecDay->id,
+            'brand' => ContentCalendarBrand::SALON,
+            'scheduled_date' => '2026-12-25',
+            'slot_number' => 1,
+            'on_screen_copy' => 'Salon Dec Slot 1',
+            'status' => MonthlyStorySlot::STATUS_PENDING,
+        ]);
+
+        $salonJanDay = MonthlyStoryDay::create([
+            'brand' => ContentCalendarBrand::SALON,
+            'day_number' => 10,
+            'scheduled_date' => '2027-01-03',
+            'theme' => 'Salon Jan Glow',
+        ]);
+        MonthlyStorySlot::create([
+            'monthly_story_day_id' => $salonJanDay->id,
+            'brand' => ContentCalendarBrand::SALON,
+            'scheduled_date' => '2027-01-03',
+            'slot_number' => 1,
+            'on_screen_copy' => 'Salon Jan Slot 1',
+            'status' => MonthlyStorySlot::STATUS_PENDING,
+        ]);
+
+        MonthlyReelItem::create([
+            'brand' => ContentCalendarBrand::SALON,
+            'day_number' => 1,
+            'scheduled_date' => '2026-12-25',
+            'pillar' => 'Transformation',
+            'service_or_topic' => 'Caramel Lob',
+            'status' => MonthlyReelItem::STATUS_PENDING,
+        ]);
+
+        $ritualsDecDay = MonthlyStoryDay::create([
+            'brand' => ContentCalendarBrand::RITUALS,
+            'day_number' => 1,
+            'scheduled_date' => '2026-12-28',
+            'theme' => 'Harsh Shampoo Detox',
+        ]);
+        MonthlyStorySlot::create([
+            'monthly_story_day_id' => $ritualsDecDay->id,
+            'brand' => ContentCalendarBrand::RITUALS,
+            'scheduled_date' => '2026-12-28',
+            'slot_number' => 1,
+            'on_screen_copy' => 'Rituals Dec Slot 1',
+            'status' => MonthlyStorySlot::STATUS_PENDING,
+        ]);
+
+        MonthlyReelItem::create([
+            'brand' => ContentCalendarBrand::RITUALS,
+            'day_number' => 1,
+            'scheduled_date' => '2026-12-28',
+            'pillar' => 'Origin',
+            'service_or_topic' => 'Hunza Oil Intro',
+            'status' => MonthlyReelItem::STATUS_PENDING,
+        ]);
+
+        // Non-admin Social Media Editor with full operations edit permission:
+        //   - Does NOT see top header "+ Upload Plan PDF"
+        //   - Sees inline "Upload / Update PDF" inside Stories & Reels tabs
+        //   - Does NOT see "Delete Plan" button and gets strict 403 on DELETE endpoint
+        $editor = User::factory()->create([
+            'name' => 'Editor User',
+            'email' => 'editor.delete.guard@laleen.qa',
+            'role' => 'social_media_editor',
+            'is_active' => true,
+            'permissions' => ['operations' => 'edit', 'kpis' => 'view'],
+        ]);
+
+        $this->actingAs($editor)
+            ->get(route('kpi.content-calendar.index', ['brand' => ContentCalendarBrand::SALON, 'month' => '2026-12', 'tab' => 'stories']))
+            ->assertOk()
+            ->assertDontSee('+ Upload Plan PDF')
+            ->assertSee('Upload / Update PDF')
+            ->assertDontSee('Delete Plan')
+            ->assertDontSee('mccDeletePlanModal');
+
+        $this->actingAs($editor)
+            ->deleteJson(route('kpi.content-calendar.monthly.plan.destroy'), [
+                'brand' => ContentCalendarBrand::SALON,
+                'plan_type' => ContentCalendarBrand::PLAN_STORIES,
+                'month' => '2026-12',
+            ])
+            ->assertForbidden();
+
+        // Admin sees inline "Upload / Update PDF" AND "Delete Plan" on populated Stories & Reels tabs (and NO header button)
+        $this->actingAs($this->admin)
+            ->get(route('kpi.content-calendar.index', ['brand' => ContentCalendarBrand::SALON, 'month' => '2026-12', 'tab' => 'stories']))
+            ->assertOk()
+            ->assertDontSee('+ Upload Plan PDF')
+            ->assertSee('Upload / Update PDF')
+            ->assertSee('Delete Plan');
+
+        $this->actingAs($this->admin)
+            ->get(route('kpi.content-calendar.index', ['brand' => ContentCalendarBrand::SALON, 'month' => '2026-12', 'tab' => 'reels']))
+            ->assertOk()
+            ->assertDontSee('+ Upload Plan PDF')
+            ->assertSee('Upload / Update PDF')
+            ->assertSee('Delete Plan');
+
+        // 1. Admin deletes Salon Stories for Dec 2026 ONLY -> Jan Salon Stories, Salon Reels, and all Rituals data remain intact
+        $this->actingAs($this->admin)
+            ->deleteJson(route('kpi.content-calendar.monthly.plan.destroy'), [
+                'brand' => ContentCalendarBrand::SALON,
+                'plan_type' => ContentCalendarBrand::PLAN_STORIES,
+                'month' => '2026-12',
+            ])
+            ->assertOk()
+            ->assertJsonPath('ok', true)
+            ->assertJsonPath('deleted_days', 1)
+            ->assertJsonPath('deleted_items', 1);
+
+        $this->assertSame(1, MonthlyStoryDay::where('brand', ContentCalendarBrand::SALON)->count());
+        $this->assertSame('2027-01-03', MonthlyStoryDay::where('brand', ContentCalendarBrand::SALON)->first()->dateString());
+        $this->assertSame(1, MonthlyReelItem::where('brand', ContentCalendarBrand::SALON)->count());
+        $this->assertSame(1, MonthlyStoryDay::where('brand', ContentCalendarBrand::RITUALS)->count());
+        $this->assertSame(1, MonthlyReelItem::where('brand', ContentCalendarBrand::RITUALS)->count());
+
+        // 2. Admin deletes Salon Reels for Dec 2026 -> Rituals Reels & Stories stay untouched, Salon Reels tab drops back to empty state
+        $this->actingAs($this->admin)
+            ->deleteJson(route('kpi.content-calendar.monthly.plan.destroy'), [
+                'brand' => ContentCalendarBrand::SALON,
+                'plan_type' => ContentCalendarBrand::PLAN_REELS,
+                'date_from' => '2026-12-25',
+                'date_to' => '2026-12-28',
+            ])
+            ->assertOk()
+            ->assertJsonPath('ok', true)
+            ->assertJsonPath('deleted_items', 1);
+
+        $this->assertSame(0, MonthlyReelItem::where('brand', ContentCalendarBrand::SALON)->count());
+        $this->assertSame(1, MonthlyReelItem::where('brand', ContentCalendarBrand::RITUALS)->count());
+        $this->assertSame(1, MonthlyStoryDay::where('brand', ContentCalendarBrand::RITUALS)->count());
+
+        // Salon Reels tab now renders the clean empty state with preset Upload button + Add Manually
+        $this->actingAs($this->admin)
+            ->get(route('kpi.content-calendar.index', ['brand' => ContentCalendarBrand::SALON, 'month' => '2026-12', 'tab' => 'reels']))
+            ->assertOk()
+            ->assertSee('No 30-Day Reels Plan for Laleen Beauty Salon yet')
+            ->assertSee('Upload Laleen Beauty Salon Reels PDF')
+            ->assertSee('Add Reel Manually');
     }
 
     // =========================================================================

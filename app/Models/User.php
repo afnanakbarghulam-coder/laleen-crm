@@ -118,7 +118,7 @@ class User extends Authenticatable
      */
     public const MODULES = [
         'dashboard' => 'Dashboard',
-        'command_center' => 'Command Center',
+        'command_center' => 'AI Chief of Staff',
         'leads' => 'Leads',
         'bookings' => 'Bookings',
         'calendar' => 'Enhanced Calendar',
@@ -1015,6 +1015,11 @@ class User extends Authenticatable
 
         $perms = is_array($this->permissions) ? $this->permissions : [];
         $key = self::canonicalModuleKey($module);
+
+        // AI Chief of Staff (Command Center) is strictly Admin-only.
+        if ($key === 'command_center') {
+            return 'none';
+        }
 
         if (array_key_exists($key, $perms)) {
             return self::normalizePermissionLevel((string) $perms[$key]);

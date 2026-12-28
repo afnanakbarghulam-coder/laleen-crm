@@ -1,20 +1,84 @@
 @extends('layouts.app')
 
-@section('title', 'Command Center — Laleen Ops')
+@section('title', 'AI Chief of Staff — Laleen Ops')
 
 @section('content')
 <style>
     .cc-wrap {
-        max-width: 960px;
+        max-width: 1120px;
         margin: 0 auto;
-        padding: 4px 0 12px;
+        padding: 4px 0 40px;
         font-family: 'Poppins', sans-serif;
         color: #f8efe6;
     }
 
+    .cc-top-bar {
+        display: flex;
+        align-items: flex-end;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 14px;
+        margin-bottom: 16px;
+    }
+
+    .cc-page-title {
+        font-family: 'Playfair Display', serif;
+        font-size: 1.55rem;
+        font-weight: 700;
+        color: #f8efe6;
+        margin: 0 0 3px;
+        letter-spacing: -0.01em;
+    }
+
+    .cc-page-sub {
+        font-size: 0.82rem;
+        color: #b8a29a;
+        margin: 0;
+    }
+
+    .cc-top-controls {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 10px;
+    }
+
+    .cc-tab-bar {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        padding: 4px;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.04);
+        border: 1px solid rgba(229, 184, 168, 0.16);
+    }
+
+    .cc-tab-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        padding: 6px 15px;
+        border-radius: 999px;
+        font-size: 0.8rem;
+        font-weight: 600;
+        color: #b8a29a;
+        text-decoration: none;
+        transition: all 0.16s ease;
+    }
+
+    .cc-tab-pill:hover {
+        color: #f8efe6;
+    }
+
+    .cc-tab-pill.active {
+        background: linear-gradient(135deg, #e5b8a8 0%, #d98f83 100%);
+        color: #191013;
+        font-weight: 700;
+    }
+
     .cc-shell {
-        min-height: calc(100vh - 156px);
-        max-height: calc(100vh - 128px);
+        min-height: calc(100vh - 210px);
+        max-height: calc(100vh - 180px);
         display: flex;
         flex-direction: column;
         background: linear-gradient(180deg, rgba(34, 22, 27, 0.92) 0%, rgba(21, 14, 18, 0.96) 100%);
@@ -441,11 +505,52 @@
 </style>
 
 <div class="cc-wrap">
+    {{-- Unified Page Header & Horizontal Mode Pills --}}
+    <header class="cc-top-bar no-print">
+        <div>
+            <h1 class="cc-page-title">AI Chief of Staff</h1>
+            <p class="cc-page-sub">
+                Command Center &middot; Remote Operations Lead (@Laleen_bot) &middot; Doha Time (Asia/Qatar)
+            </p>
+        </div>
+
+        <div class="cc-top-controls">
+            <nav class="cc-tab-bar" aria-label="AI Chief of Staff views">
+                <a href="{{ route('command-center.index', ['tab' => 'chat']) }}"
+                   class="cc-tab-pill {{ ($activeTab ?? 'chat') === 'chat' ? 'active' : '' }}">
+                    <i class="bx bx-message-square-dots"></i>
+                    <span>Assistant</span>
+                </a>
+                <a href="{{ route('command-center.index', ['tab' => 'bot']) }}"
+                   class="cc-tab-pill {{ ($activeTab ?? 'chat') === 'bot' ? 'active' : '' }}">
+                    <i class="bx bx-bot"></i>
+                    <span>@Laleen_bot Console</span>
+                </a>
+            </nav>
+
+            @if (($activeTab ?? 'chat') === 'bot')
+                <a href="{{ route('command-center.index', ['tab' => 'bot', 'refresh' => 1]) }}" class="ea-btn-ghost">
+                    <i class="bx bx-refresh"></i> Refresh Status
+                </a>
+                <form action="{{ route('admin.ai-ea.test-brief') }}" method="POST" class="m-0 d-inline-flex">
+                    @csrf
+                    <input type="hidden" name="brief_type" value="morning">
+                    <button type="submit" class="ea-btn-primary" {{ $config->owner_chat_id ? '' : 'disabled' }}
+                            title="{{ $config->owner_chat_id ? 'Send live Morning Executive Brief to Owner DM' : 'Bind Owner Chat ID first' }}">
+                        <i class="bx bx-paper-plane"></i> Send Test Brief to Owner DM
+                    </button>
+                </form>
+            @endif
+        </div>
+    </header>
+
+    @if (($activeTab ?? 'chat') === 'bot')
+        @include('admin.ai-ea._console')
+    @else
     <div class="cc-shell">
         {{-- 1. Header --}}
         <div class="cc-header">
             <div class="cc-header-left">
-                <h1 class="cc-title">Command Center</h1>
                 <span class="cc-status-pill" id="ccStatusPill">
                     <span class="cc-status-dot {{ $aiConfigured ? 'online' : 'snapshot' }}"></span>
                     <span>{{ $aiConfigured ? 'Ready · Live CRM' : 'Live CRM Summary' }}</span>
@@ -481,7 +586,7 @@
                 </div>
             </div>
 
-            <div class="cc-typing" id="ccTypingIndicator" aria-live="polite" aria-label="Command Center is replying">
+            <div class="cc-typing" id="ccTypingIndicator" aria-live="polite" aria-label="AI Chief of Staff is replying">
                 <span class="cc-typing-dot"></span>
                 <span class="cc-typing-dot"></span>
                 <span class="cc-typing-dot"></span>
@@ -496,15 +601,17 @@
                     id="ccPromptInput"
                     class="cc-textarea"
                     rows="1"
-                    placeholder="Ask Command Center anything about leads, bookings, ops, or staff..."
+                    placeholder="Ask AI Chief of Staff anything about leads, bookings, ops, or staff..."
                     autocomplete="off"
                 ></textarea>
                 <button type="submit" id="ccSendBtn" class="cc-send-btn">Send</button>
             </form>
         </div>
     </div>
+    @endif
 </div>
 
+@if (($activeTab ?? 'chat') !== 'bot')
 @php
     $ccEndpoint = route('command-center.ask');
     $ccCsrf = csrf_token();
@@ -669,7 +776,7 @@
 
         const meta = document.createElement('div');
         meta.className = 'cc-msg-meta';
-        meta.textContent = (role === 'user' ? 'You' : 'Command Center') + ' · ' + formatTimestamp();
+        meta.textContent = (role === 'user' ? 'You' : 'AI Chief of Staff') + ' · ' + formatTimestamp();
         row.appendChild(meta);
 
         threadEl.insertBefore(row, typingEl);
@@ -717,7 +824,7 @@
 
             const replyText = (data && (data.reply || data.message))
                 ? String(data.reply || data.message)
-                : 'Command Center could not process that request right now. Please try again.';
+                : 'AI Chief of Staff could not process that request right now. Please try again.';
 
             appendMessage('assistant', replyText, data ? data.whatsapp_action : null);
 
@@ -729,7 +836,7 @@
             typingEl.classList.remove('visible');
             appendMessage(
                 'assistant',
-                'Connection interrupted while reaching Command Center. Please check your connection and try again.',
+                'Connection interrupted while reaching AI Chief of Staff. Please check your connection and try again.',
                 null
             );
         } finally {
@@ -781,4 +888,5 @@
     });
 })();
 </script>
+@endif
 @endsection

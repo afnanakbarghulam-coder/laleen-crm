@@ -195,7 +195,8 @@ Route::middleware(['auth', 'active', 'portal-isolated'])->group(function () {
             ->whereNumber('idea')
             ->name('guide.ideas.convert');
     });
-    Route::middleware('module:command_center')->group(function () {
+    // ---- AI Chief of Staff (Command Center & @Laleen_bot) — Strict Admin-Only ----
+    Route::middleware('role:admin')->group(function () {
         Route::get('/command-center', [CommandCenterController::class, 'index'])->name('command-center.index');
         Route::get('/command-center/telemetry', [CommandCenterController::class, 'telemetry'])->name('command-center.telemetry');
         Route::post('/command-center/ask', [CommandCenterController::class, 'ask'])->middleware('throttle:20,1')->name('command-center.ask');
@@ -765,6 +766,7 @@ Route::middleware(['auth', 'active', 'portal-isolated'])->group(function () {
         Route::middleware('module:operations|kpis,edit')->post('/content-calendar/monthly/reels', [ContentCalendarController::class, 'storeReelItem'])->name('content-calendar.monthly.reels.store');
         Route::middleware('module:operations|kpis,edit')->patch('/content-calendar/monthly/reels/{reel}', [ContentCalendarController::class, 'updateReelItem'])->whereNumber('reel')->name('content-calendar.monthly.reels.update');
         Route::middleware('module:operations|kpis,edit')->delete('/content-calendar/monthly/reels/{reel}', [ContentCalendarController::class, 'destroyReelItem'])->whereNumber('reel')->name('content-calendar.monthly.reels.destroy');
+        Route::middleware(['role:admin', 'module:operations|kpis,edit'])->delete('/content-calendar/monthly/plan', [ContentCalendarController::class, 'destroyMonthlyPlan'])->name('content-calendar.monthly.plan.destroy');
         Route::middleware('module:operations|kpis,edit')->patch('/content-calendar/week-meta', [ContentCalendarController::class, 'updateWeekMeta'])->name('content-calendar.update-meta');
         Route::middleware('module:operations|kpis,edit')->patch('/content-calendar/daily-stories', [ContentCalendarController::class, 'updateDailyStories'])->name('content-calendar.daily-stories');
         Route::middleware('module:operations|kpis,edit')->post('/content-calendar/add-item', [ContentCalendarController::class, 'addDayItem'])->name('content-calendar.add-item');

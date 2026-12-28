@@ -1,5 +1,6 @@
 @php
     $viewer = auth()->user();
+    $isAdmin = $viewer !== null && $viewer->isAdmin();
     $canEdit = $viewer !== null
         && ($viewer->canEdit('operations') || $viewer->canEdit('kpis'))
         && ($viewer->isAdmin() || $viewer->isSocialMediaEditor() || ! $viewer->isSocialMediaAgent());
@@ -20,6 +21,34 @@
     $availableMonths = $mc['available_months'] ?? [];
     $isRituals = $activeBrand === \App\Support\ContentCalendarBrand::RITUALS;
     $todayBrandStr = \Carbon\Carbon::now($brandMeta['timezone'] ?? 'Asia/Qatar')->toDateString();
+
+    $activeMonthCarbon = \Carbon\Carbon::createFromFormat('Y-m', $mc['active_month']);
+    $activeMonthLabel = $activeMonthCarbon->format('M Y');
+    $activeMonthStart = $activeMonthCarbon->copy()->startOfMonth()->toDateString();
+    $activeMonthEnd = $activeMonthCarbon->copy()->endOfMonth()->toDateString();
+
+    $storyDates = collect($storyDays)->pluck('scheduled_date')->filter()->sort()->values();
+    $storiesRangeStart = $storyDates->first();
+    $storiesRangeEnd = $storyDates->last();
+    $storiesTotalSlots = array_sum(array_map(static fn (array $d): int => (int) ($d['total_slots'] ?? 0), $storyDays));
+    $storiesRangeLabel = ($storiesRangeStart && $storiesRangeEnd)
+        ? (\Carbon\Carbon::parse($storiesRangeStart)->format('j M') . ' – ' . \Carbon\Carbon::parse($storiesRangeEnd)->format('j M Y'))
+        : $activeMonthLabel;
+    $storiesInMonth = collect($storyDays)->filter(fn ($d) => substr((string) ($d['scheduled_date'] ?? ''), 0, 7) === $mc['active_month']);
+    $storiesInMonthDaysCount = $storiesInMonth->count();
+    $storiesInMonthSlotsCount = (int) $storiesInMonth->sum(fn ($d) => (int) ($d['total_slots'] ?? 0));
+    $storiesCrossesMonths = $storiesRangeStart && $storiesRangeEnd
+        && (substr($storiesRangeStart, 0, 7) !== substr($storiesRangeEnd, 0, 7) || substr($storiesRangeStart, 0, 7) !== $mc['active_month']);
+
+    $reelDates = collect($reels)->pluck('scheduled_date')->filter()->sort()->values();
+    $reelsRangeStart = $reelDates->first();
+    $reelsRangeEnd = $reelDates->last();
+    $reelsRangeLabel = ($reelsRangeStart && $reelsRangeEnd)
+        ? (\Carbon\Carbon::parse($reelsRangeStart)->format('j M') . ' – ' . \Carbon\Carbon::parse($reelsRangeEnd)->format('j M Y'))
+        : $activeMonthLabel;
+    $reelsInMonthCount = collect($reels)->filter(fn ($r) => substr((string) ($r['scheduled_date'] ?? ''), 0, 7) === $mc['active_month'])->count();
+    $reelsCrossesMonths = $reelsRangeStart && $reelsRangeEnd
+        && (substr($reelsRangeStart, 0, 7) !== substr($reelsRangeEnd, 0, 7) || substr($reelsRangeStart, 0, 7) !== $mc['active_month']);
 
     // Auto-expand Today if present in the Stories plan, otherwise Day 1 (index 0)
     $defaultExpandedDate = null;
@@ -97,6 +126,7 @@
      data-import-url="{{ route('kpi.content-calendar.pdf.import') }}"
      data-store-story-url="{{ route('kpi.content-calendar.monthly.stories.store') }}"
      data-store-reel-url="{{ route('kpi.content-calendar.monthly.reels.store') }}"
+     @if ($isAdmin) data-delete-plan-url="{{ route('kpi.content-calendar.monthly.plan.destroy') }}" @endif
      data-can-edit="{{ $canEdit ? '1' : '0' }}">
 
     {{-- ROW 1: CLEAN PAGE HEADER --}}
@@ -113,9 +143,6 @@
 
         <div class="mcc-header-actions">
             @if ($canEdit)
-                <button type="button" class="mcc-btn-primary" id="mccOpenPdfModalBtn">
-                    <i class="bx bx-upload"></i> + Upload Plan PDF
-                </button>
                 <button type="button" class="mcc-btn-ghost" id="mccOpenManualModalBtn">
                     <i class="bx bx-plus"></i> Add Item
                 </button>
@@ -324,7 +351,7 @@
                 @endif
             </section>
         @else
-            {{-- ROW 3: RITUALS PHASE FILTER (ONLY FOR RITUALS) + QUIET EXPAND/COLLAPSE TOGGLE --}}
+            {{-- ROW 3: RITUALS PHASE FILTER (OR RANGE SUMMARY) + INLINE TAB ACTIONS --}}
             <div class="mcc-subbar no-print">
                 <div class="mcc-phase-bar" id="mccPhaseFilterBar">
                     @if ($isRituals && ($phase1Count > 0 || $phase2Count > 0))
@@ -341,12 +368,45 @@
                                 Phase 2: Launch ({{ $phase2Count }})
                             </button>
                         @endif
+                    @else
+                        <span class="mcc-subbar-meta mcc-num">
+                            {{ count($storyDays) }} Days &middot; {{ $storiesTotalSlots }} Stories &middot; {{ $storiesRangeLabel }}
+                        </span>
                     @endif
                 </div>
 
-                <button type="button" class="mcc-text-btn" id="mccExpandCollapseAllBtn" data-expanded="0">
-                    Expand All
-                </button>
+                <div class="mcc-subbar-actions">
+                    <button type="button" class="mcc-text-btn" id="mccExpandCollapseAllBtn" data-expanded="0">
+                        Expand All
+                    </button>
+                    @if ($canEdit)
+                        <button type="button" class="mcc-btn-ghost mcc-btn-xs js-mcc-open-pdf-preset"
+                                data-preset-brand="{{ $activeBrand }}"
+                                data-preset-type="stories">
+                            <i class="bx bx-upload"></i> Upload / Update PDF
+                        </button>
+                    @endif
+                    @if ($isAdmin)
+                        <button type="button" class="mcc-btn-danger-ghost mcc-btn-xs js-mcc-open-delete-plan"
+                                data-delete-brand="{{ $activeBrand }}"
+                                data-delete-brand-label="{{ $brandMeta['label'] }}"
+                                data-delete-type="stories"
+                                data-delete-range-start="{{ $storiesRangeStart }}"
+                                data-delete-range-end="{{ $storiesRangeEnd }}"
+                                data-delete-range-label="{{ $storiesRangeLabel }}"
+                                data-delete-days-count="{{ count($storyDays) }}"
+                                data-delete-items-count="{{ $storiesTotalSlots }}"
+                                data-delete-month="{{ $mc['active_month'] }}"
+                                data-delete-month-label="{{ $activeMonthLabel }}"
+                                data-delete-month-start="{{ $activeMonthStart }}"
+                                data-delete-month-end="{{ $activeMonthEnd }}"
+                                data-delete-month-days="{{ $storiesInMonthDaysCount }}"
+                                data-delete-month-items="{{ $storiesInMonthSlotsCount }}"
+                                data-delete-crosses-months="{{ $storiesCrossesMonths ? '1' : '0' }}">
+                            <i class="bx bx-trash"></i> Delete Plan
+                        </button>
+                    @endif
+                </div>
             </div>
 
             <section class="mcc-list-surface" id="mccStoriesAccordion" aria-label="30-Day Stories Plan">
@@ -514,6 +574,42 @@
                 @endif
             </section>
         @else
+            <div class="mcc-subbar no-print">
+                <span class="mcc-subbar-meta mcc-num">
+                    {{ count($reels) }} {{ count($reels) === 1 ? 'Reel' : 'Reels' }} &middot; {{ $reelsRangeLabel }}
+                </span>
+
+                <div class="mcc-subbar-actions">
+                    @if ($canEdit)
+                        <button type="button" class="mcc-btn-ghost mcc-btn-xs js-mcc-open-pdf-preset"
+                                data-preset-brand="{{ $activeBrand }}"
+                                data-preset-type="reels">
+                            <i class="bx bx-upload"></i> Upload / Update PDF
+                        </button>
+                    @endif
+                    @if ($isAdmin)
+                        <button type="button" class="mcc-btn-danger-ghost mcc-btn-xs js-mcc-open-delete-plan"
+                                data-delete-brand="{{ $activeBrand }}"
+                                data-delete-brand-label="{{ $brandMeta['label'] }}"
+                                data-delete-type="reels"
+                                data-delete-range-start="{{ $reelsRangeStart }}"
+                                data-delete-range-end="{{ $reelsRangeEnd }}"
+                                data-delete-range-label="{{ $reelsRangeLabel }}"
+                                data-delete-days-count="{{ count($reels) }}"
+                                data-delete-items-count="{{ count($reels) }}"
+                                data-delete-month="{{ $mc['active_month'] }}"
+                                data-delete-month-label="{{ $activeMonthLabel }}"
+                                data-delete-month-start="{{ $activeMonthStart }}"
+                                data-delete-month-end="{{ $activeMonthEnd }}"
+                                data-delete-month-days="{{ $reelsInMonthCount }}"
+                                data-delete-month-items="{{ $reelsInMonthCount }}"
+                                data-delete-crosses-months="{{ $reelsCrossesMonths ? '1' : '0' }}">
+                            <i class="bx bx-trash"></i> Delete Plan
+                        </button>
+                    @endif
+                </div>
+            </div>
+
             <section class="mcc-list-surface" aria-label="30-Day Reels Plan">
                 @foreach ($reels as $reel)
                     @php
@@ -875,6 +971,52 @@
 </div>
 @endif
 
+@if ($isAdmin)
+{{-- =========================================================================
+     ADMIN-ONLY SCOPED DELETE CONTENT PLAN CONFIRMATION MODAL
+     ========================================================================= --}}
+<div class="mcc-modal-backdrop d-none no-print" id="mccDeletePlanModal" role="dialog" aria-modal="true" aria-labelledby="mccDeletePlanModalTitle">
+    <div class="mcc-modal-panel">
+        <div class="mcc-modal-head">
+            <div>
+                <h2 class="mcc-modal-title" id="mccDeletePlanModalTitle">Delete Content Plan</h2>
+                <p class="mcc-modal-sub" id="mccDeletePlanSubtitle">Confirm scoped removal for this brand and plan type.</p>
+            </div>
+            <button type="button" class="mcc-modal-close" id="mccCloseDeletePlanBtn" aria-label="Close">&times;</button>
+        </div>
+
+        <div class="mcc-modal-body">
+            <p class="mb-3" id="mccDeletePlanHeadline" style="font-size: 0.9rem; font-weight: 600; color: #f8efe6;"></p>
+
+            <div id="mccDeleteScopePicker" class="mb-3 d-none">
+                <span class="mcc-field-label">Select Deletion Scope</span>
+                <div class="mcc-radio-stack">
+                    <label class="mcc-radio-opt">
+                        <input type="radio" name="mcc_delete_scope" value="full_range" checked>
+                        <span id="mccDeleteScopeFullLabel">Full imported plan range</span>
+                    </label>
+                    <label class="mcc-radio-opt" id="mccDeleteScopeMonthWrap">
+                        <input type="radio" name="mcc_delete_scope" value="active_month" id="mccDeleteScopeMonthRadio">
+                        <span id="mccDeleteScopeMonthLabel">Selected month only</span>
+                    </label>
+                </div>
+            </div>
+
+            <p id="mccDeletePlanGuardNote" style="font-size: 0.78rem; color: #b8a29a; margin: 0;"></p>
+
+            <div class="mcc-alert-error d-none mt-3" id="mccDeletePlanError" role="alert"></div>
+
+            <div class="mcc-modal-foot">
+                <button type="button" class="mcc-btn-ghost" id="mccCancelDeletePlanBtn">Cancel</button>
+                <button type="button" class="mcc-btn-danger-solid" id="mccConfirmDeletePlanBtn">
+                    <i class="bx bx-trash"></i> Delete Plan
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+@endif
+
 <div class="mcc-toast no-print" id="mccToast" role="status" aria-live="polite"></div>
 
 <script type="application/json" id="mccDayDetailsPayload">@json($dayDetailsMap, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE)</script>
@@ -1118,6 +1260,53 @@
         padding: 2px 4px;
     }
     .mcc-text-btn:hover { color: #e5b8a8; }
+    .mcc-subbar-meta {
+        font-size: 0.78rem;
+        color: #9b857e;
+        font-weight: 500;
+    }
+    .mcc-subbar-actions {
+        display: inline-flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-left: auto;
+    }
+    .mcc-btn-danger-ghost {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        background: rgba(253, 164, 175, 0.06);
+        color: #fda4af;
+        border: 1px solid rgba(253, 164, 175, 0.28);
+        border-radius: 999px;
+        padding: 7px 14px;
+        font-size: 0.8rem;
+        font-weight: 600;
+        cursor: pointer;
+        text-decoration: none;
+        transition: border-color 0.16s ease, background 0.16s ease;
+    }
+    .mcc-btn-danger-ghost:hover {
+        border-color: rgba(253, 164, 175, 0.52);
+        background: rgba(253, 164, 175, 0.13);
+        color: #fecdd3;
+    }
+    .mcc-btn-danger-solid {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        background: linear-gradient(135deg, #f43f5e 0%, #be123c 100%);
+        color: #fff5f7;
+        border: none;
+        border-radius: 999px;
+        padding: 8px 16px;
+        font-size: 0.81rem;
+        font-weight: 700;
+        cursor: pointer;
+    }
+    .mcc-btn-danger-solid:disabled { opacity: 0.5; cursor: not-allowed; }
+    .mcc-btn-danger-ghost.mcc-btn-xs { padding: 4px 11px; font-size: 0.74rem; }
     .mcc-quick-months {
         display: inline-flex;
         align-items: center;
@@ -1898,6 +2087,7 @@
     const importUrl = root.dataset.importUrl;
     const storeStoryUrl = root.dataset.storeStoryUrl;
     const storeReelUrl = root.dataset.storeReelUrl;
+    const deletePlanUrl = root.dataset.deletePlanUrl;
 
     const SLOT_CYCLE = ['pending', 'ready', 'published'];
     const REEL_CYCLE = ['pending', 'edited', 'published'];
@@ -2381,8 +2571,6 @@
 
     function closePdfModal() { pdfModal?.classList.add('d-none'); }
 
-    // Default main header button to Auto-Detect (Recommended) for both Brand & Plan Type
-    document.getElementById('mccOpenPdfModalBtn')?.addEventListener('click', () => openPdfModal('', ''));
     document.querySelectorAll('.js-mcc-open-pdf-preset').forEach(btn => {
         btn.addEventListener('click', () => openPdfModal(btn.dataset.presetBrand || '', btn.dataset.presetType || ''));
     });
@@ -2502,9 +2690,10 @@
             const itemsCount = Number(data.items_count || 0);
             const isEmptyExtract = daysCount <= 0 || itemsCount <= 0;
 
-            const rangeLabel = (data.date_range_start && data.date_range_end)
-                ? `${data.date_range_start} → ${data.date_range_end}`
-                : 'Not detected';
+            const rangeLabel = data.date_range_label
+                || ((data.date_range_start && data.date_range_end)
+                    ? `${data.date_range_start} – ${data.date_range_end}`
+                    : 'Not detected');
             const planLabel = data.plan_type === 'reels' ? '30-Day Reels Plan' : '30-Day Stories Plan';
             const countLabel = data.plan_type === 'reels'
                 ? `${itemsCount} Reels`
@@ -2685,8 +2874,141 @@
         }
     });
 
+    @if ($isAdmin)
+    // Admin-only Scoped Delete Content Plan Modal
+    const deletePlanModal = document.getElementById('mccDeletePlanModal');
+    const deletePlanHeadline = document.getElementById('mccDeletePlanHeadline');
+    const deletePlanSubtitle = document.getElementById('mccDeletePlanSubtitle');
+    const deleteScopePicker = document.getElementById('mccDeleteScopePicker');
+    const deleteScopeFullLabel = document.getElementById('mccDeleteScopeFullLabel');
+    const deleteScopeMonthLabel = document.getElementById('mccDeleteScopeMonthLabel');
+    const deleteScopeMonthRadio = document.getElementById('mccDeleteScopeMonthRadio');
+    const deleteScopeMonthWrap = document.getElementById('mccDeleteScopeMonthWrap');
+    const deletePlanGuardNote = document.getElementById('mccDeletePlanGuardNote');
+    const deletePlanError = document.getElementById('mccDeletePlanError');
+    const confirmDeletePlanBtn = document.getElementById('mccConfirmDeletePlanBtn');
+    let activeDeletePayload = null;
+
+    function openDeletePlanModal(btn) {
+        if (!deletePlanModal || !btn) return;
+        const brand = btn.dataset.deleteBrand || activeBrand;
+        const brandLabel = btn.dataset.deleteBrandLabel || root.dataset.brandLabel || 'Selected Brand';
+        const planType = btn.dataset.deleteType === 'reels' ? 'reels' : 'stories';
+        const rangeStart = btn.dataset.deleteRangeStart || '';
+        const rangeEnd = btn.dataset.deleteRangeEnd || '';
+        const rangeLabel = btn.dataset.deleteRangeLabel || btn.dataset.deleteMonthLabel || '';
+        const daysCount = Number(btn.dataset.deleteDaysCount || 0);
+        const itemsCount = Number(btn.dataset.deleteItemsCount || 0);
+        const month = btn.dataset.deleteMonth || root.dataset.activeMonth || '';
+        const monthLabel = btn.dataset.deleteMonthLabel || month;
+        const monthStart = btn.dataset.deleteMonthStart || '';
+        const monthEnd = btn.dataset.deleteMonthEnd || '';
+        const monthDays = Number(btn.dataset.deleteMonthDays || 0);
+        const monthItems = Number(btn.dataset.deleteMonthItems || 0);
+        const crossesMonths = btn.dataset.deleteCrossesMonths === '1';
+
+        activeDeletePayload = {
+            brand, brandLabel, planType, rangeStart, rangeEnd, rangeLabel,
+            month, monthLabel, monthStart, monthEnd, crossesMonths,
+        };
+
+        const typeTitle = planType === 'reels' ? 'Reels' : '30-day Stories';
+        const otherType = planType === 'reels' ? 'Stories' : 'Reels';
+        if (deletePlanSubtitle) {
+            deletePlanSubtitle.textContent = `${brandLabel} · ${planType === 'reels' ? 'Reels Plan' : 'Stories Plan'}`;
+        }
+        if (deletePlanHeadline) {
+            deletePlanHeadline.textContent = crossesMonths
+                ? `Delete ${typeTitle} for ${brandLabel} (${rangeLabel})?`
+                : `Delete all ${planType === 'reels' ? `${itemsCount} Reels` : `${daysCount}-day Stories (${itemsCount} slots)`} for ${brandLabel} (${monthLabel})?`;
+        }
+        if (deleteScopePicker) {
+            deleteScopePicker.classList.toggle('d-none', !crossesMonths);
+            const fullRadio = deleteScopePicker.querySelector('input[value="full_range"]');
+            if (fullRadio) fullRadio.checked = true;
+            if (deleteScopeFullLabel) {
+                deleteScopeFullLabel.innerHTML = `<strong>Full plan (${escapeHtml(rangeLabel)})</strong> — ${planType === 'reels' ? `${itemsCount} reels` : `${daysCount} days / ${itemsCount} stories`}`;
+            }
+            if (deleteScopeMonthLabel) {
+                deleteScopeMonthLabel.innerHTML = `<strong>${escapeHtml(monthLabel)} only</strong> — ${planType === 'reels' ? `${monthItems} reels` : `${monthDays} days / ${monthItems} stories`}`;
+            }
+            if (deleteScopeMonthRadio && deleteScopeMonthWrap) {
+                const emptyMonth = monthItems <= 0;
+                deleteScopeMonthRadio.disabled = emptyMonth;
+                deleteScopeMonthWrap.style.opacity = emptyMonth ? '0.45' : '1';
+            }
+        }
+        if (deletePlanGuardNote) {
+            deletePlanGuardNote.textContent = `Only ${planType === 'reels' ? 'Reels' : 'Stories'} for ${brandLabel} in the chosen date range will be deleted. ${otherType} and the other brand will remain untouched.`;
+        }
+        deletePlanError?.classList.add('d-none');
+        if (confirmDeletePlanBtn) {
+            confirmDeletePlanBtn.disabled = false;
+            confirmDeletePlanBtn.innerHTML = '<i class="bx bx-trash"></i> Delete Plan';
+        }
+        deletePlanModal.classList.remove('d-none');
+    }
+
+    function closeDeletePlanModal() { deletePlanModal?.classList.add('d-none'); }
+
+    document.querySelectorAll('.js-mcc-open-delete-plan').forEach(btn => {
+        btn.addEventListener('click', () => openDeletePlanModal(btn));
+    });
+    document.getElementById('mccCloseDeletePlanBtn')?.addEventListener('click', closeDeletePlanModal);
+    document.getElementById('mccCancelDeletePlanBtn')?.addEventListener('click', closeDeletePlanModal);
+    deletePlanModal?.addEventListener('click', (e) => { if (e.target === deletePlanModal) closeDeletePlanModal(); });
+
+    confirmDeletePlanBtn?.addEventListener('click', async () => {
+        if (!activeDeletePayload || !deletePlanUrl) return;
+        const selectedScope = activeDeletePayload.crossesMonths
+            ? (document.querySelector('input[name="mcc_delete_scope"]:checked')?.value || 'full_range')
+            : 'full_range';
+
+        const body = {
+            brand: activeDeletePayload.brand,
+            plan_type: activeDeletePayload.planType,
+            month: activeDeletePayload.month,
+            date_from: selectedScope === 'active_month' ? activeDeletePayload.monthStart : activeDeletePayload.rangeStart,
+            date_to: selectedScope === 'active_month' ? activeDeletePayload.monthEnd : activeDeletePayload.rangeEnd,
+        };
+
+        deletePlanError?.classList.add('d-none');
+        confirmDeletePlanBtn.disabled = true;
+        confirmDeletePlanBtn.textContent = 'Deleting...';
+
+        try {
+            const res = await fetch(deletePlanUrl, {
+                method: 'DELETE',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Accept': 'application/json',
+                    'X-CSRF-TOKEN': csrfToken,
+                    'X-Requested-With': 'XMLHttpRequest',
+                },
+                body: JSON.stringify(body),
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok || !data.ok) {
+                throw new Error(data.message || 'Unable to delete content plan.');
+            }
+            showToast(data.message || 'Content plan deleted.');
+            window.location.href = data.redirect_url || window.location.href;
+        } catch (err) {
+            if (deletePlanError) {
+                deletePlanError.textContent = err?.message || 'Unable to delete content plan.';
+                deletePlanError.classList.remove('d-none');
+            }
+            confirmDeletePlanBtn.disabled = false;
+            confirmDeletePlanBtn.innerHTML = '<i class="bx bx-trash"></i> Delete Plan';
+        }
+    });
+    @endif
+
     document.addEventListener('keydown', (e) => {
         if (e.key !== 'Escape') return;
+        @if ($isAdmin)
+        if (deletePlanModal && !deletePlanModal.classList.contains('d-none')) { closeDeletePlanModal(); return; }
+        @endif
         if (pdfModal && !pdfModal.classList.contains('d-none')) { closePdfModal(); return; }
         if (manualModal && !manualModal.classList.contains('d-none')) { closeManualModal(); return; }
         if (drawer?.classList.contains('is-open')) closeDayDrawer();

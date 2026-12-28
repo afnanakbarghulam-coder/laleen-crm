@@ -76,11 +76,12 @@ class CommandCenterFridayTest extends TestCase
         $response = $this->actingAs($this->admin)->get(route('command-center.index'));
 
         $response->assertOk();
+        $response->assertSee('AI Chief of Staff');
         $response->assertSee('Command Center');
         $response->assertSee('Clear Chat');
         $response->assertSee("Today's Leads Summary", false);
         $response->assertSee('Pending Ops Actions');
-        $response->assertSee('Ask Command Center anything about leads, bookings, ops, or staff...');
+        $response->assertSee('Ask AI Chief of Staff anything about leads, bookings, ops, or staff...');
         $response->assertDontSee('TAP ORB TO START LIVE CONVERSATION');
         $response->assertDontSee('bx-microphone');
 

@@ -1941,6 +1941,7 @@ class ContentCalendarController extends Controller
             'start_year' => $parsed['start_year'],
             'date_range_start' => $parsed['date_range_start'],
             'date_range_end' => $parsed['date_range_end'],
+            'date_range_label' => $parsed['date_range_label'] ?? null,
             'days_count' => $parsed['days_count'],
             'items_count' => $parsed['items_count'],
             'duplicates_skipped' => $parsed['duplicates_skipped'],
@@ -2528,6 +2529,121 @@ class ContentCalendarController extends Controller
             'ok' => true,
             'deleted_id' => $deletedId,
             'message' => 'Reel removed.',
+        ]);
+    }
+
+    /**
+     * Admin-only scoped deletion of a brand's Stories OR Reels plan for a given month or date range.
+     * Strictly isolated by `brand`, `plan_type`, and `[date_from..date_to]` so other brands and plan types are never touched.
+     */
+    public function destroyMonthlyPlan(Request $request)
+    {
+        abort_unless(
+            $request->user()?->isAdmin(),
+            403,
+            'Only administrators can delete a monthly content plan.'
+        );
+
+        $validated = $request->validate([
+            'brand' => ['required', Rule::in(ContentCalendarBrand::keys())],
+            'plan_type' => ['required', Rule::in([ContentCalendarBrand::PLAN_STORIES, ContentCalendarBrand::PLAN_REELS])],
+            'month' => ['nullable', 'regex:/^\d{4}-\d{2}$/'],
+            'date_from' => ['nullable', 'date'],
+            'date_to' => ['nullable', 'date', 'after_or_equal:date_from'],
+        ]);
+
+        $brand = $validated['brand'];
+        $planType = $validated['plan_type'];
+        $activeMonth = $validated['month'] ?? null;
+
+        if (! empty($validated['date_from']) && ! empty($validated['date_to'])) {
+            $startStr = Carbon::parse($validated['date_from'])->toDateString();
+            $endStr = Carbon::parse($validated['date_to'])->toDateString();
+        } elseif (! empty($activeMonth)) {
+            $monthCarbon = Carbon::createFromFormat('Y-m', $activeMonth)->startOfMonth();
+            $startStr = $monthCarbon->copy()->startOfMonth()->toDateString();
+            $endStr = $monthCarbon->copy()->endOfMonth()->toDateString();
+        } else {
+            return response()->json([
+                'ok' => false,
+                'message' => 'A valid month or date range is required to delete a content plan.',
+            ], 422);
+        }
+
+        $deletedDays = 0;
+        $deletedItems = 0;
+
+        DB::transaction(function () use ($brand, $planType, $startStr, $endStr, &$deletedDays, &$deletedItems): void {
+            if ($planType === ContentCalendarBrand::PLAN_STORIES) {
+                $dayIds = Schema::hasTable('monthly_story_days')
+                    ? MonthlyStoryDay::where('brand', $brand)
+                        ->whereDate('scheduled_date', '>=', $startStr)
+                        ->whereDate('scheduled_date', '<=', $endStr)
+                        ->pluck('id')
+                        ->all()
+                    : [];
+
+                if (Schema::hasTable('monthly_story_slots')) {
+                    $deletedItems = MonthlyStorySlot::where('brand', $brand)
+                        ->where(function ($q) use ($startStr, $endStr, $dayIds): void {
+                            $q->where(function ($dq) use ($startStr, $endStr): void {
+                                $dq->whereDate('scheduled_date', '>=', $startStr)
+                                    ->whereDate('scheduled_date', '<=', $endStr);
+                            });
+                            if (! empty($dayIds)) {
+                                $q->orWhereIn('monthly_story_day_id', $dayIds);
+                            }
+                        })
+                        ->delete();
+                }
+
+                if (! empty($dayIds)) {
+                    $deletedDays = MonthlyStoryDay::where('brand', $brand)
+                        ->whereIn('id', $dayIds)
+                        ->delete();
+                }
+
+                if (Schema::hasTable('content_plan_imports') && MonthlyStoryDay::where('brand', $brand)->count() === 0) {
+                    ContentPlanImport::where('brand', $brand)
+                        ->where('plan_type', ContentCalendarBrand::PLAN_STORIES)
+                        ->delete();
+                }
+            } else {
+                if (Schema::hasTable('monthly_reel_items')) {
+                    $deletedItems = MonthlyReelItem::where('brand', $brand)
+                        ->whereDate('scheduled_date', '>=', $startStr)
+                        ->whereDate('scheduled_date', '<=', $endStr)
+                        ->delete();
+                    $deletedDays = $deletedItems;
+                }
+
+                if (Schema::hasTable('content_plan_imports') && MonthlyReelItem::where('brand', $brand)->count() === 0) {
+                    ContentPlanImport::where('brand', $brand)
+                        ->where('plan_type', ContentCalendarBrand::PLAN_REELS)
+                        ->delete();
+                }
+            }
+        });
+
+        $brandLabel = ContentCalendarBrand::label($brand);
+        $planLabel = $planType === ContentCalendarBrand::PLAN_REELS ? 'Reels' : 'Stories';
+        $rangePretty = Carbon::parse($startStr)->format('j M Y') . ' – ' . Carbon::parse($endStr)->format('j M Y');
+        $targetMonth = $activeMonth ?: substr($startStr, 0, 7);
+
+        return response()->json([
+            'ok' => true,
+            'brand' => $brand,
+            'plan_type' => $planType,
+            'date_from' => $startStr,
+            'date_to' => $endStr,
+            'deleted_days' => $deletedDays,
+            'deleted_items' => $deletedItems,
+            'message' => "Deleted {$deletedItems} {$planLabel} for {$brandLabel} ({$rangePretty}).",
+            'redirect_url' => route('kpi.content-calendar.index', [
+                'brand' => $brand,
+                'month' => $targetMonth,
+                'tab' => $planType === ContentCalendarBrand::PLAN_REELS ? 'reels' : 'stories',
+            ]),
         ]);
     }
 

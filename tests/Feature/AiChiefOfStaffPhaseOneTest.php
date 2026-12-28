@@ -747,22 +747,68 @@ class AiChiefOfStaffPhaseOneTest extends TestCase
             ->expectsOutputToContain('Telegram webhook registered successfully')
             ->assertExitCode(0);
 
-        // Non-admin blocked with 403 on /admin/ai-ea
-        $this->actingAs($this->chatAgent)
-            ->get(route('admin.ai-ea.index'))
-            ->assertForbidden();
+        // Strict Admin-only RBAC across ALL Command Center & admin/ai-ea routes + sidebar visibility
+        $branchManager = User::factory()->create([
+            'name' => 'Branch Manager',
+            'email' => 'branch.mgr@laleen.qa',
+            'role' => 'manager',
+            'is_active' => true,
+            'permissions' => ['dashboard' => 'view', 'command_center' => 'edit'],
+        ]);
 
-        // Admin renders /admin/ai-ea cleanly
+        $existingMap = AiEaStaffMapping::create([
+            'name' => 'Temp Map',
+            'role' => 'chat_agent',
+            'active' => true,
+        ]);
+
+        foreach ([$this->chatAgent, $branchManager] as $nonAdmin) {
+            // Non-admin dashboard sidebar NEVER shows AI Chief of Staff or /command-center or /admin/ai-ea
+            $this->actingAs($nonAdmin)
+                ->get(route('dashboard'))
+                ->assertDontSee(route('command-center.index'), false)
+                ->assertDontSee(route('admin.ai-ea.index'), false)
+                ->assertDontSee('AI Chief of Staff');
+
+            // All Command Center routes return 403
+            $this->actingAs($nonAdmin)->get(route('command-center.index'))->assertForbidden();
+            $this->actingAs($nonAdmin)->get(route('command-center.index', ['tab' => 'bot']))->assertForbidden();
+            $this->actingAs($nonAdmin)->getJson(route('command-center.telemetry'))->assertForbidden();
+            $this->actingAs($nonAdmin)->postJson(route('command-center.ask'), ['prompt' => 'Status'])->assertForbidden();
+
+            // All admin/ai-ea routes (GET, PUT, POST, DELETE) return 403
+            $this->actingAs($nonAdmin)->get(route('admin.ai-ea.index'))->assertForbidden();
+            $this->actingAs($nonAdmin)->put(route('admin.ai-ea.config.update'), ['owner_chat_id' => 1])->assertForbidden();
+            $this->actingAs($nonAdmin)->post(route('admin.ai-ea.mappings.store'), ['name' => 'X', 'role' => 'chat_agent'])->assertForbidden();
+            $this->actingAs($nonAdmin)->put(route('admin.ai-ea.mappings.update', $existingMap), ['name' => 'X', 'role' => 'chat_agent'])->assertForbidden();
+            $this->actingAs($nonAdmin)->delete(route('admin.ai-ea.mappings.destroy', $existingMap))->assertForbidden();
+            $this->actingAs($nonAdmin)->post(route('admin.ai-ea.mappings.seed-defaults'))->assertForbidden();
+            $this->actingAs($nonAdmin)->post(route('admin.ai-ea.test-brief'))->assertForbidden();
+            $this->actingAs($nonAdmin)->post(route('admin.ai-ea.set-webhook'), ['webhook_url' => 'https://example.com'])->assertForbidden();
+        }
+        $existingMap->delete();
+
+        // Admin GET /admin/ai-ea cleanly redirects straight into unified AI Chief of Staff @Laleen_bot Console tab
         $this->actingAs($this->admin)
             ->get(route('admin.ai-ea.index'))
+            ->assertRedirect(route('command-center.index', ['tab' => 'bot']));
+
+        // Admin renders unified AI Chief of Staff page (Bot Console tab) cleanly with single sidebar link (no duplicate BOT link)
+        $botTabResp = $this->actingAs($this->admin)
+            ->get(route('command-center.index', ['tab' => 'bot']))
             ->assertOk()
             ->assertSee('AI Chief of Staff')
+            ->assertSee('@Laleen_bot Console')
             ->assertSee('@Laleen_bot')
             ->assertSee('Send Test Brief to Owner DM')
             ->assertSee('Staff Telegram Mappings')
-            ->assertSee('Recent AI Chief of Staff Logs');
+            ->assertSee('Recent AI Chief of Staff Logs')
+            ->assertDontSee('href="' . route('admin.ai-ea.index') . '"', false);
 
-        // Admin updates bindings
+        // Sidebar link exists pointing to unified /command-center
+        $botTabResp->assertSee('href="' . route('command-center.index') . '"', false);
+
+        // Admin updates bindings -> redirects back to unified @Laleen_bot Console tab
         $this->actingAs($this->admin)
             ->put(route('admin.ai-ea.config.update'), [
                 'owner_chat_id' => 7770001,
@@ -776,7 +822,7 @@ class AiChiefOfStaffPhaseOneTest extends TestCase
                     'escalations' => 15,
                 ],
             ])
-            ->assertRedirect(route('admin.ai-ea.index'));
+            ->assertRedirect(route('command-center.index', ['tab' => 'bot']));
 
         $this->assertSame(7770001, TelegramConfig::current()->owner_chat_id);
         $this->assertSame(14, TelegramConfig::current()->topicThreadId('content_offers'));
@@ -784,7 +830,7 @@ class AiChiefOfStaffPhaseOneTest extends TestCase
         // Admin loads default roster (Afnan as social_editor, Laden, Zoya, Areeba, B2B Partner) + edits Afnan
         $this->actingAs($this->admin)
             ->post(route('admin.ai-ea.mappings.seed-defaults'))
-            ->assertRedirect(route('admin.ai-ea.index'));
+            ->assertRedirect(route('command-center.index', ['tab' => 'bot']));
 
         $this->assertNull(AiEaStaffMapping::where('name', 'Sana')->first());
         $afnan = AiEaStaffMapping::where('name', 'Afnan')->where('role', 'social_editor')->firstOrFail();
@@ -796,7 +842,7 @@ class AiChiefOfStaffPhaseOneTest extends TestCase
                 'telegram_username' => '@afnan_owner',
                 'active' => 1,
             ])
-            ->assertRedirect(route('admin.ai-ea.index'));
+            ->assertRedirect(route('command-center.index', ['tab' => 'bot']));
 
         $this->assertSame(7770001, $afnan->fresh()->telegram_user_id);
         $this->assertSame('afnan_owner', $afnan->fresh()->telegram_username);
@@ -804,7 +850,7 @@ class AiChiefOfStaffPhaseOneTest extends TestCase
         // Admin clicks Send Test Brief to Owner DM
         $this->actingAs($this->admin)
             ->post(route('admin.ai-ea.test-brief'), ['brief_type' => 'morning'])
-            ->assertRedirect(route('admin.ai-ea.index'))
+            ->assertRedirect(route('command-center.index', ['tab' => 'bot']))
             ->assertSessionHas('success');
 
         Http::assertSent(fn (HttpClientRequest $req) => str_contains($req->url(), '/sendMessage')

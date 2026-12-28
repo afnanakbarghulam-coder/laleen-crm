@@ -272,6 +272,300 @@ HTML;
         $this->assertSame('Bridal Glam', $reels[4]->cover_lockup_title);
     }
 
+    public function test_salon_five_column_portrait_reel_moodboard_pdf_with_3_line_dates_and_section_4_locked_covers(): void
+    {
+        // Exact production 5-column portrait layout matching
+        // "Laleen Beauty Salon — Reel Content Plan & Editorial Moodboard (1).pdf":
+        //   - 5 columns: Day & Date | Pillar & Service | 0-3s Hook | Core Concept, Asset & Caption | DM CTA
+        //   - 3-line stacked Day & Date cells: D1 / Fri, 25 / Dec (through D4 / Mon, 28 / Dec)
+        //   - Wrapped asset filenames & GIVEAW\nAY CTA
+        //   - Section "3. Editorial Moodboard" before "4. Locked Cover Schedule"
+        //   - Page 5 "4. Locked Cover Schedule" with missing spaces: D125 Dec, D2 26 Dec, D327 Dec, D428 Dec
+        $html = <<<'HTML'
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  @page { margin: 18px; }
+  body { font-family: DejaVu Sans, sans-serif; font-size: 8px; color: #111; }
+  h2 { font-size: 11px; margin: 8px 0 4px; }
+  table { width: 100%; border-collapse: collapse; table-layout: fixed; margin-bottom: 10px; }
+  th, td { border: 1px solid #ccc; padding: 4px; vertical-align: top; word-wrap: break-word; }
+  th { background: #eee; font-weight: bold; text-align: left; }
+  .page-break { page-break-before: always; }
+</style>
+</head>
+<body>
+  <h2>LALEEN BEAUTY SALON — Reel Content Plan &amp; Editorial Moodboard (Dec 2026)</h2>
+  <p>Branches: Old Airport &amp; Al Wakrah · Doha, Qatar · Locked 4-Day Holiday Window (25 Dec – 28 Dec 2026)</p>
+
+  <h2>2. Finalized Reel Calendar</h2>
+  <table>
+    <thead>
+      <tr>
+        <th style="width:11%;">Day &amp; Date</th>
+        <th style="width:17%;">Pillar &amp; Service</th>
+        <th style="width:20%;">0-3s Hook</th>
+        <th style="width:39%;">Core Concept, Asset &amp; Caption</th>
+        <th style="width:13%;">DM CTA</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>D1<br>Fri, 25<br>Dec</td>
+        <td>Transformation<br>Caramel Lob</td>
+        <td>V: Slow motion caramel lob reveal<br>T: Doha's glossiest caramel lob</td>
+        <td>Core Concept: High-gloss caramel lob cut &amp; tone in Old Airport.<br>Asset: ultimate_transformation_mas<br>ter_60fps.mp4<br>Caption: Ready for effortless winter shine? Book at Old Airport today. #LaleenBeautySalon #DohaHair</td>
+        <td>DM "CARAMEL"</td>
+      </tr>
+      <tr>
+        <td>D2<br>Sat, 26<br>Dec</td>
+        <td>Giveaway<br>Win 500 QAR</td>
+        <td>V: Rose-gold luxury voucher reveal<br>T: Win 500 QAR at Laleen</td>
+        <td>Core Concept: Holiday giveaway across both branches.<br>Asset: laleen_giveaway_master_60fp<br>s.mp4<br>Caption: Tag two friends &amp; win 500 QAR across Old Airport &amp; Al Wakrah! #LaleenGiveaway #QatarSalons</td>
+        <td>DM "GIVEAW<br>AY"</td>
+      </tr>
+      <tr>
+        <td>D3<br>Sun, 27<br>Dec</td>
+        <td>Education<br>Self-Care Ritual</td>
+        <td>V: Calm stylist scalp ritual shot<br>T: Why monthly self-care matters</td>
+        <td>Core Concept: Educational scalp &amp; wellness reset in Al Wakrah.<br>Asset: 00_FINAL_INSPIRE_MAKEUP_REA<br>DY.mp4<br>Caption: True radiance starts with consistent self-care. #SelfCareDoha #AlWakrah</td>
+        <td>DM "SELFCARE"</td>
+      </tr>
+      <tr>
+        <td>D4<br>Mon, 28<br>Dec</td>
+        <td>Transformation<br>Bridal Glam</td>
+        <td>V: Soft bare-to-bridal glam transition<br>T: Timeless Doha bridal glam</td>
+        <td>Core Concept: Signature bridal makeup showcase for both branches.<br>Asset: makeup_transformation_maste<br>r_60fps.mp4<br>Caption: Reserve your 2027 bridal trial with our master artists. #DohaBridal #LaleenBeautySalon</td>
+        <td>DM "BRIDAL"</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2>3. Editorial Moodboard</h2>
+  <p>Warm champagne lighting, editorial typography, clean luxury framing across all covers.</p>
+
+  <div class="page-break"></div>
+  <h2>4. Locked Cover Schedule</h2>
+  <table>
+    <thead>
+      <tr>
+        <th style="width:18%;">Day &amp; Date</th>
+        <th style="width:46%;">Recommended Cover Image</th>
+        <th style="width:36%;">Final IG Cover Lockup</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>D125 Dec</td>
+        <td>Close-up caramel gloss lob waves in studio lighting</td>
+        <td>TRANSFORMATION / Caramel Lob</td>
+      </tr>
+      <tr>
+        <td>D2 26 Dec</td>
+        <td>Gold 500 QAR voucher flatlay on warm linen</td>
+        <td>GIVEAWAY / Win 500 QAR</td>
+      </tr>
+      <tr>
+        <td>D327 Dec</td>
+        <td>Serene editorial scalp self-care portrait frame</td>
+        <td>EDUCATION / Self-Care</td>
+      </tr>
+      <tr>
+        <td>D428 Dec</td>
+        <td>Luminous soft-glam bride close-up in chandelier glow</td>
+        <td>TRANSFORMATION / Bridal Glam</td>
+      </tr>
+    </tbody>
+  </table>
+</body>
+</html>
+HTML;
+
+        $pdfUpload = $this->makeHtmlPdfUpload(
+            'Laleen Beauty Salon — Reel Content Plan & Editorial Moodboard (1).pdf',
+            $html,
+            'a4',
+            'portrait'
+        );
+
+        $analyze = $this->actingAs($this->superAdmin)
+            ->post(route('kpi.content-calendar.pdf.analyze'), [
+                'plan_pdf' => $pdfUpload,
+            ], ['Accept' => 'application/json'])
+            ->assertOk()
+            ->assertJsonPath('ok', true)
+            ->assertJsonPath('brand', ContentCalendarBrand::SALON)
+            ->assertJsonPath('plan_type', ContentCalendarBrand::PLAN_REELS)
+            ->assertJsonPath('days_count', 4)
+            ->assertJsonPath('items_count', 4)
+            ->assertJsonPath('date_range_start', '2026-12-25')
+            ->assertJsonPath('date_range_end', '2026-12-28')
+            ->assertJsonPath('date_range_label', '25 Dec 2026 – 28 Dec 2026');
+
+        // Apply to calendar and verify all 4 Reels + Cover Lockups persisted accurately
+        $this->actingAs($this->superAdmin)
+            ->postJson(route('kpi.content-calendar.pdf.import'), [
+                'preview_token' => $analyze->json('preview_token'),
+                'import_mode' => 'replace',
+            ])
+            ->assertOk()
+            ->assertJsonPath('days_imported', 4)
+            ->assertJsonPath('items_imported', 4);
+
+        $reels = MonthlyReelItem::where('brand', ContentCalendarBrand::SALON)
+            ->orderBy('day_number')
+            ->get()
+            ->keyBy('day_number');
+
+        $this->assertCount(4, $reels);
+
+        // Exact dates (no rejection for 4-day locked window)
+        $this->assertSame('2026-12-25', substr((string) $reels[1]->scheduled_date, 0, 10));
+        $this->assertSame('2026-12-26', substr((string) $reels[2]->scheduled_date, 0, 10));
+        $this->assertSame('2026-12-27', substr((string) $reels[3]->scheduled_date, 0, 10));
+        $this->assertSame('2026-12-28', substr((string) $reels[4]->scheduled_date, 0, 10));
+
+        // Pillars & Topics
+        $this->assertSame('Transformation', $reels[1]->pillar);
+        $this->assertSame('Caramel Lob', $reels[1]->service_or_topic);
+        $this->assertSame('Giveaway', $reels[2]->pillar);
+        $this->assertSame('Education', $reels[3]->pillar);
+        $this->assertSame('Transformation', $reels[4]->pillar);
+        $this->assertSame('Bridal Glam', $reels[4]->service_or_topic);
+
+        // Assets, Captions & Hashtags extracted cleanly from combined Column 4 ("Core Concept, Asset & Caption")
+        $this->assertSame('ultimate_transformation_master_60fps.mp4', $reels[1]->asset_filename);
+        $this->assertSame('laleen_giveaway_master_60fps.mp4', $reels[2]->asset_filename);
+        $this->assertSame('00_FINAL_INSPIRE_MAKEUP_READY.mp4', $reels[3]->asset_filename);
+        $this->assertSame('makeup_transformation_master_60fps.mp4', $reels[4]->asset_filename);
+        $this->assertStringContainsString('effortless winter shine', (string) $reels[1]->caption);
+        $this->assertStringContainsString('#LaleenBeautySalon', (string) $reels[1]->hashtags);
+        $this->assertStringContainsString('Tag two friends', (string) $reels[2]->caption);
+
+        // Rejoined DM CTA ("GIVEAW\nAY" -> "GIVEAWAY")
+        $this->assertStringContainsString('GIVEAWAY', (string) $reels[2]->dm_cta);
+        $this->assertStringNotContainsString('GIVEAW AY', (string) $reels[2]->dm_cta);
+        $this->assertStringContainsString('BRIDAL', (string) $reels[4]->dm_cta);
+
+        // All 4 Locked Cover Schedule lockups merged cleanly (including D125 Dec, D2 26 Dec, D327 Dec, D428 Dec)
+        $this->assertSame('TRANSFORMATION', $reels[1]->cover_lockup_category);
+        $this->assertSame('Caramel Lob', $reels[1]->cover_lockup_title);
+        $this->assertStringContainsString('caramel gloss lob', (string) $reels[1]->cover_image_notes);
+
+        $this->assertSame('GIVEAWAY', $reels[2]->cover_lockup_category);
+        $this->assertSame('Win 500 QAR', $reels[2]->cover_lockup_title);
+
+        $this->assertSame('EDUCATION', $reels[3]->cover_lockup_category);
+        $this->assertSame('Self-Care', $reels[3]->cover_lockup_title);
+
+        $this->assertSame('TRANSFORMATION', $reels[4]->cover_lockup_category);
+        $this->assertSame('Bridal Glam', $reels[4]->cover_lockup_title);
+
+        // Direct coordinate-orientation regression: negative descending Y coordinates (e.g. Chrome/Skia export)
+        // must NEVER invert upside-down and drop all rows above the header
+        $parser = app(ContentPlanPdfParser::class);
+        $negYPage1 = [
+            ['x' => 36.0, 'y' => -40.0, 'text' => 'LALEEN BEAUTY SALON — Reel Content Plan (Dec 2026)'],
+            ['x' => 36.0, 'y' => -80.0, 'text' => 'Day & Date'],
+            ['x' => 96.0, 'y' => -80.0, 'text' => 'Pillar & Service'],
+            ['x' => 185.0, 'y' => -80.0, 'text' => '0-3s Hook'],
+            ['x' => 295.0, 'y' => -80.0, 'text' => 'Core Concept, Asset & Caption'],
+            ['x' => 495.0, 'y' => -80.0, 'text' => 'DM CTA'],
+            // D1 wrapped across 3 vertical lines in Col 0
+            ['x' => 36.0, 'y' => -110.0, 'text' => 'D1'],
+            ['x' => 96.0, 'y' => -110.0, 'text' => 'Transformation'],
+            ['x' => 185.0, 'y' => -110.0, 'text' => 'V: Caramel waves'],
+            ['x' => 295.0, 'y' => -110.0, 'text' => 'Asset: ultimate_transformation_mas'],
+            ['x' => 495.0, 'y' => -110.0, 'text' => 'DM "GIVEAW'],
+            ['x' => 36.0, 'y' => -124.0, 'text' => 'Fri, 25'],
+            ['x' => 96.0, 'y' => -124.0, 'text' => 'Caramel Lob'],
+            ['x' => 185.0, 'y' => -124.0, 'text' => 'T: Glossy Doha lob'],
+            ['x' => 295.0, 'y' => -124.0, 'text' => 'ter_60fps.mp4'],
+            ['x' => 495.0, 'y' => -124.0, 'text' => 'AY"'],
+            ['x' => 36.0, 'y' => -138.0, 'text' => 'Dec'],
+            ['x' => 295.0, 'y' => -138.0, 'text' => 'Caption: Winter gloss at Old Airport #DohaHair'],
+            // D2 wrapped across 3 vertical lines in Col 0
+            ['x' => 36.0, 'y' => -170.0, 'text' => 'D2'],
+            ['x' => 96.0, 'y' => -170.0, 'text' => 'Giveaway'],
+            ['x' => 185.0, 'y' => -170.0, 'text' => 'V: Gold voucher'],
+            ['x' => 295.0, 'y' => -170.0, 'text' => 'Asset: laleen_giveaway_master_60fps.mp4'],
+            ['x' => 495.0, 'y' => -170.0, 'text' => 'DM "WIN"'],
+            ['x' => 36.0, 'y' => -184.0, 'text' => 'Sat, 26'],
+            ['x' => 96.0, 'y' => -184.0, 'text' => 'Win 500 QAR'],
+            ['x' => 295.0, 'y' => -184.0, 'text' => 'Caption: Win 500 QAR glam! #LaleenGiveaway'],
+            ['x' => 36.0, 'y' => -198.0, 'text' => 'Dec'],
+        ];
+        $negYPage2 = [
+            ['x' => 36.0, 'y' => -50.0, 'text' => '4. Locked Cover Schedule'],
+            ['x' => 36.0, 'y' => -80.0, 'text' => 'Day & Date'],
+            ['x' => 120.0, 'y' => -80.0, 'text' => 'Recommended Cover Image'],
+            ['x' => 340.0, 'y' => -80.0, 'text' => 'Final IG Cover Lockup'],
+            ['x' => 36.0, 'y' => -110.0, 'text' => 'D125 Dec'],
+            ['x' => 120.0, 'y' => -110.0, 'text' => 'Caramel lob studio frame'],
+            ['x' => 340.0, 'y' => -110.0, 'text' => 'TRANSFORMATION / Caramel Lob'],
+            ['x' => 36.0, 'y' => -135.0, 'text' => 'D2 26 Dec'],
+            ['x' => 120.0, 'y' => -135.0, 'text' => 'Gold voucher flatlay'],
+            ['x' => 340.0, 'y' => -135.0, 'text' => 'GIVEAWAY / Win 500 QAR'],
+        ];
+
+        $parsedNeg = $parser->parsePositionedPages([$negYPage1, $negYPage2], ['start_year' => 2026]);
+        $this->assertSame(ContentCalendarBrand::SALON, $parsedNeg['brand']);
+        $this->assertSame(ContentCalendarBrand::PLAN_REELS, $parsedNeg['plan_type']);
+        $this->assertSame(2, $parsedNeg['items_count']);
+        $this->assertSame('2026-12-25', $parsedNeg['reels'][0]['scheduled_date']);
+        $this->assertSame('2026-12-26', $parsedNeg['reels'][1]['scheduled_date']);
+        $this->assertSame('ultimate_transformation_master_60fps.mp4', $parsedNeg['reels'][0]['asset_filename']);
+        $this->assertStringContainsString('GIVEAWAY', (string) $parsedNeg['reels'][0]['dm_cta']);
+        $this->assertSame('TRANSFORMATION', $parsedNeg['reels'][0]['cover_lockup_category']);
+        $this->assertSame('Caramel Lob', $parsedNeg['reels'][0]['cover_lockup_title']);
+        $this->assertSame('GIVEAWAY', $parsedNeg['reels'][1]['cover_lockup_category']);
+        $this->assertSame('Win 500 QAR', $parsedNeg['reels'][1]['cover_lockup_title']);
+
+        // Interleaved flat-text fallback (no coordinates): D1 / Fri, 25 / Dec interleaved across visual lines
+        // + "4. Locked Cover Schedule" with D125 Dec, D2 26 Dec, D327 Dec, D428 Dec
+        $interleavedText = <<<'TXT'
+LALEEN BEAUTY SALON — Reel Content Plan & Editorial Moodboard (Dec 2026)
+2. Finalized Reel Calendar
+Day & Date Pillar & Service 0-3s Hook Core Concept, Asset & Caption DM CTA
+D1 Transformation V: Caramel waves Asset: ultimate_transformation_mas DM "CARAMEL"
+Fri, 25 Caramel Lob T: Glossy Doha lob ter_60fps.mp4
+Dec Caption: Glossy winter lob at Old Airport #DohaHair
+D2 Giveaway V: Gold voucher Asset: laleen_giveaway_master_60fp DM "GIVEAW
+Sat, 26 Win 500 QAR T: Win 500 QAR s.mp4 AY"
+Dec Caption: Win 500 QAR at Laleen! #LaleenGiveaway
+D3 Education V: Calm scalp ritual Asset: 00_FINAL_INSPIRE_MAKEUP_REA DM "SELFCARE"
+Sun, 27 Self-Care T: Why self-care matters DY.mp4
+Dec Caption: Monthly scalp ritual at Al Wakrah #SelfCareDoha
+D4 Transformation V: Bare to bridal glam Asset: makeup_transformation_maste DM "BRIDAL"
+Mon, 28 Bridal Glam T: Timeless bridal glam r_60fps.mp4
+Dec Caption: Book your bridal trial today #DohaBridal
+
+4. Locked Cover Schedule
+D125 Dec Close-up caramel gloss waves frame TRANSFORMATION / Caramel Lob
+D2 26 Dec Gold voucher flatlay studio frame GIVEAWAY / Win 500 QAR
+D327 Dec Calm scalp ritual portrait frame EDUCATION / Self-Care
+D428 Dec Luminous soft-glam bride close-up TRANSFORMATION / Bridal Glam
+TXT;
+
+        $parsedFlat = $parser->parseText($interleavedText, ['start_year' => 2026]);
+        $this->assertSame(ContentCalendarBrand::SALON, $parsedFlat['brand']);
+        $this->assertSame(ContentCalendarBrand::PLAN_REELS, $parsedFlat['plan_type']);
+        $this->assertSame(4, $parsedFlat['items_count']);
+        $this->assertSame('2026-12-25', $parsedFlat['date_range_start']);
+        $this->assertSame('2026-12-28', $parsedFlat['date_range_end']);
+        $this->assertSame('25 Dec 2026 – 28 Dec 2026', $parsedFlat['date_range_label']);
+        $this->assertSame('TRANSFORMATION', $parsedFlat['reels'][0]['cover_lockup_category']);
+        $this->assertSame('Caramel Lob', $parsedFlat['reels'][0]['cover_lockup_title']);
+        $this->assertSame('GIVEAWAY', $parsedFlat['reels'][1]['cover_lockup_category']);
+        $this->assertSame('Win 500 QAR', $parsedFlat['reels'][1]['cover_lockup_title']);
+        $this->assertSame('EDUCATION', $parsedFlat['reels'][2]['cover_lockup_category']);
+        $this->assertSame('Self-Care', $parsedFlat['reels'][2]['cover_lockup_title']);
+        $this->assertSame('TRANSFORMATION', $parsedFlat['reels'][3]['cover_lockup_category']);
+        $this->assertSame('Bridal Glam', $parsedFlat['reels'][3]['cover_lockup_title']);
+    }
+
     // =========================================================================
     // 3. SALON 30-DAY 5-STORY PDF: 30 DAYS · 150 STORIES, ZERO S3 DUPLICATION/BLEED
     // =========================================================================

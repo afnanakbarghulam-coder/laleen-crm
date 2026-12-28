@@ -53,12 +53,12 @@ class ContentPlanPdfParser
             throw new RuntimeException('Invalid PDF file provided.');
         }
 
-        [$rawText, $pagesTokens, $method] = $this->extractDocumentFromPdf($filePath);
-        if (trim($rawText) === '' && empty($pagesTokens)) {
+        [$rawText, $pagesTokens, $method, $streamText] = $this->extractDocumentFromPdf($filePath);
+        if (trim($rawText) === '' && trim($streamText) === '' && empty($pagesTokens)) {
             throw new RuntimeException('Could not extract readable text from this PDF. Please make sure the PDF contains selectable text (not a flat scanned image).');
         }
 
-        return $this->parseDocument($rawText, $pagesTokens, $options, $method);
+        return $this->parseDocument($rawText, $pagesTokens, $options, $method, $streamText);
     }
 
     /**
@@ -69,7 +69,7 @@ class ContentPlanPdfParser
      */
     public function parseText(string $rawText, array $options = []): array
     {
-        return $this->parseDocument($rawText, [], $options, 'raw_text');
+        return $this->parseDocument($rawText, [], $options, 'raw_text', '');
     }
 
     /**
@@ -84,7 +84,7 @@ class ContentPlanPdfParser
     {
         $visualText = $this->buildVisualTextFromPages($pagesTokens);
 
-        return $this->parseDocument($visualText, $pagesTokens, $options, 'coordinates');
+        return $this->parseDocument($visualText, $pagesTokens, $options, 'coordinates', '');
     }
 
     /**
@@ -94,9 +94,18 @@ class ContentPlanPdfParser
      * @param  array{brand?: ?string, plan_type?: ?string, start_year?: ?int}  $options
      * @return array<string, mixed>
      */
-    protected function parseDocument(string $rawText, array $pagesTokens, array $options, string $method): array
-    {
+    protected function parseDocument(
+        string $rawText,
+        array $pagesTokens,
+        array $options,
+        string $method,
+        string $streamText = ''
+    ): array {
         $text = $this->normalizeText($rawText);
+        $normalizedStream = $streamText !== '' ? $this->normalizeText($streamText) : '';
+        if ($text === '' && $normalizedStream !== '') {
+            $text = $normalizedStream;
+        }
         if ($text === '' && ! empty($pagesTokens)) {
             $text = $this->normalizeText($this->buildVisualTextFromPages($pagesTokens));
         }
@@ -105,8 +114,9 @@ class ContentPlanPdfParser
             throw new RuntimeException('Uploaded PDF contains no parseable text.');
         }
 
-        $detectedBrand = $this->detectBrand($text);
-        $detectedPlanType = $this->detectPlanType($text);
+        $detectionText = trim($text . "\n" . $normalizedStream);
+        $detectedBrand = $this->detectBrand($detectionText);
+        $detectedPlanType = $this->detectPlanType($detectionText);
 
         $rawBrandOpt = isset($options['brand']) ? strtolower(trim((string) $options['brand'])) : '';
         $requestedBrand = in_array($rawBrandOpt, ContentCalendarBrand::keys(), true) ? $rawBrandOpt : null;
@@ -119,12 +129,12 @@ class ContentPlanPdfParser
         $brand = $requestedBrand ?? $detectedBrand;
         $planType = $requestedPlanType ?? $detectedPlanType;
 
-        $inferredYear = $this->inferStartYear($text);
+        $inferredYear = $this->inferStartYear($detectionText);
         $startYear = ! empty($options['start_year']) && is_numeric($options['start_year'])
             ? max(2020, min(2040, (int) $options['start_year']))
             : $inferredYear;
 
-        $result = $this->runParserFor($brand, $planType, $text, $pagesTokens, $startYear);
+        $result = $this->runParserFor($brand, $planType, $text, $pagesTokens, $startYear, $normalizedStream);
         $autoRecoveredPlanType = false;
 
         // Smart recovery: if selected Plan Type yields 0 days/items while the opposite Plan Type succeeds cleanly,
@@ -134,7 +144,7 @@ class ContentPlanPdfParser
                 ? ContentCalendarBrand::PLAN_STORIES
                 : ContentCalendarBrand::PLAN_REELS;
 
-            $altResult = $this->runParserFor($brand, $oppositePlanType, $text, $pagesTokens, $startYear);
+            $altResult = $this->runParserFor($brand, $oppositePlanType, $text, $pagesTokens, $startYear, $normalizedStream);
             if ((int) ($altResult['days_count'] ?? 0) > 0 && (int) ($altResult['items_count'] ?? 0) > 0) {
                 $recoveryNote = $oppositePlanType === ContentCalendarBrand::PLAN_REELS
                     ? 'Detected Reels Plan instead of Stories Plan'
@@ -151,6 +161,10 @@ class ContentPlanPdfParser
         }
 
         $brandMeta = ContentCalendarBrand::meta($brand);
+        $dateRangeLabel = $this->formatDateRangeLabel(
+            $result['date_range_start'] ?? null,
+            $result['date_range_end'] ?? null
+        );
 
         return array_merge($result, [
             'brand' => $brand,
@@ -159,6 +173,7 @@ class ContentPlanPdfParser
             'plan_type' => $planType,
             'detected_plan_type' => $detectedPlanType,
             'auto_recovered_plan_type' => $autoRecoveredPlanType,
+            'date_range_label' => $dateRangeLabel,
             'start_year' => $startYear,
             'inferred_year' => $inferredYear,
             'extraction_method' => $method,
@@ -169,17 +184,35 @@ class ContentPlanPdfParser
      * @param  list<list<array{x: float, y: float, text: string}>>  $pagesTokens
      * @return array<string, mixed>
      */
-    protected function runParserFor(string $brand, string $planType, string $text, array $pagesTokens, int $startYear): array
-    {
+    protected function runParserFor(
+        string $brand,
+        string $planType,
+        string $text,
+        array $pagesTokens,
+        int $startYear,
+        string $streamText = ''
+    ): array {
         if ($planType === ContentCalendarBrand::PLAN_REELS) {
             if (! empty($pagesTokens)) {
-                $coordResult = $this->parseReelsFromCoordinates($pagesTokens, $brand, $startYear);
+                $coordResult = $this->parseReelsFromCoordinates($pagesTokens, $brand, $startYear, $streamText);
                 if ($coordResult !== null && $coordResult['items_count'] > 0) {
                     return $coordResult;
                 }
             }
 
-            return $this->parseReelsPlan($text, $brand, $startYear);
+            $textResult = $this->parseReelsPlan($text, $brand, $startYear);
+            if ($textResult['items_count'] > 0) {
+                return $textResult;
+            }
+
+            if ($streamText !== '' && $streamText !== $text) {
+                $streamResult = $this->parseReelsPlan($streamText, $brand, $startYear);
+                if ($streamResult['items_count'] > 0) {
+                    return $streamResult;
+                }
+            }
+
+            return $textResult;
         }
 
         if ($brand === ContentCalendarBrand::RITUALS) {
@@ -258,17 +291,18 @@ class ContentPlanPdfParser
                 }
             }
 
-            $visualText = ! empty($pagesTokens) ? $this->buildVisualTextFromPages($pagesTokens) : '';
-            $rawText = $visualText !== '' ? $visualText : trim(implode("\n\n", $fallbackTextChunks));
-
-            if ($rawText === '') {
-                $rawText = trim((string) $pdf->getText());
+            $streamText = trim(implode("\n\n", $fallbackTextChunks));
+            if ($streamText === '') {
+                $streamText = trim((string) $pdf->getText());
             }
 
-            if ($rawText !== '' || ! empty($pagesTokens)) {
+            $visualText = ! empty($pagesTokens) ? $this->buildVisualTextFromPages($pagesTokens) : '';
+            $rawText = $visualText !== '' ? $visualText : $streamText;
+
+            if ($rawText !== '' || $streamText !== '' || ! empty($pagesTokens)) {
                 $method = ! empty($pagesTokens) ? 'smalot/pdfparser:coordinates' : 'smalot/pdfparser:text';
 
-                return [$rawText, $pagesTokens, $method];
+                return [$rawText, $pagesTokens, $method, $streamText];
             }
         } catch (Throwable $e) {
             $smalotError = $e->getMessage();
@@ -276,18 +310,20 @@ class ContentPlanPdfParser
 
         $fallback = $this->tryPdftotextFallback($filePath);
         if ($fallback !== null && trim($fallback) !== '') {
-            return [$fallback, [], 'pdftotext:-layout'];
+            return [$fallback, [], 'pdftotext:-layout', $fallback];
         }
 
         if ($smalotError !== null) {
             throw new RuntimeException('Unable to read PDF file: ' . $smalotError);
         }
 
-        return ['', [], 'smalot/pdfparser'];
+        return ['', [], 'smalot/pdfparser', ''];
     }
 
     /**
      * Ensure descending Y always corresponds to top-to-bottom reading order on a page.
+     * Uses real vertical reading-order anchors FIRST so negative Y coordinates that are
+     * already in descending order (e.g. header=-100, D1=-150, D2=-250) are never flipped upside-down.
      *
      * @param  list<array{x: float, y: float, text: string}>  $tokens
      * @return list<array{x: float, y: float, text: string}>
@@ -302,29 +338,71 @@ class ContentPlanPdfParser
         $headerY = null;
         $day1Y = null;
         $day2Y = null;
+        $day3Y = null;
+        $day4Y = null;
+        $slot1Y = null;
+        $slot2Y = null;
 
         foreach ($tokens as $tok) {
             if ($tok['y'] < -1.0) {
                 $negativeCount++;
             }
             $t = trim($tok['text']);
-            if ($headerY === null && preg_match('/^(?:Story\s*1|Theme|Pillar|Finalized\s+Reel|0-3s\s+Hook)/i', $t)) {
+            if ($headerY === null && preg_match('/^(?:Story\s*1|Theme|Pillar|Finalized\s+Reel|0-3s\s+Hook|Day\s*[&\/]\s*Date|Recommended\s+Cover)/i', $t)) {
                 $headerY = $tok['y'];
             }
-            if ($day1Y === null && preg_match('/^(?:Day\s*1\b|D1\b)/i', $t)) {
+            if ($day1Y === null && preg_match('/^(?:Day\s*1\b|D1(?:\b|\d{2}\s))/i', $t)) {
                 $day1Y = $tok['y'];
             }
-            if ($day2Y === null && preg_match('/^(?:Day\s*2\b|D2\b)/i', $t)) {
+            if ($day2Y === null && preg_match('/^(?:Day\s*2\b|D2(?:\b|\d{2}\s))/i', $t)) {
                 $day2Y = $tok['y'];
+            }
+            if ($day3Y === null && preg_match('/^(?:Day\s*3\b|D3(?:\b|\d{2}\s))/i', $t)) {
+                $day3Y = $tok['y'];
+            }
+            if ($day4Y === null && preg_match('/^(?:Day\s*4\b|D4(?:\b|\d{2}\s))/i', $t)) {
+                $day4Y = $tok['y'];
+            }
+            if ($slot1Y === null && preg_match('/^S1\b/i', $t)) {
+                $slot1Y = $tok['y'];
+            }
+            if ($slot2Y === null && preg_match('/^S2\b/i', $t)) {
+                $slot2Y = $tok['y'];
+            }
+        }
+
+        // Evaluate ordered pairs (expectedTopY vs expectedBottomY):
+        //   topY > bottomY + 5 => already descending (top-to-bottom), do NOT invert
+        //   topY < bottomY - 5 => ascending (top-to-bottom), MUST invert
+        $pairs = [
+            [$headerY, $day1Y],
+            [$headerY, $day2Y],
+            [$day1Y, $day2Y],
+            [$day2Y, $day3Y],
+            [$day3Y, $day4Y],
+            [$slot1Y, $slot2Y],
+        ];
+
+        $descendingVotes = 0;
+        $ascendingVotes = 0;
+        foreach ($pairs as [$topY, $bottomY]) {
+            if ($topY === null || $bottomY === null) {
+                continue;
+            }
+            if ($topY > $bottomY + 5.0) {
+                $descendingVotes++;
+            } elseif ($topY < $bottomY - 5.0) {
+                $ascendingVotes++;
             }
         }
 
         $invertY = false;
-        if ($negativeCount > count($tokens) * 0.6) {
+        if ($ascendingVotes > $descendingVotes) {
             $invertY = true;
-        } elseif ($headerY !== null && $day1Y !== null && $headerY < $day1Y - 5.0) {
-            $invertY = true;
-        } elseif ($day1Y !== null && $day2Y !== null && $day1Y < $day2Y - 5.0) {
+        } elseif ($descendingVotes > 0) {
+            $invertY = false;
+        } elseif ($negativeCount > count($tokens) * 0.6) {
+            // Only fall back to negative-Y heuristic when no reading-order anchor pairs were present
             $invertY = true;
         }
 
@@ -727,12 +805,14 @@ class ContentPlanPdfParser
         $out = preg_replace_callback(
             '/\b([A-Z]{3,})\s*\n\s*([A-Z]{1,6})\b/',
             static function (array $m): string {
+                $first = $m[1];
                 $second = $m[2];
-                if (in_array($second, self::STANDALONE_UPPER_WORDS, true)) {
+                if (in_array($first, ['COMMENT', 'REPLY', 'SEND', 'SAVE', 'SHARE', 'FOLLOW', 'MESSAGE'], true)
+                    || in_array($second, self::STANDALONE_UPPER_WORDS, true)) {
                     return $m[0];
                 }
 
-                return $m[1] . $second;
+                return $first . $second;
             },
             $out
         ) ?? $out;
@@ -1874,14 +1954,19 @@ class ContentPlanPdfParser
 
     /**
      * Coordinate-aware multi-column parser for `Part 2: Finalized Reel Calendar`
-     * and `Part 4: Locked Cover Schedule`.
+     * (both 5-column `Day & Date | Pillar & Service | 0-3s Hook | Core Concept, Asset & Caption | DM CTA`
+     * and 6-column layouts) and `4. Locked Cover Schedule` / `Part 4: Locked Cover Schedule`.
      *
      * @param  list<list<array{x: float, y: float, text: string}>>  $pagesTokens
      * @return array<string, mixed>|null
      */
-    protected function parseReelsFromCoordinates(array $pagesTokens, string $brand, int $startYear): ?array
-    {
-        // Flatten pages into visual lines while tracking whether we crossed into Part 4
+    protected function parseReelsFromCoordinates(
+        array $pagesTokens,
+        string $brand,
+        int $startYear,
+        string $streamText = ''
+    ): ?array {
+        // Flatten pages into visual lines while tracking whether we crossed into Section/Part 4 (Locked Cover Schedule)
         $mainPageLines = [];
         $coverPageLines = [];
         $inCoverSection = false;
@@ -1892,7 +1977,7 @@ class ContentPlanPdfParser
             $coverLines = [];
 
             foreach ($lines as $line) {
-                if (! $inCoverSection && preg_match('/^\s*(?:Part\s*4\b|Locked\s+Cover\s+Schedule|IG\s+Cover\s+Lockup\s+Schedule)/i', $line['text'])) {
+                if (! $inCoverSection && $this->isCoverScheduleHeading($line['text'])) {
                     $inCoverSection = true;
                 }
 
@@ -1922,28 +2007,31 @@ class ContentPlanPdfParser
         $notes = [];
         $coversAttached = 0;
 
-        if (! empty($coverPageLines) && ! empty($reels)) {
-            $coversByDay = $this->extractCoverScheduleFromCoordinateLines($coverPageLines, $reels);
+        if (! empty($reels)) {
+            $coversByDay = [];
 
-            // Fallback to text-based cover parser if Part 4 wasn't a multi-column header table
-            if (empty($coversByDay)) {
-                $coverText = implode("\n", array_map(
-                    static fn (array $pageL): string => implode("\n", array_map(static fn (array $l): string => $l['text'], $pageL)),
-                    $coverPageLines
-                ));
-                $coversByDay = $this->parseCoverScheduleSection($coverText, $reels);
-            }
+            if (! empty($coverPageLines)) {
+                $coversByDay = $this->extractCoverScheduleFromCoordinateLines($coverPageLines, $reels);
 
-            foreach ($reels as &$reel) {
-                $dNum = (int) $reel['day_number'];
-                if (isset($coversByDay[$dNum])) {
-                    $reel['cover_image_notes'] = $coversByDay[$dNum]['cover_image_notes'];
-                    $reel['cover_lockup_category'] = $coversByDay[$dNum]['cover_lockup_category'];
-                    $reel['cover_lockup_title'] = $coversByDay[$dNum]['cover_lockup_title'];
-                    $coversAttached++;
+                // Fallback to text-based cover parser if Part 4 wasn't a multi-column header table
+                if (empty($coversByDay)) {
+                    $coverText = implode("\n", array_map(
+                        static fn (array $pageL): string => implode("\n", array_map(static fn (array $l): string => $l['text'], $pageL)),
+                        $coverPageLines
+                    ));
+                    $coversByDay = $this->parseCoverScheduleSection($coverText, $reels);
                 }
             }
-            unset($reel);
+
+            // Secondary cover fallback from raw PDF stream text if coordinate pass missed cover rows
+            if (empty($coversByDay) && $streamText !== '') {
+                $streamCover = $this->extractCoverSectionFromText($streamText);
+                if ($streamCover !== '') {
+                    $coversByDay = $this->parseCoverScheduleSection($streamCover, $reels);
+                }
+            }
+
+            $coversAttached = $this->attachCoversToReels($reels, $coversByDay);
         }
 
         if ($coversAttached > 0) {
@@ -1965,6 +2053,84 @@ class ContentPlanPdfParser
     }
 
     /**
+     * Detect `4. Locked Cover Schedule`, `Part 4: Locked Cover Schedule`, `IG Cover Lockup Schedule`, etc.
+     * Avoids false matches on numbered bullets like `"4. Film in 60fps"`.
+     */
+    protected function isCoverScheduleHeading(string $line): bool
+    {
+        return preg_match(
+            '/^\s*(?:(?:Part\s*4|Section\s*4|4\s*[.:\-)])\s*[^\n]{0,45}Cover\s*(?:Schedule|Lockup|Plan)|Part\s*4\b\s*[:\-—]|Locked\s+Cover\s+Schedule|IG\s+Cover\s+Lockup\s+Schedule)/iu',
+            $line
+        ) === 1;
+    }
+
+    /**
+     * Detect post-calendar numbered sections (Part 3 / 3. Editorial Moodboard / Execution Checklist / Part 5)
+     * so non-calendar prose never bleeds into the final Reel row.
+     */
+    protected function isReelPostTableSectionHeading(string $line): bool
+    {
+        return preg_match(
+            '/^\s*(?:Part\s*[35]\b|Section\s*[35]\b|[35]\s*[.:\-)]\s*(?:Editorial|Moodboard|Execution|Filming|Production|Creative|Visual|Posting|Checklist|Brand|Style|Guidelines|Notes|Summary|Cover))/iu',
+            $line
+        ) === 1;
+    }
+
+    /**
+     * Extract Cover Schedule section substring from plain text if present.
+     */
+    protected function extractCoverSectionFromText(string $text): string
+    {
+        if (preg_match(
+            '/(?:^|\n)\s*(?:(?:Part\s*4|Section\s*4|4\s*[.:\-)])\s*[^\n]{0,45}Cover\s*(?:Schedule|Lockup|Plan)[^\n]*|Part\s*4\b\s*[:\-—][^\n]*|Locked\s+Cover\s+Schedule[^\n]*|IG\s+Cover\s+Lockup\s+Schedule[^\n]*)/iu',
+            $text,
+            $m,
+            PREG_OFFSET_CAPTURE
+        )) {
+            return trim(substr($text, $m[0][1]));
+        }
+
+        return '';
+    }
+
+    /**
+     * Attach parsed Cover Schedule entries onto matching Reels by day_number (or scheduled_date fallback).
+     *
+     * @param  list<array<string, mixed>>  $reels
+     * @param  array<int, array{cover_image_notes: ?string, cover_lockup_category: ?string, cover_lockup_title: ?string, day_of_month?: ?int, month_num?: ?int}>  $coversByDay
+     */
+    protected function attachCoversToReels(array &$reels, array $coversByDay): int
+    {
+        $attached = 0;
+
+        foreach ($reels as &$reel) {
+            $dNum = (int) $reel['day_number'];
+            $matched = $coversByDay[$dNum] ?? null;
+
+            if ($matched === null && ! empty($reel['scheduled_date']) && preg_match('/^\d{4}-(\d{2})-(\d{2})$/', (string) $reel['scheduled_date'], $dm)) {
+                $rMonth = (int) $dm[1];
+                $rDay = (int) $dm[2];
+                foreach ($coversByDay as $cand) {
+                    if (($cand['day_of_month'] ?? null) === $rDay && ($cand['month_num'] ?? null) === $rMonth) {
+                        $matched = $cand;
+                        break;
+                    }
+                }
+            }
+
+            if ($matched !== null) {
+                $reel['cover_image_notes'] = $matched['cover_image_notes'] ?? null;
+                $reel['cover_lockup_category'] = $matched['cover_lockup_category'] ?? null;
+                $reel['cover_lockup_title'] = $matched['cover_lockup_title'] ?? null;
+                $attached++;
+            }
+        }
+        unset($reel);
+
+        return $attached;
+    }
+
+    /**
      * @param  list<list<array{y: float, tokens: list<array{x: float, y: float, text: string}>, text: string}>>  $pageLinesList
      * @return list<array<string, mixed>>|null
      */
@@ -1980,20 +2146,56 @@ class ContentPlanPdfParser
             $skipIdx = [];
 
             for ($i = 0; $i < $lineCount; $i++) {
+                // Support 1-line, 2-line, and 3-line wrapped table headers (e.g. "Day &\nDate" | "Core Concept,\nAsset &\nCaption")
                 $detected = $this->detectReelsHeaderColumns($lines[$i]['tokens']);
-                if ($detected === null && $i + 1 < $lineCount && abs($lines[$i]['y'] - $lines[$i + 1]['y']) <= 16.0) {
+                $headerEndIdx = $i;
+
+                if ($detected === null && $i + 1 < $lineCount && abs($lines[$i]['y'] - $lines[$i + 1]['y']) <= 22.0) {
                     $detected = $this->detectReelsHeaderColumns(array_merge($lines[$i]['tokens'], $lines[$i + 1]['tokens']));
                     if ($detected !== null) {
-                        $skipIdx[$i + 1] = true;
+                        $headerEndIdx = $i + 1;
+                    }
+                }
+
+                if ($detected === null && $i + 2 < $lineCount && abs($lines[$i]['y'] - $lines[$i + 2]['y']) <= 34.0) {
+                    $detected = $this->detectReelsHeaderColumns(array_merge(
+                        $lines[$i]['tokens'],
+                        $lines[$i + 1]['tokens'],
+                        $lines[$i + 2]['tokens']
+                    ));
+                    if ($detected !== null) {
+                        $headerEndIdx = $i + 2;
+                    }
+                }
+
+                // If 1-line matched, skip up to 2 immediately following wrapped header continuation lines
+                // (e.g. "Date", "Service", "Asset & Caption", "CTA") rather than letting them spill before D1
+                if ($detected !== null) {
+                    $contChecks = 0;
+                    while ($contChecks < 2 && $headerEndIdx + 1 < $lineCount
+                        && abs($lines[$headerEndIdx]['y'] - $lines[$headerEndIdx + 1]['y']) <= 16.0) {
+                        $nextLineText = trim($lines[$headerEndIdx + 1]['text']);
+                        if (preg_match('/^\s*(?:D|Day\s*)\d{1,2}\b/i', $nextLineText)
+                            || preg_match('/(?:^|\s)(?:V|T|Asset|Caption)\s*:/i', $nextLineText)) {
+                            break;
+                        }
+                        if (preg_match('/^(?:Date|Service|Topic|Hook|Core|Concept|Asset|Caption|Hashtags|CTA|DM|Branch|&|,)+(?:\s+(?:Date|Service|Topic|Hook|Core|Concept|Asset|Caption|Hashtags|CTA|DM|Branch|&|,)+)*$/i', $nextLineText)) {
+                            $headerEndIdx++;
+                            $contChecks++;
+                            continue;
+                        }
+                        break;
                     }
                 }
 
                 if ($detected !== null) {
                     $headerIdx = $i;
-                    $skipIdx[$i] = true;
+                    for ($h = $i; $h <= $headerEndIdx; $h++) {
+                        $skipIdx[$h] = true;
+                    }
 
                     $bodyTokens = [];
-                    for ($k = $i + 1; $k < $lineCount; $k++) {
+                    for ($k = $headerEndIdx + 1; $k < $lineCount; $k++) {
                         if (isset($skipIdx[$k])) {
                             continue;
                         }
@@ -2030,8 +2232,8 @@ class ContentPlanPdfParser
                     continue;
                 }
 
-                // Stop collecting Part 2 table rows when Part 3 (e.g. Execution Checklist / Filming Guide) begins
-                if (preg_match('/^\s*Part\s*[35]\b/i', $fullText)) {
+                // Stop collecting Part 2 table rows when Part 3 / 3. Editorial Moodboard / Part 5 begins
+                if ($this->isReelPostTableSectionHeading($fullText)) {
                     if ($currentRow !== null) {
                         $rawRows[] = $currentRow;
                         $currentRow = null;
@@ -2040,7 +2242,7 @@ class ContentPlanPdfParser
                     break;
                 }
 
-                // Skip repeated table headers
+                // Skip repeated table headers on continuation pages
                 if ($this->detectReelsHeaderColumns($line['tokens']) !== null) {
                     continue;
                 }
@@ -2056,7 +2258,7 @@ class ContentPlanPdfParser
                     $colTexts[$c] = $this->joinLineTokens($colTokens[$c]);
                 }
 
-                // New Reel row starts when column 0 matches `D1`..`D30` or `Day 1`..`Day 30`
+                // New Reel row starts whenever column 0 (`Day & Date`) begins with `D1`..`D30` or `Day 1`..`Day 30`
                 if (preg_match('/^\s*(?:D|Day\s*)(\d{1,2})\b/i', $colTexts[0], $dm)) {
                     if ($currentRow !== null) {
                         $rawRows[] = $currentRow;
@@ -2103,13 +2305,9 @@ class ContentPlanPdfParser
                 $byRole[$roleKey] = trim($this->rejoinBrokenPdfTokens($rawCell));
             }
 
-            // Reconstruct date across wrapped lines like "D1\nFri, 25\nDec"
+            // Reconstruct date across multi-line stacked cells like "D1\nFri, 25\nDec" -> "D1 Fri, 25 Dec"
             $dayDateText = trim(preg_replace('/\s+/', ' ', ($byRole['day_date'] ?? '') . ' ' . ($byRole['date'] ?? '')) ?? '');
-            $rawDate = '';
-            $dateFrag = '(?:\d{1,2}\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*(?:\s+\d{4})?|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\s+\d{1,2}(?:,?\s+\d{4})?)';
-            if (preg_match('/(' . $dateFrag . ')/i', $dayDateText, $dateM)) {
-                $rawDate = trim($dateM[1]);
-            }
+            $rawDate = $this->extractDateFragmentFromText($dayDateText);
             $scheduledDate = $this->resolveDateWithRollover($rawDate, $startYear, $prevDate, $dayNum);
 
             // Pillar & Service/Topic
@@ -2129,39 +2327,63 @@ class ContentPlanPdfParser
                 }
             }
 
-            // Hook (V: / T:) + Concept/Asset/Branch
-            $hookBlock = trim(($byRole['hook'] ?? '') . "\n" . ($byRole['concept_asset'] ?? ''));
-            $hookVisual = $this->extractLabeledField($hookBlock, ['V', 'Visual Hook', '0-3s Visual', 'Visual']);
-            $hookText = $this->extractLabeledField($hookBlock, ['T', 'Text Hook', 'On-Screen Text', '0-3s Text', 'Hook Text']);
-            $assetRaw = $this->extractLabeledField($hookBlock, ['Asset', 'File', 'Video File', 'Clip']);
-            if ($assetRaw === null && preg_match('/([A-Za-z0-9][A-Za-z0-9_-]*\.(?:mp4|mov|m4v))/i', $hookBlock, $am)) {
+            // Hook (V: / T:) + Core Concept, Asset & Caption (supports BOTH 5-col combined and 6-col split layouts)
+            $hookCol = $byRole['hook'] ?? '';
+            $conceptAssetCol = $byRole['concept_asset'] ?? '';
+            $captionCol = $byRole['caption'] ?? '';
+            $hookAndConcept = trim($hookCol . "\n" . $conceptAssetCol);
+
+            $hookVisual = $this->extractLabeledField($hookAndConcept, ['V', 'Visual Hook', '0-3s Visual', 'Visual']);
+            $hookText = $this->extractLabeledField($hookAndConcept, ['T', 'Text Hook', 'On-Screen Text', '0-3s Text', 'Hook Text']);
+
+            // Fallback if hook column omitted V:/T: labels
+            if ($hookVisual === null && $hookText === null && $hookCol !== '') {
+                $hookText = trim(preg_replace('/\s+/', ' ', $hookCol) ?? '');
+            }
+
+            $assetRaw = $this->extractLabeledField($hookAndConcept, ['Asset', 'File', 'Video File', 'Clip']);
+            if ($assetRaw === null && preg_match('/([A-Za-z0-9][A-Za-z0-9_-]*\.(?:mp4|mov|m4v))/i', $hookAndConcept, $am)) {
                 $assetRaw = $am[1];
             }
             $assetFilename = $this->cleanAssetFilename($assetRaw);
 
             $branchScope = ! empty($byRole['branch'])
                 ? trim(preg_replace('/\s+/', ' ', $byRole['branch']) ?? '')
-                : ($this->extractLabeledField($hookBlock, ['Branch', 'Branches', 'Location', 'Scope'])
-                    ?? $this->detectBranchScopeInBlock($hookBlock . "\n" . ($byRole['caption'] ?? ''), $brand));
+                : ($this->extractLabeledField($hookAndConcept . "\n" . $captionCol, ['Branch', 'Branches', 'Location', 'Scope'])
+                    ?? $this->detectBranchScopeInBlock($hookAndConcept . "\n" . $captionCol, $brand));
 
-            // Caption & Hashtags
-            $captionCol = $byRole['caption'] ?? '';
-            $captionRaw = $this->extractLabeledField($captionCol, ['Caption']);
+            // Caption & Hashtags: check dedicated Caption column first, then combined `Core Concept, Asset & Caption` column
+            $captionSource = $captionCol !== '' ? $captionCol : $conceptAssetCol;
+            $captionRaw = $this->extractLabeledField($captionSource, ['Caption']);
+            if ($captionRaw === null && $hookAndConcept !== $captionSource) {
+                $captionRaw = $this->extractLabeledField($hookAndConcept, ['Caption']);
+            }
             if ($captionRaw === null && $captionCol !== '') {
                 $captionRaw = trim(preg_replace('/\s+/', ' ', $captionCol) ?? '');
-            }
-
-            $hashtags = null;
-            if ($captionRaw !== null && preg_match_all('/#[A-Za-z0-9_]+/', $captionRaw, $hm) && ! empty($hm[0])) {
-                $hashtags = implode(' ', array_values(array_unique($hm[0])));
-                $withoutTags = trim((string) preg_replace('/(?:\s*#[A-Za-z0-9_]+)+$/', '', $captionRaw));
-                if ($withoutTags !== '') {
-                    $captionRaw = $withoutTags;
+            } elseif ($captionRaw === null && $conceptAssetCol !== '') {
+                // In 5-col layout without an explicit "Caption:" prefix, use the remaining concept/caption prose
+                // after removing Asset: and Branch: lines
+                $fallbackCaption = preg_replace('/(?:^|\n)\s*(?:Asset|File|Video File|Branch|Branches)\s*:\s*[^\n]+/i', '', $conceptAssetCol) ?? $conceptAssetCol;
+                $fallbackCaption = trim(preg_replace('/\s+/', ' ', $fallbackCaption) ?? '');
+                if ($fallbackCaption !== '') {
+                    $captionRaw = $fallbackCaption;
                 }
             }
 
-            // DM CTA (with broken uppercase token repair e.g. GIVEAW\nAY -> GIVEAWAY)
-            $dmCtaRaw = $byRole['dm_cta'] ?? $this->extractLabeledField($captionCol . "\n" . $hookBlock, ['DM CTA', 'CTA', 'Call to Action']);
+            $hashtags = null;
+            $hashtagSource = $captionRaw ?? $captionSource;
+            if ($hashtagSource !== '' && preg_match_all('/#[A-Za-z0-9_]+/', $hashtagSource, $hm) && ! empty($hm[0])) {
+                $hashtags = implode(' ', array_values(array_unique($hm[0])));
+                if ($captionRaw !== null) {
+                    $withoutTags = trim((string) preg_replace('/(?:\s*#[A-Za-z0-9_]+)+$/', '', $captionRaw));
+                    if ($withoutTags !== '') {
+                        $captionRaw = $withoutTags;
+                    }
+                }
+            }
+
+            // DM CTA (with wrapped uppercase token repair e.g. GIVEAW\nAY -> GIVEAWAY)
+            $dmCtaRaw = $byRole['dm_cta'] ?? $this->extractLabeledField($captionSource . "\n" . $hookCol, ['DM CTA', 'CTA', 'Call to Action']);
             $dmCta = $this->cleanDmCta($dmCtaRaw);
 
             $reels[] = [
@@ -2186,108 +2408,206 @@ class ContentPlanPdfParser
     }
 
     /**
-     * Detect multi-column Reels table headers (e.g., Day/Date | Pillar & Service | 0-3s Hook | Core Concept, Asset | Caption | DM CTA).
+     * Anchor-based detection of 5-column (`Day & Date | Pillar & Service | 0-3s Hook | Core Concept, Asset & Caption | DM CTA`)
+     * and 6-column Reel table headers. Immune to narrow portrait column gaps and 2–3 line wrapped header cells.
      *
      * @param  list<array{x: float, y: float, text: string}>  $tokens
      * @return array{roles: list<string>, xs: list<float>}|null
      */
     protected function detectReelsHeaderColumns(array $tokens): ?array
     {
-        usort($tokens, static fn (array $a, array $b): int => $a['x'] <=> $b['x']);
+        if (empty($tokens)) {
+            return null;
+        }
 
-        // Group closely adjacent tokens on the header line into header cell labels (gap > 16pt starts a new column header)
-        $clusters = [];
-        foreach ($tokens as $tok) {
-            $t = trim($tok['text']);
+        // Reject data rows that accidentally contain words like "Asset:" or "Caption:" or "DM"
+        $joinedAll = $this->joinLineTokens($tokens);
+        if (preg_match('/(?:^|\s)(?:V|T|Asset|Caption)\s*:/i', $joinedAll) || preg_match('/\.mp4\b/i', $joinedAll)) {
+            return null;
+        }
+
+        $sorted = $tokens;
+        usort($sorted, static function (array $a, array $b): int {
+            if (abs($a['x'] - $b['x']) > 1.5) {
+                return $a['x'] <=> $b['x'];
+            }
+
+            return $b['y'] <=> $a['y'];
+        });
+
+        $anchors = []; // role => leftmost X
+        $count = count($sorted);
+
+        for ($i = 0; $i < $count; $i++) {
+            $t = trim($sorted[$i]['text']);
             if ($t === '') {
                 continue;
             }
-            $lastIdx = count($clusters) - 1;
-            if ($lastIdx >= 0) {
-                $prev = $clusters[$lastIdx];
-                $estPrevEnd = $prev['end_x'];
-                if ($tok['x'] - $estPrevEnd <= 14.0) {
-                    $clusters[$lastIdx]['text'] .= ' ' . $t;
-                    $clusters[$lastIdx]['end_x'] = max($estPrevEnd, $tok['x'] + max(12.0, strlen($t) * 4.5));
-                    continue;
+            $x = $sorted[$i]['x'];
+            $nextSameLine = '';
+            for ($j = $i + 1; $j < $count; $j++) {
+                if (abs($sorted[$j]['y'] - $sorted[$i]['y']) <= 5.0) {
+                    $nextSameLine = trim($sorted[$j]['text']);
+                    break;
                 }
             }
-            $clusters[] = [
-                'x' => $tok['x'],
-                'end_x' => $tok['x'] + max(12.0, strlen($t) * 4.5),
-                'text' => $t,
-            ];
+            $pair = trim($t . ' ' . $nextSameLine);
+
+            // Column 1: Day & Date / Day / Date / Day / D#
+            if (! isset($anchors['day_date']) && preg_match('/^(?:Day(?:\s*[&\/]\s*Date)?|Day\s*&|D#)\b/i', $t)) {
+                $anchors['day_date'] = $x;
+                continue;
+            }
+
+            // Separate Date column ONLY if not part of "Day & Date" / "Day / Date"
+            if (! isset($anchors['date']) && preg_match('/^Date\b/i', $t)) {
+                $nearDay = isset($anchors['day_date']) && abs($x - $anchors['day_date']) <= 35.0;
+                $precededByAmp = $i > 0 && preg_match('/[&\/]$/', trim($sorted[$i - 1]['text'])) === 1 && abs($sorted[$i - 1]['y'] - $sorted[$i]['y']) <= 5.0;
+                if (! $nearDay && ! $precededByAmp) {
+                    $anchors['date'] = $x;
+                }
+                continue;
+            }
+
+            // Column 2: Pillar & Service (or Pillar / Topic)
+            if (! isset($anchors['pillar']) && preg_match('/^Pillar\b/i', $t)) {
+                $anchors['pillar'] = $x;
+                continue;
+            }
+            if (! isset($anchors['service']) && preg_match('/^(?:Service|Topic)\b/i', $t)) {
+                $nearPillar = isset($anchors['pillar']) && abs($x - $anchors['pillar']) <= 45.0;
+                $precededByAmp = $i > 0 && preg_match('/[&\/]$/', trim($sorted[$i - 1]['text'])) === 1 && abs($sorted[$i - 1]['y'] - $sorted[$i]['y']) <= 5.0;
+                if (! $nearPillar && ! $precededByAmp) {
+                    $anchors['service'] = $x;
+                }
+                continue;
+            }
+
+            // Column 3: 0-3s Hook / Hook
+            if (! isset($anchors['hook']) && (preg_match('/^(?:0\s*[-–]\s*3\s*s|Hook)\b/i', $t) || preg_match('/^0\s*[-–]\s*3\s*s\s+Hook\b/i', $pair))) {
+                $anchors['hook'] = $x;
+                continue;
+            }
+
+            // Column 4: Core Concept, Asset & Caption / Core Concept, Asset / Asset
+            if (! isset($anchors['concept_asset']) && preg_match('/^(?:Core\s+Concept|Core\b|Concept\b|Asset\b)/i', $t)) {
+                $anchors['concept_asset'] = $x;
+                continue;
+            }
+
+            // Optional separate Branch column
+            if (! isset($anchors['branch']) && preg_match('/^(?:Branch|Branches|Location)\b/i', $t)) {
+                $anchors['branch'] = $x;
+                continue;
+            }
+
+            // Optional separate Caption column (ONLY when NOT part of "Core Concept, Asset & Caption")
+            if (! isset($anchors['caption']) && preg_match('/^(?:Caption|Hashtags)\b/i', $t)) {
+                $isCombinedCaption = false;
+                if (isset($anchors['concept_asset'])) {
+                    // Check if same line contains "Core Concept" / "Asset &" right before this Caption token,
+                    // OR if wrapped directly underneath Core Concept within ~45pt X
+                    if (abs($x - $anchors['concept_asset']) <= 45.0) {
+                        $isCombinedCaption = true;
+                    } elseif (preg_match('/(?:Core\s+Concept|Asset)\s*[,&]\s*(?:Asset\s*&\s*)?Caption/i', $joinedAll)) {
+                        $isCombinedCaption = true;
+                    }
+                }
+                if (! $isCombinedCaption) {
+                    $anchors['caption'] = $x;
+                }
+                continue;
+            }
+
+            // Column 5 (or 6): DM CTA / CTA
+            if (! isset($anchors['dm_cta']) && (preg_match('/^(?:DM\s+CTA|DM\b|CTA\b)/i', $t) || preg_match('/^DM\s+CTA\b/i', $pair))) {
+                $anchors['dm_cta'] = $x;
+                continue;
+            }
         }
 
-        if (count($clusters) < 3) {
+        // Normalize pillar/service into pillar_service when they share one column
+        if (isset($anchors['pillar']) && ! isset($anchors['service'])) {
+            $anchors['pillar_service'] = $anchors['pillar'];
+            unset($anchors['pillar']);
+        } elseif (! isset($anchors['pillar']) && isset($anchors['service'])) {
+            $anchors['pillar_service'] = $anchors['service'];
+            unset($anchors['service']);
+        }
+
+        // If header has Pillar + Hook + Concept/Asset or DM CTA, infer Day & Date on far left if missed
+        if (! isset($anchors['day_date']) && isset($anchors['hook']) && (isset($anchors['pillar_service']) || isset($anchors['pillar']))) {
+            $firstKnownX = min($anchors);
+            $leftmostTokX = $sorted[0]['x'];
+            if ($leftmostTokX < $firstKnownX - 15.0) {
+                $anchors['day_date'] = $leftmostTokX;
+            }
+        }
+
+        if (count($anchors) < 3 || ! isset($anchors['day_date'])) {
             return null;
         }
 
-        $roles = [];
-        $xs = [];
-        $recognizedCount = 0;
-
-        foreach ($clusters as $cl) {
-            $label = mb_strtolower(trim($cl['text']));
-            $role = null;
-
-            if (preg_match('/^(?:day|day\s*\/?\s*date|d#)$/', $label) || (str_contains($label, 'day') && str_contains($label, 'date'))) {
-                $role = 'day_date';
-            } elseif (preg_match('/^date$/', $label)) {
-                $role = 'date';
-            } elseif (str_contains($label, 'pillar') && (str_contains($label, 'service') || str_contains($label, 'topic') || str_contains($label, 'offer'))) {
-                $role = 'pillar_service';
-            } elseif (str_contains($label, 'pillar')) {
-                $role = 'pillar';
-            } elseif (str_contains($label, 'service') || str_contains($label, 'topic')) {
-                $role = 'service';
-            } elseif (str_contains($label, 'hook') || str_contains($label, '0-3s')) {
-                $role = 'hook';
-            } elseif (str_contains($label, 'asset') || str_contains($label, 'concept') || str_contains($label, 'visual')) {
-                $role = 'concept_asset';
-            } elseif (str_contains($label, 'branch') || str_contains($label, 'location')) {
-                $role = 'branch';
-            } elseif (str_contains($label, 'caption') || str_contains($label, 'hashtag')) {
-                $role = 'caption';
-            } elseif (str_contains($label, 'cta') || str_contains($label, 'dm')) {
-                $role = 'dm_cta';
-            }
-
-            if ($role !== null) {
-                $recognizedCount++;
-                // Avoid duplicate role assignment on split words
-                if (! in_array($role, $roles, true)) {
-                    $roles[] = $role;
-                    $xs[] = $cl['x'];
-                }
+        // Require at least two non-day Reel columns (e.g. Pillar, Hook, Concept/Asset, Caption, DM CTA)
+        $reelColsPresent = 0;
+        foreach (['pillar_service', 'pillar', 'service', 'hook', 'concept_asset', 'caption', 'dm_cta'] as $rc) {
+            if (isset($anchors[$rc])) {
+                $reelColsPresent++;
             }
         }
-
-        if ($recognizedCount < 3 || ! in_array('day_date', $roles, true)) {
+        if ($reelColsPresent < 2) {
             return null;
         }
 
-        // Normalize if only 'pillar' or only 'service' matched without the other
-        $hasPillar = in_array('pillar', $roles, true);
-        $hasService = in_array('service', $roles, true);
-        if ($hasPillar && ! $hasService) {
-            $roles[array_search('pillar', $roles, true)] = 'pillar_service';
-        } elseif ($hasService && ! $hasPillar) {
-            $roles[array_search('service', $roles, true)] = 'pillar_service';
+        asort($anchors);
+        $roles = array_keys($anchors);
+        $xs = array_values($anchors);
+
+        // Guard against two columns resolving to practically identical X (< 8pt apart)
+        $cleanRoles = [];
+        $cleanXs = [];
+        foreach ($roles as $idx => $rKey) {
+            $rx = (float) $xs[$idx];
+            if (! empty($cleanXs) && ($rx - $cleanXs[count($cleanXs) - 1]) < 8.0) {
+                continue;
+            }
+            $cleanRoles[] = $rKey;
+            $cleanXs[] = $rx;
+        }
+
+        if (count($cleanRoles) < 3) {
+            return null;
         }
 
         return [
-            'roles' => $roles,
-            'xs' => $xs,
+            'roles' => $cleanRoles,
+            'xs' => $cleanXs,
         ];
     }
 
     /**
-     * Coordinate-aware extractor for `Part 4: Locked Cover Schedule`.
+     * Extract a calendar date fragment (e.g. "25 Dec", "Fri, 25 Dec", "Dec 25, 2026") from text,
+     * including after joining multi-line "D1\nFri, 25\nDec" -> "D1 Fri, 25 Dec".
+     */
+    protected function extractDateFragmentFromText(string $text): string
+    {
+        $flat = trim(preg_replace('/\s+/', ' ', $text) ?? $text);
+        $monthAlt = '(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*';
+        $dateFrag = '(?:\d{1,2}\s+' . $monthAlt . '(?:\s+\d{4})?|' . $monthAlt . '\s+\d{1,2}(?:,?\s+\d{4})?)';
+
+        if (preg_match('/\b(' . $dateFrag . ')\b/i', $flat, $m)) {
+            return trim($m[1]);
+        }
+
+        return '';
+    }
+
+    /**
+     * Coordinate-aware extractor for `4. Locked Cover Schedule` / `Part 4: Locked Cover Schedule`.
      *
      * @param  list<list<array{y: float, tokens: list<array{x: float, y: float, text: string}>, text: string}>>  $coverPageLines
      * @param  list<array<string, mixed>>  $reels
-     * @return array<int, array{cover_image_notes: ?string, cover_lockup_category: ?string, cover_lockup_title: ?string}>
+     * @return array<int, array{cover_image_notes: ?string, cover_lockup_category: ?string, cover_lockup_title: ?string, day_of_month: ?int, month_num: ?int}>
      */
     protected function extractCoverScheduleFromCoordinateLines(array $coverPageLines, array $reels): array
     {
@@ -2303,19 +2623,23 @@ class ContentPlanPdfParser
 
             for ($i = 0; $i < $lineCount; $i++) {
                 $detected = $this->detectCoverHeaderColumns($lines[$i]['tokens']);
-                if ($detected === null && $i + 1 < $lineCount && abs($lines[$i]['y'] - $lines[$i + 1]['y']) <= 16.0) {
+                $headerEndIdx = $i;
+
+                if ($detected === null && $i + 1 < $lineCount && abs($lines[$i]['y'] - $lines[$i + 1]['y']) <= 22.0) {
                     $detected = $this->detectCoverHeaderColumns(array_merge($lines[$i]['tokens'], $lines[$i + 1]['tokens']));
                     if ($detected !== null) {
-                        $skipIdx[$i + 1] = true;
+                        $headerEndIdx = $i + 1;
                     }
                 }
 
                 if ($detected !== null) {
                     $headerIdx = $i;
-                    $skipIdx[$i] = true;
+                    for ($h = $i; $h <= $headerEndIdx; $h++) {
+                        $skipIdx[$h] = true;
+                    }
 
                     $bodyTokens = [];
-                    for ($k = $i + 1; $k < $lineCount; $k++) {
+                    for ($k = $headerEndIdx + 1; $k < $lineCount; $k++) {
                         if (isset($skipIdx[$k])) {
                             continue;
                         }
@@ -2356,13 +2680,15 @@ class ContentPlanPdfParser
                     $colTexts[$c] = $this->joinLineTokens($colTokens[$c]);
                 }
 
-                $parsedDay = $this->extractDayNumberFromCoverPrefix($colTexts[0], $reelDateMap);
-                if ($parsedDay !== null) {
+                $dayInfo = $this->extractCoverDayInfoFromPrefix($colTexts[0], $reelDateMap);
+                if ($dayInfo !== null) {
                     if ($currentRow !== null) {
                         $rawRows[] = $currentRow;
                     }
                     $currentRow = [
-                        'day_number' => $parsedDay,
+                        'day_number' => $dayInfo['day_number'],
+                        'day_of_month' => $dayInfo['day_of_month'],
+                        'month_num' => $dayInfo['month_num'],
                         'roles' => $activeCols['roles'],
                         'cols' => array_fill(0, $colCount, []),
                     ];
@@ -2391,7 +2717,7 @@ class ContentPlanPdfParser
 
             $byRole = [];
             foreach ($row['roles'] as $idx => $roleKey) {
-                $byRole[$roleKey] = trim(implode("\n", $row['cols'][$idx] ?? []));
+                $byRole[$roleKey] = trim($this->rejoinBrokenPdfTokens(implode("\n", $row['cols'][$idx] ?? [])));
             }
 
             $coverNotes = isset($byRole['cover_image']) && $byRole['cover_image'] !== ''
@@ -2404,6 +2730,8 @@ class ContentPlanPdfParser
                 'cover_image_notes' => $coverNotes,
                 'cover_lockup_category' => $cat,
                 'cover_lockup_title' => $title,
+                'day_of_month' => $row['day_of_month'] ?? null,
+                'month_num' => $row['month_num'] ?? null,
             ];
         }
 
@@ -2411,69 +2739,86 @@ class ContentPlanPdfParser
     }
 
     /**
+     * Anchor-based Cover Schedule table header detector (supports `Day & Date`, `Day / Date`, `Day`, `Date`,
+     * `Recommended Cover Image`, `Final IG Cover Lockup` across 1 or 2 wrapped header lines).
+     *
      * @param  list<array{x: float, y: float, text: string}>  $tokens
      * @return array{roles: list<string>, xs: list<float>}|null
      */
     protected function detectCoverHeaderColumns(array $tokens): ?array
     {
-        usort($tokens, static fn (array $a, array $b): int => $a['x'] <=> $b['x']);
+        if (empty($tokens)) {
+            return null;
+        }
 
-        $clusters = [];
-        foreach ($tokens as $tok) {
-            $t = trim($tok['text']);
+        $sorted = $tokens;
+        usort($sorted, static function (array $a, array $b): int {
+            if (abs($a['x'] - $b['x']) > 1.5) {
+                return $a['x'] <=> $b['x'];
+            }
+
+            return $b['y'] <=> $a['y'];
+        });
+
+        $anchors = [];
+        $count = count($sorted);
+
+        for ($i = 0; $i < $count; $i++) {
+            $t = trim($sorted[$i]['text']);
             if ($t === '') {
                 continue;
             }
-            $lastIdx = count($clusters) - 1;
-            if ($lastIdx >= 0 && ($tok['x'] - $clusters[$lastIdx]['end_x']) <= 14.0) {
-                $clusters[$lastIdx]['text'] .= ' ' . $t;
-                $clusters[$lastIdx]['end_x'] = max($clusters[$lastIdx]['end_x'], $tok['x'] + max(12.0, strlen($t) * 4.5));
+            $x = $sorted[$i]['x'];
+            $nextSameLine = '';
+            for ($j = $i + 1; $j < $count; $j++) {
+                if (abs($sorted[$j]['y'] - $sorted[$i]['y']) <= 5.0) {
+                    $nextSameLine = trim($sorted[$j]['text']);
+                    break;
+                }
+            }
+            $pair = trim($t . ' ' . $nextSameLine);
+
+            if (! isset($anchors['day_date']) && preg_match('/^(?:Day(?:\s*[&\/]\s*Date)?|Day\s*&|Reel|D#)\b/i', $t)) {
+                $anchors['day_date'] = $x;
                 continue;
             }
-            $clusters[] = [
-                'x' => $tok['x'],
-                'end_x' => $tok['x'] + max(12.0, strlen($t) * 4.5),
-                'text' => $t,
-            ];
-        }
-
-        $roles = [];
-        $xs = [];
-        foreach ($clusters as $cl) {
-            $label = mb_strtolower(trim($cl['text']));
-            $role = null;
-            if (preg_match('/^(?:day|day\s*\/?\s*date|reel)$/', $label)) {
-                $role = 'day_date';
-            } elseif (preg_match('/^date$/', $label)) {
-                $role = 'date';
-            } elseif (str_contains($label, 'lockup') || str_contains($label, 'final ig')) {
-                $role = 'cover_lockup';
-            } elseif (str_contains($label, 'cover') || str_contains($label, 'image') || str_contains($label, 'frame')) {
-                $role = 'cover_image';
+            if (! isset($anchors['date']) && preg_match('/^Date\b/i', $t)) {
+                $nearDay = isset($anchors['day_date']) && abs($x - $anchors['day_date']) <= 35.0;
+                $precededByAmp = $i > 0 && preg_match('/[&\/]$/', trim($sorted[$i - 1]['text'])) === 1 && abs($sorted[$i - 1]['y'] - $sorted[$i]['y']) <= 5.0;
+                if (! $nearDay && ! $precededByAmp) {
+                    $anchors['date'] = $x;
+                }
+                continue;
             }
-
-            if ($role !== null && ! in_array($role, $roles, true)) {
-                $roles[] = $role;
-                $xs[] = $cl['x'];
+            if (! isset($anchors['cover_image']) && (preg_match('/^(?:Recommended|Cover\s+Image|Cover\s+Frame|Thumbnail|Visual\s+Frame)/i', $t) || preg_match('/^Recommended\s+Cover/i', $pair))) {
+                $anchors['cover_image'] = $x;
+                continue;
+            }
+            if (! isset($anchors['cover_lockup']) && (preg_match('/^(?:Final\s+IG|IG\s+Cover|Cover\s+Lockup|Lockup|Text\s+Lockup)/i', $t) || preg_match('/^(?:Final\s+IG|IG\s+Cover|Cover\s+Lockup)/i', $pair))) {
+                $anchors['cover_lockup'] = $x;
+                continue;
             }
         }
 
-        if (! in_array('cover_lockup', $roles, true) && ! in_array('cover_image', $roles, true)) {
+        if (! isset($anchors['cover_lockup']) && ! isset($anchors['cover_image'])) {
             return null;
         }
-        if (count($roles) < 3) {
+        if (count($anchors) < 3) {
             return null;
         }
+
+        asort($anchors);
 
         return [
-            'roles' => $roles,
-            'xs' => $xs,
+            'roles' => array_keys($anchors),
+            'xs' => array_values($anchors),
         ];
     }
 
     /**
-     * Text-based Reels parser (handles linear text, wrapped date cells `D1\nFri, 25\nDec`,
-     * rejoined `.mp4` filenames, rejoined `GIVEAWAY`, and space-missing `D125 Dec` covers).
+     * Text-based Reels parser (handles linear text, wrapped 3-line date cells `D1\nFri, 25\nDec`,
+     * interleaved multi-column text fallback, rejoined `.mp4` filenames, rejoined `GIVEAWAY`,
+     * and space-missing `D125 Dec` / `D327 Dec` / `D428 Dec` covers).
      *
      * @return array<string, mixed>
      */
@@ -2487,23 +2832,103 @@ class ContentPlanPdfParser
 
         $mainText = $text;
         $coverSectionText = '';
-        if (preg_match('/(?:^|\n)\s*(?:Part\s*4\b[^\n]*|Locked\s+Cover\s+Schedule[^\n]*|IG\s+Cover\s+Lockup\s+Schedule[^\n]*)/i', $text, $partMatch, PREG_OFFSET_CAPTURE)) {
+        if (preg_match(
+            '/(?:^|\n)\s*(?:(?:Part\s*4|Section\s*4|4\s*[.:\-)])\s*[^\n]{0,45}Cover\s*(?:Schedule|Lockup|Plan)[^\n]*|Part\s*4\b\s*[:\-—][^\n]*|Locked\s+Cover\s+Schedule[^\n]*|IG\s+Cover\s+Lockup\s+Schedule[^\n]*)/iu',
+            $text,
+            $partMatch,
+            PREG_OFFSET_CAPTURE
+        )) {
             $splitPos = $partMatch[0][1];
             $mainText = trim(substr($text, 0, $splitPos));
             $coverSectionText = trim(substr($text, $splitPos));
         }
 
-        // Support wrapped date cells like "D1\nFri, 25\nDec" as well as inline "D1 Fri, 25 Dec" / "Day 1 (25 Dec)"
+        // Trim any post-calendar Part 3 / 3. Editorial Moodboard block from mainText
+        if (preg_match('/(?:^|\n)\s*(?:Part\s*3\b|Section\s*3\b|3\s*[.:\-)]\s*(?:Editorial|Moodboard|Execution|Filming|Production|Creative|Visual|Posting|Checklist))/iu', $mainText, $p3Match, PREG_OFFSET_CAPTURE)) {
+            $beforeP3 = trim(substr($mainText, 0, $p3Match[0][1]));
+            if ($beforeP3 !== '') {
+                $mainText = $beforeP3;
+            }
+        }
+
+        // Pass 1: Direct inline or consecutive multi-line "D1\nFri, 25\nDec" / "D1 Fri, 25 Dec" / "Day 1 (25 Dec)"
         $weekdayOpt = '(?:(?:Mon|Tue|Tues|Wed|Thu|Thur|Thurs|Fri|Sat|Sun)[a-z]*,?\s+)?';
-        $dateFrag = '(?:\d{1,2}\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*(?:\s+\d{4})?|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\s+\d{1,2}(?:,?\s+\d{4})?)';
+        $monthAlt = '(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*';
+        $dateFrag = '(?:\d{1,2}\s+' . $monthAlt . '(?:\s+\d{4})?|' . $monthAlt . '\s+\d{1,2}(?:,?\s+\d{4})?)';
         $reelPattern = '/(?:^|\n)\s*(?:D|Day\s*)(\d{1,2})\b\s*[-:|(\s]*(' . $weekdayOpt . $dateFrag . ')\)?\s*[-:|]?\s*([^\n]*)/is';
         preg_match_all($reelPattern, $mainText, $matches, PREG_OFFSET_CAPTURE);
 
+        $blocks = [];
         $totalMatches = count($matches[0]);
-        $prevDate = null;
-
         for ($i = 0; $i < $totalMatches; $i++) {
             $dayNum = (int) $matches[1][$i][0];
+            $rawDate = trim(preg_replace('/\s+/', ' ', (string) $matches[2][$i][0]) ?? '');
+            $firstLineRest = trim((string) $matches[3][$i][0]);
+            $blockStart = $matches[0][$i][1] + strlen($matches[0][$i][0]);
+            $blockEnd = ($i + 1 < $totalMatches) ? $matches[0][$i + 1][1] : strlen($mainText);
+            $blockBody = trim(substr($mainText, $blockStart, $blockEnd - $blockStart));
+
+            $blocks[] = [
+                'day_number' => $dayNum,
+                'raw_date' => $rawDate,
+                'first_line_rest' => $firstLineRest,
+                'block_body' => $blockBody,
+            ];
+        }
+
+        // Pass 2: Interleaved multi-column fallback where "D1", "Fri, 25", and "Dec" appear at the start of
+        // stacked visual lines separated by other columns' text
+        if (empty($blocks)) {
+            preg_match_all('/(?:^|\n)\s*(?:D|Day\s*)(\d{1,2})\b[ \t]*([^\n]*)/i', $mainText, $anchorMatches, PREG_OFFSET_CAPTURE);
+            $aCount = count($anchorMatches[0]);
+            for ($i = 0; $i < $aCount; $i++) {
+                $dayNum = (int) $anchorMatches[1][$i][0];
+                if ($dayNum < 1 || $dayNum > 31) {
+                    continue;
+                }
+                $firstLineRest = trim((string) $anchorMatches[2][$i][0]);
+                $blockStart = $anchorMatches[0][$i][1] + strlen($anchorMatches[0][$i][0]);
+                $blockEnd = ($i + 1 < $aCount) ? $anchorMatches[0][$i + 1][1] : strlen($mainText);
+                $blockBody = trim(substr($mainText, $blockStart, $blockEnd - $blockStart));
+
+                // Reconstruct date when "Fri, 25" is on line 2 and "Dec" is on line 3 (interleaved layout) FIRST
+                $rawDate = '';
+                $dayOfMonth = null;
+                $monthToken = null;
+                $bodyLines = array_slice(explode("\n", $blockBody), 0, 5);
+                foreach ($bodyLines as $bl) {
+                    $t = trim($bl);
+                    if ($dayOfMonth === null && preg_match('/^(?:Mon|Tue|Tues|Wed|Thu|Thur|Thurs|Fri|Sat|Sun)[a-z]*,?\s+(\d{1,2})\b/i', $t, $wdm)) {
+                        $dayOfMonth = (int) $wdm[1];
+                    }
+                    if ($monthToken === null && preg_match('/^(' . $monthAlt . ')\b/i', $t, $mm)) {
+                        $monthToken = $mm[1];
+                    }
+                }
+                if ($dayOfMonth !== null && $monthToken !== null) {
+                    $rawDate = "{$dayOfMonth} {$monthToken}";
+                } else {
+                    $rawDate = $this->extractDateFragmentFromText($firstLineRest . "\n" . implode("\n", $bodyLines));
+                }
+
+                // Only accept blocks that carry actual Reel signals (date, hook, asset, or caption)
+                if ($rawDate === '' && ! preg_match('/(?:\bV:\s*|\bAsset:\s*|\.mp4\b|\bCaption:\s*)/i', $firstLineRest . "\n" . $blockBody)) {
+                    continue;
+                }
+
+                $blocks[] = [
+                    'day_number' => $dayNum,
+                    'raw_date' => $rawDate,
+                    'first_line_rest' => $firstLineRest,
+                    'block_body' => $blockBody,
+                ];
+            }
+        }
+
+        $prevDate = null;
+
+        foreach ($blocks as $blk) {
+            $dayNum = (int) $blk['day_number'];
             if ($dayNum < 1 || $dayNum > 31) {
                 continue;
             }
@@ -2513,14 +2938,12 @@ class ContentPlanPdfParser
             }
             $seenDayNumbers[$dayNum] = true;
 
-            $rawDate = trim(preg_replace('/\s+/', ' ', (string) $matches[2][$i][0]) ?? '');
-            $firstLineRest = trim((string) $matches[3][$i][0]);
-            $blockStart = $matches[0][$i][1] + strlen($matches[0][$i][0]);
-            $blockEnd = ($i + 1 < $totalMatches) ? $matches[0][$i + 1][1] : strlen($mainText);
-            $blockBody = trim(substr($mainText, $blockStart, $blockEnd - $blockStart));
+            $rawDate = $blk['raw_date'];
+            $firstLineRest = $blk['first_line_rest'];
+            $blockBody = $blk['block_body'];
 
-            // Stop at Part 3 / section dividers
-            if (preg_match('/\n\s*Part\s*[35]\b/i', $blockBody, $cut, PREG_OFFSET_CAPTURE)) {
+            // Stop at Part 3 / 5 dividers
+            if (preg_match('/\n\s*(?:Part\s*[35]\b|Section\s*[35]\b|[35]\s*[.:\-)]\s*(?:Editorial|Moodboard|Execution|Filming|Production|Creative|Checklist))/iu', $blockBody, $cut, PREG_OFFSET_CAPTURE)) {
                 $blockBody = trim(substr($blockBody, 0, $cut[0][1]));
             }
 
@@ -2560,7 +2983,7 @@ class ContentPlanPdfParser
             if ($headerPart === '' && preg_match('/^([^\n]+)/', $blockBody, $hm)) {
                 $headerPart = trim($hm[1]);
             }
-            $headerPart = trim((string) preg_replace('/\b(?:V|T|Asset|Caption|DM CTA|Branch)\s*:.*$/is', '', $headerPart));
+            $headerPart = trim((string) preg_replace('/\b(?:V|T|Asset|Caption|DM CTA|Branch|Core Concept)\s*:.*$/is', '', $headerPart));
             [$pillar, $serviceOrTopic] = $this->splitPillarAndTopic($headerPart, $fullBlock, $dayNum);
 
             $reels[] = [
@@ -2584,16 +3007,7 @@ class ContentPlanPdfParser
         $coversAttached = 0;
         if ($coverSectionText !== '' && ! empty($reels)) {
             $coversByDay = $this->parseCoverScheduleSection($coverSectionText, $reels);
-            foreach ($reels as &$reel) {
-                $dNum = (int) $reel['day_number'];
-                if (isset($coversByDay[$dNum])) {
-                    $reel['cover_image_notes'] = $coversByDay[$dNum]['cover_image_notes'];
-                    $reel['cover_lockup_category'] = $coversByDay[$dNum]['cover_lockup_category'];
-                    $reel['cover_lockup_title'] = $coversByDay[$dNum]['cover_lockup_title'];
-                    $coversAttached++;
-                }
-            }
-            unset($reel);
+            $coversAttached = $this->attachCoversToReels($reels, $coversByDay);
         }
 
         if ($coversAttached > 0) {
@@ -2642,40 +3056,60 @@ class ContentPlanPdfParser
     }
 
     /**
-     * Extract `day_number` from a cover-row prefix, handling BOTH spaced (`D1 25 Dec`, `Day 1`)
-     * and space-missing concatenated PDF tokens (`D125 Dec`, `D327 Dec`, `D428 Dec`).
+     * Extract `day_number` (plus calendar `day_of_month` & `month_num` when present) from a cover-row prefix,
+     * handling BOTH spaced (`D2 26 Dec`, `D1`, `Day 1 25 Dec`) and space-missing concatenated PDF tokens
+     * (`D125 Dec`, `D327 Dec`, `D428 Dec`).
      *
      * @param  array<int, array{day: int, month: int}>  $reelDateMap
+     * @return array{day_number: int, day_of_month: ?int, month_num: ?int}|null
      */
-    protected function extractDayNumberFromCoverPrefix(string $prefix, array $reelDateMap): ?int
+    protected function extractCoverDayInfoFromPrefix(string $prefix, array $reelDateMap): ?array
     {
         $clean = trim($prefix);
         if ($clean === '') {
             return null;
         }
 
+        $monthAlt = '(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*';
+
         // Case 1: Space-missing concatenation like "D125 Dec", "D327 Dec", "D428 Dec", "D1215 Jan"
-        if (preg_match('/^D(\d{2,4})\s+(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*/i', $clean, $m)) {
+        if (preg_match('/^D(\d{2,4})\s*' . $monthAlt . '\b/i', $clean, $m)) {
             $digits = $m[1];
             $monthNum = self::MONTH_MAP[strtolower($m[2])] ?? 0;
-
-            return $this->disambiguateConcatenatedDayDate($digits, $monthNum, $reelDateMap);
+            $resolved = $this->disambiguateConcatenatedDayDateWithCalendar($digits, $monthNum, $reelDateMap);
+            if ($resolved !== null) {
+                return $resolved;
+            }
         }
 
-        // Case 2: Normal spaced "D1 25 Dec", "D1", "Day 1 25 Dec"
-        if (preg_match('/^(?:D|Day\s*)(\d{1,2})\b/i', $clean, $m)) {
-            return (int) $m[1];
+        // Case 2: Spaced "D2 26 Dec", "Day 1 25 Dec", "D1 (25 Dec)"
+        if (preg_match('/^(?:D|Day\s*)(\d{1,2})\b\s*[-:|(\s]*(\d{1,2})\s+' . $monthAlt . '\b/i', $clean, $m2)) {
+            return [
+                'day_number' => (int) $m2[1],
+                'day_of_month' => (int) $m2[2],
+                'month_num' => self::MONTH_MAP[strtolower($m2[3])] ?? null,
+            ];
+        }
+
+        // Case 3: Day index only on line 1 ("D1", "Day 1")
+        if (preg_match('/^(?:D|Day\s*)(\d{1,2})\b/i', $clean, $m3)) {
+            return [
+                'day_number' => (int) $m3[1],
+                'day_of_month' => null,
+                'month_num' => null,
+            ];
         }
 
         return null;
     }
 
     /**
-     * Split concatenated digits from e.g. `D125 Dec` (`"125"`, Dec) -> `day_number = 1` (with date `25 Dec`).
+     * Split concatenated digits from e.g. `D125 Dec` (`"125"`, Dec) -> `['day_number' => 1, 'day_of_month' => 25, 'month_num' => 12]`.
      *
      * @param  array<int, array{day: int, month: int}>  $reelDateMap
+     * @return array{day_number: int, day_of_month: ?int, month_num: ?int}|null
      */
-    protected function disambiguateConcatenatedDayDate(string $digits, int $monthNum, array $reelDateMap): ?int
+    protected function disambiguateConcatenatedDayDateWithCalendar(string $digits, int $monthNum, array $reelDateMap): ?array
     {
         $len = strlen($digits);
         $candidates = [];
@@ -2690,40 +3124,44 @@ class ContentPlanPdfParser
 
                 $candidates[] = [
                     'day_number' => $dayNum,
+                    'day_of_month' => $dateDay,
+                    'month_num' => $monthNum > 0 ? $monthNum : null,
                     'exact' => $exactMatch,
                     'in_reels' => isset($reelDateMap[$dayNum]),
                 ];
             }
         }
 
-        // Priority 1: Exact match with parsed Reel's day_number + date
         foreach ($candidates as $c) {
             if ($c['exact']) {
-                return $c['day_number'];
+                return ['day_number' => $c['day_number'], 'day_of_month' => $c['day_of_month'], 'month_num' => $c['month_num']];
             }
         }
-        // Priority 2: Day number exists in parsed Reels
         foreach ($candidates as $c) {
             if ($c['in_reels']) {
-                return $c['day_number'];
+                return ['day_number' => $c['day_number'], 'day_of_month' => $c['day_of_month'], 'month_num' => $c['month_num']];
             }
         }
-        // Priority 3: First valid split (prefers 1-digit day + 2-digit date for 3-digit strings like 125 -> D1 + 25)
         if (! empty($candidates)) {
-            return $candidates[0]['day_number'];
+            $first = $candidates[0];
+
+            return ['day_number' => $first['day_number'], 'day_of_month' => $first['day_of_month'], 'month_num' => $first['month_num']];
         }
 
-        // Fallback if it was simply "D12 Dec" (2 digits = day number only without date day)
         $asDay = (int) $digits;
+        if ($asDay >= 1 && $asDay <= 31) {
+            return ['day_number' => $asDay, 'day_of_month' => null, 'month_num' => $monthNum > 0 ? $monthNum : null];
+        }
 
-        return ($asDay >= 1 && $asDay <= 31) ? $asDay : null;
+        return null;
     }
 
     /**
-     * Parse Part 4: Locked Cover Schedule rows (tolerates `D1 25 Dec` AND space-missing `D125 Dec`, `D327 Dec`, `D428 Dec`).
+     * Parse `4. Locked Cover Schedule` / `Part 4: Locked Cover Schedule` rows
+     * (tolerates `D2 26 Dec`, space-missing `D125 Dec`, `D327 Dec`, `D428 Dec`, and multi-line rows).
      *
      * @param  list<array<string, mixed>>  $reels
-     * @return array<int, array{cover_image_notes: ?string, cover_lockup_category: ?string, cover_lockup_title: ?string}>
+     * @return array<int, array{cover_image_notes: ?string, cover_lockup_category: ?string, cover_lockup_title: ?string, day_of_month: ?int, month_num: ?int}>
      */
     protected function parseCoverScheduleSection(string $coverSectionText, array $reels = []): array
     {
@@ -2733,8 +3171,8 @@ class ContentPlanPdfParser
         $monthAlt = '(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*';
         // Matches BOTH:
         //   - Space-missing "D125 Dec ...", "D327 Dec ...", "D428 Dec ..."
-        //   - Normal "D1 25 Dec ...", "Day 1 (25 Dec) ...", "D1 - ..."
-        $pattern = '/(?:^|\n)\s*(?:D(\d{2,4})\s+(' . $monthAlt . ')\b|(?:D|Day\s*)(\d{1,2})\b\s*[-:|(\s]*(?:(?:\d{1,2}\s+' . $monthAlt . '|' . $monthAlt . '\s+\d{1,2})\)?)?)\s*[-:|]?\s*([^\n]*)/i';
+        //   - Spaced "D2 26 Dec ...", "Day 1 (25 Dec) ...", "D1\n25 Dec ..."
+        $pattern = '/(?:^|\n)\s*(?:D(\d{2,4})\s*(' . $monthAlt . ')\b|(?:D|Day\s*)(\d{1,2})\b\s*[-:|(\s]*(?:(\d{1,2})\s+(' . $monthAlt . ')|(' . $monthAlt . ')\s+(\d{1,2}))?\)?)\s*[-:|]?\s*([^\n]*)/i';
         preg_match_all($pattern, $coverSectionText, $matches, PREG_OFFSET_CAPTURE);
 
         $count = count($matches[0]);
@@ -2742,30 +3180,43 @@ class ContentPlanPdfParser
             $concatDigits = trim((string) ($matches[1][$i][0] ?? ''));
             $concatMonth = trim((string) ($matches[2][$i][0] ?? ''));
             $normalDay = trim((string) ($matches[3][$i][0] ?? ''));
+            $dayOfMonth = null;
+            $monthNum = null;
 
             if ($concatDigits !== '') {
-                $monthNum = self::MONTH_MAP[strtolower($concatMonth)] ?? 0;
-                $dayNum = $this->disambiguateConcatenatedDayDate($concatDigits, $monthNum, $reelDateMap);
+                $mNum = self::MONTH_MAP[strtolower($concatMonth)] ?? 0;
+                $resolved = $this->disambiguateConcatenatedDayDateWithCalendar($concatDigits, $mNum, $reelDateMap);
+                $dayNum = $resolved['day_number'] ?? null;
+                $dayOfMonth = $resolved['day_of_month'] ?? null;
+                $monthNum = $resolved['month_num'] ?? null;
             } else {
                 $dayNum = (int) $normalDay;
+                if (($matches[4][$i][0] ?? '') !== '' && ($matches[5][$i][0] ?? '') !== '') {
+                    $dayOfMonth = (int) $matches[4][$i][0];
+                    $monthNum = self::MONTH_MAP[strtolower($matches[5][$i][0])] ?? null;
+                } elseif (($matches[6][$i][0] ?? '') !== '' && ($matches[7][$i][0] ?? '') !== '') {
+                    $monthNum = self::MONTH_MAP[strtolower($matches[6][$i][0])] ?? null;
+                    $dayOfMonth = (int) $matches[7][$i][0];
+                }
             }
 
             if ($dayNum === null || $dayNum < 1 || $dayNum > 31 || isset($covers[$dayNum])) {
                 continue;
             }
 
-            $firstLine = trim((string) $matches[4][$i][0]);
+            $firstLine = trim((string) $matches[8][$i][0]);
             $startPos = $matches[0][$i][1] + strlen($matches[0][$i][0]);
             $endPos = ($i + 1 < $count) ? $matches[0][$i + 1][1] : strlen($coverSectionText);
             $rest = trim(substr($coverSectionText, $startPos, $endPos - $startPos));
+            $rawBlock = trim($firstLine . "\n" . $rest);
             $chunk = trim(preg_replace('/\s+/', ' ', $firstLine . ' ' . $rest) ?? '');
 
             $coverNotes = null;
             $lockupCategory = null;
             $lockupTitle = null;
 
-            $labeledImg = $this->extractLabeledField($firstLine . "\n" . $rest, ['Recommended Cover Image', 'Cover Image', 'Cover']);
-            $labeledLockup = $this->extractLabeledField($firstLine . "\n" . $rest, ['Final IG Cover Lockup', 'IG Cover Lockup', 'Cover Lockup', 'Lockup']);
+            $labeledImg = $this->extractLabeledField($rawBlock, ['Recommended Cover Image', 'Cover Image', 'Cover']);
+            $labeledLockup = $this->extractLabeledField($rawBlock, ['Final IG Cover Lockup', 'IG Cover Lockup', 'Cover Lockup', 'Lockup']);
 
             if ($labeledLockup !== null) {
                 [$lockupCategory, $lockupTitle] = $this->splitLockup($labeledLockup);
@@ -2775,6 +3226,11 @@ class ContentPlanPdfParser
                 $lockupTitle = trim($lm[2]);
                 $before = trim(substr($chunk, 0, strlen($chunk) - strlen($lm[0])), " \t\n\r-:|");
                 $coverNotes = $before !== '' ? $before : $labeledImg;
+            } elseif (preg_match('/(?:^|\n)\s*([A-Z][A-Z0-9 &+\-]{2,26})\s*\n\s*([^\n]{2,90})\s*$/', $rawBlock, $lm2)) {
+                $lockupCategory = trim($lm2[1]);
+                $lockupTitle = trim($lm2[2]);
+                $before = trim(substr($rawBlock, 0, strlen($rawBlock) - strlen($lm2[0])), " \t\n\r-:|");
+                $coverNotes = $before !== '' ? trim(preg_replace('/\s+/', ' ', $before) ?? '') : $labeledImg;
             } else {
                 $coverNotes = $labeledImg ?? ($chunk !== '' ? $chunk : null);
             }
@@ -2783,6 +3239,8 @@ class ContentPlanPdfParser
                 'cover_image_notes' => $coverNotes,
                 'cover_lockup_category' => $lockupCategory,
                 'cover_lockup_title' => $lockupTitle,
+                'day_of_month' => $dayOfMonth,
+                'month_num' => $monthNum,
             ];
         }
 
@@ -2808,6 +3266,11 @@ class ContentPlanPdfParser
         $flat = trim(preg_replace('/\s+/', ' ', $clean) ?? $clean);
         if (preg_match('/^([^\/|]+?)\s*[\/|]\s*(.+)$/', $flat, $m)) {
             return [trim($m[1]), trim($m[2])];
+        }
+
+        // Handle ALL-CAPS category separated by " - " or ": " (e.g. "EDUCATION - Self-Care", "GIVEAWAY: Win 500 QAR")
+        if (preg_match('/^([A-Z][A-Z0-9 &+]{2,26})\s*(?::|\s-\s)\s*(.+)$/', $flat, $mDash)) {
+            return [trim($mDash[1]), trim($mDash[2])];
         }
 
         // Handle two-line lockup: Line 1 = ALL CAPS category, Line 2+ = Title
@@ -2887,7 +3350,7 @@ class ContentPlanPdfParser
             'Verified 5★ Review', 'Verified 5\* Review', 'Verified 5★', 'Verified 5\*', 'Verified 5',
             '5★ Review', '5-Star Review', 'Review', 'Social Proof', 'Proof',
             'Engagement Sticker', 'Sticker', 'Poll', 'Question Box', 'Slider', 'Price\/Offer', 'Offer & DM', 'Offer',
-            'DM CTA', 'CTA', 'Call to Action', 'Asset', 'File', 'Branch', 'Branches', 'Location', 'Scope',
+            'DM CTA', 'CTA', 'Call to Action', 'Core Concept', 'Concept', 'Asset', 'File', 'Branch', 'Branches', 'Location', 'Scope',
             'Pillar', 'Content Pillar', 'Service', 'Topic',
             'Recommended Cover Image', 'Cover Image', 'Final IG Cover Lockup', 'IG Cover Lockup', 'Cover Lockup', 'Lockup',
             'V', 'T', 'Template',
@@ -2982,5 +3445,24 @@ class ContentPlanPdfParser
         sort($dates);
 
         return [$dates[0], $dates[count($dates) - 1]];
+    }
+
+    /**
+     * Format a clean human-readable date range label (e.g. `25 Dec 2026 – 28 Dec 2026`).
+     */
+    protected function formatDateRangeLabel(?string $start, ?string $end): ?string
+    {
+        if (! $start || ! $end) {
+            return null;
+        }
+
+        try {
+            $s = Carbon::parse($start)->format('j M Y');
+            $e = Carbon::parse($end)->format('j M Y');
+
+            return $s === $e ? $s : "{$s} – {$e}";
+        } catch (Throwable) {
+            return "{$start} – {$end}";
+        }
     }
 }

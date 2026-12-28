@@ -255,18 +255,18 @@
              </li>
          @endmoduleView
 
-         <!-- 2. Command Center (F.R.I.D.A.Y.) -->
-         @moduleView('command_center')
-             <li class="menu-item {{ request()->routeIs('command-center.*') ? 'active' : '' }}">
+         {{-- 2. AI Chief of Staff (Command Center + @Laleen_bot) — Strictly Admin-Only --}}
+         @if (auth()->user()?->isAdmin())
+             <li class="menu-item {{ request()->routeIs('command-center.*') || request()->routeIs('admin.ai-ea.*') ? 'active' : '' }}">
                  <a href="{{ route('command-center.index') }}" class="menu-link">
                      <i class="bx bx-radar me-2"></i>
                      <div class="d-flex align-items-center justify-content-between w-100">
-                         <span>Command Center</span>
+                         <span>AI Chief of Staff</span>
                          <span style="font-size: 9px; font-weight: 700; letter-spacing: 0.06em; padding: 2px 6px; border-radius: 999px; background: rgba(217, 143, 131, 0.18); color: #e79a91; border: 1px solid rgba(201, 166, 107, 0.45);">AI</span>
                      </div>
                  </a>
              </li>
-         @endmoduleView
+         @endif
 
          <!-- 3. Leads -->
          @moduleView('leads')
@@ -431,18 +431,6 @@
                  </a>
              </li>
          @endmoduleView
-
-         @if (auth()->user()?->isAdmin() && \Illuminate\Support\Facades\Route::has('admin.ai-ea.index'))
-             <li class="menu-item {{ request()->routeIs('admin.ai-ea.*') ? 'active' : '' }}">
-                 <a href="{{ route('admin.ai-ea.index') }}" class="menu-link">
-                     <i class="bx bx-bot me-2"></i>
-                     <div class="d-flex align-items-center justify-content-between w-100">
-                         <span>AI Chief of Staff</span>
-                         <span style="font-size: 9px; font-weight: 700; letter-spacing: 0.06em; padding: 2px 6px; border-radius: 999px; background: rgba(212, 163, 115, 0.16); color: #f3d9a4; border: 1px solid rgba(212, 163, 115, 0.35);">BOT</span>
-                     </div>
-                 </a>
-             </li>
-         @endif
 
          @php
              $sbUser = auth()->user();

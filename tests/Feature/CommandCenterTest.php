@@ -45,13 +45,15 @@ class CommandCenterTest extends TestCase
         $response = $this->actingAs($this->admin)->get(route('command-center.index'));
 
         $response->assertOk();
+        $response->assertSee('AI Chief of Staff');
         $response->assertSee('Command Center');
+        $response->assertSee('@Laleen_bot Console');
         $response->assertSee('Clear Chat');
         $response->assertSee("Today's Leads Summary", false);
         $response->assertSee('Pending Ops Actions');
         $response->assertSee('Branch Bookings Overview');
         $response->assertSee('Ad &amp; Follow-Up Check', false);
-        $response->assertSee('Ask Command Center anything about leads, bookings, ops, or staff...');
+        $response->assertSee('Ask AI Chief of Staff anything about leads, bookings, ops, or staff...');
         $response->assertSee('AI assistant key is not configured');
 
         // Zero voice, microphone, waveform, or TTS elements/endpoints
@@ -68,8 +70,8 @@ class CommandCenterTest extends TestCase
         // Zero synchronous external API calls on GET page render
         Http::assertNothingSent();
 
-        // Non-admin user explicitly granted view access to command_center also gets 200 OK
-        $authorizedManager = User::factory()->create([
+        // Non-admin user is strictly blocked (403) even if legacy command_center view permission is stored
+        $managerWithLegacyPerm = User::factory()->create([
             'name' => 'Operations Manager',
             'email' => 'ops.manager@laleen.qa',
             'role' => 'manager',
@@ -79,9 +81,9 @@ class CommandCenterTest extends TestCase
             ],
         ]);
 
-        $this->actingAs($authorizedManager)
+        $this->actingAs($managerWithLegacyPerm)
             ->get(route('command-center.index'))
-            ->assertOk();
+            ->assertForbidden();
 
         // Unauthorized non-admin user gets 403
         $unauthorizedAgent = User::factory()->create([
