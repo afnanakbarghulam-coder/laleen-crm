@@ -178,6 +178,9 @@
     }
 
     .cc-clear-btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
         border: 1px solid rgba(229, 184, 168, 0.18);
         background: transparent;
         color: #b8a29a;
@@ -186,13 +189,31 @@
         padding: 5px 13px;
         border-radius: 999px;
         cursor: pointer;
-        transition: color 0.16s ease, border-color 0.16s ease, background 0.16s ease;
+        transition: color 0.16s ease, border-color 0.16s ease, background 0.16s ease, opacity 0.16s ease;
     }
 
-    .cc-clear-btn:hover {
+    .cc-clear-btn:hover:not(:disabled) {
         color: #f8efe6;
         border-color: rgba(229, 184, 168, 0.38);
         background: rgba(229, 184, 168, 0.08);
+    }
+
+    .cc-clear-btn:disabled {
+        opacity: 0.4;
+        cursor: not-allowed;
+        pointer-events: none;
+    }
+
+    .cc-copy-btn i {
+        font-size: 13.5px;
+        line-height: 1;
+    }
+
+    .cc-copy-btn.is-copied,
+    .cc-copy-btn.is-copied:hover {
+        color: #6ee7b7;
+        border-color: rgba(110, 231, 183, 0.42);
+        background: rgba(110, 231, 183, 0.10);
     }
 
     /* 2. Scrollable Message Thread & Empty State */
@@ -342,9 +363,50 @@
     }
 
     .cc-msg-meta {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
         font-size: 11px;
         color: #8f7b74;
         padding: 0 4px;
+    }
+
+    .cc-msg-copy-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        border: none;
+        background: transparent;
+        color: #8f7b74;
+        padding: 2px 4px;
+        border-radius: 6px;
+        cursor: pointer;
+        font-size: 13px;
+        line-height: 1;
+        opacity: 0;
+        transition: opacity 0.15s ease, color 0.15s ease, background 0.15s ease;
+    }
+
+    .cc-msg-row:hover .cc-msg-copy-btn,
+    .cc-msg-row:focus-within .cc-msg-copy-btn,
+    .cc-msg-copy-btn:focus-visible,
+    .cc-msg-copy-btn.is-copied {
+        opacity: 1;
+    }
+
+    .cc-msg-copy-btn:hover {
+        color: #f8efe6;
+        background: rgba(229, 184, 168, 0.10);
+    }
+
+    .cc-msg-copy-btn.is-copied {
+        color: #6ee7b7;
+    }
+
+    @media (hover: none) {
+        .cc-msg-copy-btn {
+            opacity: 0.55;
+        }
     }
 
     .cc-wa-inline {
@@ -1017,6 +1079,10 @@
                     <button type="button" class="cc-mode-btn active" data-cc-mode="fast">Concise</button>
                     <button type="button" class="cc-mode-btn" data-cc-mode="deep">Deep Analysis</button>
                 </div>
+                <button type="button" class="cc-clear-btn cc-copy-btn" id="ccCopyChatBtn" disabled title="Copy full conversation transcript">
+                    <i class="bx bx-copy" aria-hidden="true"></i>
+                    <span>Copy Chat</span>
+                </button>
                 <button type="button" class="cc-clear-btn" id="ccClearChatBtn">Clear Chat</button>
             </div>
         </div>
@@ -1083,6 +1149,7 @@
     const formEl = document.getElementById('ccChatForm');
     const inputEl = document.getElementById('ccPromptInput');
     const sendBtnEl = document.getElementById('ccSendBtn');
+    const copyChatBtnEl = document.getElementById('ccCopyChatBtn');
     const clearBtnEl = document.getElementById('ccClearChatBtn');
     const modeBtns = document.querySelectorAll('[data-cc-mode]');
     const chipBtns = document.querySelectorAll('.cc-prompt-chip');
@@ -1090,6 +1157,8 @@
     let currentMode = 'fast';
     let isSending = false;
     let chatHistory = [];
+    let visibleMessages = [];
+    let copyChatTimer = null;
 
     function escapeHtml(raw) {
         return String(raw || '')
@@ -1166,12 +1235,79 @@
         return htmlParts.join('') || '<p>' + escapeHtml(text) + '</p>';
     }
 
-    function formatTimestamp() {
+    function formatTimestamp(date) {
         try {
-            return new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+            const d = date instanceof Date ? date : new Date();
+            return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
         } catch (e) {
             return '';
         }
+    }
+
+    function formatTimestamp24(date) {
+        const d = date instanceof Date ? date : new Date();
+        const hh = String(d.getHours()).padStart(2, '0');
+        const mm = String(d.getMinutes()).padStart(2, '0');
+        return hh + ':' + mm;
+    }
+
+    function toCleanPlainText(raw) {
+        return String(raw || '')
+            .replace(/\r\n/g, '\n')
+            .replace(/\*\*(.+?)\*\*/g, '$1')
+            .replace(/^#{1,3}\s+/gm, '')
+            .trim();
+    }
+
+    function fallbackCopyText(text) {
+        return new Promise(function (resolve, reject) {
+            try {
+                const ta = document.createElement('textarea');
+                ta.value = text;
+                ta.setAttribute('readonly', '');
+                ta.style.position = 'fixed';
+                ta.style.top = '-9999px';
+                ta.style.left = '-9999px';
+                ta.style.opacity = '0';
+                document.body.appendChild(ta);
+                ta.focus();
+                ta.select();
+                ta.setSelectionRange(0, text.length);
+                const ok = document.execCommand('copy');
+                document.body.removeChild(ta);
+                if (ok) {
+                    resolve();
+                } else {
+                    reject(new Error('Clipboard fallback copy failed'));
+                }
+            } catch (err) {
+                reject(err);
+            }
+        });
+    }
+
+    function copyToClipboard(text) {
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function' && window.isSecureContext) {
+            return navigator.clipboard.writeText(text).catch(function () {
+                return fallbackCopyText(text);
+            });
+        }
+        return fallbackCopyText(text);
+    }
+
+    function resetCopyChatBtn() {
+        if (!copyChatBtnEl) {
+            return;
+        }
+        copyChatBtnEl.classList.remove('is-copied');
+        copyChatBtnEl.innerHTML = '<i class="bx bx-copy" aria-hidden="true"></i><span>Copy Chat</span>';
+    }
+
+    function syncCopyChatState() {
+        if (!copyChatBtnEl) {
+            return;
+        }
+        copyChatBtnEl.disabled = visibleMessages.length === 0;
     }
 
     function autoResizeInput() {
@@ -1188,19 +1324,30 @@
             emptyStateEl.style.display = 'none';
         }
 
+        const now = new Date();
+        const normalizedRole = role === 'user' ? 'user' : 'assistant';
+        const plainMessage = toCleanPlainText(content);
+
+        visibleMessages.push({
+            role: normalizedRole,
+            content: plainMessage,
+            hhmm: formatTimestamp24(now)
+        });
+        syncCopyChatState();
+
         const row = document.createElement('div');
-        row.className = 'cc-msg-row ' + (role === 'user' ? 'user' : 'assistant');
+        row.className = 'cc-msg-row ' + normalizedRole;
 
         const bubble = document.createElement('div');
         bubble.className = 'cc-bubble';
-        if (role === 'user') {
+        if (normalizedRole === 'user') {
             bubble.innerHTML = '<p>' + escapeHtml(content).replace(/\n/g, '<br>') + '</p>';
         } else {
             bubble.innerHTML = formatMessageHtml(content);
         }
         row.appendChild(bubble);
 
-        if (role === 'assistant' && whatsappAction && whatsappAction.whatsapp_url && whatsappAction.whatsapp_message) {
+        if (normalizedRole === 'assistant' && whatsappAction && whatsappAction.whatsapp_url && whatsappAction.whatsapp_message) {
             const waBar = document.createElement('div');
             waBar.className = 'cc-wa-inline';
 
@@ -1217,12 +1364,10 @@
             copyBtn.className = 'cc-wa-copy';
             copyBtn.textContent = 'Copy message';
             copyBtn.addEventListener('click', function () {
-                if (navigator.clipboard && navigator.clipboard.writeText) {
-                    navigator.clipboard.writeText(whatsappAction.whatsapp_message).then(function () {
-                        copyBtn.textContent = 'Copied';
-                        setTimeout(function () { copyBtn.textContent = 'Copy message'; }, 1500);
-                    }).catch(function () {});
-                }
+                copyToClipboard(whatsappAction.whatsapp_message).then(function () {
+                    copyBtn.textContent = 'Copied';
+                    setTimeout(function () { copyBtn.textContent = 'Copy message'; }, 1500);
+                }).catch(function () {});
             });
             waBar.appendChild(copyBtn);
 
@@ -1231,7 +1376,35 @@
 
         const meta = document.createElement('div');
         meta.className = 'cc-msg-meta';
-        meta.textContent = (role === 'user' ? 'You' : 'AI Chief of Staff') + ' · ' + formatTimestamp();
+
+        const metaText = document.createElement('span');
+        metaText.textContent = (normalizedRole === 'user' ? 'You' : 'AI Chief of Staff') + ' · ' + formatTimestamp(now);
+        meta.appendChild(metaText);
+
+        const msgCopyBtn = document.createElement('button');
+        msgCopyBtn.type = 'button';
+        msgCopyBtn.className = 'cc-msg-copy-btn';
+        msgCopyBtn.setAttribute('title', 'Copy message');
+        msgCopyBtn.setAttribute('aria-label', 'Copy message');
+        msgCopyBtn.innerHTML = '<i class="bx bx-copy" aria-hidden="true"></i>';
+
+        let msgCopyTimer = null;
+        msgCopyBtn.addEventListener('click', function () {
+            copyToClipboard(plainMessage).then(function () {
+                if (msgCopyTimer) {
+                    clearTimeout(msgCopyTimer);
+                }
+                msgCopyBtn.classList.add('is-copied');
+                msgCopyBtn.innerHTML = '<i class="bx bx-check" aria-hidden="true"></i>';
+                msgCopyTimer = setTimeout(function () {
+                    msgCopyBtn.classList.remove('is-copied');
+                    msgCopyBtn.innerHTML = '<i class="bx bx-copy" aria-hidden="true"></i>';
+                    msgCopyTimer = null;
+                }, 1500);
+            }).catch(function () {});
+        });
+        meta.appendChild(msgCopyBtn);
+
         row.appendChild(meta);
 
         threadEl.insertBefore(row, typingEl);
@@ -1317,8 +1490,42 @@
         });
     });
 
+    if (copyChatBtnEl) {
+        copyChatBtnEl.addEventListener('click', function () {
+            if (!visibleMessages.length) {
+                return;
+            }
+
+            const transcript = visibleMessages
+                .map(function (entry) {
+                    const speaker = entry.role === 'user' ? 'You' : 'Laleen EA';
+                    return '[' + entry.hhmm + '] ' + speaker + ': ' + entry.content;
+                })
+                .join('\n\n');
+
+            copyToClipboard(transcript).then(function () {
+                if (copyChatTimer) {
+                    clearTimeout(copyChatTimer);
+                }
+                copyChatBtnEl.classList.add('is-copied');
+                copyChatBtnEl.innerHTML = '<i class="bx bx-check" aria-hidden="true"></i><span>Copied!</span>';
+                copyChatTimer = setTimeout(function () {
+                    resetCopyChatBtn();
+                    copyChatTimer = null;
+                }, 2000);
+            }).catch(function () {});
+        });
+    }
+
     clearBtnEl.addEventListener('click', function () {
         chatHistory = [];
+        visibleMessages = [];
+        if (copyChatTimer) {
+            clearTimeout(copyChatTimer);
+            copyChatTimer = null;
+        }
+        resetCopyChatBtn();
+        syncCopyChatState();
         typingEl.classList.remove('visible');
         const rows = threadEl.querySelectorAll('.cc-msg-row');
         rows.forEach(function (r) { r.remove(); });
@@ -1327,6 +1534,8 @@
         }
         inputEl.focus();
     });
+
+    syncCopyChatState();
 
     inputEl.addEventListener('input', autoResizeInput);
 

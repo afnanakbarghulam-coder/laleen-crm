@@ -48,6 +48,8 @@ class CommandCenterTest extends TestCase
         $response->assertSee('AI Chief of Staff');
         $response->assertSee('Command Center');
         $response->assertSee('@Laleen_bot Console');
+        $response->assertSee('id="ccCopyChatBtn" disabled', false);
+        $response->assertSee('Copy Chat');
         $response->assertSee('Clear Chat');
         $response->assertSee("Today's Leads Summary", false);
         $response->assertSee('Pending Ops Actions');
