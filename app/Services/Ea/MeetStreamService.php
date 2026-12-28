@@ -329,21 +329,30 @@ class MeetStreamService
     /**
      * Fetch full bot details (`GET /bots/{bot_id}/detail`) — used as a fallback to discover `transcript_id`.
      *
-     * @return array{ok: bool, transcript_id: string|null, raw: array<string, mixed>|null}
+     * @return array{ok: bool, http_status: int|null, transcript_id: string|null, top_level_keys: list<string>, raw: array<string, mixed>|null, error: string|null}
      */
     public function getBotDetail(string $botId): array
     {
         if (! $this->isConfigured() || trim($botId) === '') {
-            return ['ok' => false, 'transcript_id' => null, 'raw' => null];
+            return ['ok' => false, 'http_status' => null, 'transcript_id' => null, 'top_level_keys' => [], 'raw' => null, 'error' => 'MeetStream API key or bot_id missing.'];
         }
 
         try {
             $resp = $this->httpClient()->get($this->baseUrl() . '/bots/' . urlencode($botId) . '/detail');
+            $json = is_array($resp->json()) ? $resp->json() : [];
+            $topKeys = array_values(array_map('strval', array_keys($json)));
+
             if (! $resp->successful()) {
-                return ['ok' => false, 'transcript_id' => null, 'raw' => null];
+                return [
+                    'ok' => false,
+                    'http_status' => $resp->status(),
+                    'transcript_id' => null,
+                    'top_level_keys' => $topKeys,
+                    'raw' => null,
+                    'error' => 'HTTP ' . $resp->status(),
+                ];
             }
 
-            $json = is_array($resp->json()) ? $resp->json() : [];
             $tid = trim((string) (
                 data_get($json, 'data.transcript_id')
                 ?? ($json['transcript_id'] ?? null)
@@ -356,11 +365,14 @@ class MeetStreamService
 
             return [
                 'ok' => true,
+                'http_status' => $resp->status(),
                 'transcript_id' => $tid !== '' ? $tid : null,
+                'top_level_keys' => $topKeys,
                 'raw' => $json,
+                'error' => null,
             ];
-        } catch (Throwable) {
-            return ['ok' => false, 'transcript_id' => null, 'raw' => null];
+        } catch (Throwable $e) {
+            return ['ok' => false, 'http_status' => null, 'transcript_id' => null, 'top_level_keys' => [], 'raw' => null, 'error' => $e->getMessage()];
         }
     }
 
@@ -369,33 +381,61 @@ class MeetStreamService
      * HTTP `202` means still processing (not an error); HTTP `200` returns normalized turns.
      * Logs the raw JSON key structure (no PII/values) whenever HTTP `200` yields 0 parsed lines.
      *
-     * @return array{ok: bool, ready: bool, http_status: int|null, segments: list<array{speaker: string, text: string, timestamp: string|null}>, error: string|null}
+     * @return array{ok: bool, ready: bool, http_status: int|null, top_level_keys: list<string>, response_shape: mixed, segments: list<array{speaker: string, text: string, timestamp: string|null}>, error: string|null}
      */
     public function getTranscript(string $transcriptId): array
     {
         if (! $this->isConfigured() || trim($transcriptId) === '') {
-            return ['ok' => false, 'ready' => false, 'http_status' => null, 'segments' => [], 'error' => 'MeetStream API key or transcript_id missing.'];
+            return [
+                'ok' => false,
+                'ready' => false,
+                'http_status' => null,
+                'top_level_keys' => [],
+                'response_shape' => null,
+                'segments' => [],
+                'error' => 'MeetStream API key or transcript_id missing.',
+            ];
         }
 
         try {
             $resp = $this->httpClient()->get($this->baseUrl() . '/transcript/' . urlencode($transcriptId) . '/get_transcript');
+            $rawJson = $resp->json();
+            $topKeys = is_array($rawJson)
+                ? (array_is_list($rawJson) ? ['[list:' . count($rawJson) . ']'] : array_values(array_map('strval', array_keys($rawJson))))
+                : [gettype($rawJson)];
+            $shape = $this->describeJsonShape($rawJson);
 
             if ($resp->status() === 202) {
-                return ['ok' => true, 'ready' => false, 'http_status' => 202, 'segments' => [], 'error' => null];
+                return [
+                    'ok' => true,
+                    'ready' => false,
+                    'http_status' => 202,
+                    'top_level_keys' => $topKeys,
+                    'response_shape' => $shape,
+                    'segments' => [],
+                    'error' => null,
+                ];
             }
 
             if (! $resp->successful()) {
-                return ['ok' => false, 'ready' => false, 'http_status' => $resp->status(), 'segments' => [], 'error' => 'HTTP ' . $resp->status()];
+                return [
+                    'ok' => false,
+                    'ready' => false,
+                    'http_status' => $resp->status(),
+                    'top_level_keys' => $topKeys,
+                    'response_shape' => $shape,
+                    'segments' => [],
+                    'error' => 'HTTP ' . $resp->status(),
+                ];
             }
 
-            $rawJson = $resp->json();
             $segments = $this->normalizeTranscriptPayload($rawJson);
 
             if (empty($segments)) {
                 Log::warning('MeetStream get_transcript returned HTTP 200 with 0 parsed lines.', [
                     'transcript_id' => $transcriptId,
                     'http_status' => $resp->status(),
-                    'response_shape' => $this->describeJsonShape($rawJson),
+                    'response_shape' => $shape,
                 ]);
             }
 
@@ -403,13 +443,23 @@ class MeetStreamService
                 'ok' => true,
                 'ready' => true,
                 'http_status' => $resp->status(),
+                'top_level_keys' => $topKeys,
+                'response_shape' => $shape,
                 'segments' => $segments,
                 'error' => null,
             ];
         } catch (Throwable $e) {
             Log::warning('MeetStreamService get_transcript failed.', ['transcript_id' => $transcriptId, 'error' => $e->getMessage()]);
 
-            return ['ok' => false, 'ready' => false, 'http_status' => null, 'segments' => [], 'error' => $e->getMessage()];
+            return [
+                'ok' => false,
+                'ready' => false,
+                'http_status' => null,
+                'top_level_keys' => [],
+                'response_shape' => null,
+                'segments' => [],
+                'error' => $e->getMessage(),
+            ];
         }
     }
 
@@ -805,6 +855,76 @@ class MeetStreamService
             'summarized' => true,
             'owner_notified' => $tgRes['owner_sent'],
             'created_ops_tasks' => $createdTasksCount,
+        ];
+    }
+
+    /**
+     * Manual/CLI sync for a specific MeetStream meeting (`php artisan ea:sync-meetstream-transcript`).
+     * Fetches `getBotDetail()` + `getTranscript()`, exposes HTTP statuses and top-level JSON keys,
+     * and generates/delivers the real Gemini Executive Brief + Owner DM whenever lines exist.
+     *
+     * @return array{
+     *   meeting_id: int,
+     *   bot_id: string|null,
+     *   transcript_id: string|null,
+     *   detail: array<string, mixed>|null,
+     *   transcript: array<string, mixed>|null,
+     *   parsed_lines: int,
+     *   summarized: bool,
+     *   owner_notified: bool,
+     *   created_ops_tasks: int
+     * }
+     */
+    public function syncMeetingTranscriptNow(AiEaMeeting $meeting, bool $forceSend = false): array
+    {
+        $botId = $meeting->botId();
+        $detail = null;
+
+        if ($botId) {
+            $detail = $this->getBotDetail($botId);
+            if (! empty($detail['transcript_id']) && Schema::hasColumn('ai_ea_meetings', 'transcript_id') && empty($meeting->transcript_id)) {
+                $meeting->update(['transcript_id' => $detail['transcript_id']]);
+            }
+        }
+
+        $transcriptId = trim((string) ($meeting->transcript_id ?: ($detail['transcript_id'] ?? '')));
+        $txRes = null;
+        $segments = [];
+
+        if ($transcriptId !== '') {
+            $txRes = $this->getTranscript($transcriptId);
+            if ($txRes['ok'] && $txRes['ready'] && ! empty($txRes['segments'])) {
+                $segments = $txRes['segments'];
+                $meeting->update(['transcript_json' => $segments]);
+            }
+        }
+
+        $summarized = false;
+        $ownerNotified = false;
+        $createdOpsTasks = 0;
+
+        if (! empty($segments)) {
+            $existingHadNoTranscript = empty($meeting->getOriginal('transcript_json'));
+            $finalized = $this->generateAndDeliverMeetingBrief(
+                meeting: $meeting->fresh(),
+                transcript: $segments,
+                forceRedeliver: $forceSend || $existingHadNoTranscript
+            );
+            $summarized = $finalized['summarized'];
+            $ownerNotified = $finalized['owner_notified'];
+            $createdOpsTasks = $finalized['created_ops_tasks'];
+        }
+
+        return [
+            'meeting_id' => (int) $meeting->id,
+            'bot_id' => $botId,
+            'transcript_id' => $transcriptId !== '' ? $transcriptId : null,
+            'detail' => $detail,
+            'transcript' => $txRes,
+            'parsed_lines' => count($segments),
+            'summarized' => $summarized,
+            'owner_notified' => $ownerNotified,
+            'created_ops_tasks' => $createdOpsTasks,
         ];
     }
 

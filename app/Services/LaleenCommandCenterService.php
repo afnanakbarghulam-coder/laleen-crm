@@ -1918,7 +1918,7 @@ class LaleenCommandCenterService
         $preloadedJson = json_encode($this->scrubSensitiveStaffData($preloadedToolContext), JSON_UNESCAPED_UNICODE);
         $biblePrompt = app(CrmOperationalBible::class)->forExecutivePrompt();
         $depthInstruction = $mode === 'deep'
-            ? 'DEEP ANALYSIS MODE: Provide a thorough operational breakdown across Old Airport, Wakrah, and Laleen Rituals using concise markdown headings or bullet points, specific client/staff names, exact QAR figures, root bottlenecks, and prioritized next steps.'
+            ? 'DEEP ANALYSIS MODE: Provide a thorough operational breakdown across Old Airport (Ahana), Al Wakrah (Rhea), and Laleen Rituals (laleenrituals.com haircare e-commerce for Qatar & Pakistan) using concise markdown headings or bullet points, specific client/staff names, exact QAR figures, root bottlenecks, and prioritized next steps.'
             : 'CONCISE CHAT MODE: Keep replies crisp, scannable, and high-signal (short summary line + 2 to 5 clean bullet points with **bold** highlights, exact QAR figures, and 1 clear action step).';
 
         return <<<PROMPT

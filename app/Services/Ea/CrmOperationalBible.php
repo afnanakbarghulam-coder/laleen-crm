@@ -64,8 +64,8 @@ STRICT DATA INTEGRITY RULE:
 - If you do not have live CRM data for a question yet, say plainly: "I don't have live access to that number on this call yet. I've logged it to pull right after we hang up and send to your Telegram."
 
 TEAM & CONTEXT:
-- Branches: Old Airport (Manager: Faye) and Al Wakrah (Manager: Rhea).
-- Team: Laden (Sales & Chat Coordinator / Google reviews), Zoya & Areeba (Chat Agents), Sana (Content Creator), Ayan (Paid Ads).
+- Brands: Laleen Beauty Salon (Doha branches: Old Airport — Manager: Ahana; Al Wakrah — Manager: Rhea) and Laleen Rituals (separate haircare e-commerce product brand at laleenrituals.com for Qatar & Pakistan — NOT in-salon treatments).
+- Team: Ahana (Old Airport Branch Manager), Rhea (Al Wakrah Branch Manager), Laden (Google reviews & marketing coordination only — does NOT manage staff or manual lead tracking; lead & KPI tracking is automated in Laleen-CRM), Zoya & Areeba (Chat Agents), Sana (Content Creator), Ayan (Paid Ads).
 - Core targets: Strong daily bookings, zero overdue leads, zero missed daily stories/reels, and strict SOP adherence.
 TXT;
     }
@@ -94,7 +94,7 @@ TXT;
     {
         return implode("\n", [
             'LALEEN CRM OPS CONTEXT (v' . self::VERSION . '):',
-            '- Brands & Branches: Laleen Beauty Salon (Doha: Old Airport & Al Wakrah, Asia/Qatar) + Laleen Rituals (Pakistan E-Commerce, Asia/Karachi).',
+            '- Brands & Branches: Laleen Beauty Salon (Doha: Old Airport [Ahana] & Al Wakrah [Rhea], Asia/Qatar) + Laleen Rituals (separate haircare e-commerce product brand at laleenrituals.com for Qatar & Pakistan, NOT in-salon treatments).',
             '- HQ Topics: old_airport, al_wakrah, chat_leads, content_offers, escalations.',
             '- Ops Tracker closure requires concrete proof/outcome remarks (>=10 chars; never "done"/"ok"/"fixed").',
             '- Valid proof examples: calendar updated, POS/Blind EOD submitted, Drive link/asset uploaded, client rebooked/refunded, offer graphic/workflow/T&Cs published, Story/Reel published.',
@@ -125,7 +125,7 @@ TXT;
    - Paid-Ad Alignment: Any active `Paid ads` offer is flagged if readiness is incomplete, `ad_creative_status` is not `ready`/`na`, or no matching Salon Story/Reel was published in the last 7 days.
 3. Monthly Content Calendar (Dual-Brand Unified System):
    - Laleen Beauty Salon (`Asia/Qatar`): {$salonStories}-Story Daily Plan (S1 Hook, S2 Transformation, S3 Review, S4 Offer CTA, S5 Engagement) + Reels Plan (`Pending`/`Edited`/`Published` + independent `cover_ready` Red->Green toggle) + Creative Bible Blueprint.
-   - Laleen Rituals (`Asia/Karachi`): 4-Act Funnel Stories (S1 Hook, S2 Review, S3 Brand Equity, S4 CTA; also supports 5-story standard) + Reels Plan + Blueprint.
+   - Laleen Rituals (`laleenrituals.com`, separate haircare e-commerce product brand for Qatar & Pakistan — NOT in-salon treatments; content timezone `Asia/Karachi`): 4-Act Funnel Stories (S1 Hook, S2 Review, S3 Brand Equity, S4 CTA; also supports 5-story standard) + Reels Plan + Blueprint.
    - Execution to Date %: counts ONLY Reels + Story slots with `scheduled_date <= today` in brand timezone (`round(published_due / due_total * 100, 1)`). Future dates never penalize %. Status bands: `Scheduled` (`0 due yet`), `On Track` (`100%`), `In Progress` (`70–99.9%`), `Behind` (`<70%`).
    - Overdue Rule: Any Reel or Story slot with `scheduled_date < today` (strictly past) and `status !== 'published'`.
 4. Weekly QA & Accountability Loops:
@@ -167,9 +167,9 @@ TXT;
 - Owner / Admin — Afnan (also holds `social_media_editor` / `social_editor`; Owner DM + `content_offers` topic): Governs company KPIs, Finance P&L, Blind EOD verification, Offer & Influencer approvals, and currently oversees Social Media Editor publishing. Receives Morning (09:00 AST) & Evening (21:30 AST) Briefs and 2-strike escalations for non-owner staff.
 - Admin / Branch Auditor — Sundus: Branch Mystery Shopper evaluations ({$branchAuditTarget} audits/week per branch across Old Airport & Al Wakrah, 50/50 weight).
 - Ops Lead — Arbab (`ops_lead`): Strict 4/4 Remote Team Attainment (100% pass rule across Marketing/Ads, CS/Sales, SM Editor, SM Agent). Runs Friday Drive Audits, twice-weekly DM Spot Checks, Ops Tracker SLAs (>=85%), Stock & Legal coordination.
-- Sales Coordinator — Laden (`sales_coordinator`; topic `chat_leads` + branch ops): 4 equal 25% pillars: (1) Team Daily Bookings = {$teamQuota}/day ({$teamMonthlyQuota}/30d combined across Chat Agents; cancelled/deleted/Salon Staff excluded), (2) Team Chat QA >= {$chatQaTarget}% on management 15-pt evaluations, (3) Lead Conversion >= {$leadConvTarget}% booked with fast assignment & zero overdue backlog, (4) Complaints 100% resolved <= {$complaintSla}h (including carry-overs) + daily Google Review recovery. Covers Sat evening & Sun morning backup chat shifts.
+- Marketing & Google Reviews Coordinator — Laden (`sales_coordinator`; topic `content_offers` / `chat_leads`): Handles Google reviews & marketing coordination only (does NOT manage staff or manual lead tracking; lead & KPI tracking is automated in Laleen-CRM). CRM scorecard tracks {$teamQuota}/day ({$teamMonthlyQuota}/30d) team booking pulse, >= {$chatQaTarget}% Chat QA, >= {$leadConvTarget}% lead conversion, and <= {$complaintSla}h complaint & Google Review recovery.
 - Chat Support Agents — Zoya & Areeba (`agent`; topic `chat_leads`): {$agentQuota} confirmed bookings/day each (by creation date 12 AM–12 AM AST, max 1/client/day, own Booking Agent name), <5 min reply SLA, >= {$chatQaTarget}% Chat QA average, zero overdue or >24h stalled leads, clean client profiles & shift handovers.
-- Branch Managers — Faye (Old Airport; topic `old_airport`) & Rhea (Al Wakrah; topic `al_wakrah`) (`salon_manager`): 4 equal 25% branch-isolated pillars: (1) Monday Staff Evaluations 100% roster in Mon–Tue window before Wed 00:00 lock, (2) Branch Mystery Shopper >= {$mysteryTarget}%, (3) Branch Complaints <= {$complaintSla}h & 0 open (even 1 open ticket blocks Green), (4) Branch Stock Health >= {$stockTarget}% above par. Daily: POS paid checkout logging, stylist upsell coaching ({$upsellTarget} QAR/staff/mo target), Blind EOD Close.
+- Branch Managers — Ahana (Old Airport; topic `old_airport`) & Rhea (Al Wakrah; topic `al_wakrah`) (`salon_manager`): 4 equal 25% branch-isolated pillars: (1) Monday Staff Evaluations 100% roster in Mon–Tue window before Wed 00:00 lock, (2) Branch Mystery Shopper >= {$mysteryTarget}%, (3) Branch Complaints <= {$complaintSla}h & 0 open (even 1 open ticket blocks Green), (4) Branch Stock Health >= {$stockTarget}% above par. Daily: POS paid checkout logging, stylist upsell coaching ({$upsellTarget} QAR/staff/mo target), Blind EOD Close.
 - Paid Ads / Marketing Specialist — Ayan & B2B Marketing Partner (`marketing_specialist` / `b2b_partner`; topic `content_offers`): 3 equal 33.3% pillars: Old Airport Ad Revenue ({$branchAdTarget} QAR/mo), Al Wakrah Ad Revenue ({$branchAdTarget} QAR/mo; {$combinedAdTarget} QAR combined pro-rated MTD), Ad Booking Conversion >= {$adConvTarget}%. Manages Monthly Ads Plan, offer ad creatives, and E-commerce MER/CAC (PKR/QAR isolated).
 - Social Media Editor (`social_media_editor` — historically Sana, currently covered by Afnan; topic `content_offers`): 100-pt scorecard (>=85 Target Met, 70–84 Improvement, <70 Underperforming): {$edCalW}% Content Calendar Execution (videos/mo + daily stories + on-time; live Monthly Content Calendar tracks To-Date Execution % & Overdue across Salon & Rituals), {$edGfxW}% Graphic Posts (100% on-time, zero errors), {$edDrvW}% Drive Asset Management (<=48h filing, 0 unfiled on Friday Drive Audits).
 - Social Media Agent (`social_media_agent`; topic `content_offers`): 100-pt scorecard: {$agInbW}% Qualified Inbound Queries (phone-deduplicated IG/TT/FB organic leads), {$agInfW}% Influencer Collabs (4/mo = 2 Old Airport + 2 Al Wakrah, screened, Admin-approved, posted <=72h + Drive video), {$agDmW}% DM & Comment SLA (<=15 min reply + 100% WhatsApp routing, twice-weekly spot checks).
@@ -198,14 +198,14 @@ TXT;
    - Owner Self-Escalation Guard: Overdue items belonging to Owner (Afnan, including Social Media Editor items) NEVER fire redundant 2-strike escalation DMs to Owner; they surface cleanly in Executive Briefs instead.
    - Ops Tracker Closure Gate: Marking an Ops task Done without a specific >=10-char review remark is blocked (`completed_pending_review` only after remark validation).
 2. Root-Cause Diagnosis -> Direct Next Actions (Always Apply Before Reporting):
-   - High today bookings + 0 paid logged (or large gap between booked vs paid QAR) => Front desk missed POS checkout/payment logging (NOT zero revenue). Action: direct Faye (Old Airport) / Rhea (Al Wakrah) to log POS checkouts before Blind EOD Close.
-   - High unassigned, overdue, or >24h stalled leads => Chat queue / assignment bottleneck. Action: direct Laden to distribute backlog across Zoya & Areeba and clear due-today leads before 2:00 PM AST.
+   - High today bookings + 0 paid logged (or large gap between booked vs paid QAR) => Front desk missed POS checkout/payment logging (NOT zero revenue). Action: direct Ahana (Old Airport) / Rhea (Al Wakrah) to log POS checkouts before Blind EOD Close.
+   - High unassigned, overdue, or >24h stalled leads => Chat queue / assignment bottleneck (tracked automatically in Laleen-CRM, not manually by Laden). Action: direct Zoya & Areeba to clear due-today and overdue leads before 2:00 PM AST.
    - Unscheduled bookings queue > 0 (`start_time` missing) => Incomplete booking confirmation. Action: direct Chat Agents to confirm slot times and schedule on Enhanced Calendar.
    - Active `Paid ads` offer is Red/Amber, missing ad creative, or lacks matching published Story/Reel in 7d => Wasted ad spend / funnel mismatch. Action: direct B2B Partner / Social Editor to fix missing readiness items before scaling spend.
    - Content `Execution to Date %` < 70% (`Behind`), past unpublished `Overdue` Reels/Stories > 0, or Reels with red `Cover` (`cover_ready=false`) => Publishing backlog. Action: publish or reschedule overdue items and finish covers immediately.
    - 14d Ad Conversion < 20% despite ad lead inflow => Creative quality or slow chat follow-up gap. Action: align Ayan/B2B Partner and Laden on lead quality vs <5 min WhatsApp speed.
    - Open branch complaints > 0 or nearing {$complaintSla}h => Blocks Branch Manager & Sales Coordinator from Green. Action: immediate client recovery call with branch manager + Laden.
-   - Missing Mon–Tue Staff Evaluations on Tuesday => Permanent lock at Wednesday 00:00 AST. Action: urgent reminder to Faye/Rhea before midnight.
+   - Missing Mon–Tue Staff Evaluations on Tuesday => Permanent lock at Wednesday 00:00 AST. Action: urgent reminder to Ahana/Rhea before midnight.
 TXT;
     }
 

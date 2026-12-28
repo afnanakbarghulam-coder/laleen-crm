@@ -6,6 +6,8 @@ use App\Jobs\FinalizeMeetStreamTranscriptJob;
 use App\Models\AiEaMeeting;
 use App\Models\AiEaVoiceSession;
 use App\Models\Appointment;
+use App\Models\Customer;
+use App\Models\Lead;
 use App\Models\MonthlyReelItem;
 use App\Models\OpsActionItem;
 use App\Models\Staff;
@@ -163,8 +165,10 @@ class AiChiefOfStaffPhaseTwoVoiceAndMeetingsTest extends TestCase
                 && str_contains($sys, 'Leila Hormozi COO Standard')
                 && str_contains($sys, 'STRICT DATA INTEGRITY RULE')
                 && str_contains($sys, "I don't have live access to that number on this call yet.")
-                && str_contains($sys, 'Old Airport (Manager: Faye)')
-                && str_contains($sys, 'Al Wakrah (Manager: Rhea)')
+                && str_contains($sys, 'Old Airport — Manager: Ahana')
+                && str_contains($sys, 'Al Wakrah — Manager: Rhea')
+                && str_contains($sys, 'laleenrituals.com')
+                && ! str_contains($sys, 'Faye')
                 && str_contains($sys, 'LALEEN CRM OPERATIONAL BIBLE (v' . CrmOperationalBible::VERSION . ')')
                 && str_contains($sys, 'NEVER read markdown, asterisks')
                 && in_array('get_live_ops_audit', $toolNames, true)
@@ -703,6 +707,8 @@ class AiChiefOfStaffPhaseTwoVoiceAndMeetingsTest extends TestCase
 
             return ($d['meeting_link'] ?? null) === 'https://meet.google.com/mia-on-call'
                 && ($d['agent_config_id'] ?? null) === 'agent_mia_sulafat_001'
+                && data_get($d, 'recording_config.transcript.provider.meetstream.language') === 'auto'
+                && data_get($d, 'recording_config.transcript.provider.meetstream.translate') === false
                 && ! array_key_exists('live_audio_required', $d)
                 && ! array_key_exists('socket_connection_url', $d);
         });
@@ -1003,5 +1009,295 @@ class AiChiefOfStaffPhaseTwoVoiceAndMeetingsTest extends TestCase
         $this->assertStringContainsString('6 PM PKT publishing deadline', (string) $meeting->summary);
         Http::assertSent(fn (HttpClientRequest $req) => str_contains($req->url(), '/sendMessage')
             && str_contains((string) ($req->data()['text'] ?? ''), '6 PM PKT publishing deadline'));
+    }
+
+    /**
+     * Test 7: On `QUEUE_CONNECTION=sync`, `bot.done` with HTTP 200 and 0 transcript lines
+     * does NOT send a premature empty brief, AND `php artisan ea:sync-meetstream-transcript`
+     * pulls `getBotDetail` + `getTranscript`, prints HTTP status & JSON keys, and delivers the real brief.
+     */
+    public function test_bot_done_with_zero_lines_never_sends_empty_brief_on_sync_queue_and_artisan_sync_command_works(): void
+    {
+        config()->set('queue.default', 'sync');
+        config()->set('services.meetstream.api_key', 'test-meetstream-api-key-777');
+        config()->set('services.meetstream.webhook_secret', '');
+        config()->set('services.meetstream.base_url', 'https://api.meetstream.ai/api/v1');
+        config()->set('services.telegram.bot_token', '999999:FAKE_TOKEN');
+        config()->set('services.gemini.key', 'test-gemini-key-123');
+        config()->set('services.gemini.api_key', 'test-gemini-key-123');
+
+        TelegramConfig::create([
+            'owner_chat_id' => 9171548773,
+            'bot_enabled' => true,
+        ]);
+
+        $meeting = AiEaMeeting::create([
+            'created_by' => $this->admin->id,
+            'meet_url' => 'https://meet.google.com/sync-queue-test',
+            'title' => 'Sync Queue Timing Audit',
+            'status' => AiEaMeeting::STATUS_IN_CALL,
+            'provider' => 'meetstream',
+            'recall_bot_id' => 'ms_bot_sync_001',
+            'transcript_id' => null,
+        ]);
+
+        Http::fake([
+            'api.meetstream.ai/api/v1/bots/ms_bot_sync_001/detail' => Http::response([
+                'bot_id' => 'ms_bot_sync_001',
+                'transcript_id' => 'ms_tx_sync_001',
+                'status' => 'done',
+            ], 200),
+            'api.meetstream.ai/api/v1/transcript/ms_tx_sync_001/get_transcript' => Http::sequence()
+                ->push(['segments' => []], 200) // empty on `bot.done`
+                ->push([
+                    'transcript' => [
+                        ['speaker' => 'Afnan', 'transcript' => 'Ahana must close Old Airport POS checkouts tonight.'],
+                        ['speaker' => 'Ahana', 'transcript' => 'Done, closing all 4 tickets by 9 PM AST.'],
+                    ],
+                ], 200), // ready when artisan command runs
+            'api.telegram.org/*' => Http::response(['ok' => true, 'result' => ['message_id' => 992]], 200),
+            'generativelanguage.googleapis.com/v1beta/models/gemini-4-neon:generateContent*' => Http::response([
+                'candidates' => [[
+                    'content' => ['parts' => [[
+                        'text' => json_encode([
+                            'summary' => 'Sync Queue Timing Audit confirmed Ahana will close all 4 Old Airport POS tickets by 9 PM AST.',
+                            'decisions' => ['All 4 POS tickets closed before 9 PM'],
+                            'action_items' => [
+                                ['title' => 'Close 4 Old Airport POS tickets by 9 PM AST', 'owner' => 'Ahana', 'scope' => 'Old Airport', 'priority' => 'urgent'],
+                            ],
+                        ]),
+                    ]]],
+                ]],
+                'usageMetadata' => ['promptTokenCount' => 230, 'candidatesTokenCount' => 70],
+            ], 200),
+        ]);
+
+        // 1. `bot.done` on `sync` queue with 0 lines MUST NOT generate/send an empty brief
+        $this->postJson('/api/webhooks/meetstream', [
+            'event' => 'bot.done',
+            'bot_id' => 'ms_bot_sync_001',
+        ])
+            ->assertOk()
+            ->assertJsonPath('status', AiEaMeeting::STATUS_DONE)
+            ->assertJsonPath('summarized', false)
+            ->assertJsonPath('owner_notified', false);
+
+        $meeting->refresh();
+        $this->assertSame('ms_tx_sync_001', $meeting->transcript_id);
+        $this->assertNull($meeting->summary);
+        $this->assertNull($meeting->summary_sent_to_owner_at);
+        Http::assertNotSent(fn (HttpClientRequest $req) => str_contains($req->url(), 'api.telegram.org'));
+
+        // 2. `php artisan ea:sync-meetstream-transcript` fetches detail + transcript, prints HTTP status & keys, and sends real brief
+        $this->artisan('ea:sync-meetstream-transcript', ['meeting_id' => $meeting->id])
+            ->expectsOutputToContain('GET /bots/{id}/detail -> HTTP 200')
+            ->expectsOutputToContain('GET /transcript/{id}/get_transcript -> HTTP 200 | Ready: yes | Top-level keys: [transcript] | Parsed lines: 2')
+            ->expectsOutputToContain('Owner DM sent: yes')
+            ->assertExitCode(0);
+
+        $meeting->refresh();
+        $this->assertCount(2, $meeting->transcript_json ?? []);
+        $this->assertStringContainsString('Ahana will close all 4 Old Airport POS tickets', (string) $meeting->summary);
+        $this->assertNotNull($meeting->summary_sent_to_owner_at);
+    }
+
+    /**
+     * Test 8: All 4 MeetStream MIA Live CRM Tool endpoints (`/api/ea/tools/*`) enforce static
+     * Bearer token auth (`401` on missing/invalid) and return real CRM data with zero fabrication
+     * and zero salary/PIN leakage, plus confirm Ahana (and zero Faye) across EA context.
+     */
+    public function test_meetstream_mia_live_crm_tool_endpoints_auth_and_real_data(): void
+    {
+        $token = 'laleen_mia_tools_secret_2026';
+        config()->set('services.meetstream.tools_token', $token);
+
+        $now = Carbon::now('Asia/Qatar');
+        $todayStr = $now->toDateString();
+
+        // 1. Auth guard: missing or invalid Bearer token returns 401 across all 4 endpoints
+        foreach ([
+            '/api/ea/tools/branch-snapshot',
+            '/api/ea/tools/overdue-leads',
+            '/api/ea/tools/staff-kpi',
+            '/api/ea/tools/create-ops-task',
+        ] as $endpoint) {
+            $this->postJson($endpoint, [])->assertUnauthorized();
+            $this->withToken('wrong-token')->postJson($endpoint, [])->assertUnauthorized();
+        }
+
+        // Seed real CRM data: Zoya user, Customer, Appointments across both branches, and Overdue Leads
+        $zoyaUser = User::factory()->create(['name' => 'Zoya', 'role' => 'agent']);
+        $areebaUser = User::factory()->create(['name' => 'Areeba', 'role' => 'agent']);
+        $ahanaUser = User::factory()->create(['name' => 'Ahana', 'role' => 'salon_manager']);
+
+        Staff::create([
+            'name' => 'Ahana Sharma',
+            'branch' => 'old_airport',
+            'employment_type' => 'Salon Manager',
+            'bookable' => false,
+            'base_salary' => 9750.00,
+            'contract_pin' => '7331',
+        ]);
+
+        Appointment::create([
+            'customer_name' => 'Noor Al-Ali',
+            'phone' => '+97455110011',
+            'booking_date' => $todayStr,
+            'appointment_datetime' => $now->copy()->setTime(11, 0),
+            'start_time' => '11:00',
+            'service_name' => 'Balayage',
+            'branch' => 'old_airport',
+            'price' => 650,
+            'status' => 'booked',
+            'booking_agent_id' => $zoyaUser->id,
+            'booking_agent_type' => 'agent',
+            'paid_at' => null,
+        ]);
+
+        Appointment::create([
+            'customer_name' => 'Huda Khalid',
+            'phone' => '+97455110022',
+            'booking_date' => $todayStr,
+            'appointment_datetime' => $now->copy()->setTime(13, 0),
+            'start_time' => '13:00',
+            'service_name' => 'Gel Manicure',
+            'branch' => 'wakrah',
+            'price' => 220,
+            'status' => 'paid',
+            'booking_agent_id' => $areebaUser->id,
+            'booking_agent_type' => 'agent',
+            'paid_at' => $now,
+        ]);
+
+        Appointment::create([
+            'customer_name' => 'Mona Cancelled',
+            'phone' => '+97455110033',
+            'booking_date' => $todayStr,
+            'appointment_datetime' => $now->copy()->setTime(14, 0),
+            'start_time' => '14:00',
+            'service_name' => 'Blowdry',
+            'branch' => 'wakrah',
+            'price' => 150,
+            'status' => 'cancelled',
+        ]);
+
+        $cust1 = Customer::create(['name' => 'Fatima Overdue', 'phone' => '+97455220001']);
+        $cust2 = Customer::create(['name' => 'Sara Overdue', 'phone' => '+97455220002']);
+
+        Lead::create([
+            'customer_id' => $cust1->id,
+            'phone' => '+97455220001',
+            'branch' => 'old_airport',
+            'assigned_agent_id' => $zoyaUser->id,
+            'category' => 'follow_up',
+            'needful_done' => null,
+            'next_followup_date' => $now->copy()->subDays(3)->toDateString(),
+        ]);
+
+        Lead::create([
+            'customer_id' => $cust2->id,
+            'phone' => '+97455220002',
+            'branch' => 'wakrah',
+            'assigned_agent_id' => $areebaUser->id,
+            'category' => 'inquiry',
+            'needful_done' => null,
+            'next_followup_date' => $now->copy()->subDay()->toDateString(),
+        ]);
+
+        // 2. POST /api/ea/tools/branch-snapshot
+        $snapResp = $this->withToken($token)
+            ->postJson('/api/ea/tools/branch-snapshot', ['branch' => 'all', 'date' => $todayStr])
+            ->assertOk()
+            ->assertJsonPath('ok', true)
+            ->assertJsonPath('branches.old_airport.manager', 'Ahana')
+            ->assertJsonPath('branches.old_airport.bookings_count', 1)
+            ->assertJsonPath('branches.old_airport.revenue_qar', 650)
+            ->assertJsonPath('branches.old_airport.paid_count', 0)
+            ->assertJsonPath('branches.al_wakrah.manager', 'Rhea')
+            ->assertJsonPath('branches.al_wakrah.bookings_count', 1)
+            ->assertJsonPath('branches.al_wakrah.paid_count', 1)
+            ->assertJsonPath('branches.al_wakrah.cancellations_or_no_shows', 1)
+            ->assertJsonPath('totals.bookings_count', 2)
+            ->assertJsonPath('totals.revenue_qar', 870);
+
+        $this->assertStringNotContainsString('Faye', $snapResp->getContent());
+
+        // 3. POST /api/ea/tools/overdue-leads (hides phone numbers by default)
+        $leadsResp = $this->withToken($token)
+            ->postJson('/api/ea/tools/overdue-leads', [])
+            ->assertOk()
+            ->assertJsonPath('ok', true)
+            ->assertJsonPath('overdue_count', 2)
+            ->assertJsonPath('by_branch.old_airport', 1)
+            ->assertJsonPath('by_branch.al_wakrah', 1)
+            ->assertJsonPath('by_agent.Zoya', 1)
+            ->assertJsonPath('by_agent.Areeba', 1)
+            ->assertJsonPath('top_oldest.0.client_name', 'Fatima Overdue')
+            ->assertJsonPath('top_oldest.0.days_overdue', 3);
+
+        $this->assertStringNotContainsString('55220001', $leadsResp->getContent());
+
+        // Filtered by agent
+        $this->withToken($token)
+            ->postJson('/api/ea/tools/overdue-leads', ['agent' => 'Zoya'])
+            ->assertOk()
+            ->assertJsonPath('overdue_count', 1)
+            ->assertJsonPath('top_oldest.0.agent', 'Zoya');
+
+        // 4. POST /api/ea/tools/staff-kpi (real data for Ahana & Zoya; explicit "no records logged" for empty period; zero salary/PIN leak)
+        $ahanaKpiResp = $this->withToken($token)
+            ->postJson('/api/ea/tools/staff-kpi', ['staff_name' => 'Ahana', 'period' => '7d'])
+            ->assertOk()
+            ->assertJsonPath('ok', true)
+            ->assertJsonPath('period', '7d')
+            ->assertJsonPath('period_metrics.branch', 'old_airport')
+            ->assertJsonPath('period_metrics.branch_bookings', 1)
+            ->assertJsonPath('period_metrics.branch_booked_revenue_qar', 650);
+
+        $this->assertStringNotContainsString('9750', $ahanaKpiResp->getContent());
+        $this->assertStringNotContainsString('7331', $ahanaKpiResp->getContent());
+
+        $this->withToken($token)
+            ->postJson('/api/ea/tools/staff-kpi', ['staff_name' => 'Zoya', 'period' => 'today'])
+            ->assertOk()
+            ->assertJsonPath('ok', true)
+            ->assertJsonPath('period_metrics.bookings_created', 1)
+            ->assertJsonPath('period_metrics.overdue_leads_assigned', 1);
+
+        // Staff with zero activity records in period explicitly reports "no records logged"
+        $this->withToken($token)
+            ->postJson('/api/ea/tools/staff-kpi', ['staff_name' => 'Ayan', 'period' => '7d'])
+            ->assertOk()
+            ->assertJsonPath('ok', true)
+            ->assertJsonPath('period_metrics.ad_leads_total', 0)
+            ->assertJsonPath('status_note', 'no records logged for this period');
+
+        // 5. POST /api/ea/tools/create-ops-task creates a real OpsActionItem linked to Ahana
+        $taskResp = $this->withToken($token)
+            ->postJson('/api/ea/tools/create-ops-task', [
+                'title' => 'Log all unpaid Old Airport POS checkouts before close',
+                'owner' => 'Ahana',
+                'deadline' => '2026-12-28 21:00',
+                'branch' => 'old_airport',
+                'notes' => '650 QAR Balayage checkout pending.',
+            ])
+            ->assertOk()
+            ->assertJsonPath('ok', true)
+            ->assertJsonPath('task.owner', 'Ahana')
+            ->assertJsonPath('task.scope', 'Old Airport');
+
+        $taskId = (int) $taskResp->json('task_id');
+        $this->assertGreaterThan(0, $taskId);
+        $this->assertStringContainsString("task #{$taskId}", (string) $taskResp->json('summary'));
+
+        $createdTask = OpsActionItem::findOrFail($taskId);
+        $this->assertSame('Old Airport', $createdTask->scope);
+        $this->assertSame(['Ahana'], $createdTask->assigned_names);
+        $this->assertSame([$ahanaUser->id], $createdTask->assigned_user_ids);
+
+        // Confirm zero references to Faye in CrmOperationalBible
+        $bibleText = app(CrmOperationalBible::class)->forExecutivePrompt();
+        $this->assertStringContainsString('Ahana', $bibleText);
+        $this->assertStringNotContainsString('Faye', $bibleText);
     }
 }

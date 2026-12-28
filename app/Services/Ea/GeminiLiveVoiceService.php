@@ -131,13 +131,13 @@ class GeminiLiveVoiceService
             [
                 'type' => 'function',
                 'name' => 'get_staff_kpi_status',
-                'description' => 'Fetch live current-month KPI status and bottleneck flags for key Laleen team members (Faye, Rhea, Laden, Zoya, Areeba, Sana, Ayan, Afnan, Arbab, Sundus) without any confidential salary or PIN data.',
+                'description' => 'Fetch live current-month KPI status and bottleneck flags for key Laleen team members (Ahana, Rhea, Laden, Zoya, Areeba, Sana, Ayan, Afnan, Arbab, Sundus) without any confidential salary or PIN data.',
                 'parameters' => [
                     'type' => 'object',
                     'properties' => [
                         'staff_name' => [
                             'type' => 'string',
-                            'description' => 'Optional team member name or role (e.g. Faye, Rhea, Laden, Zoya, Areeba, Sana, Ayan, Afnan, Arbab, Sundus). Leave empty for all key owners.',
+                            'description' => 'Optional team member name or role (e.g. Ahana, Rhea, Laden, Zoya, Areeba, Sana, Ayan, Afnan, Arbab, Sundus). Leave empty for all key owners.',
                         ],
                     ],
                 ],
@@ -155,7 +155,7 @@ class GeminiLiveVoiceService
                         ],
                         'assigned_to' => [
                             'type' => 'string',
-                            'description' => 'Owner/staff assignee name (e.g. Faye, Rhea, Laden, Zoya, Areeba, Sana, Ayan, Arbab, Afnan).',
+                            'description' => 'Owner/staff assignee name (e.g. Ahana, Rhea, Laden, Zoya, Areeba, Sana, Ayan, Arbab, Afnan).',
                         ],
                         'scope' => [
                             'type' => 'string',
@@ -619,13 +619,13 @@ SYS;
             ],
             'laden' => [
                 'name' => 'Laden',
-                'role' => 'Sales Coordinator',
+                'role' => 'Google Reviews & Marketing Coordinator',
                 'kpi' => $this->compactScorecardEntry($scorecard['laden'] ?? []),
             ],
-            'faye' => [
-                'name' => 'Faye',
+            'ahana' => [
+                'name' => 'Ahana',
                 'role' => 'Old Airport Branch Manager',
-                'kpi' => $this->compactScorecardEntry($scorecard['faye'] ?? $scorecard['ahana'] ?? []),
+                'kpi' => $this->compactScorecardEntry($scorecard['ahana'] ?? []),
             ],
             'rhea' => [
                 'name' => 'Rhea',
