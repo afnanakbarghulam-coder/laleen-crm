@@ -374,38 +374,31 @@ class DashboardScorecardBuilder
     }
 
     /**
-     * Build a live Home Dashboard Split Scorecard card for an active `social_media_editor`
-     * (45% Calendar + 35% Graphic Posts + 20% Asset Management = 100%).
+     * Build a live Home Dashboard Dual-Brand Scorecard card for an active `social_media_editor`
+     * (50% Laleen Beauty Salon Content Plan + 50% Laleen Rituals Content Plan = 100%).
      *
      * @param  array<string, mixed>  $sm
      * @return array<string, mixed>
      */
     private function buildSocialMediaEditorCard(array $sm, User $editor, string $key): array
     {
-        $pCal = $sm['pillars']['calendar_execution'] ?? [];
-        $pGfx = $sm['pillars']['graphic_posts'] ?? [];
-        $pDrive = $sm['pillars']['drive_audits'] ?? [];
+        $pSalon = $sm['pillars'][ContentCalendarBrand::SALON] ?? [];
+        $pRituals = $sm['pillars'][ContentCalendarBrand::RITUALS] ?? [];
 
-        $calPct = !empty($pCal['scored']) ? (float) $pCal['pct'] : 0.0;
-        $gfxPct = !empty($pGfx['scored']) ? (float) $pGfx['pct'] : 0.0;
-        $drivePct = !empty($pDrive['scored']) ? (float) $pDrive['pct'] : 0.0;
+        $salonPct = !empty($pSalon['scored']) ? (float) $pSalon['pct'] : 0.0;
+        $ritualsPct = !empty($pRituals['scored']) ? (float) $pRituals['pct'] : 0.0;
 
         $kpis = [
             $this->makeKpiBar(
-                'Content Calendar',
-                !empty($pCal['scored']) ? (((int) round($calPct)) . '%') : '—',
-                $calPct,
+                'Laleen Beauty Salon',
+                !empty($pSalon['scored']) ? (((int) round($salonPct)) . '%') : '—',
+                $salonPct,
                 true
             ),
             $this->makeKpiBar(
-                'Graphic Posts',
-                !empty($pGfx['scored']) ? (((int) round($gfxPct)) . '%') : '—',
-                $gfxPct
-            ),
-            $this->makeKpiBar(
-                'Asset Audits',
-                !empty($pDrive['scored']) ? (((int) round($drivePct)) . '%') : '—',
-                $drivePct
+                'Laleen Rituals',
+                !empty($pRituals['scored']) ? (((int) round($ritualsPct)) . '%') : '—',
+                $ritualsPct
             ),
         ];
 

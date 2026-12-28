@@ -117,89 +117,95 @@ class SocialMediaKpiSystemTest extends TestCase
         ]);
 
         // =====================================================================
-        // PART A: SOCIAL MEDIA EDITOR (Calendar 45% + Graphics 35% + Assets 20% = 100%)
+        // PART A: SOCIAL MEDIA EDITOR — Dual-Brand Content Execution (50% Salon + 50% Rituals = 100%)
+        //   Obsolete Graphic Posts (35%) and Asset Management / Drive Audits (20%) are completely removed.
         // =====================================================================
-        // Assets (20%): 4/4 Drive Audits passed = 100% => 20.0 pts
-        foreach (['2026-11-06', '2026-11-13', '2026-11-20', '2026-11-27'] as $d) {
-            SocialMediaDriveAudit::create([
-                'audit_date' => $d,
-                'month_key' => $month,
-                'specialist_id' => $this->specialist->id,
-                'passed' => true,
-                'unfiled_clips_count' => 0,
-                'within_48h_sla' => true,
-                'checked_by' => $this->admin->id,
-            ]);
-        }
-
-        // Calendar (45% on Nov 20, 2026: elapsedDays=20, expectedVideos=16.67, expectedStories=80):
-        // 17 on-time videos => 25.0/25 + 5.0/5 on-time; 16 days * 4 stories = 64/80 => 12.0/15 => Calendar = 42.0/45 pts
-        // Graphics (35%): 4/4 on-time error-free = 100% => 35.0 pts
-        for ($d = 1; $d <= 17; $d++) {
-            $dt = Carbon::create(2026, 11, $d, 15, 0, 0, 'Asia/Qatar');
-            SocialContentPlan::create([
-                'week_start_date' => $dt->copy()->startOfWeek(Carbon::MONDAY)->toDateString(),
-                'date' => $dt->toDateString(),
-                'day_of_week' => $dt->format('l'),
-                'sort_order' => 0,
-                'assigned_user_id' => $this->specialist->id,
-                'focus' => "Nov Reel {$d}",
-                'format' => 'Reel / Short Video',
-                'platforms' => ['instagram', 'tiktok', 'facebook'],
-                'proof_url' => "https://instagram.com/reel/nov_band_{$d}",
-                'status' => 'posted',
-                'posted_at' => $dt,
-                'on_time' => true,
-            ]);
-        }
-        for ($d = 1; $d <= 16; $d++) {
-            SocialDailyStoryLog::create([
-                'date' => Carbon::create(2026, 11, $d, 12, 0, 0, 'Asia/Qatar')->toDateString(),
-                'user_id' => $this->specialist->id,
-                'stories_count' => 4,
-                'updated_by' => $this->specialist->id,
-            ]);
-        }
-
-        $editorLog = SocialMediaContentLog::create([
-            'month_key' => $month,
-            'week_start' => '2026-11-02',
-            'specialist_id' => $this->specialist->id,
-            'platform' => 'instagram',
-            'content_type' => 'offer_graphic',
-            'offer_graphics_requested' => 4,
-            'offer_graphics_on_time_error_free' => 4,
-            'logged_by' => $this->specialist->id,
+        $salonDay = \App\Models\MonthlyStoryDay::create([
+            'brand' => \App\Support\ContentCalendarBrand::SALON,
+            'day_number' => 1,
+            'scheduled_date' => '2026-11-10',
+            'theme' => 'Salon Glow Day',
         ]);
+        for ($s = 1; $s <= 5; $s++) {
+            \App\Models\MonthlyStorySlot::create([
+                'monthly_story_day_id' => $salonDay->id,
+                'brand' => \App\Support\ContentCalendarBrand::SALON,
+                'scheduled_date' => '2026-11-10',
+                'slot_number' => $s,
+                'status' => \App\Models\MonthlyStorySlot::STATUS_PUBLISHED,
+                'published_at' => Carbon::create(2026, 11, 10, 14, 0, 0, 'Asia/Qatar'),
+            ]);
+        }
+        for ($r = 1; $r <= 5; $r++) {
+            \App\Models\MonthlyReelItem::create([
+                'brand' => \App\Support\ContentCalendarBrand::SALON,
+                'day_number' => $r,
+                'scheduled_date' => '2026-11-' . str_pad((string) ($r + 5), 2, '0', STR_PAD_LEFT),
+                'service_or_topic' => "Salon Reel {$r}",
+                'status' => \App\Models\MonthlyReelItem::STATUS_PUBLISHED,
+                'published_at' => Carbon::create(2026, 11, $r + 5, 16, 0, 0, 'Asia/Qatar'),
+            ]);
+        }
 
-        // Band 1 — Target Met (>= 85): 42.0 + 35.0 + 20.0 = 97.0 / 100
+        $ritualsDay = \App\Models\MonthlyStoryDay::create([
+            'brand' => \App\Support\ContentCalendarBrand::RITUALS,
+            'day_number' => 1,
+            'scheduled_date' => '2026-11-10',
+            'theme' => 'Rituals Hair Detox',
+        ]);
+        for ($s = 1; $s <= 5; $s++) {
+            \App\Models\MonthlyStorySlot::create([
+                'monthly_story_day_id' => $ritualsDay->id,
+                'brand' => \App\Support\ContentCalendarBrand::RITUALS,
+                'scheduled_date' => '2026-11-10',
+                'slot_number' => $s,
+                'status' => \App\Models\MonthlyStorySlot::STATUS_PUBLISHED,
+                'published_at' => Carbon::create(2026, 11, 10, 16, 0, 0, 'Asia/Karachi'),
+            ]);
+        }
+        for ($r = 1; $r <= 5; $r++) {
+            \App\Models\MonthlyReelItem::create([
+                'brand' => \App\Support\ContentCalendarBrand::RITUALS,
+                'day_number' => $r,
+                'scheduled_date' => '2026-11-' . str_pad((string) ($r + 5), 2, '0', STR_PAD_LEFT),
+                'service_or_topic' => "Rituals Reel {$r}",
+                'status' => $r <= 4 ? \App\Models\MonthlyReelItem::STATUS_PUBLISHED : \App\Models\MonthlyReelItem::STATUS_PENDING,
+                'published_at' => $r <= 4 ? Carbon::create(2026, 11, $r + 5, 18, 0, 0, 'Asia/Karachi') : null,
+            ]);
+        }
+
+        // Band 1 — Target Met (>= 85): Salon 10/10 (100% => 50.0 pts) + Rituals 9/10 (90% => 45.0 pts) = 95.0 / 100
         $editorTargetMet = $service->buildEditorScorecard($month, $this->specialist);
         $this->assertSame(100, $editorTargetMet['active_weight']);
-        $this->assertEquals(42.0, $editorTargetMet['pillars']['calendar_execution']['points']);
-        $this->assertEquals(35.0, $editorTargetMet['pillars']['graphic_posts']['points']);
-        $this->assertEquals(20.0, $editorTargetMet['pillars']['drive_audits']['points']);
-        $this->assertEquals(97.0, $editorTargetMet['overall_score']);
+        $this->assertSame(['laleen_beauty_salon', 'laleen_rituals'], array_keys($editorTargetMet['pillars']));
+        $this->assertArrayNotHasKey('graphic_posts', $editorTargetMet['pillars']);
+        $this->assertArrayNotHasKey('drive_audits', $editorTargetMet['pillars']);
+        $this->assertEquals(50.0, $editorTargetMet['pillars']['laleen_beauty_salon']['points']);
+        $this->assertEquals(45.0, $editorTargetMet['pillars']['laleen_rituals']['points']);
+        $this->assertEquals(95.0, $editorTargetMet['overall_score']);
         $this->assertSame('Target Met', $editorTargetMet['band']['label']);
         $this->assertSame('emerald', $editorTargetMet['band']['tone']);
 
-        // Band 2 — Needs Improvement (70–84): fail 1 Drive Audit (15.0/20) + 3/4 Graphics (26.25/35)
-        // Total = 42.0 + 26.25 + 15.0 = 83.25 => 83.3 / 100
-        SocialMediaDriveAudit::first()->update(['passed' => false, 'unfiled_clips_count' => 3]);
-        $editorLog->update(['offer_graphics_on_time_error_free' => 3]);
+        // Band 2 — Needs Improvement (70–84): mark 3 Rituals stories pending (Rituals 6/10 = 60% => 30.0 pts)
+        // Total = 50.0 + 30.0 = 80.0 / 100
+        \App\Models\MonthlyStorySlot::where('brand', \App\Support\ContentCalendarBrand::RITUALS)
+            ->where('slot_number', '>=', 3)
+            ->update(['status' => \App\Models\MonthlyStorySlot::STATUS_PENDING, 'published_at' => null]);
 
         $editorNeedsImp = $service->buildEditorScorecard($month, $this->specialist);
-        $this->assertEquals(15.0, $editorNeedsImp['pillars']['drive_audits']['points']);
-        $this->assertEquals(26.25, $editorNeedsImp['pillars']['graphic_posts']['points']);
-        $this->assertEquals(83.3, $editorNeedsImp['overall_score']);
+        $this->assertEquals(50.0, $editorNeedsImp['pillars']['laleen_beauty_salon']['points']);
+        $this->assertEquals(30.0, $editorNeedsImp['pillars']['laleen_rituals']['points']);
+        $this->assertEquals(80.0, $editorNeedsImp['overall_score']);
         $this->assertSame('Needs Improvement', $editorNeedsImp['band']['label']);
         $this->assertSame('amber', $editorNeedsImp['band']['tone']);
 
-        // Band 3 — Underperforming (< 70): remove stories & leave 7 on-time videos (10.5/25 + 0/15 + 5/5 = 15.5/45)
-        // Total = 15.5 + 26.25 + 15.0 = 56.75 => 56.8 / 100
-        SocialDailyStoryLog::query()->delete();
-        SocialContentPlan::query()->orderByDesc('id')->limit(10)->delete();
+        // Band 3 — Underperforming (< 70): mark all 5 Salon reels pending (Salon 5/10 = 50% => 25.0 pts)
+        // Total = 25.0 + 30.0 = 55.0 / 100
+        \App\Models\MonthlyReelItem::where('brand', \App\Support\ContentCalendarBrand::SALON)
+            ->update(['status' => \App\Models\MonthlyReelItem::STATUS_PENDING, 'published_at' => null]);
         $editorUnder = $service->buildEditorScorecard($month, $this->specialist);
-        $this->assertEquals(56.8, $editorUnder['overall_score']);
+        $this->assertEquals(25.0, $editorUnder['pillars']['laleen_beauty_salon']['points']);
+        $this->assertEquals(55.0, $editorUnder['overall_score']);
         $this->assertSame('Underperforming', $editorUnder['band']['label']);
         $this->assertSame('rose', $editorUnder['band']['tone']);
 
@@ -456,50 +462,33 @@ class SocialMediaKpiSystemTest extends TestCase
             'updated_by' => $this->admin->id,
         ]);
 
-        // Editor data: Calendar 17 on-time videos + 20 days * 4 stories = 45/45, Graphics 4/4 = 35/35, Assets 1/1 = 20/20 => 100.0 / 100
-        SocialMediaDriveAudit::create([
-            'audit_date' => '2026-11-06',
-            'month_key' => $month,
-            'specialist_id' => $this->specialist->id,
-            'passed' => true,
-            'unfiled_clips_count' => 0,
-            'checked_by' => $this->admin->id,
-        ]);
-        for ($d = 1; $d <= 20; $d++) {
-            $dt = Carbon::create(2026, 11, $d, 15, 0, 0, 'Asia/Qatar');
-            SocialDailyStoryLog::create([
-                'date' => $dt->toDateString(),
-                'user_id' => $this->specialist->id,
-                'stories_count' => 4,
-                'updated_by' => $this->specialist->id,
+        // Editor data: Laleen Beauty Salon 100% (50/50) + Laleen Rituals 100% (50/50) => 100.0 / 100
+        foreach ([\App\Support\ContentCalendarBrand::SALON, \App\Support\ContentCalendarBrand::RITUALS] as $brandKey) {
+            $storyDay = \App\Models\MonthlyStoryDay::create([
+                'brand' => $brandKey,
+                'day_number' => 1,
+                'scheduled_date' => '2026-11-10',
+                'theme' => "Exec {$brandKey} Day",
             ]);
-            if ($d <= 17) {
-                SocialContentPlan::create([
-                    'week_start_date' => $dt->copy()->startOfWeek(Carbon::MONDAY)->toDateString(),
-                    'date' => $dt->toDateString(),
-                    'day_of_week' => $dt->format('l'),
-                    'sort_order' => 0,
-                    'assigned_user_id' => $this->specialist->id,
-                    'focus' => "Exec Reel {$d}",
-                    'format' => 'Reel / Short Video',
-                    'platforms' => ['instagram', 'tiktok', 'facebook'],
-                    'proof_url' => "https://instagram.com/reel/exec_{$d}",
-                    'status' => 'posted',
-                    'posted_at' => $dt,
-                    'on_time' => true,
+            for ($s = 1; $s <= 4; $s++) {
+                \App\Models\MonthlyStorySlot::create([
+                    'monthly_story_day_id' => $storyDay->id,
+                    'brand' => $brandKey,
+                    'scheduled_date' => '2026-11-10',
+                    'slot_number' => $s,
+                    'status' => \App\Models\MonthlyStorySlot::STATUS_PUBLISHED,
+                    'published_at' => Carbon::create(2026, 11, 10, 12, 0, 0, \App\Support\ContentCalendarBrand::timezone($brandKey)),
                 ]);
             }
+            \App\Models\MonthlyReelItem::create([
+                'brand' => $brandKey,
+                'day_number' => 1,
+                'scheduled_date' => '2026-11-12',
+                'service_or_topic' => "Exec {$brandKey} Reel",
+                'status' => \App\Models\MonthlyReelItem::STATUS_PUBLISHED,
+                'published_at' => Carbon::create(2026, 11, 12, 15, 0, 0, \App\Support\ContentCalendarBrand::timezone($brandKey)),
+            ]);
         }
-        SocialMediaContentLog::create([
-            'month_key' => $month,
-            'week_start' => '2026-11-02',
-            'specialist_id' => $this->specialist->id,
-            'platform' => 'instagram',
-            'content_type' => 'offer_graphic',
-            'offer_graphics_requested' => 4,
-            'offer_graphics_on_time_error_free' => 4,
-            'logged_by' => $this->specialist->id,
-        ]);
 
         // Agent data: Queries 80/80 = 100% (45/45), Influencers 4/4 = 100% (30/30), DM SLA 1/1 = 100% (25/25) => 100.0 / 100
         SocialMediaDmSpotCheck::create([
@@ -584,12 +573,15 @@ class SocialMediaKpiSystemTest extends TestCase
 
         $hubResp->assertSee('Maya Al-Mansoor')
             ->assertSee('Social Media Editor')
+            ->assertSee('Dual-Brand Content Execution')
             ->assertSee('Laila Al-Kuwari')
             ->assertSee('Social Media Agent')
             ->assertSee('Target Met')
-            ->assertSee('Monthly Content Calendar Execution')
-            ->assertSee('Graphic Posts On-Time & Zero-Error')
-            ->assertSee('Asset Management (Drive Audits)')
+            ->assertSee('Laleen Beauty Salon Content Plan')
+            ->assertSee('Laleen Rituals Content Plan')
+            ->assertDontSee('Graphic Posts On-Time & Zero-Error')
+            ->assertDontSee('Asset Management (Drive Audits)')
+            ->assertDontSee('2-Week Free Trial — 3-Pillar')
             ->assertSee('Qualified Inbound Queries')
             ->assertSee('Influencer Collaborations')
             ->assertSee('DM & Comment Management SLA')
@@ -605,7 +597,9 @@ class SocialMediaKpiSystemTest extends TestCase
         $editorVm = $vms[$editorKey];
         $this->assertSame('Maya Al-Mansoor', $editorVm['name']);
         $this->assertSame('Social Media Editor', $editorVm['role_label']);
-        $this->assertCount(3, $editorVm['cards']);
+        $this->assertSame('Social Media Editor · Dual-Brand Content Execution — 100-Point Scorecard', $editorVm['role_subtitle']);
+        $this->assertCount(2, $editorVm['cards']);
+        $this->assertSame(['Laleen Beauty Salon Content Plan', 'Laleen Rituals Content Plan'], array_column($editorVm['cards'], 'label'));
         $this->assertEquals(100.0, $editorVm['overall_pct']);
         $this->assertSame('100.0 / 100 · Target Met', $editorVm['overall_badge']);
 
@@ -622,7 +616,7 @@ class SocialMediaKpiSystemTest extends TestCase
             ->assertOk();
         $editorPortalVm = $editorPortalResp->viewData('performanceScorecard');
         $this->assertSame($editorVm['overall_badge'], $editorPortalVm['overall_badge']);
-        $this->assertCount(3, $editorPortalVm['cards']);
+        $this->assertCount(2, $editorPortalVm['cards']);
         $this->assertSame(array_column($editorVm['cards'], 'label'), array_column($editorPortalVm['cards'], 'label'));
 
         $agentPortalResp = $this->actingAs($this->socialAgent)
@@ -1044,9 +1038,8 @@ class SocialMediaKpiSystemTest extends TestCase
 
         $editorUrls = array_column($vms['sm_editor_' . $this->specialist->id]['cards'], 'tag_url');
         $this->assertSame([
-            route('kpi.content-calendar.index', ['month' => $month, 'specialist' => $this->specialist->id]),
-            route('kpi.social-media.content-execution', ['month' => $month, 'specialist' => $this->specialist->id]),
-            route('kpi.social-media.asset-management', ['month' => $month, 'specialist' => $this->specialist->id]),
+            route('kpi.content-calendar.index', ['month' => $month, 'specialist' => $this->specialist->id, 'brand' => \App\Support\ContentCalendarBrand::SALON]),
+            route('kpi.content-calendar.index', ['month' => $month, 'specialist' => $this->specialist->id, 'brand' => \App\Support\ContentCalendarBrand::RITUALS]),
         ], $editorUrls);
 
         $agentUrls = array_column($vms['sm_agent_' . $this->socialAgent->id]['cards'], 'tag_url');
@@ -1212,7 +1205,8 @@ class SocialMediaKpiSystemTest extends TestCase
                 ->assertDontSee('Influencer Collaborations')
                 ->assertDontSee('DM &amp; Comment Management', false)
                 ->assertDontSee('Qualified Inbound Queries')
-                ->assertSee('1 / 25 videos · 0 / 4 stories today')
+                ->assertSee('Salon')
+                ->assertSee('Rituals')
                 ->assertSee('View KPIs')
                 ->assertSee(route('kpi.content-calendar.index', ['month' => $month, 'specialist' => $this->specialist->id]))
                 ->assertDontSee('Underperforming')
@@ -1225,7 +1219,7 @@ class SocialMediaKpiSystemTest extends TestCase
             $this->assertSame(1, substr_count($hubResp->getContent(), 'class="sm-ws-card sm-ws-featured"'));
 
             $scorecard = $hubResp->viewData('scorecard');
-            $this->assertCount(3, $scorecard['editor_scorecard']['pillars']);
+            $this->assertCount(2, $scorecard['editor_scorecard']['pillars']);
             $this->assertSame(100, array_sum(array_column($scorecard['editor_scorecard']['pillars'], 'weight')));
             $this->assertCount(3, $scorecard['agent_scorecard']['pillars']);
             $this->assertSame(100, array_sum(array_column($scorecard['agent_scorecard']['pillars'], 'weight')));
@@ -1359,30 +1353,21 @@ class SocialMediaKpiSystemTest extends TestCase
             ->assertDontSee('KPI 2')
             ->assertDontSee('/ 25 pts');
 
-        // 4. Executive KPI Dashboard scores Editor's Calendar pillar using the 3-part 45-pt formula
-        //    (4 on-time videos out of 16.67 MTD target = 6.0/25 pts + 0/80 stories = 0.0/15 pts + 4/4 on-time = 5.0/5 pts => 11.0/45 pts = 24.4%)
-        //    + Graphic Posts pillar (1/2 = 50% => 17.5/35 pts)
-        //    Normalized across active weight 80 (Calendar 45 + Graphics 35): 28.5 / 80 = 35.6 / 100 (Underperforming)
+        // 4. Graphic Posts logs are retired from the Executive KPI Dashboard Editor scorecard,
+        //    which now scores strictly 50% Laleen Beauty Salon + 50% Laleen Rituals Content Plans
         $service = app(SocialMediaKpiScoreService::class);
         $editorCard = $service->buildEditorScorecard($month, $this->specialist);
-        $pCal = $editorCard['pillars']['calendar_execution'];
-        $pGfx = $editorCard['pillars']['graphic_posts'];
-        $this->assertEquals(24.4, $pCal['pct']);
-        $this->assertEquals(11.0, $pCal['points']);
-        $this->assertEquals(50.0, $pGfx['graphics_accuracy_pct']);
-        $this->assertEquals(17.5, $pGfx['points']);
-        $this->assertSame(2, $pGfx['graphic_posts_crm_uploaded']);
-        $this->assertSame(80, $editorCard['active_weight']);
-        $this->assertEquals(35.6, $editorCard['overall_score']);
+        $this->assertSame(['laleen_beauty_salon', 'laleen_rituals'], array_keys($editorCard['pillars']));
+        $this->assertArrayNotHasKey('graphic_posts', $editorCard['pillars']);
+        $this->assertArrayNotHasKey('drive_audits', $editorCard['pillars']);
 
         $execResp = $this->actingAs($this->admin)
             ->get(route('kpi.hub', ['month' => $month]))
             ->assertOk();
         $editorVm = $execResp->viewData('scorecardViewModels')['sm_editor_' . $this->specialist->id];
-        $this->assertSame('24.4%', $editorVm['cards'][0]['hero_main']);
-        $this->assertSame('50.0%', $editorVm['cards'][1]['hero_main']);
-        $this->assertEquals(35.6, $editorVm['overall_pct']);
-        $this->assertSame('35.6 / 100 · Underperforming', $editorVm['overall_badge']);
+        $this->assertCount(2, $editorVm['cards']);
+        $this->assertSame('Laleen Beauty Salon Content Plan', $editorVm['cards'][0]['label']);
+        $this->assertSame('Laleen Rituals Content Plan', $editorVm['cards'][1]['label']);
     }
 
     public function test_graphic_post_request_upload_complete_revision_kpi2_and_strict_rbac(): void
@@ -1514,13 +1499,14 @@ class SocialMediaKpiSystemTest extends TestCase
         $this->assertSame(SocialMediaGraphicRequest::STATUS_COMPLETED, $req2->status);
         $this->assertFalse($req2->delivered_on_time);
 
-        // Graphic Posts pillar reflects 1/2 on-time & zero-error = 50.0% (17.5 / 35 pts)
-        $midScore = app(SocialMediaKpiScoreService::class)->buildEditorScorecard($month, $this->specialist);
-        $p2Mid = $midScore['pillars']['graphic_posts'];
+        // Legacy Graphic Posts workspace stats reflect 1/2 on-time & zero-error = 50.0%,
+        // while Editor KPI scorecard remains strictly 50/50 Dual-Brand Content Plans (zero graphic_posts pillar)
+        $midWorkspace = app(SocialMediaKpiScoreService::class)->buildForMonth($month, $this->specialist);
+        $p2Mid = $midWorkspace['pillars']['graphic_posts'];
         $this->assertSame(2, $p2Mid['graphic_requests_total']);
         $this->assertSame(1, $p2Mid['graphic_requests_on_time_error_free']);
         $this->assertEquals(50.0, $p2Mid['graphics_accuracy_pct']);
-        $this->assertEquals(17.5, $p2Mid['points']);
+        $this->assertArrayNotHasKey('graphic_posts', $midWorkspace['editor_scorecard']['pillars']);
 
         // Social Media Agent can view Graphic Posts & preview files read-only, sees NO Upload & Complete, and receives 403 on mutations
         $this->actingAs($this->socialAgent)

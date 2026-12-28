@@ -391,34 +391,38 @@ class ContentCalendarController extends Controller
     private function buildMonthlySummary(string $monthKey, ?User $editor = null): array
     {
         $scorecard = $this->scoreService->buildEditorScorecard($monthKey, $editor);
-        $pCal = $scorecard['pillars']['calendar_execution'];
+        $pSalon = $scorecard['pillars'][ContentCalendarBrand::SALON] ?? [];
+        $pRituals = $scorecard['pillars'][ContentCalendarBrand::RITUALS] ?? [];
 
-        $videosPosted = (int) ($pCal['videos_posted'] ?? 0);
-        $videosTarget = max(1, (int) ($pCal['videos_target'] ?? 25));
-        $videosPct = min(100, (int) round(($videosPosted / $videosTarget) * 100));
+        $videosPosted = (int) ($pSalon['videos_completed'] ?? 0) + (int) ($pRituals['videos_completed'] ?? 0);
+        $videosDue = (int) ($pSalon['videos_due'] ?? 0) + (int) ($pRituals['videos_due'] ?? 0);
+        $videosTarget = max(1, $videosDue);
+        $videosPct = $videosDue > 0 ? min(100, (int) round(($videosPosted / $videosDue) * 100)) : 0;
 
-        $storiesCapped = (int) ($pCal['stories_capped_total'] ?? 0);
-        $storiesExpected = (int) ($pCal['stories_expected_mtd'] ?? 0);
-        $dailyStoriesTarget = max(1, (int) ($pCal['daily_stories_target'] ?? 4));
-        $storiesPct = min(100, (int) round((float) ($pCal['stories_pct'] ?? 0)));
+        $storiesCompleted = (int) ($pSalon['stories_completed'] ?? 0) + (int) ($pRituals['stories_completed'] ?? 0);
+        $storiesDue = (int) ($pSalon['stories_due'] ?? 0) + (int) ($pRituals['stories_due'] ?? 0);
+        $storiesPct = $storiesDue > 0 ? min(100, (int) round(($storiesCompleted / $storiesDue) * 100)) : 0;
 
-        $onTimePosted = (int) ($pCal['posted_on_time_count'] ?? 0);
-        $plannedCount = (int) ($pCal['planned_count'] ?? 0);
-        $lateCount = (int) ($pCal['late_count'] ?? 0);
-        $onTimePct = (int) round((float) ($pCal['on_time_pct'] ?? 0));
+        $onTimePosted = (int) ($pSalon['on_time_count'] ?? 0) + (int) ($pRituals['on_time_count'] ?? 0);
+        $plannedCount = (int) ($pSalon['due_total'] ?? 0) + (int) ($pRituals['due_total'] ?? 0);
+        $lateCount = (int) ($pSalon['late_count'] ?? 0) + (int) ($pRituals['late_count'] ?? 0);
+        $onTimePct = $plannedCount > 0 ? (int) round(($onTimePosted / $plannedCount) * 100) : 0;
 
         return [
             'month_key' => $scorecard['month_key'],
             'month_label' => $scorecard['month_label'],
             'is_current_month' => (bool) $scorecard['is_current_month'],
-            'elapsed_days' => (int) ($pCal['elapsed_days'] ?? 0),
-            'days_in_month' => (int) ($pCal['days_in_month'] ?? 30),
+            'elapsed_days' => (int) ($scorecard['elapsed_days'] ?? 0),
+            'days_in_month' => (int) ($scorecard['days_in_month'] ?? 30),
+            'overall_score' => (float) ($scorecard['overall_score'] ?? 0.0),
+            'salon_pct' => $pSalon['pct'] ?? null,
+            'rituals_pct' => $pRituals['pct'] ?? null,
             'videos_posted' => $videosPosted,
             'videos_target' => $videosTarget,
             'videos_pct' => $videosPct,
-            'stories_capped_total' => $storiesCapped,
-            'stories_expected_mtd' => $storiesExpected,
-            'daily_stories_target' => $dailyStoriesTarget,
+            'stories_capped_total' => $storiesCompleted,
+            'stories_expected_mtd' => $storiesDue,
+            'daily_stories_target' => ContentCalendarBrand::storiesPerDay(ContentCalendarBrand::SALON),
             'stories_pct' => $storiesPct,
             'on_time_posted' => $onTimePosted,
             'planned_count' => $plannedCount,

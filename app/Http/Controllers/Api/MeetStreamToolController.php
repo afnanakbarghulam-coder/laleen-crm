@@ -612,33 +612,70 @@ class MeetStreamToolController extends Controller
             $recordCount += $totalAdLeads;
         }
 
-        // Social Media Editor / Content Owner
+        // Social Media Editor / Content Owner — report Laleen Beauty Salon (50%) and Laleen Rituals (50%) separately
         if ($isContentEditor) {
             $metrics['role'] = $metrics['role'] ?? 'Owner & Social Media Editor';
-            $reelsDue = 0;
-            $reelsPub = 0;
-            $storiesDue = 0;
-            $storiesPub = 0;
-            if (Schema::hasTable('monthly_reel_items')) {
-                $reels = MonthlyReelItem::query()
-                    ->whereBetween('scheduled_date', [$startDate, $endDate])
-                    ->get(['status']);
-                $reelsDue = $reels->count();
-                $reelsPub = $reels->where('status', MonthlyReelItem::STATUS_PUBLISHED)->count();
+            $byBrand = [];
+            $totalDue = 0;
+            $totalPub = 0;
+            $totalReelsDue = 0;
+            $totalReelsPub = 0;
+            $totalStoriesDue = 0;
+            $totalStoriesPub = 0;
+
+            foreach (\App\Support\ContentCalendarBrand::keys() as $brandKey) {
+                $bReelsDue = 0;
+                $bReelsPub = 0;
+                $bStoriesDue = 0;
+                $bStoriesPub = 0;
+
+                if (Schema::hasTable('monthly_reel_items')) {
+                    $reels = MonthlyReelItem::query()
+                        ->where('brand', $brandKey)
+                        ->whereBetween('scheduled_date', [$startDate, $endDate])
+                        ->get(['status']);
+                    $bReelsDue = $reels->count();
+                    $bReelsPub = $reels->where('status', MonthlyReelItem::STATUS_PUBLISHED)->count();
+                }
+
+                if (Schema::hasTable('monthly_story_slots')) {
+                    $slots = MonthlyStorySlot::query()
+                        ->where('brand', $brandKey)
+                        ->whereBetween('scheduled_date', [$startDate, $endDate])
+                        ->get(['status']);
+                    $bStoriesDue = $slots->count();
+                    $bStoriesPub = $slots->where('status', MonthlyStorySlot::STATUS_PUBLISHED)->count();
+                }
+
+                $bDue = $bReelsDue + $bStoriesDue;
+                $bPub = $bReelsPub + $bStoriesPub;
+                $bPct = $bDue > 0 ? round(($bPub / $bDue) * 100, 1) : 0.0;
+
+                $byBrand[$brandKey] = [
+                    'brand_label' => \App\Support\ContentCalendarBrand::label($brandKey),
+                    'weight_pct' => 50,
+                    'reels_scheduled' => $bReelsDue,
+                    'reels_published' => $bReelsPub,
+                    'stories_scheduled' => $bStoriesDue,
+                    'stories_published' => $bStoriesPub,
+                    'execution_pct' => $bPct,
+                ];
+
+                $totalReelsDue += $bReelsDue;
+                $totalReelsPub += $bReelsPub;
+                $totalStoriesDue += $bStoriesDue;
+                $totalStoriesPub += $bStoriesPub;
+                $totalDue += $bDue;
+                $totalPub += $bPub;
             }
-            if (Schema::hasTable('monthly_story_slots')) {
-                $slots = MonthlyStorySlot::query()
-                    ->whereBetween('scheduled_date', [$startDate, $endDate])
-                    ->get(['status']);
-                $storiesDue = $slots->count();
-                $storiesPub = $slots->where('status', MonthlyStorySlot::STATUS_PUBLISHED)->count();
-            }
-            $totalDue = $reelsDue + $storiesDue;
-            $totalPub = $reelsPub + $storiesPub;
-            $metrics['reels_scheduled'] = $reelsDue;
-            $metrics['reels_published'] = $reelsPub;
-            $metrics['stories_scheduled'] = $storiesDue;
-            $metrics['stories_published'] = $storiesPub;
+
+            $metrics['by_brand'] = $byBrand;
+            $metrics['laleen_beauty_salon'] = $byBrand[\App\Support\ContentCalendarBrand::SALON] ?? [];
+            $metrics['laleen_rituals'] = $byBrand[\App\Support\ContentCalendarBrand::RITUALS] ?? [];
+            $metrics['reels_scheduled'] = $totalReelsDue;
+            $metrics['reels_published'] = $totalReelsPub;
+            $metrics['stories_scheduled'] = $totalStoriesDue;
+            $metrics['stories_published'] = $totalStoriesPub;
             $metrics['content_execution_pct'] = $totalDue > 0 ? round(($totalPub / $totalDue) * 100, 1) : 0.0;
             $recordCount += $totalDue;
         }

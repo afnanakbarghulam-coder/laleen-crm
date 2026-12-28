@@ -8,6 +8,7 @@ use App\Models\StaffAttendance;
 use App\Models\User;
 use App\Services\OpsAuditService;
 use App\Support\AgentBookingQuotaCalculator;
+use App\Support\ContentCalendarBrand;
 use App\Support\SocialMediaKpiScoreService;
 use App\Support\StaffKpiScorecardService;
 use App\Support\StaffSalesAnalytics;
@@ -500,6 +501,7 @@ class EaRosterAndKpiTelemetryService
 
             if (in_array('social_media_editor', $u['roles'], true) || in_array('admin', $u['roles'], true)) {
                 $entry['monthly_content_execution'] = $audit['content_and_offers']['content_execution'] ?? [];
+                $entry['content_execution_by_brand'] = $this->buildBrandEditorBreakdown($kpi, $audit);
             }
 
             if ($needle !== '') {
@@ -606,12 +608,8 @@ class EaRosterAndKpiTelemetryService
         $punctuality = (int) round(StaffAttendance::PUNCTUALITY_TARGET_PCT);
         $legalTarget = (int) round(StaffKpiScorecardService::LEGAL_COMPLETION_TARGET_PCT);
 
-        $edCal = SocialMediaKpiScoreService::EDITOR_WEIGHT_CALENDAR;
-        $edVid = SocialMediaKpiScoreService::EDITOR_CALENDAR_WEIGHT_VIDEOS;
-        $edSto = SocialMediaKpiScoreService::EDITOR_CALENDAR_WEIGHT_STORIES;
-        $edOnT = SocialMediaKpiScoreService::EDITOR_CALENDAR_WEIGHT_ON_TIME;
-        $edGfx = SocialMediaKpiScoreService::EDITOR_WEIGHT_GRAPHICS;
-        $edDrv = SocialMediaKpiScoreService::EDITOR_WEIGHT_ASSETS;
+        $edSalonW = SocialMediaKpiScoreService::EDITOR_WEIGHT_SALON;
+        $edRitualsW = SocialMediaKpiScoreService::EDITOR_WEIGHT_RITUALS;
         $smPass = (int) round(SocialMediaKpiScoreService::PASSING_THRESHOLD_PCT);
         $smImp = (int) round(SocialMediaKpiScoreService::IMPROVEMENT_THRESHOLD_PCT);
 
@@ -683,13 +681,12 @@ class EaRosterAndKpiTelemetryService
             'social_media_editor' => [
                 'role' => 'social_media_editor',
                 'label' => 'Social Media Editor',
-                'responsibilities' => 'Monthly Content Calendar execution (Salon 5-Story + Reels in Asia/Qatar; Rituals 4-Act Funnel + Reels in Asia/Karachi), Graphic Posts, Drive Asset Management.',
-                'scoring_formula' => "100-pt weighted sum: Calendar ({$edCal}%) + Graphics ({$edGfx}%) + Drive Assets ({$edDrv}%). Bands: >= {$smPass} Target Met (Bonus), {$smImp}–" . ($smPass - 1) . " Needs Improvement, < {$smImp} Underperforming.",
-                'pass_rule' => "Total score >= {$smPass}/100 and 0 past unpublished Overdue content items.",
+                'responsibilities' => 'Dual-Brand Monthly Content Calendar execution across Laleen Beauty Salon (5-Story + Reels, Asia/Qatar) and Laleen Rituals (4-Act Funnel + Reels, Asia/Karachi).',
+                'scoring_formula' => "Dual-Brand Content Execution — 100-Point Scorecard: Laleen Beauty Salon Content Plan ({$edSalonW}% / {$edSalonW} pts max) + Laleen Rituals Content Plan ({$edRitualsW}% / {$edRitualsW} pts max). Bands: >= {$smPass} Target Met (Bonus), {$smImp}–" . ($smPass - 1) . " Needs Improvement, < {$smImp} Underperforming.",
+                'pass_rule' => "Overall score >= {$smPass}/100 across both brand content plans with 0 past unpublished Overdue items.",
                 'metrics' => [
-                    ['name' => 'Content Calendar Execution', 'target' => "100% To-Date Execution (<= today), 0 Overdue ({$edVid}% videos + {$edSto}% stories + {$edOnT}% on-time)", 'frequency' => 'Daily / Weekly', 'weight' => "{$edCal}%", 'pass_rule' => 'On Track (100%) with 0 overdue reels/stories'],
-                    ['name' => 'Graphic Posts', 'target' => '100% on-time, zero errors', 'frequency' => 'Weekly / MTD', 'weight' => "{$edGfx}%", 'pass_rule' => 'Zero late or error-flagged graphics'],
-                    ['name' => 'Drive Asset Management', 'target' => '<= 48h filing, 0 unfiled on Friday Drive Audits', 'frequency' => 'Weekly (Friday)', 'weight' => "{$edDrv}%", 'pass_rule' => '100% Friday Drive Audit compliance'],
+                    ['name' => 'Laleen Beauty Salon Content Plan', 'target' => '100% To-Date Execution (Videos/Reels completed, Daily Stories completed, On-Time %, 0 Overdue in Asia/Qatar)', 'frequency' => 'Daily / MTD', 'weight' => "{$edSalonW}% ({$edSalonW} pts max)", 'pass_rule' => "Salon execution >= {$smPass}% and 0 overdue"],
+                    ['name' => 'Laleen Rituals Content Plan', 'target' => '100% To-Date Execution (Videos/Reels completed, Daily Stories completed, On-Time %, 0 Overdue in Asia/Karachi)', 'frequency' => 'Daily / MTD', 'weight' => "{$edRitualsW}% ({$edRitualsW} pts max)", 'pass_rule' => "Rituals execution >= {$smPass}% and 0 overdue"],
                 ],
             ],
             'social_media_agent' => [
@@ -801,7 +798,9 @@ class EaRosterAndKpiTelemetryService
                 }
             }
 
-            return (array) ($scorecard['sana'] ?? []);
+            return app(SocialMediaKpiScoreService::class)->buildEditorScorecard(
+                (string) ($scorecard['month'] ?? $nowQatar->format('Y-m'))
+            );
         }
 
         if (in_array('salon_staff', $roles, true)) {
@@ -891,6 +890,10 @@ class EaRosterAndKpiTelemetryService
                 ];
                 if ($key === 'afnan') {
                     $out['monthly_content_execution'] = $audit['content_and_offers']['content_execution'] ?? [];
+                    $out['content_execution_by_brand'] = $this->buildBrandEditorBreakdown(
+                        app(SocialMediaKpiScoreService::class)->buildEditorScorecard((string) ($scorecard['month'] ?? now(OpsAuditService::TIMEZONE)->format('Y-m'))),
+                        $audit
+                    );
                 }
 
                 return $out;
@@ -898,6 +901,45 @@ class EaRosterAndKpiTelemetryService
         }
 
         return null;
+    }
+
+    /**
+     * Build a compact dual-brand breakdown for Laleen EA so she always reports
+     * Laleen Beauty Salon (50%) and Laleen Rituals (50%) separately.
+     *
+     * @param  array<string, mixed>  $editorKpi
+     * @param  array<string, mixed>  $audit
+     * @return array<string, array<string, mixed>>
+     */
+    protected function buildBrandEditorBreakdown(array $editorKpi, array $audit): array
+    {
+        $pillars = (array) ($editorKpi['pillars'] ?? []);
+        $auditExec = (array) ($audit['content_and_offers']['content_execution'] ?? []);
+        $out = [];
+
+        foreach ([ContentCalendarBrand::SALON, ContentCalendarBrand::RITUALS] as $brandKey) {
+            $p = (array) ($pillars[$brandKey] ?? []);
+            $a = (array) ($auditExec[$brandKey] ?? []);
+
+            $out[$brandKey] = [
+                'brand' => $brandKey,
+                'label' => ContentCalendarBrand::label($brandKey),
+                'weight_pct' => (int) ($p['weight'] ?? 50),
+                'max_points' => 50,
+                'scored' => (bool) ($p['scored'] ?? false),
+                'points' => $p['points'] ?? null,
+                'execution_pct' => $p['pct'] ?? ($a['execution_pct'] ?? null),
+                'on_time_pct' => (float) ($p['on_time_pct'] ?? 0.0),
+                'videos_completed' => (int) ($p['videos_completed'] ?? ($a['published_due_reels'] ?? 0)),
+                'videos_due' => (int) ($p['videos_due'] ?? ($a['due_reels'] ?? 0)),
+                'stories_completed' => (int) ($p['stories_completed'] ?? ($a['published_due_stories'] ?? 0)),
+                'stories_due' => (int) ($p['stories_due'] ?? ($a['due_stories'] ?? 0)),
+                'overdue_total' => (int) ($p['overdue_total'] ?? ($a['overdue_total'] ?? 0)),
+                'passing' => (bool) ($p['passing'] ?? false),
+            ];
+        }
+
+        return $out;
     }
 
     /**

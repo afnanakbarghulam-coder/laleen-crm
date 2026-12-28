@@ -2152,10 +2152,21 @@ class AiChiefOfStaffPhaseTwoVoiceAndMeetingsTest extends TestCase
         $this->assertLessThanOrEqual(260, $brief['word_count']);
 
         // 5. Command Center `read_team_roster_and_kpis` returns live DB roster + exact role KPI structures
+        //    and Social Media Editor reports Laleen Beauty Salon (50%) + Laleen Rituals (50%) separately with zero Graphic Posts / Drive Audits
         $ccKpis = app(\App\Services\LaleenCommandCenterService::class)->read_team_roster_and_kpis('Afnan');
         $this->assertTrue($ccKpis['ok']);
         $this->assertCount(1, $ccKpis['staff_kpis']);
         $this->assertSame(['admin', 'social_media_editor'], $ccKpis['staff_kpis'][0]['roles']);
         $this->assertNotEmpty($ccKpis['staff_kpis'][0]['kpi_structure']);
+        $this->assertArrayHasKey('laleen_beauty_salon', $ccKpis['staff_kpis'][0]['content_execution_by_brand']);
+        $this->assertArrayHasKey('laleen_rituals', $ccKpis['staff_kpis'][0]['content_execution_by_brand']);
+        $this->assertSame(50, $ccKpis['staff_kpis'][0]['content_execution_by_brand']['laleen_beauty_salon']['weight_pct']);
+        $this->assertSame(50, $ccKpis['staff_kpis'][0]['content_execution_by_brand']['laleen_rituals']['weight_pct']);
+        $editorStructureJson = json_encode($ccKpis['staff_kpis'][0]['kpi_structure'], JSON_UNESCAPED_SLASHES);
+        $this->assertStringContainsString('Laleen Beauty Salon Content Plan', $editorStructureJson);
+        $this->assertStringContainsString('Laleen Rituals Content Plan', $editorStructureJson);
+        $this->assertStringNotContainsString('Friday Drive Audits', $editorStructureJson);
+        $this->assertStringNotContainsString('Graphic Posts', $editorStructureJson);
+        $this->assertStringNotContainsString('Friday Drive Audits', $biblePrompt);
     }
 }

@@ -1727,16 +1727,18 @@ class SocialMediaKpiController extends Controller
             $completedCount = min($totalDays, $activeFeedPlans->filter(fn (SocialContentPlan $p) => $p->isCompleted())->count());
         }
 
-        $pCal = $editorScorecard['pillars']['calendar_execution'] ?? [];
-        $videosPosted = (int) ($pCal['videos_posted'] ?? 0);
-        $videosTarget = max(1, (int) ($pCal['videos_target'] ?? SocialMediaKpiSetting::DEFAULT_MONTHLY_VIDEOS_TARGET));
-        $dailyStoriesTarget = max(1, (int) ($pCal['daily_stories_target'] ?? SocialMediaKpiSetting::DEFAULT_DAILY_STORIES_TARGET));
-        $todayStoriesCount = (int) ($pCal['today_stories_count'] ?? 0);
-        $storiesPct = (int) round((float) ($pCal['stories_pct'] ?? 0));
+        $pSalon = $editorScorecard['pillars'][ContentCalendarBrand::SALON] ?? [];
+        $pRituals = $editorScorecard['pillars'][ContentCalendarBrand::RITUALS] ?? [];
 
-        $metaLabel = $isCurrentMonth
-            ? "{$videosPosted} / {$videosTarget} videos · {$todayStoriesCount} / {$dailyStoriesTarget} stories today"
-            : "{$videosPosted} / {$videosTarget} videos · {$storiesPct}% stories";
+        $videosPosted = (int) ($pSalon['videos_completed'] ?? 0) + (int) ($pRituals['videos_completed'] ?? 0);
+        $videosTarget = max(1, (int) ($pSalon['videos_due'] ?? 0) + (int) ($pRituals['videos_due'] ?? 0));
+        $storiesDone = (int) ($pSalon['stories_completed'] ?? 0) + (int) ($pRituals['stories_completed'] ?? 0);
+        $storiesDue = (int) ($pSalon['stories_due'] ?? 0) + (int) ($pRituals['stories_due'] ?? 0);
+        $storiesPct = $storiesDue > 0 ? (int) round(($storiesDone / $storiesDue) * 100) : 0;
+
+        $salonLabel = !empty($pSalon['scored']) ? ('Salon ' . number_format((float) $pSalon['pct'], 0) . '%') : 'Salon —';
+        $ritualsLabel = !empty($pRituals['scored']) ? ('Rituals ' . number_format((float) $pRituals['pct'], 0) . '%') : 'Rituals —';
+        $metaLabel = "{$salonLabel} · {$ritualsLabel} · {$videosPosted} reels · {$storiesDone} stories";
 
         return [
             'week_start' => $displayStartStr,
@@ -1747,8 +1749,8 @@ class SocialMediaKpiController extends Controller
             'pct' => $totalDays > 0 ? (int) round(($completedCount / $totalDays) * 100) : 0,
             'videos_posted' => $videosPosted,
             'videos_target' => $videosTarget,
-            'today_stories_count' => $todayStoriesCount,
-            'daily_stories_target' => $dailyStoriesTarget,
+            'today_stories_count' => $storiesDone,
+            'daily_stories_target' => max(1, $storiesDue),
             'stories_pct' => $storiesPct,
             'meta_label' => $metaLabel,
         ];

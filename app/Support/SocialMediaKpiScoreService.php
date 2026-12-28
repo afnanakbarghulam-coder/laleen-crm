@@ -3,6 +3,8 @@
 namespace App\Support;
 
 use App\Models\Lead;
+use App\Models\MonthlyReelItem;
+use App\Models\MonthlyStorySlot;
 use App\Models\SocialContentPlan;
 use App\Models\SocialDailyStoryLog;
 use App\Models\SocialMediaContentLog;
@@ -19,10 +21,9 @@ use Illuminate\Support\Facades\Schema;
 /**
  * Single Source of Truth for the Split Social Media 100-Point KPI System:
  *
- * 1. Social Media Editor (`social_media_editor`) — 100% Total:
- *      - Weekly Content Calendar Execution: 45%
- *      - Graphic Posts On-Time & Zero-Error: 35%
- *      - Asset Management (Friday Drive Audits): 20%
+ * 1. Social Media Editor (`social_media_editor`) — Dual-Brand Content Execution (100% Total):
+ *      - Pillar 1: Laleen Beauty Salon Content Plan: 50% (50 pts max)
+ *      - Pillar 2: Laleen Rituals Content Plan:      50% (50 pts max)
  *
  * 2. Social Media Agent (`social_media_agent`) — 100% Total:
  *      - Qualified Inbound Queries (CRM Organic Social Leads): 45%
@@ -34,16 +35,21 @@ use Illuminate\Support\Facades\Schema;
  *   - Executive KPI Dashboard (`/kpis`)
  *   - Staff Portal (`/my-profile?tab=performance`)
  *   - Home Dashboard (`DashboardScorecardBuilder`)
+ *   - Laleen EA (`EaRosterAndKpiTelemetryService` & `CrmOperationalBible`)
  */
 class SocialMediaKpiScoreService
 {
-    // Social Media Editor 100-Point Weights (45 + 35 + 20 = 100)
-    public const EDITOR_WEIGHT_CALENDAR = 45;
+    // Social Media Editor Dual-Brand 100-Point Weights (50 + 50 = 100)
+    public const EDITOR_WEIGHT_SALON = 50;
+    public const EDITOR_WEIGHT_RITUALS = 50;
+
+    // Legacy editor weight constants retained safely for backwards reference only (no longer scored)
+    public const EDITOR_WEIGHT_CALENDAR = 100;
     public const EDITOR_CALENDAR_WEIGHT_VIDEOS = 25;
     public const EDITOR_CALENDAR_WEIGHT_STORIES = 15;
     public const EDITOR_CALENDAR_WEIGHT_ON_TIME = 5;
-    public const EDITOR_WEIGHT_GRAPHICS = 35;
-    public const EDITOR_WEIGHT_ASSETS = 20;
+    public const EDITOR_WEIGHT_GRAPHICS = 0;
+    public const EDITOR_WEIGHT_ASSETS = 0;
 
     // Social Media Agent 100-Point Weights (45 + 30 + 25 = 100)
     public const AGENT_WEIGHT_INBOUND_QUERIES = 45;
@@ -172,7 +178,11 @@ class SocialMediaKpiScoreService
     }
 
     /**
-     * Compute the 100-Point Social Media Editor KPI Scorecard (45% Calendar + 35% Graphics + 20% Assets).
+     * Compute the 100-Point Dual-Brand Social Media Editor KPI Scorecard:
+     *   - Pillar 1 (50% / 50 pts max): Laleen Beauty Salon Content Plan (live CRM Content Calendar)
+     *   - Pillar 2 (50% / 50 pts max): Laleen Rituals Content Plan (live CRM Content Calendar)
+     *
+     * Obsolete Graphic Posts (35%) and Asset Management / Drive Audits (20%) pillars are completely removed.
      *
      * @return array<string, mixed>
      */
@@ -184,7 +194,6 @@ class SocialMediaKpiScoreService
         $nowQatar = now('Asia/Qatar');
         $isCurrentMonth = $cleanMonth === $nowQatar->format('Y-m');
         $isFutureMonth = $monthStart->gt($nowQatar->copy()->endOfDay());
-        $effectiveEnd = $isCurrentMonth ? $nowQatar->copy()->endOfDay() : $monthEnd->copy();
         $daysInMonth = max(1, (int) $monthStart->daysInMonth);
         $elapsedDays = $isFutureMonth
             ? 0
@@ -192,337 +201,230 @@ class SocialMediaKpiScoreService
 
         $editorId = $editor?->id;
         $setting = SocialMediaKpiSetting::resolveEffective($cleanMonth, $editorId);
-        $monthlyVideosTarget = $setting->monthlyVideosTarget();
-        $dailyStoriesTarget = $setting->dailyStoriesTarget();
 
-        $scopeEditor = static function ($query) use ($editorId) {
-            if ($editorId !== null) {
-                $query->where(function ($q) use ($editorId) {
-                    $q->where('specialist_id', $editorId)
-                        ->orWhereNull('specialist_id');
-                });
-            }
+        $salonPillar = $this->buildDualBrandContentPillar(
+            brandKey: ContentCalendarBrand::SALON,
+            pillarNumber: 1,
+            weight: self::EDITOR_WEIGHT_SALON,
+            monthStart: $monthStart,
+            monthEnd: $monthEnd,
+            nowQatar: $nowQatar,
+            isCurrentMonth: $isCurrentMonth,
+            isFutureMonth: $isFutureMonth,
+            elapsedDays: $elapsedDays,
+            daysInMonth: $daysInMonth
+        );
 
-            return $query;
-        };
-
-        // ---------------------------------------------------------------------
-        // Editor Pillar 1 — Content Plan & Execution (45% Weight)
-        //   - Edited Videos Delivered:   25 pts (pro-rated MTD vs monthly target, default 25)
-        //   - Daily Stories (7 days/wk): 15 pts (capped at daily target/day, default 4/day)
-        //   - On-Time Plan Execution:     5 pts (on-time posted / planned calendar items)
-        // ---------------------------------------------------------------------
-        $contentLogs = Schema::hasTable('social_media_content_logs')
-            ? $scopeEditor(
-                SocialMediaContentLog::with(['logger:id,name', 'specialist:id,name'])
-                    ->where('month_key', $cleanMonth)
-            )
-                ->orderByDesc('week_start')
-                ->orderByDesc('id')
-                ->get()
-            : collect();
-
-        $calendarPlans = $isFutureMonth
-            ? collect()
-            : $this->inMonthCalendarPlans($monthStart, $effectiveEnd, $editorId);
-
-        $storyLogs = (!$isFutureMonth && Schema::hasTable('social_daily_story_logs'))
-            ? SocialDailyStoryLog::query()
-                ->where('date', '>=', $monthStart->toDateString())
-                ->where('date', '<=', $effectiveEnd->toDateString())
-                ->when($editorId !== null, function ($q) use ($editorId) {
-                    $q->where(function ($sq) use ($editorId) {
-                        $sq->where('user_id', $editorId)
-                            ->orWhereNull('user_id');
-                    });
-                })
-                ->orderBy('date')
-                ->orderBy('id')
-                ->get()
-            : collect();
-
-        $platformContentBreakdown = [
-            'instagram' => ['planned' => 0, 'posted_on_time' => 0],
-            'tiktok' => ['planned' => 0, 'posted_on_time' => 0],
-            'facebook' => ['planned' => 0, 'posted_on_time' => 0],
-        ];
-
-        $offerStoriesCompliantDays = 0;
-        $logGraphicsRequested = 0;
-        $logGraphicsOnTimeCredited = 0;
-        $logGraphicsOnTimeRaw = 0;
-
-        foreach ($contentLogs as $log) {
-            $offerStoriesCompliantDays += max(0, (int) $log->offer_stories_compliant_days);
-
-            $reqG = max(0, (int) $log->offer_graphics_requested);
-            $okG = max(0, (int) $log->offer_graphics_on_time_error_free);
-            $logGraphicsRequested += $reqG;
-            $logGraphicsOnTimeRaw += $okG;
-            $logGraphicsOnTimeCredited += $reqG > 0 ? min($okG, $reqG) : $okG;
-        }
-
-        $calPlannedItems = $calendarPlans->filter(function (SocialContentPlan $p): bool {
-            return !$p->is_reel_skipped && !$p->isStoriesOnly() && $p->hasPlannedContent();
-        });
-        $calCompletedItems = $calPlannedItems->filter(fn (SocialContentPlan $p): bool => $p->isCompleted());
-        $calOnTimeItems = $calCompletedItems->filter(fn (SocialContentPlan $p): bool => ($p->on_time ?? true) === true);
-
-        foreach ($calPlannedItems as $plan) {
-            $isOnTimeDone = $plan->isCompleted() && (($plan->on_time ?? true) === true);
-            foreach ($plan->effectivePlatforms() as $platKey) {
-                if (!isset($platformContentBreakdown[$platKey])) {
-                    $platformContentBreakdown[$platKey] = ['planned' => 0, 'posted_on_time' => 0];
-                }
-                $platformContentBreakdown[$platKey]['planned']++;
-                if ($isOnTimeDone) {
-                    $platformContentBreakdown[$platKey]['posted_on_time']++;
-                }
-            }
-        }
-
-        // Sub-metric 1: Edited Videos Delivered (25 pts)
-        $postedVideosCount = $calendarPlans
-            ->filter(fn (SocialContentPlan $p): bool => $p->isVideo() && $p->isCompleted())
-            ->count();
-        $plannedVideosCount = $calPlannedItems
-            ->filter(fn (SocialContentPlan $p): bool => $p->isVideo())
-            ->count();
-        $expectedVideos = $isCurrentMonth
-            ? max(1.0, $monthlyVideosTarget * ($elapsedDays / $daysInMonth))
-            : (float) $monthlyVideosTarget;
-        $videoRatio = ($elapsedDays > 0 && $expectedVideos > 0)
-            ? min(1.0, $postedVideosCount / $expectedVideos)
-            : 0.0;
-        $videoPoints = round($videoRatio * self::EDITOR_CALENDAR_WEIGHT_VIDEOS, 2);
-        $videoPct = round($videoRatio * 100.0, 1);
-
-        // Sub-metric 2: Daily Stories — 7 Days/Week, Capped at Daily Target/Day (15 pts)
-        $storiesByDate = [];
-        foreach ($storyLogs->groupBy(fn (SocialDailyStoryLog $l) => substr((string) $l->date, 0, 10)) as $dateKey => $dayGroup) {
-            $chosen = null;
-            if ($editorId !== null) {
-                $chosen = $dayGroup->firstWhere('user_id', $editorId);
-            }
-            $chosen = $chosen ?? $dayGroup->sortByDesc('stories_count')->first();
-            $storiesByDate[$dateKey] = max(0, (int) ($chosen?->stories_count ?? 0));
-        }
-
-        $rawStoriesTotal = 0;
-        $cappedStoriesTotal = 0;
-        $storyCompliantDays = 0;
-        foreach ($storiesByDate as $dayStories) {
-            $rawStoriesTotal += $dayStories;
-            $cappedStoriesTotal += min($dailyStoriesTarget, $dayStories);
-            if ($dayStories >= $dailyStoriesTarget) {
-                $storyCompliantDays++;
-            }
-        }
-
-        $expectedStories = $elapsedDays * $dailyStoriesTarget;
-        $storiesRatio = $expectedStories > 0
-            ? min(1.0, $cappedStoriesTotal / $expectedStories)
-            : 0.0;
-        $storiesPoints = round($storiesRatio * self::EDITOR_CALENDAR_WEIGHT_STORIES, 2);
-        $storiesPct = round($storiesRatio * 100.0, 1);
-        $todayStoriesCount = $isCurrentMonth
-            ? (int) ($storiesByDate[$nowQatar->toDateString()] ?? 0)
-            : 0;
-
-        // Sub-metric 3: On-Time Plan Execution (5 pts)
-        $calPlannedTotal = $calPlannedItems->count();
-        $calCompletedTotal = $calCompletedItems->count();
-        $calOnTimePostedTotal = $calOnTimeItems->count();
-        $calLatePostedTotal = max(0, $calCompletedTotal - $calOnTimePostedTotal);
-        $onTimeRatio = $calPlannedTotal > 0
-            ? min(1.0, $calOnTimePostedTotal / $calPlannedTotal)
-            : 0.0;
-        $onTimePoints = round($onTimeRatio * self::EDITOR_CALENDAR_WEIGHT_ON_TIME, 2);
-        $onTimePct = $calPlannedTotal > 0 ? round($onTimeRatio * 100.0, 1) : 0.0;
-
-        // Combined 45-Point Content Plan & Execution Pillar (always scored once month starts)
-        $calendarScored = !$isFutureMonth && $elapsedDays > 0;
-        $calendarPoints = $calendarScored
-            ? round(min((float) self::EDITOR_WEIGHT_CALENDAR, $videoPoints + $storiesPoints + $onTimePoints), 2)
-            : null;
-        $calendarPct = $calendarPoints !== null
-            ? round(($calendarPoints / self::EDITOR_WEIGHT_CALENDAR) * 100.0, 1)
-            : null;
-        $calendarPassing = $calendarScored && $calendarPct >= self::PASSING_THRESHOLD_PCT;
-        $calendarSource = 'content_calendar';
-
-        // ---------------------------------------------------------------------
-        // Editor Pillar 2 — Graphic Posts On-Time & Zero-Error (35% Weight)
-        // ---------------------------------------------------------------------
-        $graphicRequests = Schema::hasTable('social_media_graphic_requests')
-            ? $scopeEditor(
-                SocialMediaGraphicRequest::with(['service:id,name,price', 'requester:id,name', 'completer:id,name', 'specialist:id,name'])
-                    ->where('month_key', $cleanMonth)
-            )
-                ->orderByRaw("CASE WHEN status = 'completed' THEN 1 ELSE 0 END ASC")
-                ->orderBy('due_at', 'asc')
-                ->orderByDesc('id')
-                ->get()
-            : collect();
-
-        $reqTotal = $graphicRequests->count();
-        $reqCompleted = $graphicRequests->where('status', SocialMediaGraphicRequest::STATUS_COMPLETED)->count();
-        $reqPending = $graphicRequests->filter(fn (SocialMediaGraphicRequest $r) => $r->isPendingOrRevision())->count();
-        $reqOverdue = $graphicRequests->filter(fn (SocialMediaGraphicRequest $r) => $r->isOverdue($nowQatar))->count();
-        $reqOnTimeErrorFree = $graphicRequests->filter(fn (SocialMediaGraphicRequest $r) => $r->isOnTimeAndErrorFree())->count();
-        $reqCrmUploaded = $graphicRequests->where('uploaded_to_crm', true)->count();
-        $reqScorableTotal = $reqCompleted + $reqOverdue;
-
-        $graphicPostsCrmUploaded = $reqCrmUploaded + $contentLogs->where('uploaded_to_crm', true)->count();
-
-        $combinedGraphicsScorable = $reqScorableTotal + $logGraphicsRequested;
-        $combinedGraphicsOnTime = $reqOnTimeErrorFree + $logGraphicsOnTimeCredited;
-        $combinedGraphicsDisplayRequested = $reqTotal > 0 ? ($reqTotal + $logGraphicsRequested) : $logGraphicsRequested;
-        $combinedGraphicsDisplayOnTime = $reqOnTimeErrorFree + $logGraphicsOnTimeRaw;
-
-        $graphicsScored = $combinedGraphicsScorable > 0;
-        $graphicsRatio = $graphicsScored ? min(1.0, $combinedGraphicsOnTime / $combinedGraphicsScorable) : null;
-        $graphicsPct = $graphicsRatio !== null ? round($graphicsRatio * 100.0, 1) : null;
-        $graphicsPoints = $graphicsRatio !== null ? round($graphicsRatio * self::EDITOR_WEIGHT_GRAPHICS, 2) : null;
-        $graphicsPassing = $graphicsScored && $graphicsPct >= self::PASSING_THRESHOLD_PCT;
-
-        // ---------------------------------------------------------------------
-        // Editor Pillar 3 — Asset Management: Friday Drive Audits (20% Weight)
-        // ---------------------------------------------------------------------
-        $driveAudits = Schema::hasTable('social_media_drive_audits')
-            ? $scopeEditor(
-                SocialMediaDriveAudit::with(['checker:id,name', 'specialist:id,name'])
-                    ->where('month_key', $cleanMonth)
-            )
-                ->orderByDesc('audit_date')
-                ->orderByDesc('id')
-                ->get()
-            : collect();
-
-        $driveTotal = $driveAudits->count();
-        $drivePassed = $driveAudits->where('passed', true)->count();
-        $driveFailed = $driveTotal - $drivePassed;
-        $driveUnfiledTotal = (int) $driveAudits->sum('unfiled_clips_count');
-        $driveWithin48h = $driveAudits->where('within_48h_sla', true)->count();
-        $driveScored = $driveTotal > 0;
-        $driveRatio = $driveScored ? ($drivePassed / $driveTotal) : null;
-        $drivePct = $driveRatio !== null ? round($driveRatio * 100.0, 1) : null;
-        $drivePoints = $driveRatio !== null ? round($driveRatio * self::EDITOR_WEIGHT_ASSETS, 2) : null;
-        $drivePassing = $driveScored && $drivePct >= self::PASSING_THRESHOLD_PCT;
+        $ritualsPillar = $this->buildDualBrandContentPillar(
+            brandKey: ContentCalendarBrand::RITUALS,
+            pillarNumber: 2,
+            weight: self::EDITOR_WEIGHT_RITUALS,
+            monthStart: $monthStart,
+            monthEnd: $monthEnd,
+            nowQatar: $nowQatar,
+            isCurrentMonth: $isCurrentMonth,
+            isFutureMonth: $isFutureMonth,
+            elapsedDays: $elapsedDays,
+            daysInMonth: $daysInMonth
+        );
 
         $pillars = [
-            'calendar_execution' => [
-                'key' => 'calendar_execution',
-                'number' => 1,
-                'title' => 'Content Plan & Execution',
-                'short_title' => 'Calendar',
-                'weight' => self::EDITOR_WEIGHT_CALENDAR,
-                'scored' => $calendarScored,
-                'pct' => $calendarPct,
-                'points' => $calendarPoints,
-                'passing' => $calendarPassing,
-                'source' => $calendarSource,
-                'elapsed_days' => $elapsedDays,
-                'days_in_month' => $daysInMonth,
-                'planned_count' => $calPlannedTotal,
-                'posted_count' => $calCompletedTotal,
-                'posted_on_time_count' => $calOnTimePostedTotal,
-                'late_count' => $calLatePostedTotal,
-                'on_time_pct' => $onTimePct,
-                'on_time_points' => $onTimePoints,
-                'on_time_weight' => self::EDITOR_CALENDAR_WEIGHT_ON_TIME,
-                'videos_posted' => $postedVideosCount,
-                'videos_planned' => $plannedVideosCount,
-                'videos_target' => $monthlyVideosTarget,
-                'videos_expected_mtd' => round($expectedVideos, 2),
-                'videos_pct' => $videoPct,
-                'videos_points' => $videoPoints,
-                'videos_weight' => self::EDITOR_CALENDAR_WEIGHT_VIDEOS,
-                'daily_stories_target' => $dailyStoriesTarget,
-                'stories_raw_total' => $rawStoriesTotal,
-                'stories_capped_total' => $cappedStoriesTotal,
-                'stories_expected_mtd' => $expectedStories,
-                'stories_compliant_days' => $storyCompliantDays,
-                'today_stories_count' => $todayStoriesCount,
-                'stories_pct' => $storiesPct,
-                'stories_points' => $storiesPoints,
-                'stories_weight' => self::EDITOR_CALENDAR_WEIGHT_STORIES,
-                'calendar_reels' => $postedVideosCount,
-                'calendar_stories' => $cappedStoriesTotal,
-                'offer_stories_compliant_days' => $offerStoriesCompliantDays,
-                'platforms' => $platformContentBreakdown,
-            ],
-            'graphic_posts' => [
-                'key' => 'graphic_posts',
-                'number' => 2,
-                'title' => 'Graphic Posts On-Time & Zero-Error',
-                'short_title' => 'Graphic Posts',
-                'weight' => self::EDITOR_WEIGHT_GRAPHICS,
-                'scored' => $graphicsScored,
-                'pct' => $graphicsPct,
-                'points' => $graphicsPoints,
-                'passing' => $graphicsPassing,
-                'on_time_error_free' => $combinedGraphicsOnTime,
-                'total_due_or_completed' => $combinedGraphicsScorable,
-                'graphics_requested' => $combinedGraphicsDisplayRequested,
-                'graphics_on_time' => $combinedGraphicsDisplayOnTime,
-                'graphics_accuracy_pct' => $graphicsPct,
-                'graphic_posts_crm_uploaded' => $graphicPostsCrmUploaded,
-                'graphic_requests_total' => $reqTotal,
-                'graphic_requests_completed' => $reqCompleted,
-                'graphic_requests_pending' => $reqPending,
-                'graphic_requests_overdue' => $reqOverdue,
-                'graphic_requests_on_time_error_free' => $reqOnTimeErrorFree,
-                'graphic_requests_scorable' => $reqScorableTotal,
-                'graphic_requests_crm_uploaded' => $reqCrmUploaded,
-            ],
-            'drive_audits' => [
-                'key' => 'drive_audits',
-                'number' => 3,
-                'title' => 'Asset Management (Drive Audits)',
-                'short_title' => 'Asset Management',
-                'weight' => self::EDITOR_WEIGHT_ASSETS,
-                'scored' => $driveScored,
-                'pct' => $drivePct,
-                'points' => $drivePoints,
-                'passing' => $drivePassing,
-                'total_audits' => $driveTotal,
-                'passed_audits' => $drivePassed,
-                'failed_audits' => $driveFailed,
-                'unfiled_clips_total' => $driveUnfiledTotal,
-                'within_48h_count' => $driveWithin48h,
-            ],
+            ContentCalendarBrand::SALON => $salonPillar,
+            ContentCalendarBrand::RITUALS => $ritualsPillar,
         ];
 
         $summary = $this->aggregateWeightedPillars($pillars);
-        $hasAnyActivity = $calPlannedTotal > 0
-            || $postedVideosCount > 0
-            || $rawStoriesTotal > 0
-            || $graphicsScored
-            || $driveScored
-            || $reqTotal > 0;
+        $hasAnyActivity = ! empty($salonPillar['scored'])
+            || ! empty($ritualsPillar['scored'])
+            || ($salonPillar['total_month_items'] ?? 0) > 0
+            || ($ritualsPillar['total_month_items'] ?? 0) > 0;
 
         return array_merge($summary, [
             'role_key' => 'social_media_editor',
             'role_label' => 'Social Media Editor',
+            'scorecard_subtitle' => 'Dual-Brand Content Execution — 100-Point Scorecard',
             'month_key' => $cleanMonth,
             'month_label' => $monthStart->format('F Y'),
             'is_current_month' => $isCurrentMonth,
+            'elapsed_days' => $elapsedDays,
+            'days_in_month' => $daysInMonth,
             'specialist_id' => $editor?->id,
             'specialist_name' => $editor?->name ?? 'Unassigned',
             'specialist_email' => $editor?->email,
             'is_assigned' => $editor !== null,
             'setting' => $setting,
             'employment_stage' => $setting->employment_stage,
-            'employment_stage_label' => $setting->stageLabel(),
+            'employment_stage_label' => 'Dual-Brand Content Execution',
             'has_any_activity' => $hasAnyActivity,
             'pillars' => $pillars,
             'records' => [
-                'drive_audits' => $driveAudits,
-                'content_logs' => $contentLogs,
-                'graphic_requests' => $graphicRequests,
+                'drive_audits' => collect(),
+                'content_logs' => collect(),
+                'graphic_requests' => collect(),
             ],
         ]);
+    }
+
+    /**
+     * Build one 50-point brand Content Plan pillar directly from live `MonthlyReelItem`
+     * and `MonthlyStorySlot` rows in that brand's canonical timezone.
+     *
+     * Tracks Videos/Reels completed, Daily Stories completed, On-Time execution %,
+     * overdue counts, and normalized points out of 50.0 max.
+     *
+     * @return array<string, mixed>
+     */
+    private function buildDualBrandContentPillar(
+        string $brandKey,
+        int $pillarNumber,
+        int $weight,
+        Carbon $monthStart,
+        Carbon $monthEnd,
+        Carbon $nowQatar,
+        bool $isCurrentMonth,
+        bool $isFutureMonth,
+        int $elapsedDays,
+        int $daysInMonth
+    ): array {
+        $brand = ContentCalendarBrand::normalize($brandKey);
+        $meta = ContentCalendarBrand::meta($brand);
+        $tz = $meta['timezone'];
+        $monthStartStr = $monthStart->toDateString();
+        $monthEndStr = $monthEnd->toDateString();
+        $todayBrandStr = $nowQatar->copy()->timezone($tz)->toDateString();
+        $cutoffStr = $isCurrentMonth ? min($monthEndStr, $todayBrandStr) : $monthEndStr;
+
+        $totalMonthReels = 0;
+        $dueReels = 0;
+        $publishedDueReels = 0;
+        $onTimeReels = 0;
+        $lateReels = 0;
+        $overdueReels = 0;
+
+        if (! $isFutureMonth && Schema::hasTable('monthly_reel_items')) {
+            $reels = MonthlyReelItem::query()
+                ->where('brand', $brand)
+                ->whereDate('scheduled_date', '>=', $monthStartStr)
+                ->whereDate('scheduled_date', '<=', $monthEndStr)
+                ->get(['id', 'scheduled_date', 'status', 'published_at']);
+
+            $totalMonthReels = $reels->count();
+
+            foreach ($reels as $reel) {
+                $dateStr = $reel->dateString();
+                if ($dateStr === '' || $dateStr > $cutoffStr) {
+                    continue;
+                }
+
+                $dueReels++;
+                $isPublished = $reel->status === MonthlyReelItem::STATUS_PUBLISHED;
+                if ($isPublished) {
+                    $publishedDueReels++;
+                    $publishedDateStr = $reel->published_at
+                        ? $reel->published_at->copy()->timezone($tz)->toDateString()
+                        : null;
+                    if ($publishedDateStr === null || $publishedDateStr <= $dateStr) {
+                        $onTimeReels++;
+                    } else {
+                        $lateReels++;
+                    }
+                } elseif ($dateStr < $todayBrandStr) {
+                    $overdueReels++;
+                }
+            }
+        }
+
+        $totalMonthStories = 0;
+        $dueStories = 0;
+        $publishedDueStories = 0;
+        $onTimeStories = 0;
+        $lateStories = 0;
+        $overdueStories = 0;
+
+        if (! $isFutureMonth && Schema::hasTable('monthly_story_slots')) {
+            $slots = MonthlyStorySlot::query()
+                ->where('brand', $brand)
+                ->whereDate('scheduled_date', '>=', $monthStartStr)
+                ->whereDate('scheduled_date', '<=', $monthEndStr)
+                ->get(['id', 'scheduled_date', 'status', 'published_at']);
+
+            $totalMonthStories = $slots->count();
+
+            foreach ($slots as $slot) {
+                $dateStr = $slot->dateString();
+                if ($dateStr === '' || $dateStr > $cutoffStr) {
+                    continue;
+                }
+
+                $dueStories++;
+                $isPublished = $slot->status === MonthlyStorySlot::STATUS_PUBLISHED;
+                if ($isPublished) {
+                    $publishedDueStories++;
+                    $publishedDateStr = $slot->published_at
+                        ? $slot->published_at->copy()->timezone($tz)->toDateString()
+                        : null;
+                    if ($publishedDateStr === null || $publishedDateStr <= $dateStr) {
+                        $onTimeStories++;
+                    } else {
+                        $lateStories++;
+                    }
+                } elseif ($dateStr < $todayBrandStr) {
+                    $overdueStories++;
+                }
+            }
+        }
+
+        $dueTotal = $dueReels + $dueStories;
+        $completedTotal = $publishedDueReels + $publishedDueStories;
+        $onTimeTotal = $onTimeReels + $onTimeStories;
+        $lateTotal = $lateReels + $lateStories;
+        $overdueTotal = $overdueReels + $overdueStories;
+        $totalMonthItems = $totalMonthReels + $totalMonthStories;
+
+        $scored = ! $isFutureMonth && $dueTotal > 0;
+        $executionPct = $scored ? round(($completedTotal / $dueTotal) * 100.0, 1) : null;
+        $points = $scored ? round(($executionPct / 100.0) * $weight, 2) : null;
+        $passing = $scored && $executionPct >= self::PASSING_THRESHOLD_PCT;
+
+        $reelsPct = $dueReels > 0 ? round(($publishedDueReels / $dueReels) * 100.0, 1) : null;
+        $storiesPct = $dueStories > 0 ? round(($publishedDueStories / $dueStories) * 100.0, 1) : null;
+        $onTimePct = $dueTotal > 0 ? round(($onTimeTotal / $dueTotal) * 100.0, 1) : 0.0;
+
+        return [
+            'key' => $brand,
+            'brand' => $brand,
+            'brand_label' => $meta['label'],
+            'subtitle' => $meta['subtitle'],
+            'timezone' => $tz,
+            'number' => $pillarNumber,
+            'title' => $meta['label'] . ' Content Plan',
+            'short_title' => $brand === ContentCalendarBrand::SALON ? 'Salon' : 'Rituals',
+            'weight' => $weight,
+            'scored' => $scored,
+            'pct' => $executionPct,
+            'points' => $points,
+            'passing' => $passing,
+            'source' => 'monthly_content_calendar',
+            'elapsed_days' => $elapsedDays,
+            'days_in_month' => $daysInMonth,
+            'total_month_items' => $totalMonthItems,
+            'due_total' => $dueTotal,
+            'completed_total' => $completedTotal,
+            'on_time_count' => $onTimeTotal,
+            'late_count' => $lateTotal,
+            'overdue_total' => $overdueTotal,
+            'on_time_pct' => $onTimePct,
+            'videos_total_month' => $totalMonthReels,
+            'videos_due' => $dueReels,
+            'videos_completed' => $publishedDueReels,
+            'videos_overdue' => $overdueReels,
+            'videos_pct' => $reelsPct,
+            'stories_total_month' => $totalMonthStories,
+            'stories_due' => $dueStories,
+            'stories_completed' => $publishedDueStories,
+            'stories_overdue' => $overdueStories,
+            'stories_pct' => $storiesPct,
+        ];
     }
 
     /**
@@ -846,24 +748,15 @@ class SocialMediaKpiScoreService
             ? $agentScorecard
             : $editorScorecard;
 
-        $pCal = $editorScorecard['pillars']['calendar_execution'];
-        $pGfx = $editorScorecard['pillars']['graphic_posts'];
-        $pDrive = $editorScorecard['pillars']['drive_audits'];
+        $pSalon = $editorScorecard['pillars'][ContentCalendarBrand::SALON];
+        $pRituals = $editorScorecard['pillars'][ContentCalendarBrand::RITUALS];
         $pInbound = $agentScorecard['pillars']['inbound_queries'];
         $pInf = $agentScorecard['pillars']['influencers'];
         $pDm = $agentScorecard['pillars']['dm_management'];
 
-        // Unified `content_execution` view payload kept for Content Hub & Graphic Posts Blade templates
-        $contentExecutionPayload = array_merge($pGfx, [
-            'key' => 'content_execution',
-            'planned_count' => $pCal['planned_count'],
-            'posted_on_time_count' => $pCal['posted_on_time_count'],
-            'plan_exec_pct' => $pCal['pct'],
-            'offer_stories_compliant_days' => $pCal['offer_stories_compliant_days'],
-            'calendar_reels' => $pCal['calendar_reels'],
-            'calendar_stories' => $pCal['calendar_stories'],
-            'platforms' => $pCal['platforms'],
-        ]);
+        // Legacy workspace sub-pages (`/asset-management`, `/graphic-posts`) read records/stats
+        // strictly for display; these NEVER enter `buildEditorScorecard()`, `/kpis`, or Laleen EA.
+        $legacyWorkspace = $this->buildLegacyWorkspaceSupportData($editorScorecard['month_key'], $editorUser);
 
         return [
             'month_key' => $editorScorecard['month_key'],
@@ -891,21 +784,131 @@ class SocialMediaKpiScoreService
             'editor_scorecard' => $editorScorecard,
             'agent_scorecard' => $agentScorecard,
             'pillars' => [
-                'drive_audits' => $pDrive,
-                'calendar_execution' => $pCal,
-                'graphic_posts' => $pGfx,
-                'content_execution' => $contentExecutionPayload,
+                ContentCalendarBrand::SALON => $pSalon,
+                ContentCalendarBrand::RITUALS => $pRituals,
+                'drive_audits' => $legacyWorkspace['drive_audits_stats'],
+                'graphic_posts' => $legacyWorkspace['graphic_posts_stats'],
+                'content_execution' => $legacyWorkspace['content_execution_stats'],
                 'dm_management' => $pDm,
                 'influencers' => $pInf,
                 'inbound_queries' => $pInbound,
             ],
             'records' => [
-                'drive_audits' => $editorScorecard['records']['drive_audits'],
-                'content_logs' => $editorScorecard['records']['content_logs'],
-                'graphic_requests' => $editorScorecard['records']['graphic_requests'],
+                'drive_audits' => $legacyWorkspace['drive_audits'],
+                'content_logs' => $legacyWorkspace['content_logs'],
+                'graphic_requests' => $legacyWorkspace['graphic_requests'],
                 'dm_checks' => $agentScorecard['records']['dm_checks'],
                 'influencers' => $agentScorecard['records']['influencers'],
                 'inbound_queries' => $agentScorecard['records']['inbound_queries'],
+            ],
+        ];
+    }
+
+    /**
+     * Read-only legacy workspace support data for archived Graphic Posts / Asset Management sub-routes.
+     * Kept isolated from `buildEditorScorecard()` so those obsolete pillars are completely removed from
+     * Editor KPI scoring, `/kpis`, `/my-profile`, and Laleen EA telemetry.
+     *
+     * @return array<string, mixed>
+     */
+    private function buildLegacyWorkspaceSupportData(string $cleanMonth, ?User $editor = null): array
+    {
+        $editorId = $editor?->id;
+        $nowQatar = now('Asia/Qatar');
+
+        $scopeEditor = static function ($query) use ($editorId) {
+            if ($editorId !== null) {
+                $query->where(function ($q) use ($editorId) {
+                    $q->where('specialist_id', $editorId)
+                        ->orWhereNull('specialist_id');
+                });
+            }
+
+            return $query;
+        };
+
+        $contentLogs = Schema::hasTable('social_media_content_logs')
+            ? $scopeEditor(
+                SocialMediaContentLog::with(['logger:id,name', 'specialist:id,name'])
+                    ->where('month_key', $cleanMonth)
+            )->orderByDesc('week_start')->orderByDesc('id')->get()
+            : collect();
+
+        $graphicRequests = Schema::hasTable('social_media_graphic_requests')
+            ? $scopeEditor(
+                SocialMediaGraphicRequest::with(['service:id,name,price', 'requester:id,name', 'completer:id,name', 'specialist:id,name'])
+                    ->where('month_key', $cleanMonth)
+            )->orderByRaw("CASE WHEN status = 'completed' THEN 1 ELSE 0 END ASC")
+                ->orderBy('due_at', 'asc')
+                ->orderByDesc('id')
+                ->get()
+            : collect();
+
+        $driveAudits = Schema::hasTable('social_media_drive_audits')
+            ? $scopeEditor(
+                SocialMediaDriveAudit::with(['checker:id,name', 'specialist:id,name'])
+                    ->where('month_key', $cleanMonth)
+            )->orderByDesc('audit_date')->orderByDesc('id')->get()
+            : collect();
+
+        $reqTotal = $graphicRequests->count();
+        $reqCompleted = $graphicRequests->where('status', SocialMediaGraphicRequest::STATUS_COMPLETED)->count();
+        $reqPending = $graphicRequests->filter(fn (SocialMediaGraphicRequest $r) => $r->isPendingOrRevision())->count();
+        $reqOverdue = $graphicRequests->filter(fn (SocialMediaGraphicRequest $r) => $r->isOverdue($nowQatar))->count();
+        $reqOnTimeErrorFree = $graphicRequests->filter(fn (SocialMediaGraphicRequest $r) => $r->isOnTimeAndErrorFree())->count();
+        $reqCrmUploaded = $graphicRequests->where('uploaded_to_crm', true)->count();
+
+        $logGraphicsRequested = (int) $contentLogs->sum('offer_graphics_requested');
+        $logGraphicsOnTime = (int) $contentLogs->sum('offer_graphics_on_time_error_free');
+        $scorableTotal = $reqCompleted + $reqOverdue + $logGraphicsRequested;
+        $onTimeCombined = $reqOnTimeErrorFree + $logGraphicsOnTime;
+        $gfxPct = $scorableTotal > 0 ? round(min(1.0, $onTimeCombined / $scorableTotal) * 100.0, 1) : null;
+
+        $driveTotal = $driveAudits->count();
+        $drivePassed = $driveAudits->where('passed', true)->count();
+        $driveFailed = $driveTotal - $drivePassed;
+        $driveUnfiled = (int) $driveAudits->sum('unfiled_clips_count');
+        $driveWithin48h = $driveAudits->where('within_48h_sla', true)->count();
+        $drivePct = $driveTotal > 0 ? round(($drivePassed / $driveTotal) * 100.0, 1) : null;
+
+        $gfxStats = [
+            'key' => 'graphic_posts',
+            'weight' => 0,
+            'scored' => false,
+            'pct' => $gfxPct,
+            'points' => null,
+            'passing' => $gfxPct !== null && $gfxPct >= self::PASSING_THRESHOLD_PCT,
+            'graphics_requested' => $reqTotal + $logGraphicsRequested,
+            'graphics_on_time' => $onTimeCombined,
+            'graphics_accuracy_pct' => $gfxPct,
+            'graphic_posts_crm_uploaded' => $reqCrmUploaded + $contentLogs->where('uploaded_to_crm', true)->count(),
+            'graphic_requests_total' => $reqTotal,
+            'graphic_requests_completed' => $reqCompleted,
+            'graphic_requests_pending' => $reqPending,
+            'graphic_requests_overdue' => $reqOverdue,
+            'graphic_requests_on_time_error_free' => $reqOnTimeErrorFree,
+            'graphic_requests_scorable' => $reqCompleted + $reqOverdue,
+            'graphic_requests_crm_uploaded' => $reqCrmUploaded,
+        ];
+
+        return [
+            'content_logs' => $contentLogs,
+            'graphic_requests' => $graphicRequests,
+            'drive_audits' => $driveAudits,
+            'graphic_posts_stats' => $gfxStats,
+            'content_execution_stats' => array_merge($gfxStats, ['key' => 'content_execution']),
+            'drive_audits_stats' => [
+                'key' => 'drive_audits',
+                'weight' => 0,
+                'scored' => false,
+                'pct' => $drivePct,
+                'points' => null,
+                'passing' => $drivePct !== null && $drivePct >= self::PASSING_THRESHOLD_PCT,
+                'total_audits' => $driveTotal,
+                'passed_audits' => $drivePassed,
+                'failed_audits' => $driveFailed,
+                'unfiled_clips_total' => $driveUnfiled,
+                'within_48h_count' => $driveWithin48h,
             ],
         ];
     }

@@ -25,7 +25,7 @@ use Illuminate\Support\Carbon;
  */
 class CrmOperationalBible
 {
-    public const VERSION = '2026.12-v6';
+    public const VERSION = '2026.12-v7';
 
     /**
      * Structured machine-readable sections for inspection, auditing, and testing.

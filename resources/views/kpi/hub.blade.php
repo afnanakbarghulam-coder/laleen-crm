@@ -668,9 +668,8 @@
                                 $isAssignedRole = array_key_exists('is_assigned', $sm) ? (bool) $sm['is_assigned'] : true;
                                 $smRoleTitle = (string) ($sm['role_label'] ?? ($isAgentRoleCard ? 'Social Media Agent' : 'Social Media Editor'));
                                 $smPillars = $sm['pillars'] ?? [];
-                                $smCal = $smPillars['calendar_execution'] ?? [];
-                                $smGfx = $smPillars['graphic_posts'] ?? [];
-                                $smDrive = $smPillars['drive_audits'] ?? [];
+                                $smSalon = $smPillars[\App\Support\ContentCalendarBrand::SALON] ?? [];
+                                $smRituals = $smPillars[\App\Support\ContentCalendarBrand::RITUALS] ?? [];
                                 $smInbound = $smPillars['inbound_queries'] ?? [];
                                 $smInf = $smPillars['influencers'] ?? [];
                                 $smDm = $smPillars['dm_management'] ?? [];
@@ -680,7 +679,7 @@
                                      data-select-owner="{{ $sm['owner_key'] }}"
                                      role="button"
                                      tabindex="0"
-                                     title="Click to inspect {{ $sm['name'] }}'s 3-pillar {{ $smRoleTitle }} scorecard">
+                                     title="Click to inspect {{ $sm['name'] }}'s {{ $isAgentRoleCard ? '3-pillar' : 'dual-brand' }} {{ $smRoleTitle }} scorecard">
                                 <div class="luxe-card-top">
                                     <div class="luxe-icon-orb {{ $healthOrbClass($smScore) }} luxe-avatar-initials">
                                         {{ $sm['initials'] }}
@@ -693,7 +692,11 @@
                                 <div>
                                     <h3 class="luxe-staff-name">{{ $sm['name'] }}</h3>
                                     <div class="luxe-staff-role">
-                                        {{ $smRoleTitle }} &middot; {{ $isAssignedRole ? ($sm['employment_stage_label'] ?? '2-Week Free Trial') : 'Unassigned' }}
+                                        @if ($isAgentRoleCard)
+                                            {{ $smRoleTitle }} &middot; {{ $isAssignedRole ? ($sm['employment_stage_label'] ?? '100-Point Scorecard') : 'Unassigned' }}
+                                        @else
+                                            {{ $smRoleTitle }} &middot; {{ $isAssignedRole ? 'Dual-Brand Content Execution' : 'Unassigned' }}
+                                        @endif
                                     </div>
                                 </div>
 
@@ -713,14 +716,11 @@
                                             DM SLA {{ !empty($smDm['scored']) ? (number_format((float) $smDm['pct'], 0) . '%') : '—' }}
                                         </span>
                                     @else
-                                        <span class="{{ !empty($smCal['passing']) ? 'hl-emerald' : 'hl-champagne' }}">
-                                            Calendar {{ !empty($smCal['scored']) ? (number_format((float) $smCal['pct'], 0) . '%') : '—' }}
+                                        <span class="{{ !empty($smSalon['passing']) ? 'hl-emerald' : 'hl-champagne' }}">
+                                            Salon {{ !empty($smSalon['scored']) ? (number_format((float) $smSalon['pct'], 0) . '%') : '—' }}
                                         </span> &bull;
-                                        <span class="{{ !empty($smGfx['passing']) ? 'hl-emerald' : 'hl-champagne' }}">
-                                            Graphics {{ !empty($smGfx['scored']) ? (number_format((float) $smGfx['pct'], 0) . '%') : '—' }}
-                                        </span> &bull;
-                                        <span class="{{ !empty($smDrive['passing']) ? 'hl-emerald' : 'hl-rose' }}">
-                                            Assets {{ !empty($smDrive['scored']) ? (number_format((float) $smDrive['pct'], 0) . '%') : '—' }}
+                                        <span class="{{ !empty($smRituals['passing']) ? 'hl-emerald' : 'hl-champagne' }}">
+                                            Rituals {{ !empty($smRituals['scored']) ? (number_format((float) $smRituals['pct'], 0) . '%') : '—' }}
                                         </span>
                                     @endif
                                 </div>
@@ -731,7 +731,9 @@
                                     </div>
                                     <div class="luxe-bar-scale">
                                         <span>0</span>
-                                        <span class="luxe-click-hint">Click to inspect 3 KPI pillars &rarr;</span>
+                                        <span class="luxe-click-hint">
+                                            {{ $isAgentRoleCard ? 'Click to inspect 3 KPI pillars →' : 'Click to inspect 2 brand content pillars →' }}
+                                        </span>
                                         <span>100</span>
                                     </div>
                                 </div>

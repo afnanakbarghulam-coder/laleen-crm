@@ -2103,15 +2103,14 @@ class StaffKpiScorecardService
     private function resolveSocialMediaEditorGap(array $smRow, bool $passing): string
     {
         if ($passing) {
-            return 'Target Met · Calendar, Graphics & Assets on track';
+            return 'Target Met · Salon & Rituals content plans on track';
         }
 
         $pillars = $smRow['pillars'] ?? [];
         $candidates = [];
         foreach ([
-            'calendar_execution' => 'Calendar',
-            'graphic_posts' => 'Graphics',
-            'drive_audits' => 'Assets',
+            ContentCalendarBrand::SALON => 'Laleen Beauty Salon',
+            ContentCalendarBrand::RITUALS => 'Laleen Rituals',
         ] as $key => $label) {
             $p = $pillars[$key] ?? [];
             if (!empty($p['scored']) && $p['pct'] !== null) {
@@ -2120,7 +2119,7 @@ class StaffKpiScorecardService
         }
 
         if ($candidates === []) {
-            return 'No content activity logged yet';
+            return 'No scheduled content due yet';
         }
 
         usort($candidates, static fn (array $a, array $b): int => $a['pct'] <=> $b['pct']);
@@ -2308,7 +2307,7 @@ class StaffKpiScorecardService
 
     /**
      * Dynamically build split 100-point scorecards for:
-     *   1. Social Media Editor (45% Calendar + 35% Graphic Posts + 20% Asset Management)
+     *   1. Social Media Editor (50% Laleen Beauty Salon Content Plan + 50% Laleen Rituals Content Plan)
      *   2. Social Media Agent  (45% Inbound Queries + 30% Influencers + 25% DM SLA)
      *
      * Returns an empty list only when zero Social Media team users exist (preserving the legacy Sana fallback).
@@ -3084,14 +3083,12 @@ class StaffKpiScorecardService
         $isAssigned = array_key_exists('is_assigned', $sm) ? (bool) $sm['is_assigned'] : ($specialistId !== null);
         $overallScore = (float) ($sm['overall_score'] ?? 0.0);
         $passing = (int) ($sm['passing_kpis_count'] ?? 0);
-        $total = (int) ($sm['total_kpis_count'] ?? 3);
+        $total = (int) ($sm['total_kpis_count'] ?? 2);
         $band = $sm['band'] ?? SocialMediaKpiScoreService::gradeBand($overallScore);
-        $stageLabel = (string) ($sm['employment_stage_label'] ?? '2-Week Free Trial');
 
         $pillars = $sm['pillars'] ?? [];
-        $pCal = $pillars['calendar_execution'] ?? [];
-        $pGfx = $pillars['graphic_posts'] ?? [];
-        $pDrive = $pillars['drive_audits'] ?? [];
+        $pSalon = $pillars[ContentCalendarBrand::SALON] ?? [];
+        $pRituals = $pillars[ContentCalendarBrand::RITUALS] ?? [];
 
         $canOpenWorkspace = !$viewer
             || $viewer->isAdmin()
@@ -3108,9 +3105,12 @@ class StaffKpiScorecardService
         ]);
 
         $workspaceUrl = $canOpenWorkspace ? route('kpi.social-media.index', $baseParams) : null;
-        $calUrl = $canOpenWorkspace ? route('kpi.content-calendar.index', $baseParams) : null;
-        $gfxUrl = $canOpenWorkspace ? route('kpi.social-media.content-execution', $baseParams) : null;
-        $driveUrl = $canOpenWorkspace ? route('kpi.social-media.asset-management', $baseParams) : null;
+        $salonCalUrl = $canOpenWorkspace
+            ? route('kpi.content-calendar.index', array_merge($baseParams, ['brand' => ContentCalendarBrand::SALON]))
+            : null;
+        $ritualsCalUrl = $canOpenWorkspace
+            ? route('kpi.content-calendar.index', array_merge($baseParams, ['brand' => ContentCalendarBrand::RITUALS]))
+            : null;
 
         $bandTagClass = match ($band['tone'] ?? 'rose') {
             'emerald' => 'tag-pass',
@@ -3132,53 +3132,82 @@ class StaffKpiScorecardService
             return ['orb' => 'orb-ruby', 'bar' => 'fill-rose-gold', 'hl' => 'hl-ruby'];
         };
 
-        $tCal = $pillarTone($pCal['pct'] ?? null, !empty($pCal['scored']));
-        $tGfx = $pillarTone($pGfx['pct'] ?? null, !empty($pGfx['scored']));
-        $tDrive = $pillarTone($pDrive['pct'] ?? null, !empty($pDrive['scored']));
-
-        $fmtPts = static function (float $val): string {
+        $fmtPct = static function (?float $val): string {
+            if ($val === null) {
+                return '—';
+            }
             $s = number_format($val, 1);
 
-            return str_ends_with($s, '.0') ? substr($s, 0, -2) : $s;
+            return (str_ends_with($s, '.0') ? substr($s, 0, -2) : $s) . '%';
         };
 
-        $calVideosPosted = (int) ($pCal['videos_posted'] ?? 0);
-        $calVideosTarget = max(1, (int) ($pCal['videos_target'] ?? 25));
-        $calVideosPts = (float) ($pCal['videos_points'] ?? 0.0);
-        $calStoriesCapped = (int) ($pCal['stories_capped_total'] ?? 0);
-        $calStoriesExpected = (int) ($pCal['stories_expected_mtd'] ?? 0);
-        $calStoriesPts = (float) ($pCal['stories_points'] ?? 0.0);
-        $calOnTimePct = (float) ($pCal['on_time_pct'] ?? 0.0);
-        $calOnTimePts = (float) ($pCal['on_time_points'] ?? 0.0);
-        $calLateCount = (int) ($pCal['late_count'] ?? 0);
+        $buildBrandCard = static function (array $p, string $tagLabel, string $title, ?string $brandUrl, string $tzHint) use ($ownerKey, $pillarTone, $fmtPct): array {
+            $scored = !empty($p['scored']);
+            $pct = isset($p['pct']) && $p['pct'] !== null ? (float) $p['pct'] : null;
+            $points = isset($p['points']) && $p['points'] !== null ? (float) $p['points'] : null;
+            $tone = $pillarTone($pct, $scored);
 
-        $calBreakdownLines = !empty($pCal['scored'])
-            ? [
-                [
-                    'text' => "Videos: {$calVideosPosted}/{$calVideosTarget} (" . $fmtPts($calVideosPts) . '/25 pts)',
-                    'tone' => ($pCal['videos_pct'] ?? 0) >= 85 ? 'hl-emerald' : (($pCal['videos_pct'] ?? 0) >= 60 ? 'hl-champagne' : 'hl-ruby'),
-                ],
-                [
-                    'text' => "Daily Stories: {$calStoriesCapped}/{$calStoriesExpected} (" . $fmtPts($calStoriesPts) . '/15 pts)',
-                    'tone' => ($pCal['stories_pct'] ?? 0) >= 85 ? 'hl-emerald' : (($pCal['stories_pct'] ?? 0) >= 60 ? 'hl-champagne' : 'hl-ruby'),
-                ],
-                [
-                    'text' => 'On-Time Plan: ' . $fmtPts($calOnTimePct) . '% (' . $fmtPts($calOnTimePts) . '/5 pts)',
-                    'tone' => $calOnTimePct >= 85 ? 'hl-emerald' : ($calOnTimePct >= 60 ? 'hl-champagne' : 'hl-ruby'),
-                ],
-            ]
-            : [];
+            $videosDone = (int) ($p['videos_completed'] ?? 0);
+            $videosDue = (int) ($p['videos_due'] ?? 0);
+            $videosPct = isset($p['videos_pct']) && $p['videos_pct'] !== null ? (float) $p['videos_pct'] : null;
 
-        $gfxTotal = (int) ($pGfx['graphic_requests_total'] ?? 0) > 0
-            ? (int) ($pGfx['graphic_requests_scored_total'] ?? $pGfx['graphic_requests_total'] ?? 0)
-            : (int) ($pGfx['graphics_requested'] ?? 0);
-        $gfxOnTime = (int) ($pGfx['graphic_requests_total'] ?? 0) > 0
-            ? (int) ($pGfx['graphic_requests_on_time_error_free'] ?? 0)
-            : (int) ($pGfx['graphics_on_time'] ?? 0);
+            $storiesDone = (int) ($p['stories_completed'] ?? 0);
+            $storiesDue = (int) ($p['stories_due'] ?? 0);
+            $storiesPct = isset($p['stories_pct']) && $p['stories_pct'] !== null ? (float) $p['stories_pct'] : null;
+
+            $onTimePct = (float) ($p['on_time_pct'] ?? 0.0);
+            $overdueTotal = (int) ($p['overdue_total'] ?? 0);
+            $dueTotal = (int) ($p['due_total'] ?? 0);
+            $completedTotal = (int) ($p['completed_total'] ?? 0);
+
+            $breakdownLines = $scored
+                ? [
+                    [
+                        'text' => "Videos / Reels: {$videosDone}/{$videosDue}" . ($videosPct !== null ? ' (' . $fmtPct($videosPct) . ')' : ''),
+                        'tone' => ($videosPct ?? 0) >= 85 ? 'hl-emerald' : (($videosPct ?? 0) >= 60 ? 'hl-champagne' : 'hl-ruby'),
+                    ],
+                    [
+                        'text' => "Daily Stories: {$storiesDone}/{$storiesDue}" . ($storiesPct !== null ? ' (' . $fmtPct($storiesPct) . ')' : ''),
+                        'tone' => ($storiesPct ?? 0) >= 85 ? 'hl-emerald' : (($storiesPct ?? 0) >= 60 ? 'hl-champagne' : 'hl-ruby'),
+                    ],
+                    [
+                        'text' => 'On-Time Execution: ' . $fmtPct($onTimePct),
+                        'tone' => $onTimePct >= 85 ? 'hl-emerald' : ($onTimePct >= 60 ? 'hl-champagne' : 'hl-ruby'),
+                    ],
+                ]
+                : [];
+
+            return [
+                'owner_key' => $ownerKey,
+                'icon' => 'instagram',
+                'orb_class' => $tone['orb'],
+                'tag_label' => $tagLabel,
+                'tag_class' => !empty($p['passing']) ? 'tag-pass' : 'tag-sana',
+                'tag_url' => $brandUrl,
+                'tag_title' => "Open {$title}",
+                'label' => $title,
+                'hero_main' => ($scored && $pct !== null) ? (number_format($pct, 1) . '%') : '—',
+                'hero_unit' => ($scored && $points !== null) ? (number_format($points, 1) . '/50 pts') : null,
+                'delta_segments' => $scored
+                    ? [
+                        ['text' => "{$completedTotal}/{$dueTotal} items published", 'class' => $tone['hl']],
+                        ['text' => $overdueTotal > 0 ? " • {$overdueTotal} overdue" : " • {$tzHint}"],
+                    ]
+                    : [
+                        ['text' => 'No scheduled content due yet', 'class' => 'hl-champagne'],
+                        ['text' => ' • 50% pillar weight'],
+                    ],
+                'breakdown_lines' => $breakdownLines,
+                'bar_pct' => ($scored && $pct !== null) ? max(4.0, min(100.0, $pct)) : 0.0,
+                'bar_class' => $tone['bar'],
+                'scale_left' => '0%',
+                'scale_right' => '50 pts max',
+            ];
+        };
 
         $roleSubtitle = $isAssigned
-            ? "Social Media Editor · {$stageLabel} — 3-Pillar 100-Point Scorecard"
-            : 'Social Media Editor · Unassigned — 3-Pillar 100-Point Scorecard';
+            ? 'Social Media Editor · Dual-Brand Content Execution — 100-Point Scorecard'
+            : 'Social Media Editor · Unassigned — Dual-Brand Content Execution — 100-Point Scorecard';
 
         return [
             'owner_key' => $ownerKey,
@@ -3195,88 +3224,24 @@ class StaffKpiScorecardService
             'overall_badge' => number_format($overallScore, 1) . ' / 100 · ' . ($band['label'] ?? 'Underperforming'),
             'orb_class' => self::healthOrbClass($overallScore),
             'tag_class' => $bandTagClass,
-            'columns' => 3,
+            'columns' => 2,
             'action_label' => $workspaceUrl ? 'Open Content Workspace' : null,
             'action_url' => $workspaceUrl,
             'cards' => [
-                [
-                    'owner_key' => $ownerKey,
-                    'icon' => 'instagram',
-                    'orb_class' => $tCal['orb'],
-                    'tag_label' => '45% · CALENDAR',
-                    'tag_class' => !empty($pCal['passing']) ? 'tag-pass' : 'tag-sana',
-                    'tag_url' => $calUrl,
-                    'tag_title' => 'Open Monthly Content Calendar',
-                    'label' => 'Monthly Content Calendar Execution',
-                    'hero_main' => !empty($pCal['scored']) ? (number_format((float) $pCal['pct'], 1) . '%') : '—',
-                    'hero_unit' => !empty($pCal['scored']) ? (number_format((float) $pCal['points'], 1) . '/45 pts') : null,
-                    'delta_segments' => !empty($pCal['scored'])
-                        ? [
-                            ['text' => ($pCal['posted_on_time_count'] ?? 0) . '/' . ($pCal['planned_count'] ?? 0) . ' on time', 'class' => $tCal['hl']],
-                            ['text' => $calLateCount > 0 ? " • {$calLateCount} late" : ' • IG · TikTok · FB'],
-                        ]
-                        : [
-                            ['text' => 'Future month — not started yet', 'class' => 'hl-champagne'],
-                            ['text' => ' • 45% pillar weight'],
-                        ],
-                    'breakdown_lines' => $calBreakdownLines,
-                    'bar_pct' => !empty($pCal['scored']) ? max(4.0, min(100.0, (float) $pCal['pct'])) : 0.0,
-                    'bar_class' => $tCal['bar'],
-                    'scale_left' => '0%',
-                    'scale_right' => '45 pts max',
-                ],
-                [
-                    'owner_key' => $ownerKey,
-                    'icon' => 'check-circle',
-                    'orb_class' => $tGfx['orb'],
-                    'tag_label' => '35% · GRAPHICS',
-                    'tag_class' => !empty($pGfx['passing']) ? 'tag-pass' : 'tag-sana',
-                    'tag_url' => $gfxUrl,
-                    'tag_title' => 'Open Graphic Posts',
-                    'label' => 'Graphic Posts On-Time & Zero-Error',
-                    'hero_main' => !empty($pGfx['scored']) ? (number_format((float) $pGfx['pct'], 1) . '%') : '—',
-                    'hero_unit' => !empty($pGfx['scored']) ? (number_format((float) $pGfx['points'], 1) . '/35 pts') : null,
-                    'delta_segments' => !empty($pGfx['scored'])
-                        ? [
-                            ['text' => "{$gfxOnTime}/{$gfxTotal} delivered on time & error-free", 'class' => $tGfx['hl']],
-                            ['text' => ((int) ($pGfx['graphic_requests_overdue'] ?? 0) > 0)
-                                ? (' • ' . (int) $pGfx['graphic_requests_overdue'] . ' overdue')
-                                : ' • Zero revision delays'],
-                        ]
-                        : [
-                            ['text' => 'No graphic posts due or completed yet', 'class' => 'hl-champagne'],
-                            ['text' => ' • 35% pillar weight'],
-                        ],
-                    'bar_pct' => !empty($pGfx['scored']) ? max(4.0, min(100.0, (float) $pGfx['pct'])) : 0.0,
-                    'bar_class' => $tGfx['bar'],
-                    'scale_left' => '0%',
-                    'scale_right' => '35 pts max',
-                ],
-                [
-                    'owner_key' => $ownerKey,
-                    'icon' => 'box',
-                    'orb_class' => $tDrive['orb'],
-                    'tag_label' => '20% · ASSETS',
-                    'tag_class' => !empty($pDrive['passing']) ? 'tag-pass' : 'tag-sana',
-                    'tag_url' => $driveUrl,
-                    'tag_title' => 'Open Asset Management (Friday Drive Audits)',
-                    'label' => 'Asset Management (Drive Audits)',
-                    'hero_main' => !empty($pDrive['scored']) ? (number_format((float) $pDrive['pct'], 1) . '%') : '—',
-                    'hero_unit' => !empty($pDrive['scored']) ? (number_format((float) $pDrive['points'], 1) . '/20 pts') : null,
-                    'delta_segments' => !empty($pDrive['scored'])
-                        ? [
-                            ['text' => ($pDrive['passed_audits'] ?? 0) . '/' . ($pDrive['total_audits'] ?? 0) . ' Friday audits passed', 'class' => $tDrive['hl']],
-                            ['text' => ' • ' . ($pDrive['unfiled_clips_total'] ?? 0) . ' unfiled clips'],
-                        ]
-                        : [
-                            ['text' => 'No Friday Drive audits logged yet', 'class' => 'hl-champagne'],
-                            ['text' => ' • 20% pillar weight'],
-                        ],
-                    'bar_pct' => !empty($pDrive['scored']) ? max(4.0, min(100.0, (float) $pDrive['pct'])) : 0.0,
-                    'bar_class' => $tDrive['bar'],
-                    'scale_left' => '0%',
-                    'scale_right' => '20 pts max',
-                ],
+                $buildBrandCard(
+                    $pSalon,
+                    '50% · SALON',
+                    'Laleen Beauty Salon Content Plan',
+                    $salonCalUrl,
+                    '0 overdue · Doha (AST)'
+                ),
+                $buildBrandCard(
+                    $pRituals,
+                    '50% · RITUALS',
+                    'Laleen Rituals Content Plan',
+                    $ritualsCalUrl,
+                    '0 overdue · E-Commerce (PKT)'
+                ),
             ],
         ];
     }
