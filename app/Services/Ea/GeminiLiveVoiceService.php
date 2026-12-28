@@ -246,6 +246,9 @@ SYS;
             'tools' => $tools,
             'generation_config' => [
                 'thinking_level' => $thinkingLevel,
+                // Live Interactions v1beta schema: presence of `transcription_config` enables
+                // real-time ASR transcription (`output.transcript.*` for user & model speech).
+                'transcription_config' => (object) [],
                 'speech_config' => [
                     [
                         'voice' => $voice,
@@ -406,15 +409,27 @@ SYS;
             if (! is_array($item)) {
                 continue;
             }
-            $text = trim((string) ($item['text'] ?? ''));
+            $rawText = $item['text'] ?? $item['transcript'] ?? '';
+            $text = is_scalar($rawText) ? trim(preg_replace('/\s+/', ' ', (string) $rawText) ?? '') : '';
             if ($text === '') {
                 continue;
             }
-            $cleanTranscript[] = [
-                'source' => trim((string) ($item['source'] ?? $item['speaker'] ?? 'user')),
-                'text' => $text,
-                'ts' => isset($item['ts']) ? (string) $item['ts'] : null,
-            ];
+            $rawSource = $item['source'] ?? $item['speaker'] ?? 'user';
+            $sourceLower = strtolower(is_scalar($rawSource) ? trim((string) $rawSource) : 'user');
+            $source = in_array($sourceLower, ['model', 'assistant', 'nika', 'laleen ea', 'ai'], true) ? 'model' : 'user';
+            $ts = isset($item['ts']) && is_scalar($item['ts']) ? (string) $item['ts'] : null;
+
+            $lastIdx = count($cleanTranscript) - 1;
+            if ($lastIdx >= 0 && $cleanTranscript[$lastIdx]['source'] === $source) {
+                $cleanTranscript[$lastIdx]['text'] .= ' ' . $text;
+            } else {
+                $cleanTranscript[] = [
+                    'source' => $source,
+                    'speaker' => $source === 'model' ? ($session->voice_name ?: 'Nika') . ' (Laleen EA)' : 'Owner (Afnan)',
+                    'text' => $text,
+                    'ts' => $ts,
+                ];
+            }
         }
 
         $safeStatus = in_array($status, [

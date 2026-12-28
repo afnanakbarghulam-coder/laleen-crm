@@ -93,6 +93,7 @@ class AiEaVoiceController extends Controller
             'transcript.*.ts' => ['nullable', 'string', 'max:32'],
             'duration_seconds' => ['nullable', 'integer', 'min:0', 'max:86400'],
             'status' => ['nullable', 'string', 'in:completed,cancelled,failed'],
+            'auto_send_dm' => ['nullable', 'boolean'],
         ]);
 
         $updated = $this->voiceService->finalizeSession(
@@ -102,14 +103,30 @@ class AiEaVoiceController extends Controller
             status: (string) ($validated['status'] ?? AiEaVoiceSession::STATUS_COMPLETED)
         );
 
+        $savedTranscript = is_array($updated->transcript_json) ? $updated->transcript_json : [];
+        $dmSent = false;
+        $dmError = null;
+
+        // Auto-deliver Executive Summary + Action Items + Full Transcript to Owner DM when requested
+        // and real transcript lines were captured (never auto-spam Telegram with empty transcript briefs).
+        if (! empty($validated['auto_send_dm']) && ! empty($savedTranscript) && $updated->sent_to_owner_at === null) {
+            $dmRes = $this->voiceService->sendSummaryToOwnerDm($updated);
+            $dmSent = (bool) ($dmRes['ok'] ?? false);
+            $dmError = $dmRes['error'] ?? null;
+            $updated = $updated->fresh();
+        }
+
         return response()->json([
             'ok' => true,
             'session' => [
                 'id' => $updated->id,
                 'status' => $updated->status,
                 'duration' => $updated->formattedDuration(),
+                'transcript_turns' => count($savedTranscript),
                 'summary' => $updated->summary,
                 'action_items' => $updated->action_items_json ?? [],
+                'dm_sent' => $dmSent,
+                'dm_error' => $dmError,
                 'send_dm_endpoint' => route('ai-ea.voice.send-dm', $updated),
                 'create_ops_endpoint' => route('ai-ea.voice.create-ops', $updated),
             ],

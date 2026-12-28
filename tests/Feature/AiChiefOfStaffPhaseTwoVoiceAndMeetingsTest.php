@@ -162,6 +162,7 @@ class AiChiefOfStaffPhaseTwoVoiceAndMeetingsTest extends TestCase
                 && ($body['model'] ?? null) === 'gemini-live-1'
                 && ($body['store'] ?? null) === false
                 && data_get($body, 'generation_config.thinking_level') === 'low'
+                && array_key_exists('transcription_config', $body['generation_config'] ?? [])
                 && data_get($body, 'generation_config.speech_config.0.voice') === 'Nika'
                 && str_contains($sys, 'Warm, Human, Leila Hormozi COO Standard')
                 && str_contains($sys, 'STRICT DATA INTEGRITY RULE')
@@ -354,6 +355,7 @@ class AiChiefOfStaffPhaseTwoVoiceAndMeetingsTest extends TestCase
             ->assertOk()
             ->assertJsonPath('ok', true)
             ->assertJsonPath('session.duration', '2:25')
+            ->assertJsonPath('session.transcript_turns', 2)
             ->assertJsonPath('session.action_items.0.title', 'Publish overdue Caramel Lob Reel');
 
         $this->actingAs($this->admin)
@@ -365,7 +367,11 @@ class AiChiefOfStaffPhaseTwoVoiceAndMeetingsTest extends TestCase
 
         Http::assertSent(fn (HttpClientRequest $req) => str_contains($req->url(), '/sendMessage')
             && (int) ($req->data()['chat_id'] ?? 0) === 9171548773
-            && str_contains((string) ($req->data()['text'] ?? ''), 'Live Voice Call Brief'));
+            && str_contains((string) ($req->data()['text'] ?? ''), 'Live Voice Call Brief')
+            && str_contains((string) ($req->data()['text'] ?? ''), '<b>Executive Summary</b>')
+            && str_contains((string) ($req->data()['text'] ?? ''), '<b>Full Transcript (2 turns)</b>')
+            && str_contains((string) ($req->data()['text'] ?? ''), 'Nika, why is Old Airport paid revenue zero today?')
+            && str_contains((string) ($req->data()['text'] ?? ''), 'awaiting front-desk POS logging'));
     }
 
     // =========================================================================
@@ -1853,5 +1859,104 @@ class AiChiefOfStaffPhaseTwoVoiceAndMeetingsTest extends TestCase
         $this->assertStringContainsString('Branches: Old Airport (Manager: Ahana) and Al Wakrah (Manager: Rhea).', $fullPrompt);
         $this->assertStringContainsString(EaPreCallBriefBuilder::LEAD_IN_INSTRUCTION, $fullPrompt);
         $this->assertStringStartsWith(app(CrmOperationalBible::class)->meetStreamSystemPrompt(), $fullPrompt);
+    }
+
+    /**
+     * Test 14: Live Voice session completion with `auto_send_dm=true` merges consecutive speaker fragments,
+     * generates a real Executive Summary + Action Items, and auto-pushes BOTH summary and full clean
+     * transcript to Telegram Owner DM — while skipping auto-DM when 0 transcript lines were recorded.
+     */
+    public function test_live_voice_completion_auto_sends_summary_and_transcript_and_skips_empty_dm(): void
+    {
+        config()->set('services.telegram.bot_token', '999999:FAKE_TOKEN');
+        config()->set('services.gemini.key', 'test-gemini-key-123');
+        config()->set('services.gemini.api_key', 'test-gemini-key-123');
+
+        TelegramConfig::create([
+            'owner_chat_id' => 9171548773,
+            'bot_enabled' => true,
+        ]);
+
+        Http::fake([
+            'generativelanguage.googleapis.com/v1beta/models/gemini-4-neon:generateContent*' => Http::response([
+                'candidates' => [[
+                    'content' => ['parts' => [[
+                        'text' => json_encode([
+                            'summary' => 'Bottom line: Afnan and Nika audited Al Wakrah daily bookings and flagged 3 overdue chat leads for Zoya to close by 5 PM AST.',
+                            'decisions' => ['Zoya clears 3 overdue leads before 5 PM AST'],
+                            'action_items' => [
+                                ['title' => 'Clear 3 overdue chat leads before 5 PM AST', 'owner' => 'Zoya', 'scope' => 'CRM & General', 'priority' => 'urgent'],
+                            ],
+                        ]),
+                    ]]],
+                ]],
+                'usageMetadata' => ['promptTokenCount' => 280, 'candidatesTokenCount' => 80],
+            ], 200),
+            'api.telegram.org/*' => Http::response(['ok' => true, 'result' => ['message_id' => 1122]], 200),
+        ]);
+
+        // 1. Session with 0 recorded lines + `auto_send_dm=true` MUST NOT spam Owner DM with an empty brief
+        $emptySession = AiEaVoiceSession::create([
+            'user_id' => $this->admin->id,
+            'interaction_id' => 'int_live_empty_check',
+            'model' => 'gemini-live-1',
+            'voice_name' => 'Nika',
+            'status' => AiEaVoiceSession::STATUS_ACTIVE,
+            'started_at' => now(),
+        ]);
+
+        $this->actingAs($this->admin)
+            ->postJson(route('ai-ea.voice.complete', $emptySession), [
+                'duration_seconds' => 12,
+                'transcript' => [],
+                'auto_send_dm' => true,
+            ])
+            ->assertOk()
+            ->assertJsonPath('session.transcript_turns', 0)
+            ->assertJsonPath('session.dm_sent', false);
+
+        $this->assertNull($emptySession->fresh()->sent_to_owner_at);
+        Http::assertNotSent(fn (HttpClientRequest $req) => str_contains($req->url(), 'api.telegram.org'));
+
+        // 2. Session with real user + Nika speech lines merges consecutive fragments, summarizes, and auto-delivers summary + full transcript to Owner DM
+        $liveSession = AiEaVoiceSession::create([
+            'user_id' => $this->admin->id,
+            'interaction_id' => 'int_live_full_tx',
+            'model' => 'gemini-live-1',
+            'voice_name' => 'Nika',
+            'status' => AiEaVoiceSession::STATUS_ACTIVE,
+            'started_at' => now(),
+        ]);
+
+        $this->actingAs($this->admin)
+            ->postJson(route('ai-ea.voice.complete', $liveSession), [
+                'duration_seconds' => 52,
+                'auto_send_dm' => true,
+                'transcript' => [
+                    ['source' => 'user', 'text' => 'Hey Nika, give me a quick pulse'],
+                    ['source' => 'user', 'text' => 'on Al Wakrah bookings and overdue leads.'],
+                    ['source' => 'model', 'text' => 'Hi Afnan — Al Wakrah has 9 paid bookings today, and Zoya has 3 overdue leads to close by 5 PM AST.'],
+                ],
+            ])
+            ->assertOk()
+            ->assertJsonPath('ok', true)
+            ->assertJsonPath('session.duration', '0:52')
+            ->assertJsonPath('session.transcript_turns', 2)
+            ->assertJsonPath('session.dm_sent', true)
+            ->assertJsonPath('session.action_items.0.owner', 'Zoya');
+
+        $liveSession->refresh();
+        $this->assertCount(2, $liveSession->transcript_json ?? []);
+        $this->assertNotNull($liveSession->sent_to_owner_at);
+        $this->assertStringContainsString('flagged 3 overdue chat leads', (string) $liveSession->summary);
+
+        Http::assertSent(fn (HttpClientRequest $req) => str_contains($req->url(), '/sendMessage')
+            && (int) ($req->data()['chat_id'] ?? 0) === 9171548773
+            && str_contains((string) ($req->data()['text'] ?? ''), '<b>Executive Summary</b>')
+            && str_contains((string) ($req->data()['text'] ?? ''), 'flagged 3 overdue chat leads')
+            && str_contains((string) ($req->data()['text'] ?? ''), 'Clear 3 overdue chat leads before 5 PM AST')
+            && str_contains((string) ($req->data()['text'] ?? ''), '<b>Full Transcript (2 turns)</b>')
+            && str_contains((string) ($req->data()['text'] ?? ''), 'Hey Nika, give me a quick pulse on Al Wakrah bookings and overdue leads.')
+            && str_contains((string) ($req->data()['text'] ?? ''), 'Al Wakrah has 9 paid bookings today'));
     }
 }

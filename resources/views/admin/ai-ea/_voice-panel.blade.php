@@ -198,4 +198,4 @@
     </section>
 </div>
 
-<script defer src="{{ asset('js/ai-ea-voice.js') }}"></script>
+<script defer src="{{ asset('js/ai-ea-voice.js') }}?v={{ @filemtime(public_path('js/ai-ea-voice.js')) ?: '2' }}"></script>

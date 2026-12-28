@@ -63,7 +63,10 @@
     let isModelSpeaking = false;
 
     const transcriptRowsById = new Map();
+    const transcriptOrder = [];
     const transcriptHistory = [];
+    const stepMetaByIndex = new Map();
+    const textDecoder = (typeof TextDecoder !== 'undefined') ? new TextDecoder('utf-8') : null;
 
     function setError(message) {
         if (!errorEl) return;
@@ -159,17 +162,28 @@
         }
     }
 
-    function upsertTranscriptRow(transcriptId, source, textChunk, isDelta, isFinal) {
+    function normalizeSpeakerSource(rawSource, fallbackSource) {
+        if (!rawSource) {
+            return fallbackSource || 'model';
+        }
+        const s = String(rawSource).toLowerCase().trim();
+        if (s === 'user' || s === 'owner' || s === 'human' || s === 'input' || s === 'user_input') {
+            return 'user';
+        }
+        return 'model';
+    }
+
+    function upsertTranscriptRow(transcriptId, source, textChunk, mode, isFinal) {
         if (!transcriptEl) return;
         if (emptyTranscriptEl) {
             emptyTranscriptEl.classList.add('d-none');
         }
 
-        const normSource = source === 'model' || source === 'assistant' ? 'model' : 'user';
-        const key = String(transcriptId || (normSource + '_' + Date.now()));
+        const key = String(transcriptId || ((source || 'model') + '_' + Date.now()));
         let entry = transcriptRowsById.get(key);
 
         if (!entry) {
+            const normSource = normalizeSpeakerSource(source, 'model');
             const row = document.createElement('div');
             row.className = 'ea-vt-row is-' + normSource;
 
@@ -187,6 +201,8 @@
             entry = {
                 id: key,
                 source: normSource,
+                finalText: '',
+                interimText: '',
                 text: '',
                 ts: nowTimeStr(),
                 row: row,
@@ -194,12 +210,43 @@
                 savedIndex: null,
             };
             transcriptRowsById.set(key, entry);
+            transcriptOrder.push(entry);
+        } else if (source) {
+            // Only update speaker source if explicitly provided (output.transcript.delta omits `source`)
+            const explicitSource = normalizeSpeakerSource(source, entry.source);
+            if (explicitSource !== entry.source) {
+                entry.source = explicitSource;
+                entry.row.className = 'ea-vt-row is-' + explicitSource + (entry.row.classList.contains('is-final') ? ' is-final' : '');
+                const whoEl = entry.row.querySelector('.ea-vt-who');
+                if (whoEl) {
+                    whoEl.textContent = explicitSource === 'model' ? (voiceLabel + ' · Laleen EA') : 'You (Owner)';
+                }
+            }
         }
 
-        if (textChunk) {
-            entry.text = isDelta ? (entry.text + textChunk) : textChunk;
-            entry.bodyEl.textContent = entry.text;
+        const chunkStr = (typeof textChunk === 'string') ? textChunk : '';
+        if (chunkStr !== '') {
+            if (mode === 'interim') {
+                entry.interimText = chunkStr;
+            } else if (mode === 'delta') {
+                entry.finalText += chunkStr;
+                entry.interimText = '';
+            } else {
+                entry.finalText = chunkStr;
+                entry.interimText = '';
+            }
         }
+
+        if (isFinal && entry.finalText.trim() === '' && entry.interimText.trim() !== '') {
+            entry.finalText = entry.interimText;
+            entry.interimText = '';
+        }
+
+        const joined = entry.finalText && entry.interimText
+            ? (entry.finalText + (/\s$/.test(entry.finalText) || /^\s/.test(entry.interimText) ? '' : ' ') + entry.interimText)
+            : (entry.finalText || entry.interimText);
+        entry.text = joined;
+        entry.bodyEl.textContent = joined;
 
         if (isFinal && entry.text.trim() !== '') {
             entry.row.classList.add('is-final');
@@ -279,26 +326,102 @@
         }
     }
 
-    function handleServerEvent(rawData) {
-        let ev = null;
-        try {
-            ev = JSON.parse(rawData);
-        } catch (e) {
-            return;
+    async function decodeEventPayload(rawData) {
+        if (typeof rawData === 'string') {
+            return rawData;
         }
-        if (!ev || !ev.event_type) {
+        if (rawData instanceof ArrayBuffer) {
+            return textDecoder ? textDecoder.decode(new Uint8Array(rawData)) : '';
+        }
+        if (ArrayBuffer.isView(rawData)) {
+            return textDecoder ? textDecoder.decode(rawData) : '';
+        }
+        if (typeof Blob !== 'undefined' && rawData instanceof Blob) {
+            return await rawData.text();
+        }
+        return '';
+    }
+
+    function dispatchSingleServerEvent(ev) {
+        if (!ev || typeof ev !== 'object') {
             return;
         }
 
-        const type = ev.event_type;
+        // Unwrap batched event envelopes if present
+        if (Array.isArray(ev.events)) {
+            ev.events.forEach((sub) => dispatchSingleServerEvent(sub));
+            return;
+        }
 
-        if (type === 'output.transcript.start') {
-            upsertTranscriptRow(ev.transcript_id, ev.source || 'model', ev.text || '', false, false);
-        } else if (type === 'output.transcript.delta') {
-            const isFinal = ev.transcription_type === 'final';
-            upsertTranscriptRow(ev.transcript_id, ev.source || 'model', ev.text || '', true, isFinal);
-        } else if (type === 'output.transcript.stop') {
-            upsertTranscriptRow(ev.transcript_id, ev.source || 'model', ev.text || '', false, true);
+        const type = ev.event_type || ev.type || '';
+
+        // 1. Live Interactions v1beta transcription events (`output.transcript.*` & `input.transcript.*`)
+        if (type === 'output.transcript.start' || type === 'input.transcript.start') {
+            const defaultSource = type.startsWith('input.') ? 'user' : (ev.source || 'model');
+            const initialText = ev.text || (ev.transcript && ev.transcript.text) || '';
+            upsertTranscriptRow(ev.transcript_id || ev.id, ev.source || defaultSource, initialText, 'replace', false);
+        } else if (type === 'output.transcript.delta' || type === 'input.transcript.delta') {
+            const explicitSource = ev.source || (type.startsWith('input.') ? 'user' : null);
+            const deltaText = ev.text || (ev.delta && ev.delta.text) || '';
+            const isInterim = ev.transcription_type === 'interim';
+            const isFinal = ev.transcription_type === 'final' || ev.is_final === true;
+            upsertTranscriptRow(
+                ev.transcript_id || ev.id,
+                explicitSource,
+                deltaText,
+                isInterim ? 'interim' : 'delta',
+                isFinal
+            );
+        } else if (type === 'output.transcript.stop' || type === 'input.transcript.stop') {
+            const explicitSource = ev.source || (type.startsWith('input.') ? 'user' : null);
+            const finalText = ev.text || '';
+            upsertTranscriptRow(
+                ev.transcript_id || ev.id,
+                explicitSource,
+                finalText,
+                finalText ? 'replace' : 'delta',
+                true
+            );
+        } else if (type === 'step.start') {
+            // Capture Live Interactions step metadata (`user_input` vs `model_output`) in case text arrives via `step.delta`
+            const idx = ev.index !== undefined ? String(ev.index) : String(Date.now());
+            const stepType = (ev.step && ev.step.type) || '';
+            if (stepType === 'user_input' || stepType === 'model_output') {
+                const src = stepType === 'user_input' ? 'user' : 'model';
+                stepMetaByIndex.set(idx, { source: src, id: 'step_' + idx });
+                if (ev.step && Array.isArray(ev.step.content)) {
+                    const txt = ev.step.content
+                        .map((c) => (c && c.type === 'text' && c.text) ? c.text : '')
+                        .filter(Boolean)
+                        .join(' ');
+                    if (txt) {
+                        upsertTranscriptRow('step_' + idx, src, txt, 'replace', true);
+                    }
+                }
+            }
+        } else if (type === 'step.delta') {
+            const idx = ev.index !== undefined ? String(ev.index) : null;
+            const meta = idx !== null ? stepMetaByIndex.get(idx) : null;
+            if (meta && ev.delta && ev.delta.type === 'text' && ev.delta.text) {
+                upsertTranscriptRow(meta.id, meta.source, ev.delta.text, 'delta', false);
+            }
+        } else if (type === 'step.stop') {
+            const idx = ev.index !== undefined ? String(ev.index) : null;
+            const meta = idx !== null ? stepMetaByIndex.get(idx) : null;
+            if (meta && transcriptRowsById.has(meta.id)) {
+                upsertTranscriptRow(meta.id, meta.source, '', 'delta', true);
+            }
+        } else if (ev.serverContent || ev.server_content) {
+            // Defensive support for BidiGenerateContent-style transcription envelopes if ever bridged
+            const sc = ev.serverContent || ev.server_content;
+            const inTx = sc.inputTranscription || sc.input_transcription;
+            const outTx = sc.outputTranscription || sc.output_transcription;
+            if (inTx && inTx.text) {
+                upsertTranscriptRow('sc_in_' + Date.now(), 'user', inTx.text, 'delta', Boolean(inTx.finished));
+            }
+            if (outTx && outTx.text) {
+                upsertTranscriptRow('sc_out_' + Date.now(), 'model', outTx.text, 'delta', Boolean(outTx.finished));
+            }
         } else if (type === 'output.interrupted') {
             // Immediate barge-in: user interrupted Nika mid-sentence
             isModelSpeaking = false;
@@ -326,6 +449,26 @@
             const msg = (ev.error && ev.error.message) || ev.message || 'Live voice session error.';
             setError(msg);
         }
+    }
+
+    async function handleServerEvent(rawData) {
+        let text = '';
+        try {
+            text = await decodeEventPayload(rawData);
+        } catch (e) {
+            return;
+        }
+        if (!text || text.trim() === '') {
+            return;
+        }
+
+        let parsed = null;
+        try {
+            parsed = JSON.parse(text);
+        } catch (e) {
+            return;
+        }
+        dispatchSingleServerEvent(parsed);
     }
 
     function drawWaveformFrame() {
@@ -426,18 +569,31 @@
             }
         };
 
-        eventsChannel = peer.createDataChannel('events');
-        eventsChannel.onopen = () => {
-            setStatus('live', 'Connected · ' + voiceLabel + ' Listening');
-        };
-        eventsChannel.onmessage = (e) => {
-            handleServerEvent(e.data);
-        };
-        eventsChannel.onclose = () => {
-            if (isCallActive) {
-                setStatus('idle', 'Stream closed');
+        function bindEventsChannel(ch) {
+            if (!ch) return;
+            eventsChannel = ch;
+            try { ch.binaryType = 'arraybuffer'; } catch (e) {}
+            ch.onopen = () => {
+                setStatus('live', 'Connected · ' + voiceLabel + ' Listening');
+            };
+            ch.onmessage = (e) => {
+                handleServerEvent(e.data);
+            };
+            ch.onclose = () => {
+                if (isCallActive) {
+                    setStatus('idle', 'Stream closed');
+                }
+            };
+        }
+
+        // Listen for BOTH client-created and server-created WebRTC DataChannels
+        peer.ondatachannel = (e) => {
+            if (e && e.channel) {
+                bindEventsChannel(e.channel);
             }
         };
+
+        bindEventsChannel(peer.createDataChannel('events', { ordered: true }));
 
         const offer = await peer.createOffer({ offerToReceiveAudio: true });
         await peer.setLocalDescription(offer);
@@ -484,7 +640,9 @@
             toolBarEl.classList.add('d-none');
         }
         transcriptRowsById.clear();
+        transcriptOrder.length = 0;
         transcriptHistory.length = 0;
+        stepMetaByIndex.clear();
         if (transcriptEl) {
             transcriptEl.querySelectorAll('.ea-vt-row').forEach((n) => n.remove());
         }
@@ -600,12 +758,15 @@
         const finalStatus = status || 'completed';
         const durationSeconds = callStartedAt ? Math.max(1, Math.round((Date.now() - callStartedAt) / 1000)) : 0;
 
-        // Flush any unfinalized transcript rows
-        transcriptRowsById.forEach((entry) => {
-            if (entry.savedIndex === null && entry.text.trim() !== '') {
-                transcriptHistory.push({
+        // Build ordered, complete transcript payload including any in-flight/unstopped turns
+        const finalTranscriptPayload = [];
+        transcriptOrder.forEach((entry) => {
+            const txt = String(entry.text || entry.finalText || entry.interimText || '').trim();
+            if (txt !== '') {
+                finalTranscriptPayload.push({
                     source: entry.source,
-                    text: entry.text.trim(),
+                    speaker: entry.source === 'model' ? (voiceLabel + ' (Laleen EA)') : 'Owner (Afnan)',
+                    text: txt,
                     ts: entry.ts,
                 });
             }
@@ -637,16 +798,20 @@
                     'X-CSRF-TOKEN': csrfToken,
                 },
                 body: JSON.stringify({
-                    transcript: transcriptHistory,
+                    transcript: finalTranscriptPayload,
                     duration_seconds: durationSeconds,
                     status: finalStatus,
+                    auto_send_dm: finalTranscriptPayload.length > 0,
                 }),
             });
 
             const data = await resp.json().catch(() => ({}));
             if (resp.ok && data.ok && data.session) {
                 renderPostCallSummary(data.session);
-                setStatus('idle', 'Call saved (' + data.session.duration + ')');
+                const turnsLabel = data.session.transcript_turns > 0
+                    ? (' · ' + data.session.transcript_turns + ' turns')
+                    : '';
+                setStatus('idle', 'Call saved (' + data.session.duration + turnsLabel + ')');
             } else {
                 setStatus('idle', 'Call ended');
             }
@@ -691,8 +856,13 @@
             postCallCreateOpsBtn.disabled = !(Array.isArray(session.action_items) && session.action_items.length > 0);
         }
         if (postCallFeedback) {
-            postCallFeedback.textContent = '';
-            postCallFeedback.classList.add('d-none');
+            if (session.dm_sent) {
+                postCallFeedback.textContent = 'Executive Summary & Full Transcript (' + (session.transcript_turns || 0) + ' turns) sent to Telegram Owner DM.';
+                postCallFeedback.classList.remove('d-none');
+            } else {
+                postCallFeedback.textContent = '';
+                postCallFeedback.classList.add('d-none');
+            }
         }
     }
 
@@ -730,7 +900,7 @@
             });
 
             if (sent) {
-                upsertTranscriptRow('barge_' + Date.now(), 'user', text, false, true);
+                upsertTranscriptRow('barge_' + Date.now(), 'user', text, 'replace', true);
                 bargeInput.value = '';
             }
         });
