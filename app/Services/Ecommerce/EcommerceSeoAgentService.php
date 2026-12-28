@@ -2416,9 +2416,31 @@ HTML;
     }
 
     /**
+     * Raise PHP memory_limit to at least $minMb MB without downgrading a higher configured limit (e.g. 512M in PHPUnit).
+     */
+    protected function ensureMinimumMemoryLimitMb(int $minMb = 256): void
+    {
+        $raw = trim((string) ini_get('memory_limit'));
+        if ($raw === '' || $raw === '-1') {
+            return;
+        }
+        $unit = strtolower(substr($raw, -1));
+        $val = (int) $raw;
+        $currentBytes = match ($unit) {
+            'g' => $val * 1024 * 1024 * 1024,
+            'm' => $val * 1024 * 1024,
+            'k' => $val * 1024,
+            default => $val,
+        };
+        if ($currentBytes > 0 && $currentBytes < ($minMb * 1024 * 1024)) {
+            @ini_set('memory_limit', $minMb . 'M');
+        }
+    }
+
+    /**
      * Crop the bottom $cropPixels (default 60px -> 1920x1080 Full HD 16:9) off an image using PHP GD imagecrop(),
      * apply a crisp Unsharp Mask / Sharpening Convolution Filter, and re-encode at JPEG quality 100.
-     * Enforces memory_limit = 256M and try ... finally imagedestroy() cleanup.
+     * Enforces at least 256M memory_limit and try ... finally imagedestroy() cleanup.
      */
     protected function cropBottomWatermarkFromImageBytes(string $rawBytes, int $cropPixels = 60): string
     {
@@ -2426,7 +2448,7 @@ HTML;
             return $rawBytes;
         }
 
-        @ini_set('memory_limit', '256M');
+        $this->ensureMinimumMemoryLimitMb(256);
 
         $srcImg = false;
         $croppedImg = false;
@@ -2507,7 +2529,7 @@ HTML;
             return $rawBytes;
         }
 
-        @ini_set('memory_limit', '256M');
+        $this->ensureMinimumMemoryLimitMb(256);
 
         $srcImg = false;
         try {
@@ -2539,7 +2561,7 @@ HTML;
     protected function buildFallbackCoverImageBytes(EcommerceSeoArticle $article): string
     {
         if (function_exists('imagecreatetruecolor') && function_exists('imagejpeg')) {
-            @ini_set('memory_limit', '256M');
+            $this->ensureMinimumMemoryLimitMb(256);
             $width = 1920;
             $height = 1080;
             $canvas = false;

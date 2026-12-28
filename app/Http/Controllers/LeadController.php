@@ -32,12 +32,12 @@ class LeadController extends Controller
 
     private function isScopedSocialLeadAgent(?User $user): bool
     {
-        return (bool) ($user && ($user->isSocialMediaAgent() || $user->isLegacySocialMediaSpecialist()));
+        return (bool) ($user && ! $user->isAdmin() && ($user->isSocialMediaAgent() || $user->isLegacySocialMediaSpecialist()));
     }
 
     private function rejectSocialMediaEditor(?User $user): void
     {
-        if ($user && $user->isSocialMediaEditor()) {
+        if ($user && ! $user->isAdmin() && $user->isSocialMediaEditor() && ! $user->isSocialMediaAgent()) {
             abort(403, 'Social Media Editor does not have access to CRM Leads.');
         }
     }
@@ -237,7 +237,7 @@ class LeadController extends Controller
         $socialLeadsCount = Schema::hasColumn('leads', 'source')
             ? Lead::query()->organicSocial()->count()
             : 0;
-        $agents = User::where('role', 'agent')->get();
+        $agents = User::withRole('agent')->get();
         $services = Service::orderBy('name')->pluck('name');
         $serviceCombos = Combo::with('services:id,name')
             ->where(function ($q) {

@@ -75,7 +75,7 @@ class AdsConversionController extends Controller
 
         $categories = AdLeadEntry::availableCategories();
         $branches = AdLeadEntry::BRANCHES;
-        $agents = User::where('role', 'agent')->orderBy('name')->get(['id', 'name']);
+        $agents = User::withRole('agent')->orderBy('name')->get(['id', 'name']);
 
         // Ads Analytics: when opened without explicit ?analytics_from/?from or ?month filters,
         // automatically align to the active Salon `ad_campaign_metrics` snapshot date range if one exists.

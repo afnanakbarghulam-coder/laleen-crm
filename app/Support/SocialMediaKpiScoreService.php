@@ -74,10 +74,10 @@ class SocialMediaKpiScoreService
         }
 
         return User::query()
-            ->where('role', 'social_media_editor')
+            ->withRole('social_media_editor')
             ->where('is_active', true)
             ->orderBy('id')
-            ->get(['id', 'name', 'email', 'role', 'is_active']);
+            ->get(['id', 'name', 'email', 'role', 'additional_roles', 'is_active']);
     }
 
     /**
@@ -92,10 +92,10 @@ class SocialMediaKpiScoreService
         }
 
         return User::query()
-            ->where('role', 'social_media_agent')
+            ->withRole('social_media_agent')
             ->where('is_active', true)
             ->orderBy('id')
-            ->get(['id', 'name', 'email', 'role', 'is_active']);
+            ->get(['id', 'name', 'email', 'role', 'additional_roles', 'is_active']);
     }
 
     /**
@@ -110,10 +110,10 @@ class SocialMediaKpiScoreService
         }
 
         return User::query()
-            ->where('role', 'social_media_specialist')
+            ->withRole('social_media_specialist')
             ->where('is_active', true)
             ->orderBy('id')
-            ->get(['id', 'name', 'email', 'role', 'is_active']);
+            ->get(['id', 'name', 'email', 'role', 'additional_roles', 'is_active']);
     }
 
     /**
@@ -128,11 +128,11 @@ class SocialMediaKpiScoreService
         }
 
         return User::query()
-            ->whereIn('role', ['social_media_editor', 'social_media_agent', 'social_media_specialist'])
+            ->withAnyRole(['social_media_editor', 'social_media_agent', 'social_media_specialist'])
             ->where('is_active', true)
             ->orderByRaw("CASE role WHEN 'social_media_editor' THEN 1 WHEN 'social_media_agent' THEN 2 ELSE 3 END")
             ->orderBy('id')
-            ->get(['id', 'name', 'email', 'role', 'is_active']);
+            ->get(['id', 'name', 'email', 'role', 'additional_roles', 'is_active']);
     }
 
     /**
@@ -828,9 +828,11 @@ class SocialMediaKpiScoreService
         if ($specialist !== null) {
             if ($specialist->isSocialMediaEditor()) {
                 $editorUser = $specialist;
-            } elseif ($specialist->isSocialMediaAgent()) {
-                $agentUser = $specialist;
-            } else {
+            }
+            if ($specialist->isSocialMediaAgent()) {
+                $agentUser = $agentUser ?? $specialist;
+            }
+            if (! $specialist->isSocialMediaEditor() && ! $specialist->isSocialMediaAgent()) {
                 // Legacy social_media_specialist or generic scope
                 $editorUser = $specialist;
                 $agentUser = $agentUser ?? $specialist;
@@ -840,7 +842,7 @@ class SocialMediaKpiScoreService
         $editorScorecard = $this->buildEditorScorecard($monthKey, $editorUser);
         $agentScorecard = $this->buildAgentScorecard($monthKey, $agentUser);
 
-        $primary = ($specialist !== null && $specialist->isSocialMediaAgent())
+        $primary = ($specialist !== null && $specialist->isSocialMediaAgent() && ! $specialist->isSocialMediaEditor())
             ? $agentScorecard
             : $editorScorecard;
 

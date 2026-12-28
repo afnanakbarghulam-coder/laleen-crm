@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Api\TelegramWebhookController;
 use App\Http\Controllers\Ecommerce\EcommerceAiAgentController;
 use App\Http\Controllers\Ecommerce\ShopifyWebhookController;
 use Illuminate\Support\Facades\Route;
@@ -28,4 +29,7 @@ Route::middleware('throttle:120,1')->group(function () {
 
     Route::post('/webhooks/ecommerce/whatsapp-inbound', [EcommerceAiAgentController::class, 'inboundWebhook'])
         ->name('api.webhooks.ecommerce.whatsapp-inbound');
+
+    Route::post('/telegram/webhook', [TelegramWebhookController::class, 'handle'])
+        ->name('api.telegram.webhook');
 });

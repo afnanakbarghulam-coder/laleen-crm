@@ -297,8 +297,8 @@ class SocialMediaKpiController extends Controller
             })->values();
         }
 
-        $canOpenLeadRow = (bool) ($user && !$user->isSocialMediaTeam() && $user->canView('leads'));
-        $canOpenLeadsModule = (bool) ($user && !$user->isSocialMediaEditor() && $user->canView('leads'));
+        $canOpenLeadRow = (bool) ($user && ($user->isAdmin() || ! $user->isSocialMediaTeam()) && $user->canView('leads'));
+        $canOpenLeadsModule = (bool) ($user && ($user->isAdmin() || ! $user->isSocialMediaEditor() || $user->isSocialMediaAgent()) && $user->canView('leads'));
 
         return view('kpi.social-media.inbound-queries', array_merge($ctx, [
             'platformFilter' => $platformFilter,
@@ -1581,28 +1581,34 @@ class SocialMediaKpiController extends Controller
         $requestedId = (int) ($request->query('specialist') ?: $request->query('staff_id') ?: 0);
 
         $selectedEditor = null;
-        if ($user && $user->isSocialMediaEditor()) {
+        if ($user && ! $canManage && $user->isSocialMediaEditor()) {
             $selectedEditor = $user;
         } elseif ($requestedId > 0 && $editors->firstWhere('id', $requestedId)) {
             $selectedEditor = $editors->firstWhere('id', $requestedId);
+        } elseif ($user && $user->isSocialMediaEditor()) {
+            $selectedEditor = $user;
         } elseif ($editors->isNotEmpty()) {
             $selectedEditor = $editors->first();
         }
 
         $selectedAgent = null;
-        if ($user && $user->isSocialMediaAgent()) {
+        if ($user && ! $canManage && $user->isSocialMediaAgent()) {
             $selectedAgent = $user;
         } elseif ($requestedId > 0 && $agents->firstWhere('id', $requestedId)) {
             $selectedAgent = $agents->firstWhere('id', $requestedId);
+        } elseif ($user && $user->isSocialMediaAgent()) {
+            $selectedAgent = $user;
         } elseif ($agents->isNotEmpty()) {
             $selectedAgent = $agents->first();
         }
 
         $selectedSpecialist = null;
-        if ($user && $user->isSocialMediaTeam()) {
+        if ($user && ! $canManage && $user->isSocialMediaTeam()) {
             $selectedSpecialist = $user;
         } elseif ($requestedId > 0 && $specialists->firstWhere('id', $requestedId)) {
             $selectedSpecialist = $specialists->firstWhere('id', $requestedId);
+        } elseif ($user && $user->isSocialMediaTeam()) {
+            $selectedSpecialist = $user;
         } elseif ($specialists->isNotEmpty()) {
             $selectedSpecialist = $specialists->first();
         }
@@ -1838,7 +1844,7 @@ class SocialMediaKpiController extends Controller
             return false;
         }
 
-        return $user->isAdmin() || in_array(strtolower(trim((string) $user->role)), ['ops_lead'], true);
+        return $user->isAdmin() || $user->isOpsLead();
     }
 
     private function isEditorRole(?User $user): bool

@@ -22,7 +22,7 @@ class EnsureRole
         }
 
         $hasAllowedRole = $user && (
-            in_array($user->role, $roles, true)
+            $user->hasAnyRole($roles)
             || (in_array('admin', $roles, true) && $user->isAdmin())
         );
 

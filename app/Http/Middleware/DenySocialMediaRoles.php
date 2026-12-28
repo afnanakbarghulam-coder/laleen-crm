@@ -10,7 +10,8 @@ class DenySocialMediaRoles
 {
     public function handle(Request $request, Closure $next): Response
     {
-        if ($request->user()?->isSocialMediaTeam()) {
+        $user = $request->user();
+        if ($user && ! $user->isAdmin() && $user->isSocialMediaTeam()) {
             abort(403, 'Social Media roles do not have access to Paid Ads.');
         }
 

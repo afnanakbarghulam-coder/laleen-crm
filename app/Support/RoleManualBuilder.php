@@ -373,7 +373,7 @@ class RoleManualBuilder
             'module_edit' => $module !== null && ($viewer->isAdmin() || $viewer->canEdit($module)),
             'ops_or_kpi' => $viewer->isAdmin() || $viewer->canView('operations') || $viewer->canView('kpis'),
             'ads' => ($viewer->isAdmin() || $viewer->canView('operations') || $viewer->canView('kpis'))
-                && !$viewer->isSocialMediaTeam(),
+                && ($viewer->isAdmin() || ! $viewer->isSocialMediaTeam()),
             'content_hub' => $viewer->isAdmin()
                 || $viewer->isOpsLead()
                 || $viewer->isSocialMediaTeam()
@@ -381,11 +381,7 @@ class RoleManualBuilder
             'finance_ledger' => $viewer->isAdmin() || $viewer->canView('finance') || $viewer->isSalonManager(),
             'monthly_offers' => $viewer->canViewMonthlyOffers(),
             'portal_only' => $viewer->isAdmin()
-                || in_array(
-                    strtolower(trim((string) $viewer->role)),
-                    ['agent', 'salon_manager', 'manager', 'sales_coordinator', 'ops_lead', 'marketing_specialist', 'social_media_editor', 'social_media_agent'],
-                    true
-                )
+                || $viewer->hasAnyRole(['agent', 'salon_manager', 'manager', 'sales_coordinator', 'ops_lead', 'marketing_specialist', 'social_media_editor', 'social_media_agent'])
                 || ($viewer->relationLoaded('staff') ? $viewer->staff !== null : $viewer->staff()->exists()),
             'legal_only' => $viewer->isAdmin() || $viewer->canView('legal_tasks'),
             default => false,

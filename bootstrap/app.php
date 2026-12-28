@@ -15,6 +15,7 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->validateCsrfTokens(except: [
             'api/webhooks/shopify/*',
             'api/webhooks/ecommerce/*',
+            'api/telegram/webhook',
         ]);
 
         $middleware->web(append: [

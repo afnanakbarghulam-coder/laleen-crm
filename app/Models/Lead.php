@@ -752,9 +752,9 @@ class Lead extends Model
                 });
             });
 
-        if ($user && ($user->isSocialMediaAgent() || $user->isLegacySocialMediaSpecialist())) {
+        if ($user && ! $user->isAdmin() && ($user->isSocialMediaAgent() || $user->isLegacySocialMediaSpecialist())) {
             $query->organicSocial();
-        } elseif ($user && $user->isSocialMediaEditor()) {
+        } elseif ($user && ! $user->isAdmin() && $user->isSocialMediaEditor()) {
             $query->whereRaw('1 = 0');
         } elseif (static::shouldScopeFollowUpsToAssignedAgent($user)) {
             $query->where(function ($agentScope) use ($user) {

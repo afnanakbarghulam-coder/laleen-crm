@@ -13,3 +13,24 @@ Artisan::command('inspire', function () {
 // whether this has run, but this keeps stored statuses accurate for
 // anything just browsing (customer profile, reports) between visits.
 Schedule::command('packages:expire')->daily();
+
+// AI Chief of Staff (@Laleen_bot) — Doha Time (Asia/Qatar) Operational Cadence
+Schedule::command('ea:run-brief morning')
+    ->dailyAt('09:00')
+    ->timezone('Asia/Qatar')
+    ->withoutOverlapping();
+
+Schedule::command('ea:run-brief nudge')
+    ->dailyAt('14:00')
+    ->timezone('Asia/Qatar')
+    ->withoutOverlapping();
+
+Schedule::command('ea:run-brief nudge')
+    ->dailyAt('18:00')
+    ->timezone('Asia/Qatar')
+    ->withoutOverlapping();
+
+Schedule::command('ea:run-brief evening')
+    ->dailyAt('21:30')
+    ->timezone('Asia/Qatar')
+    ->withoutOverlapping();

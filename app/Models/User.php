@@ -3,6 +3,7 @@
 namespace App\Models;
 
 // use Illuminate\Contracts\Auth\MustVerifyEmail;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
@@ -13,7 +14,10 @@ use Spatie\Permission\Traits\HasRoles;
 class User extends Authenticatable
 {
     /** @use HasFactory<\Database\Factories\UserFactory> */
-    use HasFactory, Notifiable, HasRoles;
+    use HasFactory, Notifiable, HasRoles {
+        HasRoles::hasRole as protected spatieHasRole;
+        HasRoles::hasAnyRole as protected spatieHasAnyRole;
+    }
 
     public const DEFAULT_CONTRACT_PIN = '2456';
 
@@ -402,6 +406,7 @@ class User extends Authenticatable
         'email',
         'password',
         'role',
+        'additional_roles',
         'is_active',
         'permissions',
         'profile_photo',
@@ -439,8 +444,217 @@ class User extends Authenticatable
             'email_verified_at' => 'datetime',
             'password' => 'hashed',
             'is_active' => 'boolean',
+            'additional_roles' => 'array',
             'permissions' => 'array',
         ];
+    }
+
+    /**
+     * Normalize a role slug or human label (e.g. "Social Media Editor" -> "social_media_editor",
+     * "Chat Agent" -> "agent") into a canonical lowercase slug.
+     */
+    public static function normalizeRoleSlug(?string $role): string
+    {
+        $clean = strtolower(trim((string) $role));
+        if ($clean === '') {
+            return '';
+        }
+
+        $slug = (string) preg_replace('/[\s\-]+/', '_', $clean);
+
+        return match ($slug) {
+            'chat_agent' => 'agent',
+            'operations_lead', 'operations_manager' => 'ops_lead',
+            default => $slug,
+        };
+    }
+
+    /**
+     * Normalize, validate, and deduplicate an `additional_roles` input array,
+     * excluding whichever role is currently assigned as the primary `role`.
+     *
+     * @return list<string>
+     */
+    public static function normalizeAdditionalRoles(mixed $raw, ?string $primaryRole = null): array
+    {
+        if (is_string($raw)) {
+            $decoded = json_decode($raw, true);
+            $raw = is_array($decoded) ? $decoded : array_filter(array_map('trim', explode(',', $raw)));
+        }
+
+        if (! is_array($raw)) {
+            return [];
+        }
+
+        $primary = self::normalizeRoleSlug($primaryRole);
+        $valid = self::validRoleSlugs();
+        $clean = [];
+
+        foreach ($raw as $item) {
+            $slug = self::normalizeRoleSlug(is_string($item) ? $item : (string) $item);
+            if ($slug === '' || $slug === $primary || ! in_array($slug, $valid, true)) {
+                continue;
+            }
+            if (! in_array($slug, $clean, true)) {
+                $clean[] = $slug;
+            }
+        }
+
+        return $clean;
+    }
+
+    /**
+     * Secondary roles held by this user (deduplicated, excluding primary `role`).
+     *
+     * @return list<string>
+     */
+    public function additionalRoles(): array
+    {
+        return self::normalizeAdditionalRoles($this->additional_roles, (string) $this->role);
+    }
+
+    /**
+     * Unique union of this user's primary `role` + `additional_roles`.
+     *
+     * @return list<string>
+     */
+    public function allRoles(): array
+    {
+        $roles = [];
+        $primary = self::normalizeRoleSlug((string) $this->role);
+        if ($primary !== '') {
+            $roles[] = $primary;
+        }
+
+        foreach ($this->additionalRoles() as $extra) {
+            if (! in_array($extra, $roles, true)) {
+                $roles[] = $extra;
+            }
+        }
+
+        return $roles;
+    }
+
+    /**
+     * Check whether the user holds the given role (as primary OR additional role),
+     * with clean compatibility fallback for Spatie Role objects.
+     */
+    public function hasRole($roles, ?string $guard = null): bool
+    {
+        $all = $this->allRoles();
+
+        if (is_string($roles)) {
+            $parts = str_contains($roles, '|') ? explode('|', $roles) : [$roles];
+            foreach ($parts as $part) {
+                $slug = self::normalizeRoleSlug($part);
+                if ($slug !== '' && in_array($slug, $all, true)) {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        if (is_array($roles)) {
+            foreach ($roles as $item) {
+                if (is_string($item)) {
+                    $slug = self::normalizeRoleSlug($item);
+                    if ($slug !== '' && in_array($slug, $all, true)) {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        }
+
+        return $this->spatieHasRole($roles, $guard);
+    }
+
+    /**
+     * Check whether the user holds ANY of the provided roles (as primary OR additional role).
+     */
+    public function hasAnyRole(...$roles): bool
+    {
+        $flat = [];
+        foreach ($roles as $entry) {
+            if (is_array($entry)) {
+                foreach ($entry as $sub) {
+                    $flat[] = $sub;
+                }
+            } elseif ($entry instanceof \Illuminate\Support\Collection) {
+                foreach ($entry->all() as $sub) {
+                    $flat[] = $sub;
+                }
+            } else {
+                $flat[] = $entry;
+            }
+        }
+
+        $all = $this->allRoles();
+        $hasStringArg = false;
+
+        foreach ($flat as $item) {
+            if (is_string($item)) {
+                $hasStringArg = true;
+                $parts = str_contains($item, '|') ? explode('|', $item) : [$item];
+                foreach ($parts as $part) {
+                    $slug = self::normalizeRoleSlug($part);
+                    if ($slug !== '' && in_array($slug, $all, true)) {
+                        return true;
+                    }
+                }
+            }
+        }
+
+        if ($hasStringArg) {
+            return false;
+        }
+
+        return $this->spatieHasAnyRole(...$roles);
+    }
+
+    /**
+     * Scope query to users holding `$role` as either primary `role` OR in `additional_roles`.
+     */
+    public function scopeWithRole(Builder $query, string $role): Builder
+    {
+        return $this->scopeWithAnyRole($query, [$role]);
+    }
+
+    /**
+     * Scope query to users holding ANY of `$roles` as either primary `role` OR in `additional_roles`.
+     * Works identically on MySQL 8.4 (`JSON_CONTAINS`) and SQLite (`LIKE '%"slug"%'`).
+     *
+     * @param  list<string>  $roles
+     */
+    public function scopeWithAnyRole(Builder $query, array $roles): Builder
+    {
+        $cleanRoles = array_values(array_unique(array_filter(array_map(
+            static fn ($r) => self::normalizeRoleSlug((string) $r),
+            $roles
+        ))));
+
+        if (empty($cleanRoles)) {
+            return $query->whereRaw('1 = 0');
+        }
+
+        $driver = $query->getConnection()->getDriverName();
+        $hasAdditionalCol = \Illuminate\Support\Facades\Schema::hasColumn($this->getTable(), 'additional_roles');
+
+        return $query->where(function (Builder $q) use ($cleanRoles, $driver, $hasAdditionalCol) {
+            $q->whereIn('role', $cleanRoles);
+
+            if ($hasAdditionalCol) {
+                foreach ($cleanRoles as $r) {
+                    if (in_array($driver, ['mysql', 'mariadb'], true)) {
+                        $q->orWhereRaw('JSON_CONTAINS(additional_roles, ?)', [json_encode($r)]);
+                    } else {
+                        $q->orWhere('additional_roles', 'like', '%"' . $r . '"%');
+                    }
+                }
+            }
+        });
     }
 
     /**
@@ -474,22 +688,22 @@ class User extends Authenticatable
      */
     public function isLeaveEligible(): bool
     {
-        return in_array(strtolower(trim((string) $this->role)), self::LEAVE_ELIGIBLE_ROLES, true);
+        return $this->hasAnyRole(self::LEAVE_ELIGIBLE_ROLES);
     }
 
     public function isOpsLead(): bool
     {
-        return strtolower(trim((string) $this->role)) === 'ops_lead';
+        return $this->hasRole('ops_lead');
     }
 
     public function isSalesCoordinator(): bool
     {
-        return strtolower(trim((string) $this->role)) === 'sales_coordinator';
+        return $this->hasRole('sales_coordinator');
     }
 
     public function isSalonManager(): bool
     {
-        return strtolower(trim((string) $this->role)) === 'salon_manager';
+        return $this->hasRole('salon_manager');
     }
 
     /**
@@ -502,8 +716,7 @@ class User extends Authenticatable
             return null;
         }
 
-        $roleSlug = strtolower(trim((string) $this->role));
-        if (!in_array($roleSlug, ['salon_manager', 'manager'], true)) {
+        if (! $this->hasAnyRole(['salon_manager', 'manager'])) {
             return null;
         }
 
@@ -525,27 +738,27 @@ class User extends Authenticatable
 
     public function isChatAgent(): bool
     {
-        return strtolower(trim((string) $this->role)) === 'agent';
+        return $this->hasRole('agent');
     }
 
     public function isLegalTeam(): bool
     {
-        return strtolower(trim((string) $this->role)) === 'legal_team';
+        return ! $this->isAdmin() && $this->hasRole('legal_team') && count($this->allRoles()) === 1;
     }
 
     public function isSocialMediaEditor(): bool
     {
-        return strtolower(trim((string) $this->role)) === 'social_media_editor';
+        return $this->hasRole('social_media_editor');
     }
 
     public function isSocialMediaAgent(): bool
     {
-        return strtolower(trim((string) $this->role)) === 'social_media_agent';
+        return $this->hasRole('social_media_agent');
     }
 
     public function isLegacySocialMediaSpecialist(): bool
     {
-        return strtolower(trim((string) $this->role)) === 'social_media_specialist';
+        return $this->hasRole('social_media_specialist');
     }
 
     public function isSocialMediaTeam(): bool
@@ -561,7 +774,7 @@ class User extends Authenticatable
      */
     public function canViewMonthlyOffers(): bool
     {
-        return !$this->isLegalTeam();
+        return $this->isAdmin() || !$this->isLegalTeam();
     }
 
     /**
@@ -571,40 +784,39 @@ class User extends Authenticatable
      */
     public function canManageMonthlyOfferGraphics(): bool
     {
+        if ($this->isAdmin()) {
+            return true;
+        }
+
         if ($this->isLegalTeam() || $this->isSalonStaff()) {
             return false;
         }
 
-        $role = strtolower(trim((string) $this->role));
-
-        return $this->isAdmin()
-            || $this->canEdit('services')
-            || in_array($role, ['social_media_editor', 'marketing_specialist'], true);
+        return $this->canEdit('services')
+            || $this->hasAnyRole(['social_media_editor', 'marketing_specialist']);
     }
 
     /**
-     * Whether this user may access the Monthly Offers Plan Board, Execution & Assets drawer tab,
+     * Whether this user may access the Monthly Offers Execution & Assets drawer controls,
      * update inline sales-plan statuses/quotas, and upload/replace/delete offer flyers.
-     * Granted to Admin, full `services` editors, Ops Lead, Marketing Specialist, Social Media Editor,
-     * and Sales Coordinator. Strictly denied for Chat Agent, Salon Manager (read-only services),
-     * Salon Staff, and Legal Team.
      */
     public function canManageMonthlyOfferPlan(): bool
     {
+        if ($this->isAdmin()) {
+            return true;
+        }
+
         if ($this->isLegalTeam() || $this->isSalonStaff()) {
             return false;
         }
 
-        $role = strtolower(trim((string) $this->role));
-
-        return $this->isAdmin()
-            || $this->canEdit('services')
-            || in_array($role, [
+        return $this->canEdit('services')
+            || $this->hasAnyRole([
                 'ops_lead',
                 'marketing_specialist',
                 'social_media_editor',
                 'sales_coordinator',
-            ], true);
+            ]);
     }
 
     /**
@@ -759,15 +971,16 @@ class User extends Authenticatable
      */
     public function isSuperAdmin(): bool
     {
-        return $this->role === 'admin' && $this->email === 'afnanakbarghulam@gmail.com';
+        return $this->hasRole('admin') && $this->email === 'afnanakbarghulam@gmail.com';
     }
 
     /**
-     * Determine whether this account holds full Admin / Owner privileges.
+     * Determine whether this account holds full Admin / Owner privileges
+     * (either as primary role OR as an additional role).
      */
     public function isAdmin(): bool
     {
-        return in_array(strtolower(trim((string) $this->role)), ['admin', 'owner', 'super_admin'], true)
+        return $this->hasAnyRole(['admin', 'owner', 'super_admin'])
             || $this->isSuperAdmin();
     }
 
@@ -777,7 +990,9 @@ class User extends Authenticatable
      */
     public function isSalonStaff(): bool
     {
-        return strtolower(trim((string) $this->role)) === 'salon_staff';
+        return ! $this->isAdmin()
+            && self::normalizeRoleSlug((string) $this->role) === 'salon_staff'
+            && empty($this->additionalRoles());
     }
 
     /**

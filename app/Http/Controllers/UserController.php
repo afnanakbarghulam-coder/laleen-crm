@@ -284,7 +284,7 @@ class UserController extends Controller
         }
 
         if ($request->filled('role')) {
-            $query->where('role', $request->role);
+            $query->withRole((string) $request->role);
         }
 
         if ($request->filled('search')) {
@@ -365,15 +365,21 @@ class UserController extends Controller
             'email' => ['required', 'email', 'max:255', Rule::unique('users', 'email')],
             'password' => $passwordRules,
             'role' => ['required', Rule::in(User::validRoleSlugs())],
+            'additional_roles' => ['nullable', 'array'],
+            'additional_roles.*' => ['required', 'string', Rule::in(User::validRoleSlugs())],
             'profile_photo' => 'nullable|image|max:2048',
             'create_staff_profile' => 'nullable|boolean',
             'staff_branch' => ['nullable', Rule::in(['old_airport', 'wakrah', 'both', 'remote'])],
         ]);
 
         $role = (string) $request->role;
-        $permissions = $role === 'salon_staff'
-            ? User::defaultPermissionsForRole('salon_staff')
-            : $this->validatedPermissions($request, $role);
+        $additionalRoles = User::normalizeAdditionalRoles($request->input('additional_roles', []), $role);
+        $hasAdminRole = $role === 'admin' || in_array('admin', $additionalRoles, true);
+        $permissions = $hasAdminRole
+            ? User::defaultPermissionsForRole('admin')
+            : ($role === 'salon_staff' && empty($additionalRoles)
+                ? User::defaultPermissionsForRole('salon_staff')
+                : $this->validatedPermissions($request, $role));
 
         $profilePath = null;
         if ($request->hasFile('profile_photo')) {
@@ -387,12 +393,13 @@ class UserController extends Controller
             $profilePath = 'user/profile-picture/' . $fileName;
         }
 
-        $user = DB::transaction(function () use ($request, $role, $permissions, $profilePath, $existingStaff) {
+        $user = DB::transaction(function () use ($request, $role, $additionalRoles, $permissions, $profilePath, $existingStaff) {
             $created = User::create([
                 'name' => trim((string) $request->name),
                 'email' => strtolower(trim((string) $request->email)),
                 'password' => Hash::make($request->password),
                 'role' => $role,
+                'additional_roles' => ! empty($additionalRoles) ? $additionalRoles : null,
                 'permissions' => $permissions,
                 'profile_photo' => $profilePath,
                 'is_active' => true,
@@ -426,6 +433,8 @@ class UserController extends Controller
                     'name' => $user->name,
                     'email' => $user->email,
                     'role' => $user->role,
+                    'additional_roles' => $user->additionalRoles(),
+                    'all_roles' => $user->allRoles(),
                     'role_label' => $user->role === 'agent' ? 'Chat Agent' : $user->roleBadgeLabel(),
                     'is_active' => (bool) $user->is_active,
                     'staff_id' => $user->staff?->id,
@@ -509,6 +518,8 @@ class UserController extends Controller
             'name' => 'required|string|max:255',
             'email' => ['required', 'email', 'max:255', Rule::unique('users', 'email')->ignore($user->id)],
             'role' => ['required', Rule::in(User::validRoleSlugs())],
+            'additional_roles' => ['nullable', 'array'],
+            'additional_roles.*' => ['required', 'string', Rule::in(User::validRoleSlugs())],
             'profile_photo' => 'nullable|image|max:2048',
             'password' => $passwordRules,
             'is_active' => 'nullable|boolean',
@@ -530,9 +541,15 @@ class UserController extends Controller
         }
 
         $role = (string) $request->role;
-        $permissions = $role === 'salon_staff'
-            ? User::defaultPermissionsForRole('salon_staff')
-            : $this->validatedPermissions($request, $role, $user);
+        $additionalRoles = $request->exists('additional_roles')
+            ? User::normalizeAdditionalRoles($request->input('additional_roles', []), $role)
+            : User::normalizeAdditionalRoles($user->additional_roles, $role);
+        $hasAdminRole = $role === 'admin' || in_array('admin', $additionalRoles, true);
+        $permissions = $hasAdminRole
+            ? User::defaultPermissionsForRole('admin')
+            : ($role === 'salon_staff' && empty($additionalRoles)
+                ? User::defaultPermissionsForRole('salon_staff')
+                : $this->validatedPermissions($request, $role, $user));
 
         // Enforce self-protection if is_active was explicitly sent
         $desiredActive = $user->is_active;
@@ -556,10 +573,11 @@ class UserController extends Controller
             $profilePath = 'user/profile-picture/' . $fileName;
         }
 
-        DB::transaction(function () use ($request, $user, $role, $permissions, $desiredActive, $profilePath, $shouldSyncStaffLink, $targetStaffId) {
+        DB::transaction(function () use ($request, $user, $role, $additionalRoles, $permissions, $desiredActive, $profilePath, $shouldSyncStaffLink, $targetStaffId) {
             $user->name = trim((string) $request->name);
             $user->email = strtolower(trim((string) $request->email));
             $user->role = $role;
+            $user->additional_roles = ! empty($additionalRoles) ? $additionalRoles : null;
             $user->permissions = $permissions;
             $user->is_active = $desiredActive;
             $user->profile_photo = $profilePath;
@@ -603,6 +621,8 @@ class UserController extends Controller
                     'name' => $user->name,
                     'email' => $user->email,
                     'role' => $user->role,
+                    'additional_roles' => $user->additionalRoles(),
+                    'all_roles' => $user->allRoles(),
                     'role_label' => $user->role === 'agent' ? 'Chat Agent' : $user->roleBadgeLabel(),
                     'is_active' => (bool) $user->is_active,
                     'staff_id' => $user->staff?->id,

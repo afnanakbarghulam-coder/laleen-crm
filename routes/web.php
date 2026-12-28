@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Admin\AiEaAdminController;
 use App\Http\Controllers\AiScriptController;
 use App\Http\Controllers\AppointmentController;
 use App\Http\Controllers\ComboController;
@@ -584,6 +585,18 @@ Route::middleware(['auth', 'active', 'portal-isolated'])->group(function () {
         Route::get('/staff-portal-preview/{staff}/production-breakdown', [StaffPortalController::class, 'adminPreviewProductionBreakdown'])
             ->whereNumber('staff')
             ->name('portal.admin-preview.production-breakdown');
+
+        // ---- AI Chief of Staff (@Laleen_bot) Admin Settings ----
+        Route::prefix('admin/ai-ea')->name('admin.ai-ea.')->group(function () {
+            Route::get('/', [AiEaAdminController::class, 'index'])->name('index');
+            Route::put('/config', [AiEaAdminController::class, 'updateConfig'])->name('config.update');
+            Route::post('/mappings', [AiEaAdminController::class, 'storeStaffMapping'])->name('mappings.store');
+            Route::put('/mappings/{mapping}', [AiEaAdminController::class, 'updateStaffMapping'])->whereNumber('mapping')->name('mappings.update');
+            Route::delete('/mappings/{mapping}', [AiEaAdminController::class, 'destroyStaffMapping'])->whereNumber('mapping')->name('mappings.destroy');
+            Route::post('/mappings/seed-defaults', [AiEaAdminController::class, 'seedDefaultRoster'])->name('mappings.seed-defaults');
+            Route::post('/test-brief', [AiEaAdminController::class, 'sendTestBrief'])->name('test-brief');
+            Route::post('/set-webhook', [AiEaAdminController::class, 'registerWebhook'])->name('set-webhook');
+        });
     });
 
     // ---- Standalone Operations Module ----

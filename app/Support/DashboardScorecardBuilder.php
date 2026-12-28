@@ -1012,10 +1012,10 @@ class DashboardScorecardBuilder
         $candidates = User::query()
             ->with('staff:id,user_id,name,branch,is_remote')
             ->where('is_active', true)
-            ->whereIn('role', ['salon_manager', 'manager'])
+            ->withAnyRole(['salon_manager', 'manager'])
             ->orderByRaw("CASE WHEN role = 'salon_manager' THEN 0 ELSE 1 END asc")
             ->orderBy('id')
-            ->get(['id', 'name', 'email', 'role', 'is_active']);
+            ->get(['id', 'name', 'email', 'role', 'additional_roles', 'is_active']);
 
         foreach ($candidates as $candidate) {
             if ($candidate->managedSalonBranch() === $branch) {

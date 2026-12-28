@@ -1570,6 +1570,7 @@
                                         $portalRoleText = $linkedUser
                                             ? ($linkedUser->role === 'agent' ? 'Chat Agent' : $linkedUser->roleBadgeLabel())
                                             : null;
+                                        $portalAdditionalRoles = $linkedUser ? $linkedUser->additionalRoles() : [];
                                     @endphp
                                     @if ($linkedUser)
                                         <div class="d-flex align-items-center flex-wrap gap-2">
@@ -1578,6 +1579,11 @@
                                                 title="{{ $linkedUser->email }}">
                                                 {{ $portalRoleText }} &middot; {{ $linkedUser->is_active ? 'Active' : 'Disabled' }}
                                             </span>
+                                            @foreach ($portalAdditionalRoles as $extraRole)
+                                                <span class="badge rounded-pill" style="background: rgba(229,184,168,0.1); color: #e5b8a8; border: 1px dashed rgba(229,184,168,0.3); font-size: 10.5px; font-weight: 600;">
+                                                    + {{ $extraRole === 'agent' ? 'Chat Agent' : \App\Models\User::roleLabel($extraRole) }}
+                                                </span>
+                                            @endforeach
                                             @if ($isAdminViewer)
                                                 <button type="button"
                                                     class="portal-mini-btn"
@@ -3102,6 +3108,7 @@
                             'name' => (string) $u->name,
                             'email' => (string) $u->email,
                             'role' => (string) $u->role,
+                            'additional_roles' => $u->additionalRoles(),
                             'is_active' => (bool) $u->is_active,
                             'staff_id' => (int) $stRow->id,
                             'permissions' => $u->effectivePermissionsMap(),

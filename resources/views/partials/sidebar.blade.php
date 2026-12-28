@@ -432,6 +432,18 @@
              </li>
          @endmoduleView
 
+         @if (auth()->user()?->isAdmin() && \Illuminate\Support\Facades\Route::has('admin.ai-ea.index'))
+             <li class="menu-item {{ request()->routeIs('admin.ai-ea.*') ? 'active' : '' }}">
+                 <a href="{{ route('admin.ai-ea.index') }}" class="menu-link">
+                     <i class="bx bx-bot me-2"></i>
+                     <div class="d-flex align-items-center justify-content-between w-100">
+                         <span>AI Chief of Staff</span>
+                         <span style="font-size: 9px; font-weight: 700; letter-spacing: 0.06em; padding: 2px 6px; border-radius: 999px; background: rgba(212, 163, 115, 0.16); color: #f3d9a4; border: 1px solid rgba(212, 163, 115, 0.35);">BOT</span>
+                     </div>
+                 </a>
+             </li>
+         @endif
+
          @php
              $sbUser = auth()->user();
              $showSidebarMyProfile = $sbUser && (

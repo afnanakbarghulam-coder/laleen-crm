@@ -25,7 +25,7 @@ class AgentShiftLogController extends Controller
     {
         $user = $request->user();
         $isManager = $this->canManageAllShifts($user);
-        abort_unless($user && ($isManager || $user->role === 'agent'), 403);
+        abort_unless($user && ($isManager || $user->hasRole('agent')), 403);
 
         if (!$isManager) {
             if ($request->filled('user_id') && (int) $request->input('user_id') !== (int) $user->id) {
@@ -34,7 +34,17 @@ class AgentShiftLogController extends Controller
             $targetUserId = (int) $user->id;
         } else {
             $request->validate([
-                'user_id' => ['required', Rule::exists('users', 'id')->where('role', 'agent')],
+                'user_id' => [
+                    'required',
+                    'integer',
+                    'exists:users,id',
+                    function (string $attribute, mixed $value, \Closure $fail) {
+                        $u = User::find((int) $value);
+                        if (! $u || ! $u->hasRole('agent')) {
+                            $fail('The selected user does not hold the Chat Agent role.');
+                        }
+                    },
+                ],
             ], [
                 'user_id.required' => 'Please select a Chat Agent to check in.',
             ]);
@@ -119,7 +129,7 @@ class AgentShiftLogController extends Controller
     {
         $user = $request->user();
         $isManager = $this->canManageAllShifts($user);
-        abort_unless($user && ($isManager || $user->role === 'agent'), 403);
+        abort_unless($user && ($isManager || $user->hasRole('agent')), 403);
 
         if (!$isManager && (int) $agentShiftLog->user_id !== (int) $user->id) {
             abort(403, 'Chat agents may only check out their own shift.');
@@ -169,7 +179,7 @@ class AgentShiftLogController extends Controller
     {
         $user = $request->user();
         $isManager = $this->canManageAllShifts($user);
-        abort_unless($user && ($isManager || $user->role === 'agent'), 403);
+        abort_unless($user && ($isManager || $user->hasRole('agent')), 403);
 
         if (!$isManager) {
             $todayQatar = now(AgentShiftLog::SHIFT_TIMEZONE)->toDateString();
@@ -227,7 +237,14 @@ class AgentShiftLogController extends Controller
             'date' => 'required|date',
             'user_id' => [
                 'required',
-                Rule::exists('users', 'id')->where('role', 'agent'),
+                'integer',
+                'exists:users,id',
+                function (string $attribute, mixed $value, \Closure $fail) {
+                    $u = User::find((int) $value);
+                    if (! $u || ! $u->hasRole('agent')) {
+                        $fail('The selected user does not hold the Chat Agent role.');
+                    }
+                },
                 Rule::unique('agent_shift_logs', 'user_id')
                     ->where('date', $request->date)
                     ->where('shift', $request->shift)

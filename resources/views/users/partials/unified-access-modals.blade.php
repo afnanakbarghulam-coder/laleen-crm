@@ -209,6 +209,36 @@
         font-size: 12.5px;
         margin-bottom: 14px;
     }
+    .sa-extra-roles-strip {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        margin-top: 6px;
+    }
+    .sa-extra-role-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        padding: 4px 11px;
+        border-radius: 999px;
+        font-size: 11.5px;
+        font-weight: 600;
+        color: #b8a29a;
+        background: #130d0f;
+        border: 1px solid rgba(229, 184, 168, 0.18);
+        cursor: pointer;
+        transition: all 0.15s ease;
+        user-select: none;
+    }
+    .sa-extra-role-pill:hover {
+        color: #f8efe6;
+        border-color: rgba(229, 184, 168, 0.38);
+    }
+    .sa-extra-role-pill.is-selected {
+        background: rgba(229, 184, 168, 0.18);
+        border-color: rgba(229, 184, 168, 0.54);
+        color: #f8efe6;
+    }
 </style>
 
 {{-- 1. UNIFIED "+ ADD LOGIN" / "+ GRANT ACCESS" MODAL --}}
@@ -286,6 +316,22 @@
                                         <option value="{{ $rKey }}">{{ $rLabel }}</option>
                                     @endforeach
                                 </select>
+                            </div>
+                            <div class="col-12">
+                                <label class="form-label mb-0">Additional Roles <span style="color: #8f7a73; font-weight: 500;">(Optional)</span></label>
+                                <div class="sa-extra-roles-strip" role="group" aria-label="Additional Roles">
+                                    @foreach ($uActiveRolesMap as $rKey => $rLabel)
+                                        <button type="button"
+                                                class="sa-extra-role-pill"
+                                                x-show="role !== '{{ $rKey }}'"
+                                                :class="{ 'is-selected': additionalRoles.includes('{{ $rKey }}') }"
+                                                :aria-pressed="additionalRoles.includes('{{ $rKey }}')"
+                                                @click="toggleAdditionalRole('{{ $rKey }}')">
+                                            <i class="bx" :class="additionalRoles.includes('{{ $rKey }}') ? 'bx-check' : 'bx-plus'"></i>
+                                            <span>{{ $rLabel }}</span>
+                                        </button>
+                                    @endforeach
+                                </div>
                             </div>
                         </div>
 
@@ -416,6 +462,23 @@
                             </div>
                         </div>
 
+                        <div class="mb-3">
+                            <label class="form-label mb-0">Additional Roles <span style="color: #8f7a73; font-weight: 500;">(Optional)</span></label>
+                            <div class="sa-extra-roles-strip" role="group" aria-label="Additional Roles">
+                                @foreach ($uActiveRolesMap as $rKey => $rLabel)
+                                    <button type="button"
+                                            class="sa-extra-role-pill"
+                                            x-show="role !== '{{ $rKey }}'"
+                                            :class="{ 'is-selected': additionalRoles.includes('{{ $rKey }}') }"
+                                            :aria-pressed="additionalRoles.includes('{{ $rKey }}')"
+                                            @click="toggleAdditionalRole('{{ $rKey }}')">
+                                        <i class="bx" :class="additionalRoles.includes('{{ $rKey }}') ? 'bx-check' : 'bx-plus'"></i>
+                                        <span>{{ $rLabel }}</span>
+                                    </button>
+                                @endforeach
+                            </div>
+                        </div>
+
                         @include('users._permissions-panel', ['uid' => 'manage', 'permissions' => $uDefaultPerms])
                     </div>
 
@@ -542,6 +605,7 @@
                     email: '',
                     password: '',
                     role: 'salon_staff',
+                    additionalRoles: [],
                     isActive: true,
                     linkedStaffId: '',
                     createStaffProfile: true,
@@ -573,6 +637,33 @@
 
                     isBranchRole(rKey) {
                         return branchRolesList.includes(String(rKey || ''));
+                    },
+
+                    hasAdminRole() {
+                        return this.role === 'admin' || this.additionalRoles.includes('admin');
+                    },
+
+                    isIsolatedSalonStaff() {
+                        return this.role === 'salon_staff' && this.additionalRoles.length === 0;
+                    },
+
+                    toggleAdditionalRole(rKey) {
+                        const slug = String(rKey || '');
+                        if (!slug || slug === this.role) return;
+                        if (this.additionalRoles.includes(slug)) {
+                            this.additionalRoles = this.additionalRoles.filter(r => r !== slug);
+                        } else {
+                            this.additionalRoles = [...this.additionalRoles, slug];
+                        }
+                        if (this.hasAdminRole()) {
+                            Object.keys(modulesMap).forEach((m) => {
+                                this.permissions[m] = 'edit';
+                            });
+                        } else if (this.isIsolatedSalonStaff()) {
+                            Object.keys(modulesMap).forEach((m) => {
+                                this.permissions[m] = 'none';
+                            });
+                        }
                     },
 
                     roleLabel(rKey) {
@@ -622,6 +713,7 @@
 
                     selectRole(newRole, forcePreset = false) {
                         this.role = newRole;
+                        this.additionalRoles = this.additionalRoles.filter(r => r !== newRole);
                         if (this.isRemoteRole(newRole)) {
                             this.staffBranch = 'remote';
                         } else if (this.isBranchRole(newRole) && this.staffBranch === 'remote') {
@@ -632,11 +724,13 @@
                             this.legacyCurrentRoleLabel = '';
                         }
                         const preset = rolePresets[newRole] || rolePresets['user'] || {};
-                        if (newRole === 'salon_staff' || forcePreset) {
+                        if (this.isIsolatedSalonStaff() || this.hasAdminRole() || forcePreset) {
                             this.overriddenSlugs = {};
                         }
                         Object.keys(modulesMap).forEach((slug) => {
-                            if (newRole === 'salon_staff') {
+                            if (this.hasAdminRole()) {
+                                this.permissions[slug] = 'edit';
+                            } else if (this.isIsolatedSalonStaff()) {
                                 this.permissions[slug] = 'none';
                             } else if (forcePreset || !this.overriddenSlugs[slug]) {
                                 this.permissions[slug] = preset[slug] || 'none';
@@ -645,7 +739,7 @@
                     },
 
                     setModulePermission(slug, level) {
-                        if (this.role === 'salon_staff') return;
+                        if (this.isIsolatedSalonStaff() || this.hasAdminRole()) return;
                         this.permissions[slug] = level;
                         this.overriddenSlugs[slug] = true;
                     },
@@ -692,6 +786,9 @@
                         this.name = userObj.name || '';
                         this.email = userObj.email || '';
                         this.role = userObj.role || 'salon_staff';
+                        this.additionalRoles = Array.isArray(userObj.additional_roles)
+                            ? userObj.additional_roles.filter(r => r && r !== this.role)
+                            : [];
                         if (this.isLegacyRole(this.role)) {
                             this.legacyCurrentRole = this.role;
                             this.legacyCurrentRoleLabel = legacyRolesMap[this.role] || this.role;
@@ -704,11 +801,13 @@
                         this.password = '';
                         this.showInlineResetPw = false;
                         this.overriddenSlugs = {};
-                        const basePerms = userObj.role === 'salon_staff'
-                            ? (rolePresets['salon_staff'] || {})
-                            : Object.assign({}, rolePresets[userObj.role] || {}, userObj.permissions || {});
+                        const basePerms = this.hasAdminRole()
+                            ? (rolePresets['admin'] || {})
+                            : (this.isIsolatedSalonStaff()
+                                ? (rolePresets['salon_staff'] || {})
+                                : Object.assign({}, rolePresets[userObj.role] || {}, userObj.permissions || {}));
                         Object.keys(modulesMap).forEach((slug) => {
-                            this.permissions[slug] = basePerms[slug] || 'none';
+                            this.permissions[slug] = this.hasAdminRole() ? 'edit' : (basePerms[slug] || 'none');
                         });
                         const targetStaffId = this.linkedStaffId;
                         this.$nextTick(() => {
@@ -723,6 +822,7 @@
                         this.name = '';
                         this.email = '';
                         this.password = '';
+                        this.additionalRoles = [];
                         this.overriddenSlugs = {};
                         this.createStaffProfile = true;
                         this.staffBranch = 'old_airport';
@@ -758,6 +858,7 @@
                                 email: this.email.trim(),
                                 password: this.password,
                                 role: this.role,
+                                additional_roles: this.additionalRoles,
                                 permissions: this.permissions,
                             };
                             if (this.createMode === 'existing_staff') {
@@ -800,6 +901,7 @@
                                 name: this.name.trim(),
                                 email: this.email.trim(),
                                 role: this.role,
+                                additional_roles: this.additionalRoles,
                                 is_active: this.isActive ? 1 : 0,
                                 staff_id: this.linkedStaffId ? Number(this.linkedStaffId) : null,
                                 permissions: this.permissions,

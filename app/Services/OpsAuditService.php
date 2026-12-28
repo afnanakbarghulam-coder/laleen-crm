@@ -1,0 +1,663 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\AdLeadEntry;
+use App\Models\AiEaNudge;
+use App\Models\Appointment;
+use App\Models\BranchEvaluation;
+use App\Models\KpiStaffEvaluation;
+use App\Models\Lead;
+use App\Models\MonthlyOffer;
+use App\Models\MonthlyReelItem;
+use App\Models\MonthlyStoryDay;
+use App\Models\MonthlyStorySlot;
+use App\Models\OpsActionItem;
+use App\Support\ContentCalendarBrand;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Str;
+
+/**
+ * 100% Read-Only Live Operations Audit Service for @Laleen_bot (AI Chief of Staff).
+ *
+ * Queries ONLY actual existing Laleen-CRM tables/columns and strictly excludes
+ * all sensitive staff payroll, compensation, and contract PIN data.
+ */
+class OpsAuditService
+{
+    public const TIMEZONE = 'Asia/Qatar';
+
+    /**
+     * Execute a full real-time CRM audit across all 4 remote-operations pillars.
+     *
+     * @return array<string, mixed>
+     */
+    public function runFullAudit(?Carbon $asOfQatar = null): array
+    {
+        $now = ($asOfQatar ? $asOfQatar->copy()->timezone(self::TIMEZONE) : now(self::TIMEZONE));
+        $today = $now->copy()->startOfDay();
+
+        return [
+            'meta' => [
+                'generated_at' => $now->toIso8601String(),
+                'date' => $today->toDateString(),
+                'date_label' => $today->format('D, j M Y'),
+                'time_label' => $now->format('g:i A') . ' AST',
+                'timezone' => self::TIMEZONE,
+            ],
+            'ops_tracker' => $this->auditOpsTracker($now),
+            'chat_leads' => $this->auditChatLeadsAndBookings($now),
+            'content_and_offers' => $this->auditContentAndPaidAdsAlignment($now),
+            'branch_and_kpi_pipeline' => $this->auditBranchAndKpiPipeline($now),
+            'nudge_activity_today' => $this->auditTodayNudges($today),
+        ];
+    }
+
+    /**
+     * Pillar 1: Ops Tracker & Action Items (`ops_action_items`).
+     *
+     * @return array<string, mixed>
+     */
+    public function auditOpsTracker(Carbon $nowQatar): array
+    {
+        if (! Schema::hasTable('ops_action_items')) {
+            return [
+                'open_count' => 0,
+                'overdue_count' => 0,
+                'stalled_24h_count' => 0,
+                'missing_remarks_count' => 0,
+                'completed_today_count' => 0,
+                'overdue_items' => [],
+                'stalled_items' => [],
+                'missing_remark_items' => [],
+                'open_items_by_scope' => [],
+            ];
+        }
+
+        $todayStr = $nowQatar->toDateString();
+        $staleCutoff = $nowQatar->copy()->subHours(24);
+        $recentClosedCutoff = $nowQatar->copy()->subDays(14);
+
+        $openItems = OpsActionItem::query()
+            ->where('is_completed', false)
+            ->executionOrder()
+            ->get();
+
+        $overdueItems = [];
+        $stalledItems = [];
+        $openByScope = [];
+
+        foreach ($openItems as $item) {
+            $scope = (string) ($item->scope ?: 'CRM & General');
+            $openByScope[$scope] = ($openByScope[$scope] ?? 0) + 1;
+
+            $dueAt = $item->effectiveDueAt();
+            $isOverdue = $dueAt->lte($nowQatar);
+            $hoursOverdue = $isOverdue ? max(1, (int) floor($dueAt->diffInMinutes($nowQatar) / 60)) : 0;
+
+            $summary = [
+                'id' => (int) $item->id,
+                'title' => (string) $item->title,
+                'scope' => $scope,
+                'priority' => (string) ($item->priority ?: 'normal'),
+                'assigned_names' => $item->assignee_list,
+                'assigned_user_ids' => array_values(array_map('intval', (array) ($item->assigned_user_ids ?? []))),
+                'due_at' => $dueAt->copy()->timezone(self::TIMEZONE)->format('d M, g:i A'),
+                'hours_overdue' => $hoursOverdue,
+                'hours_since_update' => $item->updated_at ? (int) floor($item->updated_at->diffInMinutes($nowQatar) / 60) : 0,
+                'topic_key' => $this->resolveTopicKeyForOpsScope($scope),
+            ];
+
+            if ($isOverdue) {
+                $overdueItems[] = $summary;
+            }
+
+            if ($item->updated_at && $item->updated_at->lte($staleCutoff)) {
+                $stalledItems[] = $summary;
+            }
+        }
+
+        $recentCompleted = OpsActionItem::query()
+            ->where('is_completed', true)
+            ->where(function ($q) use ($recentClosedCutoff) {
+                $q->where('completed_at', '>=', $recentClosedCutoff)
+                    ->orWhere('updated_at', '>=', $recentClosedCutoff);
+            })
+            ->orderByDesc('completed_at')
+            ->get();
+
+        $missingRemarkItems = [];
+        $completedTodayCount = 0;
+
+        foreach ($recentCompleted as $doneItem) {
+            $doneAt = $doneItem->completed_at ?: $doneItem->updated_at;
+            if ($doneAt && $doneAt->copy()->timezone(self::TIMEZONE)->toDateString() === $todayStr) {
+                $completedTodayCount++;
+            }
+
+            $remark = trim((string) ($doneItem->completion_remarks ?: $doneItem->proof_note ?: ''));
+            if (mb_strlen($remark) < 10) {
+                $missingRemarkItems[] = [
+                    'id' => (int) $doneItem->id,
+                    'title' => (string) $doneItem->title,
+                    'scope' => (string) ($doneItem->scope ?: 'CRM & General'),
+                    'assigned_names' => $doneItem->assignee_list,
+                    'completed_at' => $doneAt ? $doneAt->copy()->timezone(self::TIMEZONE)->format('d M, g:i A') : null,
+                    'remark_preview' => $remark !== '' ? $remark : '(empty)',
+                    'topic_key' => $this->resolveTopicKeyForOpsScope((string) $doneItem->scope),
+                ];
+            }
+        }
+
+        return [
+            'open_count' => $openItems->count(),
+            'overdue_count' => count($overdueItems),
+            'stalled_24h_count' => count($stalledItems),
+            'missing_remarks_count' => count($missingRemarkItems),
+            'completed_today_count' => $completedTodayCount,
+            'overdue_items' => array_slice($overdueItems, 0, 15),
+            'stalled_items' => array_slice($stalledItems, 0, 15),
+            'missing_remark_items' => array_slice($missingRemarkItems, 0, 10),
+            'open_items_by_scope' => $openByScope,
+        ];
+    }
+
+    /**
+     * Pillar 2: Chat & Lead Follow-Ups (`leads` + unscheduled `appointments`).
+     *
+     * @return array<string, mixed>
+     */
+    public function auditChatLeadsAndBookings(Carbon $nowQatar): array
+    {
+        $todayStr = $nowQatar->toDateString();
+        $staleCutoff = $nowQatar->copy()->subHours(24);
+
+        $dueTodayCount = 0;
+        $overdueCount = 0;
+        $stalledCount = 0;
+        $bookedTodayCount = 0;
+        $byAgent = [];
+        $dueTodaySample = [];
+        $stalledSample = [];
+
+        if (Schema::hasTable('leads')) {
+            $dueTodayLeads = Lead::query()
+                ->with(['agent:id,name', 'customer:id,name'])
+                ->whereDate('next_followup_date', $todayStr)
+                ->open()
+                ->orderBy('id')
+                ->get();
+
+            $overdueLeads = Lead::query()
+                ->with(['agent:id,name', 'customer:id,name'])
+                ->overdue($nowQatar->copy()->startOfDay())
+                ->orderBy('next_followup_date')
+                ->get();
+
+            $stalledLeads = Lead::query()
+                ->with(['agent:id,name', 'customer:id,name'])
+                ->open()
+                ->where('updated_at', '<=', $staleCutoff)
+                ->orderBy('updated_at')
+                ->limit(100)
+                ->get();
+
+            $bookedTodayCount = Lead::query()
+                ->where('needful_done', 'booked')
+                ->whereDate('updated_at', $todayStr)
+                ->count();
+
+            $dueTodayCount = $dueTodayLeads->count();
+            $overdueCount = $overdueLeads->count();
+            $stalledCount = $stalledLeads->count();
+
+            $touchAgent = static function (array &$bucket, ?string $agentName): string {
+                $key = trim((string) ($agentName ?: 'Unassigned'));
+                if (! isset($bucket[$key])) {
+                    $bucket[$key] = [
+                        'agent' => $key,
+                        'due_today' => 0,
+                        'overdue' => 0,
+                        'stalled_24h' => 0,
+                    ];
+                }
+
+                return $key;
+            };
+
+            foreach ($dueTodayLeads as $lead) {
+                $k = $touchAgent($byAgent, $lead->agent?->name);
+                $byAgent[$k]['due_today']++;
+                if (count($dueTodaySample) < 10) {
+                    $dueTodaySample[] = [
+                        'id' => (int) $lead->id,
+                        'client' => (string) ($lead->customer?->name ?: $lead->phone ?: 'Client'),
+                        'agent' => $k,
+                        'branch' => (string) ($lead->branch ?: 'unspecified'),
+                        'category' => (string) ($lead->category ?: 'inquiry'),
+                        'status' => (string) ($lead->needful_done ?: 'pending'),
+                    ];
+                }
+            }
+
+            foreach ($overdueLeads as $lead) {
+                $k = $touchAgent($byAgent, $lead->agent?->name);
+                $byAgent[$k]['overdue']++;
+                if (count($stalledSample) < 10) {
+                    $stalledSample[] = [
+                        'id' => (int) $lead->id,
+                        'client' => (string) ($lead->customer?->name ?: $lead->phone ?: 'Client'),
+                        'agent' => $k,
+                        'followup_date' => $lead->next_followup_date ? Carbon::parse($lead->next_followup_date)->toDateString() : null,
+                        'category' => (string) ($lead->category ?: 'inquiry'),
+                    ];
+                }
+            }
+
+            foreach ($stalledLeads as $lead) {
+                $k = $touchAgent($byAgent, $lead->agent?->name);
+                $byAgent[$k]['stalled_24h']++;
+            }
+        }
+
+        $unscheduledBookings = [];
+        if (Schema::hasTable('appointments')) {
+            $unschedRows = Appointment::query()
+                ->whereNotIn('status', ['cancelled', 'no_show', 'completed', 'paid'])
+                ->where(function ($q) {
+                    $q->whereNull('start_time')
+                        ->orWhereNull('appointment_datetime');
+                })
+                ->orderBy('booking_date')
+                ->orderBy('id')
+                ->limit(15)
+                ->get(['id', 'customer_name', 'branch', 'booking_date', 'service_name', 'status']);
+
+            foreach ($unschedRows as $ap) {
+                $unscheduledBookings[] = [
+                    'id' => (int) $ap->id,
+                    'client' => (string) ($ap->customer_name ?: 'Client'),
+                    'branch' => (string) ($ap->branch ?: 'unspecified'),
+                    'booking_date' => $ap->booking_date ? substr((string) $ap->booking_date, 0, 10) : null,
+                    'service' => Str::limit((string) ($ap->service_name ?: 'Service'), 60),
+                    'status' => (string) ($ap->status ?: 'pending'),
+                ];
+            }
+        }
+
+        return [
+            'due_today_count' => $dueTodayCount,
+            'overdue_count' => $overdueCount,
+            'stalled_24h_count' => $stalledCount,
+            'booked_today_count' => $bookedTodayCount,
+            'unscheduled_bookings_count' => count($unscheduledBookings),
+            'by_agent' => array_values($byAgent),
+            'due_today_sample' => $dueTodaySample,
+            'stalled_leads_sample' => $stalledSample,
+            'unscheduled_bookings' => $unscheduledBookings,
+        ];
+    }
+
+    /**
+     * Pillar 3: Content Delivery (Monthly Stories/Reels) & Paid Ads Offer Alignment.
+     *
+     * @return array<string, mixed>
+     */
+    public function auditContentAndPaidAdsAlignment(Carbon $nowQatar): array
+    {
+        $todayStr = $nowQatar->toDateString();
+        $todayStart = $nowQatar->copy()->startOfDay();
+        $sevenDaysAgoStr = $todayStart->copy()->subDays(6)->toDateString();
+
+        $todayStories = [];
+        $todayReels = [];
+
+        foreach (ContentCalendarBrand::keys() as $brandKey) {
+            $todayStories[$brandKey] = [
+                'brand_label' => ContentCalendarBrand::label($brandKey),
+                'theme' => null,
+                'scheduled_count' => 0,
+                'published_count' => 0,
+                'ready_count' => 0,
+                'pending_count' => 0,
+                'unpublished_slots' => [],
+            ];
+
+            if (Schema::hasTable('monthly_story_days') && Schema::hasTable('monthly_story_slots')) {
+                $day = MonthlyStoryDay::with('slots')
+                    ->where('brand', $brandKey)
+                    ->where('scheduled_date', $todayStr)
+                    ->first();
+
+                if ($day) {
+                    $slots = $day->slots;
+                    $pub = $slots->where('status', MonthlyStorySlot::STATUS_PUBLISHED)->count();
+                    $ready = $slots->where('status', MonthlyStorySlot::STATUS_READY)->count();
+                    $pending = $slots->where('status', MonthlyStorySlot::STATUS_PENDING)->count();
+
+                    $unpublished = $slots
+                        ->reject(fn (MonthlyStorySlot $s) => $s->status === MonthlyStorySlot::STATUS_PUBLISHED)
+                        ->map(fn (MonthlyStorySlot $s) => [
+                            'slot_number' => (int) $s->slot_number,
+                            'time' => (string) ($s->scheduled_time ?? ''),
+                            'status' => (string) ($s->status ?? 'pending'),
+                            'template' => (string) ($s->template_code ?? ''),
+                        ])
+                        ->values()
+                        ->all();
+
+                    $todayStories[$brandKey] = [
+                        'brand_label' => ContentCalendarBrand::label($brandKey),
+                        'theme' => $day->theme,
+                        'scheduled_count' => $slots->count(),
+                        'published_count' => $pub,
+                        'ready_count' => $ready,
+                        'pending_count' => $pending,
+                        'unpublished_slots' => $unpublished,
+                    ];
+                }
+            }
+
+            $todayReels[$brandKey] = [
+                'brand_label' => ContentCalendarBrand::label($brandKey),
+                'scheduled_count' => 0,
+                'published_count' => 0,
+                'edited_count' => 0,
+                'pending_count' => 0,
+                'items' => [],
+            ];
+
+            if (Schema::hasTable('monthly_reel_items')) {
+                $reelRows = MonthlyReelItem::query()
+                    ->where('brand', $brandKey)
+                    ->where('scheduled_date', $todayStr)
+                    ->orderBy('id')
+                    ->get();
+
+                $todayReels[$brandKey] = [
+                    'brand_label' => ContentCalendarBrand::label($brandKey),
+                    'scheduled_count' => $reelRows->count(),
+                    'published_count' => $reelRows->where('status', MonthlyReelItem::STATUS_PUBLISHED)->count(),
+                    'edited_count' => $reelRows->where('status', MonthlyReelItem::STATUS_EDITED)->count(),
+                    'pending_count' => $reelRows->where('status', MonthlyReelItem::STATUS_PENDING)->count(),
+                    'items' => $reelRows->map(fn (MonthlyReelItem $r) => [
+                        'id' => (int) $r->id,
+                        'topic' => (string) ($r->service_or_topic ?: 'Reel'),
+                        'pillar' => (string) ($r->pillar ?? ''),
+                        'status' => (string) ($r->status ?: 'pending'),
+                        'asset' => (string) ($r->asset_filename ?? ''),
+                    ])->values()->all(),
+                ];
+            }
+        }
+
+        $redOffers = [];
+        $amberOffers = [];
+        $paidAdsAlignmentFlags = [];
+
+        if (Schema::hasTable('monthly_offers')) {
+            $recentPublishedContentBlob = '';
+            if (Schema::hasTable('monthly_reel_items')) {
+                $recentReels = MonthlyReelItem::query()
+                    ->where('brand', ContentCalendarBrand::SALON)
+                    ->where('status', MonthlyReelItem::STATUS_PUBLISHED)
+                    ->whereBetween('scheduled_date', [$sevenDaysAgoStr, $todayStr])
+                    ->get(['service_or_topic', 'pillar', 'caption']);
+                foreach ($recentReels as $rr) {
+                    $recentPublishedContentBlob .= ' ' . strtolower((string) $rr->service_or_topic . ' ' . (string) $rr->pillar . ' ' . (string) $rr->caption);
+                }
+            }
+            if (Schema::hasTable('monthly_story_days') && Schema::hasTable('monthly_story_slots')) {
+                $recentPubStoryDayIds = MonthlyStorySlot::query()
+                    ->where('brand', ContentCalendarBrand::SALON)
+                    ->where('status', MonthlyStorySlot::STATUS_PUBLISHED)
+                    ->whereBetween('scheduled_date', [$sevenDaysAgoStr, $todayStr])
+                    ->pluck('monthly_story_day_id')
+                    ->unique();
+                if ($recentPubStoryDayIds->isNotEmpty()) {
+                    $recentStoryThemes = MonthlyStoryDay::whereIn('id', $recentPubStoryDayIds)->pluck('theme');
+                    $recentPublishedContentBlob .= ' ' . strtolower($recentStoryThemes->implode(' '));
+                }
+            }
+
+            $offers = MonthlyOffer::query()
+                ->where('is_active', true)
+                ->orderBy('id')
+                ->get();
+
+            foreach ($offers as $offer) {
+                $readiness = $offer->readinessSummary($todayStart);
+                if (! $readiness['applicable']) {
+                    continue;
+                }
+
+                $entry = [
+                    'id' => (int) $offer->id,
+                    'title' => (string) $offer->title,
+                    'branch_scope' => $offer->branchScopeLabel(),
+                    'level' => $readiness['level'],
+                    'missing_items' => $readiness['missing_items'],
+                    'includes_paid_ads' => $offer->includesPaidAds(),
+                ];
+
+                if ($readiness['level'] === 'red') {
+                    $redOffers[] = $entry;
+                } elseif ($readiness['level'] === 'amber') {
+                    $amberOffers[] = $entry;
+                }
+
+                if ($offer->includesPaidAds()) {
+                    $issues = [];
+                    if ($readiness['needs_update']) {
+                        $issues[] = 'Missing ' . implode(', ', $readiness['missing_items']);
+                    }
+                    if (($offer->ad_creative_status ?: MonthlyOffer::AD_CREATIVE_TO_BUILD) !== MonthlyOffer::AD_CREATIVE_READY
+                        && ($offer->ad_creative_status ?: '') !== MonthlyOffer::AD_CREATIVE_NA) {
+                        $issues[] = 'Ad creative ' . $offer->adCreativeStatusLabel();
+                    }
+
+                    // Check if any keyword from the offer title appeared in published content over the last 7 days
+                    $keywords = array_values(array_filter(
+                        preg_split('/[^a-z0-9]+/i', strtolower((string) $offer->title)) ?: [],
+                        fn (string $w) => strlen($w) >= 4 && ! in_array($w, ['offer', 'deal', 'package', 'special', 'month', 'promo', 'with', 'free'], true)
+                    ));
+                    $matchedPublished = false;
+                    foreach ($keywords as $kw) {
+                        if ($recentPublishedContentBlob !== '' && str_contains($recentPublishedContentBlob, $kw)) {
+                            $matchedPublished = true;
+                            break;
+                        }
+                    }
+                    if (! $matchedPublished) {
+                        $issues[] = 'No matching published Story/Reel in last 7 days';
+                    }
+
+                    if (! empty($issues)) {
+                        $paidAdsAlignmentFlags[] = [
+                            'offer_id' => (int) $offer->id,
+                            'title' => (string) $offer->title,
+                            'branch_scope' => $offer->branchScopeLabel(),
+                            'issues' => $issues,
+                        ];
+                    }
+                }
+            }
+        }
+
+        return [
+            'today_stories' => $todayStories,
+            'today_reels' => $todayReels,
+            'red_offers' => $redOffers,
+            'amber_offers' => $amberOffers,
+            'paid_ads_alignment_flags' => $paidAdsAlignmentFlags,
+        ];
+    }
+
+    /**
+     * Pillar 4: Branch & KPI Pipeline (Old Airport vs Al Wakrah bookings + 14-day Ad Attribution).
+     *
+     * @return array<string, mixed>
+     */
+    public function auditBranchAndKpiPipeline(Carbon $nowQatar): array
+    {
+        $todayStr = $nowQatar->toDateString();
+        $windowStartStr = $nowQatar->copy()->subDays(13)->toDateString();
+
+        $todayBookings = [
+            'old_airport' => [
+                'branch_label' => 'Old Airport',
+                'total_bookings' => 0,
+                'paid_count' => 0,
+                'cancelled_or_no_show' => 0,
+                'booked_revenue_qar' => 0.0,
+                'paid_revenue_qar' => 0.0,
+            ],
+            'wakrah' => [
+                'branch_label' => 'Al Wakrah',
+                'total_bookings' => 0,
+                'paid_count' => 0,
+                'cancelled_or_no_show' => 0,
+                'booked_revenue_qar' => 0.0,
+                'paid_revenue_qar' => 0.0,
+            ],
+        ];
+
+        if (Schema::hasTable('appointments')) {
+            $todayAppts = Appointment::query()
+                ->where(function ($q) use ($todayStr) {
+                    $q->whereDate('booking_date', $todayStr)
+                        ->orWhereDate('appointment_datetime', $todayStr);
+                })
+                ->get(['id', 'branch', 'status', 'price', 'paid_at']);
+
+            foreach ($todayAppts as $ap) {
+                $rawBranch = strtolower(trim((string) ($ap->branch ?? '')));
+                $key = str_contains($rawBranch, 'wakrah') ? 'wakrah' : 'old_airport';
+                $status = strtolower(trim((string) ($ap->status ?? '')));
+                $price = round(max(0.0, (float) ($ap->price ?? 0)), 2);
+
+                if (in_array($status, ['cancelled', 'no_show'], true)) {
+                    $todayBookings[$key]['cancelled_or_no_show']++;
+                    continue;
+                }
+
+                $todayBookings[$key]['total_bookings']++;
+                $todayBookings[$key]['booked_revenue_qar'] = round($todayBookings[$key]['booked_revenue_qar'] + $price, 2);
+
+                if ($ap->paid_at !== null || in_array($status, ['paid', 'completed'], true)) {
+                    $todayBookings[$key]['paid_count']++;
+                    $todayBookings[$key]['paid_revenue_qar'] = round($todayBookings[$key]['paid_revenue_qar'] + $price, 2);
+                }
+            }
+        }
+
+        $adAttribution = [
+            'window_start' => $windowStartStr,
+            'window_end' => $todayStr,
+            'total_ad_leads' => 0,
+            'booked_ad_leads' => 0,
+            'unbooked_ad_leads' => 0,
+            'conversion_rate_pct' => 0.0,
+            'old_airport_revenue_qar' => 0.0,
+            'wakrah_revenue_qar' => 0.0,
+            'total_attributed_revenue_qar' => 0.0,
+        ];
+
+        if (Schema::hasTable('ad_lead_entries')) {
+            $entries = AdLeadEntry::query()
+                ->whereDate('date', '>=', $windowStartStr)
+                ->whereDate('date', '<=', $todayStr)
+                ->get(['id', 'branch', 'status', 'ticket_amount', 'old_airport_amount', 'wakrah_amount']);
+
+            $total = $entries->count();
+            $booked = 0;
+            $oaRev = 0.0;
+            $wkRev = 0.0;
+
+            foreach ($entries as $entry) {
+                if (strtolower((string) $entry->status) === 'booked') {
+                    $booked++;
+                }
+
+                if ($entry->old_airport_amount !== null || $entry->wakrah_amount !== null) {
+                    $oaRev += max(0.0, (float) $entry->old_airport_amount);
+                    $wkRev += max(0.0, (float) $entry->wakrah_amount);
+                } elseif ($entry->ticket_amount !== null && (float) $entry->ticket_amount > 0) {
+                    $bKey = strtolower((string) $entry->branch);
+                    if (str_contains($bKey, 'wakrah')) {
+                        $wkRev += (float) $entry->ticket_amount;
+                    } else {
+                        $oaRev += (float) $entry->ticket_amount;
+                    }
+                }
+            }
+
+            $adAttribution['total_ad_leads'] = $total;
+            $adAttribution['booked_ad_leads'] = $booked;
+            $adAttribution['unbooked_ad_leads'] = max(0, $total - $booked);
+            $adAttribution['conversion_rate_pct'] = $total > 0 ? round(($booked / $total) * 100.0, 1) : 0.0;
+            $adAttribution['old_airport_revenue_qar'] = round($oaRev, 2);
+            $adAttribution['wakrah_revenue_qar'] = round($wkRev, 2);
+            $adAttribution['total_attributed_revenue_qar'] = round($oaRev + $wkRev, 2);
+        }
+
+        $evalSummary = [
+            'branch_evaluations_7d' => 0,
+            'staff_evaluations_7d' => 0,
+        ];
+
+        $weekAgo = $nowQatar->copy()->subDays(7);
+        if (Schema::hasTable('branch_evaluations')) {
+            $evalSummary['branch_evaluations_7d'] = BranchEvaluation::where('created_at', '>=', $weekAgo)->count();
+        }
+        if (Schema::hasTable('kpi_staff_evaluations')) {
+            $evalSummary['staff_evaluations_7d'] = KpiStaffEvaluation::where('created_at', '>=', $weekAgo)->count();
+        }
+
+        return [
+            'today_bookings' => $todayBookings,
+            'ad_attribution_14d' => $adAttribution,
+            'evaluations_recent_7d' => $evalSummary,
+        ];
+    }
+
+    /**
+     * Summary of today's accountability nudges & escalations for Evening Wrap-Up context.
+     *
+     * @return array<string, int>
+     */
+    protected function auditTodayNudges(Carbon $todayStart): array
+    {
+        if (! Schema::hasTable('ai_ea_nudges')) {
+            return ['sent_today' => 0, 'completed_pending_review' => 0, 'verified' => 0, 'escalated' => 0];
+        }
+
+        $todayNudges = AiEaNudge::query()
+            ->where('updated_at', '>=', $todayStart)
+            ->get(['status']);
+
+        return [
+            'sent_today' => $todayNudges->count(),
+            'completed_pending_review' => $todayNudges->where('status', AiEaNudge::STATUS_COMPLETED_PENDING_REVIEW)->count(),
+            'verified' => $todayNudges->where('status', AiEaNudge::STATUS_VERIFIED)->count(),
+            'escalated' => $todayNudges->where('status', AiEaNudge::STATUS_ESCALATED)->count(),
+        ];
+    }
+
+    public function resolveTopicKeyForOpsScope(string $scope): string
+    {
+        $clean = strtolower(trim($scope));
+        if (str_contains($clean, 'old airport')) {
+            return 'old_airport';
+        }
+        if (str_contains($clean, 'wakrah')) {
+            return 'al_wakrah';
+        }
+        if (str_contains($clean, 'marketing') || str_contains($clean, 'ads') || str_contains($clean, 'rituals') || str_contains($clean, 'content')) {
+            return 'content_offers';
+        }
+
+        return 'chat_leads';
+    }
+}

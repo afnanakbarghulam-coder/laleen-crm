@@ -97,7 +97,7 @@ class KpiChatEvaluation extends Model
     {
         return User::query()
             ->where(function (Builder $query) {
-                $query->where('role', 'agent')
+                $query->withRole('agent')
                     ->orWhereRaw('LOWER(name) LIKE ?', ['%areeba%'])
                     ->orWhereRaw('LOWER(name) LIKE ?', ['%zoya%'])
                     ->orWhereRaw('LOWER(name) LIKE ?', ['%laden%']);

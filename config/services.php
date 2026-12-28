@@ -39,11 +39,21 @@ return [
         'key' => env('GEMINI_API_KEY', env('GOOGLE_AI_API_KEY')),
         'api_key' => env('GEMINI_API_KEY', env('GOOGLE_AI_API_KEY')),
         'model' => env('GEMINI_MODEL', 'gemini-3.5-flash-lite'),
+        'ea_fast_model' => env('GEMINI_EA_FAST_MODEL', 'gemini-3.5-flash-lite'),
+        'ea_brief_model' => env('GEMINI_EA_BRIEF_MODEL', 'gemini-4-neon'),
+        'ea_fallback_model' => env('GEMINI_EA_FALLBACK_MODEL', 'gemini-3.5-flash-lite'),
         'command_model' => env('GEMINI_COMMAND_MODEL', 'gemini-2.5-flash'),
         'thinking_model' => env('GEMINI_THINKING_MODEL', 'gemini-3.5-flash'),
         'vision_model' => env('GEMINI_VISION_MODEL', 'gemini-2.5-flash'),
         'tts_model' => env('GEMINI_TTS_MODEL', 'gemini-3.8-flash-tts'),
         'verify_ssl' => env('GEMINI_VERIFY_SSL', true),
+    ],
+
+    'telegram' => [
+        'bot_token' => env('TELEGRAM_BOT_TOKEN'),
+        'webhook_secret' => env('TELEGRAM_WEBHOOK_SECRET'),
+        'api_base' => env('TELEGRAM_API_BASE', 'https://api.telegram.org'),
+        'verify_ssl' => env('TELEGRAM_VERIFY_SSL', true),
     ],
 
     'openai' => [

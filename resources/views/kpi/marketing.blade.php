@@ -4,9 +4,10 @@
 @section('content')
     @php
         $viewer = auth()->user();
-        $isEditorOnly = $viewer?->isSocialMediaEditor() ?? false;
-        $isAgentOnly = $viewer?->isSocialMediaAgent() ?? false;
-        $isSocialTeam = $viewer?->isSocialMediaTeam() ?? false;
+        $isAdminViewer = $viewer?->isAdmin() ?? false;
+        $isEditorOnly = ! $isAdminViewer && ($viewer?->isSocialMediaEditor() ?? false) && ! ($viewer?->isSocialMediaAgent() ?? false);
+        $isAgentOnly = ! $isAdminViewer && ($viewer?->isSocialMediaAgent() ?? false) && ! ($viewer?->isSocialMediaEditor() ?? false);
+        $isSocialTeam = ! $isAdminViewer && ($viewer?->isSocialMediaTeam() ?? false);
 
         $showContentCard = !$isAgentOnly;
         $showSmmCard = !$isEditorOnly;

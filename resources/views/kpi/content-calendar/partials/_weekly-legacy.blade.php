@@ -2,7 +2,7 @@
 @php
     $canEdit = auth()->check()
         && (auth()->user()->canEdit('operations') || auth()->user()->canEdit('kpis'))
-        && !auth()->user()->isSocialMediaAgent();
+        && (auth()->user()->isAdmin() || auth()->user()->isSocialMediaEditor() || ! auth()->user()->isSocialMediaAgent());
     $canDeletePlan = auth()->check() && auth()->user()->isAdmin();
     $todayQatarStr = $todayQatarStr ?? now('Asia/Qatar')->toDateString();
     $displayStart = $displayStart ?? $weekStart;

@@ -357,7 +357,7 @@ class ContentCalendarController extends Controller
     private function resolveTargetEditor(Request $request): ?User
     {
         $user = $request->user();
-        if ($user && $user->isSocialMediaEditor()) {
+        if ($user && ! $user->isAdmin() && $user->isSocialMediaEditor()) {
             return $user;
         }
 
@@ -373,6 +373,10 @@ class ContentCalendarController extends Controller
             if ($matched) {
                 return $matched;
             }
+        }
+
+        if ($user && $user->isSocialMediaEditor()) {
+            return $user;
         }
 
         return $this->scoreService->activeEditors()->first();
@@ -595,7 +599,8 @@ class ContentCalendarController extends Controller
 
     private function requireCalendarEdit(Request $request): void
     {
-        if ($request->user()?->isSocialMediaAgent()) {
+        $user = $request->user();
+        if ($user && ! $user->isAdmin() && ! $user->isSocialMediaEditor() && $user->isSocialMediaAgent()) {
             abort(403, 'Social Media Agent has read-only access to the Monthly Content Calendar.');
         }
     }
@@ -1882,6 +1887,13 @@ class ContentCalendarController extends Controller
     {
         $this->requireCalendarEdit($request);
 
+        $brandInput = strtolower(trim((string) $request->input('brand', '')));
+        $planTypeInput = strtolower(trim((string) $request->input('plan_type', '')));
+        $request->merge([
+            'brand' => ($brandInput === '' || $brandInput === 'auto') ? null : $brandInput,
+            'plan_type' => ($planTypeInput === '' || $planTypeInput === 'auto') ? null : $planTypeInput,
+        ]);
+
         $validated = $request->validate([
             'plan_pdf' => ['required_without:pdf', 'nullable', 'file', 'mimes:pdf', 'max:20480'],
             'pdf' => ['required_without:plan_pdf', 'nullable', 'file', 'mimes:pdf', 'max:20480'],
@@ -1924,6 +1936,8 @@ class ContentCalendarController extends Controller
             'detected_brand' => $parsed['detected_brand'],
             'plan_type' => $parsed['plan_type'],
             'detected_plan_type' => $parsed['detected_plan_type'],
+            'auto_recovered_plan_type' => (bool) ($parsed['auto_recovered_plan_type'] ?? false),
+            'extraction_method' => $parsed['extraction_method'] ?? null,
             'start_year' => $parsed['start_year'],
             'date_range_start' => $parsed['date_range_start'],
             'date_range_end' => $parsed['date_range_end'],
@@ -1943,6 +1957,13 @@ class ContentCalendarController extends Controller
     public function applyPlanPdf(Request $request, ContentPlanPdfParser $parser)
     {
         $this->requireCalendarEdit($request);
+
+        $brandInput = strtolower(trim((string) $request->input('brand', '')));
+        $planTypeInput = strtolower(trim((string) $request->input('plan_type', '')));
+        $request->merge([
+            'brand' => ($brandInput === '' || $brandInput === 'auto') ? null : $brandInput,
+            'plan_type' => ($planTypeInput === '' || $planTypeInput === 'auto') ? null : $planTypeInput,
+        ]);
 
         $validated = $request->validate([
             'preview_token' => ['nullable', 'string', 'max:100'],
@@ -1988,10 +2009,25 @@ class ContentCalendarController extends Controller
             }
         }
 
+        // Preserve auto-recovered plan_type from preview rather than reverting to a stale manual value
         $brand = ! empty($validated['brand']) ? $validated['brand'] : (string) $parsed['brand'];
-        $planType = ! empty($validated['plan_type']) ? $validated['plan_type'] : (string) $parsed['plan_type'];
+        $planType = ! empty($parsed['auto_recovered_plan_type'])
+            ? (string) $parsed['plan_type']
+            : (! empty($validated['plan_type']) ? $validated['plan_type'] : (string) $parsed['plan_type']);
         $days = is_array($parsed['days'] ?? null) ? $parsed['days'] : [];
         $reels = is_array($parsed['reels'] ?? null) ? $parsed['reels'] : [];
+
+        $parsedDaysCount = (int) ($parsed['days_count'] ?? ($planType === ContentCalendarBrand::PLAN_REELS ? count($reels) : count($days)));
+        $parsedItemsCount = (int) ($parsed['items_count'] ?? ($planType === ContentCalendarBrand::PLAN_REELS
+            ? count($reels)
+            : array_sum(array_map(static fn (array $d): int => count($d['slots'] ?? []), $days))));
+
+        if ($parsedDaysCount <= 0 || $parsedItemsCount <= 0) {
+            return response()->json([
+                'ok' => false,
+                'message' => 'Cannot apply an empty PDF parse result (0 days or 0 items extracted). Please check the PDF format.',
+            ], 422);
+        }
 
         if ($planType === ContentCalendarBrand::PLAN_STORIES && empty($days)) {
             return response()->json([

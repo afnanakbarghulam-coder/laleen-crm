@@ -2621,7 +2621,7 @@ class AppointmentController extends Controller
         $activeStaffs = $staffs;
         $services = Service::orderBy('name')->get();
         $products = Product::orderBy('name')->get();
-        $agents = User::where('role', 'agent')->select('id', 'name')->get();
+        $agents = User::withRole('agent')->select('id', 'name')->get();
         $bookingAgentOptions = Appointment::bookingAgentOptions();
 
         $servicesCatalog = $services->map(function ($s) {

@@ -16,6 +16,7 @@
                 'name' => (string) $u->name,
                 'email' => (string) $u->email,
                 'role' => (string) $u->role,
+                'additional_roles' => $u->additionalRoles(),
                 'is_active' => (bool) $u->is_active,
                 'staff_id' => $u->staff ? (int) $u->staff->id : null,
                 'permissions' => $u->effectivePermissionsMap(),
@@ -213,6 +214,19 @@
             border-color: rgba(212, 163, 115, 0.3);
         }
 
+        .sa-role-badge-secondary {
+            display: inline-flex;
+            align-items: center;
+            gap: 3px;
+            padding: 2px 9px;
+            border-radius: 999px;
+            font-size: 11px;
+            font-weight: 600;
+            background: rgba(229, 184, 168, 0.08);
+            color: #d8c2b9;
+            border: 1px dashed rgba(229, 184, 168, 0.28);
+        }
+
         .ra-status-pill {
             display: inline-flex;
             align-items: center;
@@ -300,6 +314,20 @@
 
         .ra-more-btn::after {
             display: none !important;
+        }
+
+        .ra-table-scroll {
+            overflow: visible;
+        }
+
+        @media (max-width: 991.98px) {
+            .sa-card {
+                overflow: hidden;
+            }
+            .ra-table-scroll {
+                overflow-x: auto;
+                -webkit-overflow-scrolling: touch;
+            }
         }
     </style>
 
@@ -448,7 +476,7 @@
                         <span class="sa-inline-chip">{{ $users->count() }} {{ $users->count() === 1 ? 'Account' : 'Accounts' }}</span>
                     </div>
                 </div>
-                <div class="table-responsive" style="overflow: visible;">
+                <div class="table-responsive ra-table-scroll">
                     <table class="table ra-table align-middle mb-0">
                         <thead>
                             <tr>
@@ -483,12 +511,19 @@
                                     </td>
                                     <td>
                                         <div class="d-flex flex-column align-items-start gap-1">
-                                            <span class="sa-role-badge role-{{ $user->role }}">
-                                                {{ $displayRole }}
-                                                @if (\App\Models\User::isLegacyRole($user->role))
-                                                    <span class="ms-1" style="opacity:0.78; font-weight:500;">(Legacy)</span>
-                                                @endif
-                                            </span>
+                                            <div class="d-flex flex-wrap align-items-center gap-1">
+                                                <span class="sa-role-badge role-{{ $user->role }}">
+                                                    {{ $displayRole }}
+                                                    @if (\App\Models\User::isLegacyRole($user->role))
+                                                        <span class="ms-1" style="opacity:0.78; font-weight:500;">(Legacy)</span>
+                                                    @endif
+                                                </span>
+                                                @foreach ($user->additionalRoles() as $extraRole)
+                                                    <span class="sa-role-badge-secondary" title="Additional role">
+                                                        + {{ $extraRole === 'agent' ? 'Chat Agent' : \App\Models\User::roleLabel($extraRole) }}
+                                                    </span>
+                                                @endforeach
+                                            </div>
                                             <span class="small" style="color: #9e8780;">{{ $scopeSubtitle }}</span>
                                         </div>
                                     </td>
