@@ -13,6 +13,7 @@ use App\Models\MonthlyReelItem;
 use App\Models\MonthlyStoryDay;
 use App\Models\MonthlyStorySlot;
 use App\Models\OpsActionItem;
+use App\Services\Ea\EaRosterAndKpiTelemetryService;
 use App\Support\ContentCalendarBrand;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Schema;
@@ -46,6 +47,7 @@ class OpsAuditService
                 'time_label' => $now->format('g:i A') . ' AST',
                 'timezone' => self::TIMEZONE,
             ],
+            'team_roster' => app(EaRosterAndKpiTelemetryService::class)->compactRosterSnapshot($now),
             'ops_tracker' => $this->auditOpsTracker($now),
             'chat_leads' => $this->auditChatLeadsAndBookings($now),
             'content_and_offers' => $this->auditContentAndPaidAdsAlignment($now),

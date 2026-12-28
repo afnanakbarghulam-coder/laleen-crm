@@ -1959,4 +1959,203 @@ class AiChiefOfStaffPhaseTwoVoiceAndMeetingsTest extends TestCase
             && str_contains((string) ($req->data()['text'] ?? ''), 'Hey Nika, give me a quick pulse on Al Wakrah bookings and overdue leads.')
             && str_contains((string) ($req->data()['text'] ?? ''), 'Al Wakrah has 9 paid bookings today'));
     }
+
+    /**
+     * Test 15: Dynamic DB Roster & Structured Role KPIs across CrmOperationalBible,
+     * In-CRM Voice (`get_staff_kpi_status`), MeetStream (`POST /api/ea/tools/staff-kpi`),
+     * `EaPreCallBriefBuilder`, and `LaleenCommandCenterService` — with zero hardcoded stale names,
+     * inactive users excluded, compact payloads, and zero salary/PIN/email/phone leakage.
+     */
+    public function test_dynamic_db_roster_and_structured_role_kpi_definitions_across_all_ea_surfaces(): void
+    {
+        $token = 'laleen-dynamic-roster-token';
+        config()->set('services.meetstream.tools_token', $token);
+
+        $now = Carbon::parse('2026-12-28 14:00:00', \App\Services\OpsAuditService::TIMEZONE);
+        $todayStr = $now->toDateString();
+
+        // Give Afnan multi-role (admin + social_media_editor) in DB
+        $this->admin->update(['additional_roles' => ['social_media_editor']]);
+
+        // Seed brand-new active team members dynamically in DB (NOT hardcoded anywhere)
+        $nadiaUser = User::factory()->create([
+            'name' => 'Nadia BranchLead',
+            'email' => 'nadia.secret@laleen.qa',
+            'role' => 'salon_manager',
+            'is_active' => true,
+        ]);
+        Staff::create([
+            'name' => 'Nadia BranchLead',
+            'user_id' => $nadiaUser->id,
+            'branch' => 'old_airport',
+            'employment_type' => 'Salon Manager',
+            'bookable' => false,
+            'base_salary' => 8844.00,
+            'contract_pin' => '5921',
+        ]);
+
+        $hinaAgent = User::factory()->create([
+            'name' => 'Hina Closer',
+            'email' => 'hina.secret@laleen.qa',
+            'role' => 'agent',
+            'is_active' => true,
+        ]);
+
+        $shaukatLegal = User::factory()->create([
+            'name' => 'Shaukat Legal',
+            'email' => 'shaukat.secret@laleen.qa',
+            'role' => 'legal_team',
+            'is_active' => true,
+        ]);
+
+        // Inactive user & ended stylist MUST be excluded from active roster
+        User::factory()->create([
+            'name' => 'Former InactiveUser',
+            'email' => 'former@laleen.qa',
+            'role' => 'agent',
+            'is_active' => false,
+        ]);
+        Staff::create([
+            'name' => 'Ended Stylist',
+            'branch' => 'wakrah',
+            'employment_type' => 'Hair Stylist',
+            'bookable' => true,
+            'end_date' => '2026-12-01',
+        ]);
+
+        // Active floor stylist at Al Wakrah
+        $mayaStylist = Staff::create([
+            'name' => 'Maya Stylist',
+            'branch' => 'wakrah',
+            'employment_type' => 'Senior Colorist',
+            'bookable' => true,
+            'base_salary' => 5432.00,
+            'contract_pin' => '4819',
+        ]);
+
+        // Seed live CRM records for Nadia (Old Airport), Hina (Chat Agent), and Maya (Salon Staff)
+        Appointment::create([
+            'customer_name' => 'Layla Client',
+            'phone' => '+97455770011',
+            'booking_date' => $todayStr,
+            'appointment_datetime' => $now->copy()->setTime(15, 0),
+            'start_time' => '15:00',
+            'service_name' => 'Keratin Glow',
+            'branch' => 'old_airport',
+            'price' => 780,
+            'status' => 'confirmed',
+            'booking_agent_id' => $hinaAgent->id,
+            'booking_agent_type' => 'agent',
+            'created_at' => $now,
+        ]);
+
+        Appointment::create([
+            'customer_name' => 'Reem Color',
+            'phone' => '+97455770022',
+            'booking_date' => $todayStr,
+            'appointment_datetime' => $now->copy()->setTime(16, 0),
+            'start_time' => '16:00',
+            'service_name' => 'Balayage',
+            'branch' => 'wakrah',
+            'staff_id' => $mayaStylist->id,
+            'price' => 520,
+            'status' => 'completed',
+            'paid_at' => $now,
+        ]);
+
+        Lead::create([
+            'phone' => '+97455770033',
+            'branch' => 'old_airport',
+            'assigned_agent_id' => $hinaAgent->id,
+            'category' => 'follow_up',
+            'needful_done' => null,
+            'next_followup_date' => $now->copy()->subDays(2)->toDateString(),
+        ]);
+
+        // 1. CrmOperationalBible dynamically pulls active DB roster + structured role KPI rules (compact, no stale/inactive users)
+        $biblePrompt = app(CrmOperationalBible::class)->forExecutivePrompt();
+        $this->assertStringContainsString('Afnan Akbar — Admin + Social Media Editor [Remote]', $biblePrompt);
+        $this->assertStringContainsString('Nadia BranchLead — Salon Manager [Old Airport]', $biblePrompt);
+        $this->assertStringContainsString('Hina Closer — Chat Agent [Remote]', $biblePrompt);
+        $this->assertStringContainsString('Shaukat Legal — Legal Team [Remote]', $biblePrompt);
+        $this->assertStringContainsString('Maya Stylist', $biblePrompt);
+        $this->assertStringNotContainsString('Former InactiveUser', $biblePrompt);
+        $this->assertStringNotContainsString('Ended Stylist', $biblePrompt);
+        $this->assertStringNotContainsString('8844', $biblePrompt);
+        $this->assertStringNotContainsString('5921', $biblePrompt);
+        $this->assertStringNotContainsString('nadia.secret@laleen.qa', $biblePrompt);
+        $this->assertStringContainsString('Monday Staff Evaluations', $biblePrompt);
+        $this->assertStringContainsString('Confirmed Bookings Quota', $biblePrompt);
+        $this->assertStringContainsString('Scoring:', $biblePrompt);
+        $this->assertStringContainsString('Pass:', $biblePrompt);
+
+        // 2. In-CRM Live Voice tool (`get_staff_kpi_status`) dynamically discovers all active DB staff + deduplicated role KPI schemas
+        $voiceAll = app(\App\Services\Ea\GeminiLiveVoiceService::class)->executeTool('get_staff_kpi_status', []);
+        $this->assertTrue($voiceAll['ok']);
+        $this->assertSame('live_database', $voiceAll['roster_source']);
+        $this->assertArrayHasKey('role_kpi_structures', $voiceAll);
+        $this->assertArrayHasKey('salon_manager', $voiceAll['role_kpi_structures']);
+        $this->assertArrayHasKey('agent', $voiceAll['role_kpi_structures']);
+        $this->assertArrayHasKey('salon_staff', $voiceAll['role_kpi_structures']);
+        $this->assertArrayHasKey('legal_team', $voiceAll['role_kpi_structures']);
+        $namesInVoice = array_column($voiceAll['staff_kpis'], 'name');
+        $this->assertContains('Nadia BranchLead', $namesInVoice);
+        $this->assertContains('Hina Closer', $namesInVoice);
+        $this->assertContains('Shaukat Legal', $namesInVoice);
+        $this->assertContains('Maya Stylist', $namesInVoice);
+        $this->assertNotContains('Former InactiveUser', $namesInVoice);
+        $this->assertNotContains('Ended Stylist', $namesInVoice);
+
+        // 3. MeetStream `POST /api/ea/tools/staff-kpi` dynamically works for newly added DB Manager, Chat Agent, and Floor Stylist
+        $nadiaResp = $this->withToken($token)
+            ->postJson('/api/ea/tools/staff-kpi', ['staff_name' => 'Nadia', 'period' => '7d'])
+            ->assertOk()
+            ->assertJsonPath('ok', true)
+            ->assertJsonPath('member_profile.branch', 'Old Airport')
+            ->assertJsonPath('period_metrics.branch', 'old_airport')
+            ->assertJsonPath('period_metrics.branch_bookings', 1)
+            ->assertJsonPath('period_metrics.branch_booked_revenue_qar', 780)
+            ->assertJsonPath('kpi_structure.0.role', 'salon_manager');
+        $this->assertNotEmpty($nadiaResp->json('kpi_structure.0.metrics'));
+        $this->assertStringNotContainsString('8844', $nadiaResp->getContent());
+        $this->assertStringNotContainsString('5921', $nadiaResp->getContent());
+
+        $hinaResp = $this->withToken($token)
+            ->postJson('/api/ea/tools/staff-kpi', ['staff_name' => 'Hina', 'period' => 'today'])
+            ->assertOk()
+            ->assertJsonPath('ok', true)
+            ->assertJsonPath('period_metrics.bookings_created', 1)
+            ->assertJsonPath('period_metrics.overdue_leads_assigned', 1)
+            ->assertJsonPath('kpi_structure.0.role', 'agent');
+        $this->assertStringContainsString('13/day', json_encode($hinaResp->json('kpi_structure.0.metrics'), JSON_UNESCAPED_SLASHES));
+
+        $mayaResp = $this->withToken($token)
+            ->postJson('/api/ea/tools/staff-kpi', ['staff_name' => 'Maya', 'period' => '7d'])
+            ->assertOk()
+            ->assertJsonPath('ok', true)
+            ->assertJsonPath('member_profile.branch', 'Al Wakrah')
+            ->assertJsonPath('period_metrics.stylist_appointments', 1)
+            ->assertJsonPath('period_metrics.stylist_service_revenue_qar', 520)
+            ->assertJsonPath('kpi_structure.0.role', 'salon_staff');
+        $this->assertStringNotContainsString('5432', $mayaResp->getContent());
+        $this->assertStringNotContainsString('4819', $mayaResp->getContent());
+
+        // 4. MeetStream `branch-snapshot` & `EaPreCallBriefBuilder` dynamically pick up Nadia as Old Airport manager & Hina in overdue leads
+        $this->withToken($token)
+            ->postJson('/api/ea/tools/branch-snapshot', ['branch' => 'old_airport', 'date' => $todayStr])
+            ->assertOk()
+            ->assertJsonPath('branches.old_airport.manager', 'Nadia BranchLead');
+
+        $brief = app(EaPreCallBriefBuilder::class)->build('Dynamic Roster Sync', $now);
+        $this->assertStringContainsString('Old Airport (Nadia BranchLead): 1 bookings', $brief['brief']);
+        $this->assertStringContainsString('Hina: 1', $brief['brief']);
+        $this->assertLessThanOrEqual(260, $brief['word_count']);
+
+        // 5. Command Center `read_team_roster_and_kpis` returns live DB roster + exact role KPI structures
+        $ccKpis = app(\App\Services\LaleenCommandCenterService::class)->read_team_roster_and_kpis('Afnan');
+        $this->assertTrue($ccKpis['ok']);
+        $this->assertCount(1, $ccKpis['staff_kpis']);
+        $this->assertSame(['admin', 'social_media_editor'], $ccKpis['staff_kpis'][0]['roles']);
+        $this->assertNotEmpty($ccKpis['staff_kpis'][0]['kpi_structure']);
+    }
 }

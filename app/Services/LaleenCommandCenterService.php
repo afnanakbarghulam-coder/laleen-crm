@@ -28,6 +28,7 @@ use App\Models\Staff;
 use App\Models\StaffComplaint;
 use App\Models\StaffNotice;
 use App\Services\Ea\CrmOperationalBible;
+use App\Services\Ea\EaRosterAndKpiTelemetryService;
 use App\Services\Ea\OpsTaskCreator;
 use App\Services\OpsAuditService;
 use App\Support\ClientMaintenancePlanner;
@@ -55,6 +56,7 @@ class LaleenCommandCenterService
         'create_ops_task' => 'Create Ops Task',
         'read_retention_radar' => 'Retention Radar',
         'read_staff_upsells_and_evaluations' => 'Staff Upsells & Evaluations',
+        'read_team_roster_and_kpis' => 'Live Team Roster & Role KPIs',
         'read_marketing_and_ads_pulse' => 'Marketing & Ads Pulse',
         'lookup_client_or_staff' => 'Client & Staff Directory',
         'read_calendar_gaps_and_idle_capacity' => 'Chair-Gap & Idle Capacity',
@@ -416,6 +418,9 @@ class LaleenCommandCenterService
             'read_retention_radar' => $this->read_retention_radar(),
             'read_staff_upsells_and_evaluations' => $this->read_staff_upsells_and_evaluations(
                 (string) ($args['branch'] ?? 'all')
+            ),
+            'read_team_roster_and_kpis' => $this->read_team_roster_and_kpis(
+                isset($args['staff_name']) ? (string) $args['staff_name'] : null
             ),
             'read_marketing_and_ads_pulse' => $this->read_marketing_and_ads_pulse(),
             'lookup_client_or_staff' => $this->lookup_client_or_staff(
@@ -977,7 +982,16 @@ class LaleenCommandCenterService
             'current_week_avg_score' => $avgEvalScore,
             'open_complaints_count' => $openComplaintsCount,
             'mtd_notices_count' => $mtdNoticesCount,
+            'active_team_roster' => app(EaRosterAndKpiTelemetryService::class)->compactRosterSnapshot(),
         ];
+    }
+
+    /**
+     * TOOL 4B: Dynamic Live Team Roster & Structured Role KPIs (from CRM DB + KPI constants).
+     */
+    public function read_team_roster_and_kpis(?string $staffName = null): array
+    {
+        return app(EaRosterAndKpiTelemetryService::class)->buildStaffKpiResponse($staffName);
     }
 
     /**
@@ -2035,11 +2049,21 @@ PROMPT;
             ],
             [
                 'name' => 'read_staff_upsells_and_evaluations',
-                'description' => 'Read MTD stylist upsell QAR vs prorated 1,700 QAR target, current-week staff evaluation averages, complaints, and notices.',
+                'description' => 'Read MTD stylist upsell QAR vs prorated 1,700 QAR target, current-week staff evaluation averages, complaints, notices, and compact active team roster.',
                 'parameters' => [
                     'type' => 'OBJECT',
                     'properties' => [
                         'branch' => ['type' => 'STRING', 'description' => 'all, old_airport, or wakrah'],
+                    ],
+                ],
+            ],
+            [
+                'name' => 'read_team_roster_and_kpis',
+                'description' => 'Dynamically read active CRM team members (names, roles, branches, responsibilities) from the database alongside each role\'s exact KPI metrics, targets, frequency, pass/fail rules, scoring formulas, and live MTD scores.',
+                'parameters' => [
+                    'type' => 'OBJECT',
+                    'properties' => [
+                        'staff_name' => ['type' => 'STRING', 'description' => 'Optional team member name, role, or branch. Omit to return all active team members + deduplicated role KPI structures.'],
                     ],
                 ],
             ],
@@ -2153,7 +2177,7 @@ PROMPT;
             ];
 
             if ($hop === 0) {
-                $allowedProdTools = ['create_ops_task'];
+                $allowedProdTools = ['create_ops_task', 'read_team_roster_and_kpis'];
                 if ($needsDirectoryLookupTool) {
                     $allowedProdTools[] = 'lookup_client_or_staff';
                 }

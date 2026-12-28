@@ -25,7 +25,7 @@ use Illuminate\Support\Carbon;
  */
 class CrmOperationalBible
 {
-    public const VERSION = '2026.12-v5';
+    public const VERSION = '2026.12-v6';
 
     /**
      * Structured machine-readable sections for inspection, auditing, and testing.
@@ -250,42 +250,26 @@ TXT;
     }
 
     /**
-     * Section B: Exact Team Roles, Active Ownership, KPIs & Telegram HQ Topics.
+     * Section B: Live Dynamic DB Team Roster + Canonical Role KPI Structure, Targets, Frequency & Scoring Rules.
      */
     public function rolesAndKpisSummary(): string
     {
-        $agentQuota = StaffKpiScorecardService::AGENT_DAILY_BOOKING_QUOTA;
-        $teamQuota = StaffKpiScorecardService::LADEN_DAILY_BOOKING_QUOTA;
-        $teamMonthlyQuota = $teamQuota * 30;
-        $chatQaTarget = (int) round(StaffKpiScorecardService::LADEN_CHAT_EVAL_TARGET_PCT);
-        $leadConvTarget = (int) round(StaffKpiScorecardService::LADEN_LEAD_CONVERSION_TARGET_PCT);
-        $complaintSla = StaffKpiScorecardService::LADEN_COMPLAINT_SLA_HOURS;
-        $branchAdTarget = number_format(StaffKpiScorecardService::AYAN_BRANCH_AD_REVENUE_TARGET_QAR, 0);
-        $combinedAdTarget = number_format(StaffKpiScorecardService::AYAN_COMBINED_AD_REVENUE_TARGET_QAR, 0);
-        $adConvTarget = (int) round(StaffKpiScorecardService::AYAN_AD_CONVERSION_TARGET_PCT);
-        $mysteryTarget = (int) round(StaffKpiScorecardService::BRANCH_MYSTERY_SHOPPER_TARGET_PCT);
-        $stockTarget = (int) round(StaffKpiScorecardService::BRANCH_STOCK_HEALTH_TARGET_PCT);
-        $upsellTarget = number_format((float) StaffSalesAnalytics::DEFAULT_MONTHLY_TARGET, 0);
-        $punctualityTarget = (int) round(StaffAttendance::PUNCTUALITY_TARGET_PCT);
-        $branchAuditTarget = StaffKpiScorecardService::SUNDUS_WEEKLY_BRANCH_EVAL_TARGET;
-        $legalTarget = (int) round(StaffKpiScorecardService::LEGAL_COMPLETION_TARGET_PCT);
-        $edCalW = SocialMediaKpiScoreService::EDITOR_WEIGHT_CALENDAR;
-        $edGfxW = SocialMediaKpiScoreService::EDITOR_WEIGHT_GRAPHICS;
-        $edDrvW = SocialMediaKpiScoreService::EDITOR_WEIGHT_ASSETS;
-        $agInbW = SocialMediaKpiScoreService::AGENT_WEIGHT_INBOUND_QUERIES;
-        $agInfW = SocialMediaKpiScoreService::AGENT_WEIGHT_INFLUENCERS;
-        $agDmW = SocialMediaKpiScoreService::AGENT_WEIGHT_DM_SLA;
+        $rosterService = app(EaRosterAndKpiTelemetryService::class);
+        $liveRosterBlock = $rosterService->compactRosterPromptBlock();
+        $kpiRulesBlock = $rosterService->compactKpiStructurePromptBlock();
+        $managers = $rosterService->activeBranchManagers();
+        $oaMgr = $managers['old_airport'];
+        $wkMgr = $managers['al_wakrah'];
 
         return <<<TXT
-[B. TEAM ROLES, OWNERSHIP, KPIs & HQ TOPICS (OFFICIAL ROSTER)]
-- Owner & Social Media Editor — Afnan (Owner DM + `content_offers` topic): Governs company KPIs, Finance P&L, Blind EOD verification, Offer & Influencer approvals, Ops Tracker closure verification, AND handles all content, reels, and stories (100-pt content rubric: {$edCalW}% Content Calendar Execution across Salon & Rituals, {$edGfxW}% Graphic Posts, {$edDrvW}% Drive Asset Management). Receives Morning (09:00 AST) & Evening (21:30 AST) Briefs and 2-strike escalations for non-owner staff.
-- Branch Managers — Ahana (Old Airport Branch Manager; topic `old_airport`) & Rhea (Al Wakrah Branch Manager; topic `al_wakrah`) (`salon_manager`): 4 equal 25% branch-isolated pillars: (1) Monday Staff Evaluations 100% roster in Mon–Tue window before Wed 00:00 lock, (2) Branch Mystery Shopper >= {$mysteryTarget}% ({$branchAuditTarget} audits/week per branch), (3) Branch Complaints <= {$complaintSla}h & 0 open (even 1 open ticket blocks Green), (4) Branch Stock Health >= {$stockTarget}% above par. Daily: POS paid checkout logging, stylist upsell coaching ({$upsellTarget} QAR/staff/mo target), Blind EOD Close.
-- Sales & Chat Coordinator / Google Reviews — Laden (`sales_coordinator`; topic `content_offers` / `chat_leads`): Handles Google reviews & marketing coordination only (does NOT manage staff or manual lead tracking; lead & KPI tracking is automated in Laleen-CRM). CRM scorecard tracks {$teamQuota}/day ({$teamMonthlyQuota}/30d) team booking pulse, >= {$chatQaTarget}% Chat QA, >= {$leadConvTarget}% lead conversion, and <= {$complaintSla}h complaint & Google Review recovery.
-- Chat Agents — Zoya & Areeba (`agent`; topic `chat_leads`): {$agentQuota} confirmed bookings/day each (by creation date 12 AM–12 AM AST, max 1/client/day, own Booking Agent name), <5 min reply SLA, >= {$chatQaTarget}% Chat QA average, zero overdue or >24h stalled leads, clean client profiles & shift handovers.
-- Paid Ads — Ayan (`marketing_specialist`; topic `content_offers`): 3 equal 33.3% pillars: Old Airport Ad Revenue ({$branchAdTarget} QAR/mo), Al Wakrah Ad Revenue ({$branchAdTarget} QAR/mo; {$combinedAdTarget} QAR combined pro-rated MTD), Ad Booking Conversion >= {$adConvTarget}%. Manages Monthly Ads Plan, offer ad creatives, and E-commerce MER/CAC (PKR/QAR isolated).
-- Social Media Inbound & Influencer Standards (topic `content_offers`): 100-pt rubric: {$agInbW}% Qualified Inbound Queries (phone-deduplicated IG/TT/FB organic leads), {$agInfW}% Influencer Collabs (4/mo = 2 Old Airport + 2 Al Wakrah, screened, Admin-approved, posted <=72h + Drive video), {$agDmW}% DM & Comment SLA (<=15 min reply + 100% WhatsApp routing).
-- Salon Staff (`salon_staff`, isolated `/my-profile`): Weekly Eval >= 4.0/5.0, 0 Complaints (-25% each), Punctuality >= {$punctualityTarget}%; {$upsellTarget} QAR/mo chair upsells.
-- Legal Team (`legal_team`, isolated `/legal-tasks`): 50% MTD Completion >= {$legalTarget}% + 50% Overdue Compliance (0 overdue, -25% each).
+[B. LIVE ACTIVE TEAM ROSTER (CRM DB) & ROLE KPI STRUCTURE]
+Live Active Roster (queried dynamically from CRM database — always treat this as the source of truth for who is active, their exact role(s), and branch):
+{$liveRosterBlock}
+
+HQ Topic Routing: `old_airport` ({$oaMgr}), `al_wakrah` ({$wkMgr}), `chat_leads` (Chat Agents & Coordinator), `content_offers` (Social Media & Paid Ads), `escalations` (Urgent Escalations + Owner DM).
+
+Exact Role KPI Definitions, Targets, Frequencies, Pass/Fail Rules & Scoring Formulas (synced from `/kpis`):
+{$kpiRulesBlock}
 TXT;
     }
 

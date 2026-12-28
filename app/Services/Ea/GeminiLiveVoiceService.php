@@ -131,13 +131,13 @@ class GeminiLiveVoiceService
             [
                 'type' => 'function',
                 'name' => 'get_staff_kpi_status',
-                'description' => 'Fetch live current-month KPI status and bottleneck flags for key Laleen team members (Afnan, Ahana, Rhea, Laden, Zoya, Areeba, Ayan) without any confidential salary or PIN data.',
+                'description' => 'Dynamically fetch active CRM team members (from the live database), their roles, branches, exact role KPI structure (metrics, targets, frequency, pass/fail rules, scoring formula), and live current-month KPI scores without any confidential salary or PIN data.',
                 'parameters' => [
                     'type' => 'object',
                     'properties' => [
                         'staff_name' => [
                             'type' => 'string',
-                            'description' => 'Optional team member name or role (e.g. Afnan, Ahana, Rhea, Laden, Zoya, Areeba, Ayan). Leave empty for all key owners.',
+                            'description' => 'Optional active team member name, role, or branch. Leave empty for all active DB team members + deduplicated role KPI structures.',
                         ],
                     ],
                 ],
@@ -609,82 +609,10 @@ SYS;
      */
     protected function toolGetStaffKpiStatus(?string $staffName = null): array
     {
-        $now = Carbon::now(OpsAuditService::TIMEZONE);
-        $selectedMonth = $now->format('Y-m');
-        $monthStart = $now->copy()->startOfMonth()->startOfDay();
-        $monthEnd = $now->copy()->endOfMonth()->endOfDay();
-
-        $scorecard = app(StaffKpiScorecardService::class)->buildExecutiveScorecard(
-            selectedMonth: $selectedMonth,
-            monthStart: $monthStart,
-            monthEnd: $monthEnd,
-            isCurrentMonth: true
+        return app(EaRosterAndKpiTelemetryService::class)->buildStaffKpiResponse(
+            staffName: $staffName,
+            asOfQatar: Carbon::now(OpsAuditService::TIMEZONE)
         );
-
-        $audit = $this->auditService->runFullAudit($now);
-        $needle = strtolower(trim((string) ($staffName ?? '')));
-
-        $summaryMap = [
-            'zoya' => [
-                'name' => 'Zoya',
-                'role' => 'Chat Agent',
-                'kpi' => $this->compactScorecardEntry($scorecard['zoya'] ?? []),
-            ],
-            'areeba' => [
-                'name' => 'Areeba',
-                'role' => 'Chat Agent',
-                'kpi' => $this->compactScorecardEntry($scorecard['areeba'] ?? []),
-            ],
-            'laden' => [
-                'name' => 'Laden',
-                'role' => 'Google Reviews & Marketing Coordinator',
-                'kpi' => $this->compactScorecardEntry($scorecard['laden'] ?? []),
-            ],
-            'ahana' => [
-                'name' => 'Ahana',
-                'role' => 'Old Airport Branch Manager',
-                'kpi' => $this->compactScorecardEntry($scorecard['ahana'] ?? []),
-            ],
-            'rhea' => [
-                'name' => 'Rhea',
-                'role' => 'Al Wakrah Branch Manager',
-                'kpi' => $this->compactScorecardEntry($scorecard['rhea'] ?? []),
-            ],
-            'ayan' => [
-                'name' => 'Ayan',
-                'role' => 'Paid Ads',
-                'kpi' => $this->compactScorecardEntry($scorecard['ayan'] ?? []),
-            ],
-            'afnan' => [
-                'name' => 'Afnan',
-                'role' => 'Owner & Social Media Editor',
-                'kpi' => $this->compactScorecardEntry($scorecard['sana'] ?? []),
-                'monthly_content_execution' => $audit['content_and_offers']['content_execution'] ?? [],
-            ],
-        ];
-
-        $matched = $summaryMap;
-        if ($needle !== '') {
-            $filtered = [];
-            foreach ($summaryMap as $key => $row) {
-                $hay = strtolower($key . ' ' . $row['name'] . ' ' . $row['role']);
-                if (str_contains($hay, $needle)) {
-                    $filtered[$key] = $row;
-                }
-            }
-            if (! empty($filtered)) {
-                $matched = $filtered;
-            }
-        }
-
-        return [
-            'ok' => true,
-            'month' => $selectedMonth,
-            'period_label' => $scorecard['period_range_label'] ?? $selectedMonth,
-            'staff_kpis' => array_values($matched),
-            'lead_queue_by_agent' => $audit['chat_leads']['by_agent'] ?? [],
-            'spoken_summary' => 'Loaded current-month KPI status for ' . ($needle !== '' ? $staffName : 'all key team owners') . '.',
-        ];
     }
 
     /**
@@ -824,6 +752,7 @@ SYS;
 
         return [
             'meta' => $audit['meta'] ?? [],
+            'team_roster' => $audit['team_roster'] ?? app(EaRosterAndKpiTelemetryService::class)->compactRosterSnapshot(),
             'ops_tracker' => [
                 'open_count' => $ops['open_count'] ?? 0,
                 'overdue_count' => $ops['overdue_count'] ?? 0,

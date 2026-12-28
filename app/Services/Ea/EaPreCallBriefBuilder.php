@@ -43,6 +43,11 @@ class EaPreCallBriefBuilder
         $todayStr = $todayStart->toDateString();
         $snapshotTime = $now->format('D, j M Y, g:i A') . ' AST';
 
+        $rosterService = app(EaRosterAndKpiTelemetryService::class);
+        $managers = $rosterService->activeBranchManagers($now);
+        $oaManager = $managers['old_airport'];
+        $wkManager = $managers['al_wakrah'];
+
         $branchToday = $this->collectTodayBranches($todayStr);
         $overdueLeads = $this->collectOverdueLeads($todayStart);
         $opsTasks = $this->collectUrgentOpsTasks($now, $todayStr);
@@ -54,15 +59,15 @@ class EaPreCallBriefBuilder
             "LIVE PRE-CALL BRIEF ({$snapshotTime}, Asia/Qatar)" . (filled($meetingTitle) ? ' — Meeting: ' . trim((string) $meetingTitle) : ''),
             '',
             'TODAY BRANCH SNAPSHOT:',
-            $this->formatBranchTodayLine('Old Airport', 'Ahana', $branchToday['old_airport']),
-            $this->formatBranchTodayLine('Al Wakrah', 'Rhea', $branchToday['al_wakrah']),
+            $this->formatBranchTodayLine('Old Airport', $oaManager, $branchToday['old_airport']),
+            $this->formatBranchTodayLine('Al Wakrah', $wkManager, $branchToday['al_wakrah']),
             '',
             $this->formatOverdueLeadsLine($overdueLeads),
             $this->formatOpsTasksLine($opsTasks),
             '',
             "7-DAY MANAGER KPIs ({$manager7d['window_label']}):",
-            $this->formatManager7dLine('Ahana (Old Airport)', $manager7d['old_airport']),
-            $this->formatManager7dLine('Rhea (Al Wakrah)', $manager7d['al_wakrah']),
+            $this->formatManager7dLine("{$oaManager} (Old Airport)", $manager7d['old_airport']),
+            $this->formatManager7dLine("{$wkManager} (Al Wakrah)", $manager7d['al_wakrah']),
         ];
 
         $brief = implode("\n", $lines);
@@ -131,11 +136,11 @@ class EaPreCallBriefBuilder
     }
 
     /**
-     * @return array{total: int, zoya: int, areeba: int, unassigned: int, other: int}
+     * @return array{total: int, zoya: int, areeba: int, unassigned: int, other: int, by_agent: array<string, int>}
      */
     protected function collectOverdueLeads(Carbon $todayStart): array
     {
-        $out = ['total' => 0, 'zoya' => 0, 'areeba' => 0, 'unassigned' => 0, 'other' => 0];
+        $out = ['total' => 0, 'zoya' => 0, 'areeba' => 0, 'unassigned' => 0, 'other' => 0, 'by_agent' => []];
 
         try {
             if (! Schema::hasTable('leads')) {
@@ -149,7 +154,8 @@ class EaPreCallBriefBuilder
 
             foreach ($rows as $lead) {
                 $out['total']++;
-                $agentLower = strtolower(trim((string) ($lead->agent?->name ?? '')));
+                $agentName = trim((string) ($lead->agent?->name ?? ''));
+                $agentLower = strtolower($agentName);
                 if ($agentLower === '') {
                     $out['unassigned']++;
                 } elseif (str_contains($agentLower, 'zoya')) {
@@ -158,6 +164,8 @@ class EaPreCallBriefBuilder
                     $out['areeba']++;
                 } else {
                     $out['other']++;
+                    $shortName = explode(' ', $agentName)[0] ?: $agentName;
+                    $out['by_agent'][$shortName] = ($out['by_agent'][$shortName] ?? 0) + 1;
                 }
             }
         } catch (Throwable $e) {
@@ -303,7 +311,7 @@ class EaPreCallBriefBuilder
     }
 
     /**
-     * @param  array{total: int, zoya: int, areeba: int, unassigned: int, other: int}  $leads
+     * @param  array{total: int, zoya: int, areeba: int, unassigned: int, other: int, by_agent?: array<string, int>}  $leads
      */
     protected function formatOverdueLeadsLine(array $leads): string
     {
@@ -311,9 +319,17 @@ class EaPreCallBriefBuilder
             return 'OVERDUE LEADS: 0 (Zoya: 0, Areeba: 0, Unassigned: 0).';
         }
 
-        $other = $leads['other'] > 0 ? ", Other: {$leads['other']}" : '';
+        $parts = [
+            "Zoya: {$leads['zoya']}",
+            "Areeba: {$leads['areeba']}",
+            "Unassigned: {$leads['unassigned']}",
+        ];
 
-        return "OVERDUE LEADS: {$leads['total']} total (Zoya: {$leads['zoya']}, Areeba: {$leads['areeba']}, Unassigned: {$leads['unassigned']}{$other}).";
+        foreach ((array) ($leads['by_agent'] ?? []) as $agentName => $cnt) {
+            $parts[] = "{$agentName}: {$cnt}";
+        }
+
+        return "OVERDUE LEADS: {$leads['total']} total (" . implode(', ', $parts) . ').';
     }
 
     /**

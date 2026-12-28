@@ -9,11 +9,13 @@ use App\Models\Appointment;
 use App\Models\BranchEvaluation;
 use App\Models\KpiStaffEvaluation;
 use App\Models\Lead;
+use App\Models\LegalTask;
 use App\Models\MonthlyReelItem;
 use App\Models\MonthlyStorySlot;
 use App\Models\OpsActionItem;
 use App\Models\StaffComplaint;
 use App\Models\User;
+use App\Services\Ea\EaRosterAndKpiTelemetryService;
 use App\Services\Ea\GeminiLiveVoiceService;
 use App\Services\Ea\OpsTaskCreator;
 use App\Services\GeminiEaService;
@@ -86,11 +88,13 @@ class MeetStreamToolController extends Controller
         }
 
         $dateStr = $targetDate->toDateString();
+        $managers = app(EaRosterAndKpiTelemetryService::class)->activeBranchManagers($targetDate);
+
         $branches = [
             'old_airport' => [
                 'branch' => 'old_airport',
                 'branch_label' => 'Old Airport',
-                'manager' => 'Ahana',
+                'manager' => $managers['old_airport'],
                 'bookings_count' => 0,
                 'revenue_qar' => 0.0,
                 'paid_revenue_qar' => 0.0,
@@ -104,7 +108,7 @@ class MeetStreamToolController extends Controller
             'al_wakrah' => [
                 'branch' => 'al_wakrah',
                 'branch_label' => 'Al Wakrah',
-                'manager' => 'Rhea',
+                'manager' => $managers['al_wakrah'],
                 'bookings_count' => 0,
                 'revenue_qar' => 0.0,
                 'paid_revenue_qar' => 0.0,
@@ -312,19 +316,15 @@ class MeetStreamToolController extends Controller
         };
 
         $needle = strtolower($staffName);
+        $rosterService = app(EaRosterAndKpiTelemetryService::class);
+        $dbMember = $rosterService->findActiveMember($staffName, $now);
 
-        // 1. Reuse existing PII-scrubbed GeminiLiveVoiceService monthly KPI scorecard query
+        // 1. Reuse dynamic PII-scrubbed monthly KPI scorecard + role KPI structure
         $voiceKpiRes = $this->liveVoiceService->executeTool('get_staff_kpi_status', ['staff_name' => $staffName]);
-        $matchedScorecards = [];
-        foreach ((array) ($voiceKpiRes['staff_kpis'] ?? []) as $row) {
-            $hay = strtolower((string) ($row['name'] ?? '') . ' ' . (string) ($row['role'] ?? ''));
-            if (str_contains($hay, $needle)) {
-                $matchedScorecards[] = $row;
-            }
-        }
+        $matchedScorecards = array_values((array) ($voiceKpiRes['staff_kpis'] ?? []));
 
-        // 2. Compute exact period activity directly from real CRM tables
-        $periodMetrics = $this->computeRealPeriodMetricsForStaff($staffName, $needle, $windowStart, $windowEnd);
+        // 2. Compute exact period activity directly from real CRM tables using live DB roles & branch
+        $periodMetrics = $this->computeRealPeriodMetricsForStaff($staffName, $needle, $windowStart, $windowEnd, $dbMember);
 
         $hasActivityRecords = (bool) ($periodMetrics['has_records'] ?? false);
         $hasScorecardData = ! empty($matchedScorecards)
@@ -332,16 +332,26 @@ class MeetStreamToolController extends Controller
 
         $hasRecords = $hasActivityRecords || $hasScorecardData;
 
+        $kpiStructures = $dbMember['kpi_structures']
+            ?? ($matchedScorecards[0]['kpi_structure'] ?? []);
+
         return response()->json([
             'ok' => true,
             'tool' => 'get_staff_kpi',
-            'staff_name' => $staffName,
+            'staff_name' => $dbMember['name'] ?? $staffName,
             'period' => $period,
             'window' => [
                 'from' => $windowStart->toDateString(),
                 'to' => $windowEnd->toDateString(),
                 'timezone' => OpsAuditService::TIMEZONE,
             ],
+            'member_profile' => $dbMember ? [
+                'name' => $dbMember['name'],
+                'roles' => $dbMember['role_labels'],
+                'branch' => $dbMember['branch_label'],
+                'responsibilities' => $dbMember['responsibilities'],
+            ] : null,
+            'kpi_structure' => $kpiStructures,
             'has_records' => $hasRecords,
             'status_note' => $hasActivityRecords
                 ? 'Live CRM activity loaded.'
@@ -396,27 +406,57 @@ class MeetStreamToolController extends Controller
     }
 
     /**
-     * Compute real CRM period metrics per staff member with zero fabrication.
+     * Compute real CRM period metrics dynamically based on the member's live DB roles and branch,
+     * with safe fallback for canonical names in minimal unseeded test environments.
      *
+     * @param  array<string, mixed>|null  $dbMember
      * @return array{has_records: bool, metrics: array<string, mixed>}
      */
     protected function computeRealPeriodMetricsForStaff(
         string $staffName,
         string $needle,
         Carbon $windowStart,
-        Carbon $windowEnd
+        Carbon $windowEnd,
+        ?array $dbMember = null
     ): array {
         $startDate = $windowStart->toDateString();
         $endDate = $windowEnd->toDateString();
         $metrics = [];
         $recordCount = 0;
 
-        // Branch managers: Ahana (Old Airport) & Rhea (Al Wakrah)
-        if (str_contains($needle, 'ahana') || str_contains($needle, 'rhea')) {
-            $isWakrah = str_contains($needle, 'rhea');
-            $branchKey = $isWakrah ? 'al_wakrah' : 'old_airport';
-            $branchLabel = $isWakrah ? 'Al Wakrah' : 'Old Airport';
-            $metrics['role'] = "{$branchLabel} Branch Manager";
+        $roles = (array) ($dbMember['roles'] ?? []);
+        $branchKeyFromDb = (string) ($dbMember['branch_key'] ?? '');
+        $memberUserId = $dbMember['user_id'] ?? null;
+        $memberStaffId = $dbMember['staff_id'] ?? null;
+
+        // Infer roles only if no active DB user/staff record exists (e.g. minimal unit-test DB)
+        $isBranchManager = in_array('salon_manager', $roles, true)
+            || in_array('manager', $roles, true)
+            || (empty($roles) && (str_contains($needle, 'ahana') || str_contains($needle, 'rhea')));
+        $isChatAgent = in_array('agent', $roles, true)
+            || (empty($roles) && (str_contains($needle, 'zoya') || str_contains($needle, 'areeba')));
+        $isCoordinator = in_array('sales_coordinator', $roles, true)
+            || (empty($roles) && str_contains($needle, 'laden'));
+        $isPaidAds = in_array('marketing_specialist', $roles, true)
+            || (empty($roles) && str_contains($needle, 'ayan'));
+        $isContentEditor = in_array('social_media_editor', $roles, true)
+            || in_array('admin', $roles, true)
+            || (empty($roles) && str_contains($needle, 'afnan'));
+        $isSalonStaff = in_array('salon_staff', $roles, true) && ! $isBranchManager;
+        $isLegalTeam = in_array('legal_team', $roles, true);
+
+        if ($dbMember) {
+            $metrics['role'] = implode(' + ', (array) ($dbMember['role_labels'] ?? []));
+            $metrics['branch'] = $branchKeyFromDb !== '' ? $branchKeyFromDb : 'remote';
+        }
+
+        // Branch Managers (dynamically scoped to their DB branch)
+        if ($isBranchManager) {
+            $branchKey = in_array($branchKeyFromDb, ['old_airport', 'al_wakrah'], true)
+                ? $branchKeyFromDb
+                : (str_contains($needle, 'rhea') ? 'al_wakrah' : 'old_airport');
+            $branchLabel = $branchKey === 'al_wakrah' ? 'Al Wakrah' : 'Old Airport';
+            $metrics['role'] = $metrics['role'] ?? "{$branchLabel} Branch Manager";
             $metrics['branch'] = $branchKey;
 
             $bookings = 0;
@@ -482,12 +522,15 @@ class MeetStreamToolController extends Controller
             $recordCount += $bookings + $branchEvals + $openComplaints;
         }
 
-        // Chat Support Agents: Zoya & Areeba
-        if (str_contains($needle, 'zoya') || str_contains($needle, 'areeba')) {
-            $metrics['role'] = 'Chat Support Agent';
+        // Chat Support Agents (dynamically matched by user_id and name to handle multi-account/test aliases cleanly)
+        if ($isChatAgent) {
+            $metrics['role'] = $metrics['role'] ?? 'Chat Agent';
             $userIds = Schema::hasTable('users')
-                ? User::query()->whereRaw('LOWER(name) LIKE ?', ["%{$needle}%"])->pluck('id')->all()
+                ? User::query()->whereRaw('LOWER(name) LIKE ?', ["%{$needle}%"])->pluck('id')->map(fn ($id) => (int) $id)->all()
                 : [];
+            if ($memberUserId && ! in_array((int) $memberUserId, $userIds, true)) {
+                $userIds[] = (int) $memberUserId;
+            }
 
             $bookings = 0;
             $bookedRev = 0.0;
@@ -522,9 +565,9 @@ class MeetStreamToolController extends Controller
             $recordCount += $bookings + $openLeads + $bookedLeads;
         }
 
-        // Laden: Google Reviews & Marketing Coordinator (no manual lead tracking / no staff management)
-        if (str_contains($needle, 'laden')) {
-            $metrics['role'] = 'Google Reviews & Marketing Coordinator';
+        // Sales & Chat Coordinator / Google Reviews
+        if ($isCoordinator) {
+            $metrics['role'] = $metrics['role'] ?? 'Sales Coordinator';
             $complaintsInPeriod = 0;
             $resolvedComplaints = 0;
             if (Schema::hasTable('staff_complaints')) {
@@ -539,9 +582,9 @@ class MeetStreamToolController extends Controller
             $recordCount += $complaintsInPeriod;
         }
 
-        // Paid Ads: Ayan
-        if (str_contains($needle, 'ayan')) {
-            $metrics['role'] = 'Paid Ads Specialist';
+        // Paid Ads / Marketing Specialist
+        if ($isPaidAds) {
+            $metrics['role'] = $metrics['role'] ?? 'Marketing Specialist';
             $totalAdLeads = 0;
             $bookedAdLeads = 0;
             $attrRev = 0.0;
@@ -569,9 +612,9 @@ class MeetStreamToolController extends Controller
             $recordCount += $totalAdLeads;
         }
 
-        // Owner & Social Media Editor: Afnan (handles content/reels/stories)
-        if (str_contains($needle, 'afnan')) {
-            $metrics['role'] = 'Owner & Social Media Editor';
+        // Social Media Editor / Content Owner
+        if ($isContentEditor) {
+            $metrics['role'] = $metrics['role'] ?? 'Owner & Social Media Editor';
             $reelsDue = 0;
             $reelsPub = 0;
             $storiesDue = 0;
@@ -598,6 +641,47 @@ class MeetStreamToolController extends Controller
             $metrics['stories_published'] = $storiesPub;
             $metrics['content_execution_pct'] = $totalDue > 0 ? round(($totalPub / $totalDue) * 100, 1) : 0.0;
             $recordCount += $totalDue;
+        }
+
+        // Salon Floor Staff / Stylists (dynamic from `staff` table)
+        if ($isSalonStaff && $memberStaffId) {
+            $evals = Schema::hasTable('kpi_staff_evaluations')
+                ? KpiStaffEvaluation::query()
+                    ->where('staff_id', $memberStaffId)
+                    ->whereDate('evaluation_date', '>=', $startDate)
+                    ->whereDate('evaluation_date', '<=', $endDate)
+                    ->get(['overall_average'])
+                : collect();
+
+            $appts = Schema::hasTable('appointments')
+                ? Appointment::query()
+                    ->where('staff_id', $memberStaffId)
+                    ->where(function ($q) use ($startDate, $endDate) {
+                        $q->whereBetween('booking_date', [$startDate, $endDate])
+                            ->orWhereBetween('appointment_datetime', [$startDate . ' 00:00:00', $endDate . ' 23:59:59']);
+                    })
+                    ->whereNotIn('status', ['cancelled', 'no_show'])
+                    ->get(['price'])
+                : collect();
+
+            $metrics['stylist_appointments'] = $appts->count();
+            $metrics['stylist_service_revenue_qar'] = round((float) $appts->sum('price'), 2);
+            $metrics['evaluations_in_period'] = $evals->count();
+            $metrics['evaluation_avg'] = $evals->isNotEmpty() ? round((float) $evals->avg('overall_average'), 2) : null;
+            $recordCount += $appts->count() + $evals->count();
+        }
+
+        // Legal Team
+        if ($isLegalTeam && Schema::hasTable('legal_tasks')) {
+            $openLegal = LegalTask::query()->where('status', '!=', LegalTask::STATUS_COMPLETED)->count();
+            $overdueLegal = LegalTask::query()
+                ->where('status', '!=', LegalTask::STATUS_COMPLETED)
+                ->whereNotNull('deadline')
+                ->whereDate('deadline', '<', $endDate)
+                ->count();
+            $metrics['legal_tasks_open'] = $openLegal;
+            $metrics['legal_tasks_overdue'] = $overdueLegal;
+            $recordCount += $openLegal;
         }
 
         // Ops Tracker items owned by this person (applies to every team member)
