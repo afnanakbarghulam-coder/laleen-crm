@@ -364,7 +364,7 @@ class CommandCenterTest extends TestCase
             // 3. Warm human COO phrasing & Leila Hormozi COO Mental Models — zero robotic governance language
             $this->assertStringNotContainsString('Per our data governance rules', $sysPrompt);
             $this->assertStringContainsString("I don't have live access to that yet, and I won't promise a manual pull I can't automate", $sysPrompt);
-            $this->assertStringContainsString('LALEEN CRM OPERATIONAL BIBLE (v2026.12-v7)', $sysPrompt);
+            $this->assertStringContainsString('LALEEN CRM OPERATIONAL BIBLE (v2026.12-v8)', $sysPrompt);
             $this->assertStringContainsString('LEILA HORMOZI COO MENTAL MODELS:', $sysPrompt);
             $this->assertStringContainsString('4-Multiplier Decision Filter:', $sysPrompt);
             $this->assertStringContainsString('Diagnose via SOP → Skill → Will:', $sysPrompt);

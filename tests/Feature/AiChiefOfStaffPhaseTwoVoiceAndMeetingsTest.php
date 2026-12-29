@@ -2181,4 +2181,256 @@ class AiChiefOfStaffPhaseTwoVoiceAndMeetingsTest extends TestCase
         $this->assertStringNotContainsString('Graphic Posts', $editorStructureJson);
         $this->assertStringNotContainsString('Friday Drive Audits', $biblePrompt);
     }
+
+    /**
+     * Test 16: Unified KPI Cleanup, CRM EA Management Inbox Bible/Cron Sync, and Live Voice Full Parity.
+     */
+    public function test_unified_kpi_cleanup_crm_inbox_bible_sync_and_live_voice_full_parity(): void
+    {
+        $now = Carbon::create(2026, 12, 28, 15, 0, 0, 'Asia/Qatar'); // Monday 3:00 PM AST
+        Carbon::setTestNow($now);
+
+        // 1. Seed Afnan as `admin` WITHOUT `additional_roles` (tests production fallback fix!) + Laden + legacy DB users
+        $afnanNoAddRole = User::factory()->create([
+            'name' => 'Afnan Owner',
+            'email' => 'afnan.parity@laleen.qa',
+            'role' => 'admin',
+            'additional_roles' => null,
+            'is_active' => true,
+        ]);
+
+        $ladenUser = User::factory()->create([
+            'name' => 'Laden Coordinator',
+            'email' => 'laden.parity@laleen.qa',
+            'role' => 'sales_coordinator',
+            'is_active' => true,
+        ]);
+
+        // Legacy retired users still active in DB MUST be filtered out of Live Voice snapshot roster
+        foreach (['Arbab Legacy', 'Sana Former', 'Sundus Auditor', 'Faye OldMgr'] as $idx => $legacyName) {
+            User::factory()->create([
+                'name' => $legacyName,
+                'email' => "legacy{$idx}@laleen.qa",
+                'role' => 'ops_lead',
+                'is_active' => true,
+            ]);
+        }
+
+        // Seed Dual-Brand content so Afnan's 50/50 Editor Scorecard is live & non-zero (Salon 100% + Rituals 50% = 75.0)
+        MonthlyReelItem::create([
+            'brand' => ContentCalendarBrand::SALON,
+            'scheduled_date' => '2026-12-27',
+            'service_or_topic' => 'Salon Keratin Reel',
+            'status' => MonthlyReelItem::STATUS_PUBLISHED,
+            'published_at' => Carbon::create(2026, 12, 27, 14, 0, 0, 'Asia/Qatar'),
+        ]);
+        MonthlyReelItem::create([
+            'brand' => ContentCalendarBrand::RITUALS,
+            'scheduled_date' => '2026-12-26',
+            'service_or_topic' => 'Rituals Oil Reel 1',
+            'status' => MonthlyReelItem::STATUS_PUBLISHED,
+            'published_at' => Carbon::create(2026, 12, 26, 14, 0, 0, 'Asia/Karachi'),
+        ]);
+        MonthlyReelItem::create([
+            'brand' => ContentCalendarBrand::RITUALS,
+            'scheduled_date' => '2026-12-27',
+            'service_or_topic' => 'Rituals Oil Reel 2 (Overdue)',
+            'status' => MonthlyReelItem::STATUS_PENDING,
+        ]);
+
+        // Seed Laden's Ops Tracker tasks: 1 completed MTD + 1 open overdue -> 50% completion, 75% overdue compliance -> 62.5% overall
+        OpsActionItem::create([
+            'title' => 'Reply to 5-star Old Airport Google Reviews',
+            'scope' => 'CRM & General',
+            'priority' => 'normal',
+            'assigned_names' => ['Laden'],
+            'assigned_user_ids' => [$ladenUser->id],
+            'pending_with_name' => 'Laden',
+            'due_at' => $now->copy()->subDays(2),
+            'is_completed' => true,
+            'completed_at' => $now->copy()->subDays(2)->subHour(),
+            'completion_remarks' => 'Replied to all 6 reviews on Google Business Profile.',
+        ]);
+        OpsActionItem::create([
+            'title' => 'Follow up on 3-star Google Review recovery with Ahana',
+            'scope' => 'Old Airport',
+            'priority' => 'urgent',
+            'assigned_names' => ['Laden'],
+            'assigned_user_ids' => [$ladenUser->id],
+            'pending_with_name' => 'Laden',
+            'due_at' => $now->copy()->subHours(5),
+            'is_completed' => false,
+        ]);
+
+        // Seed Branch staff, 1 open Old Airport complaint, and 1 production + 1 test EA Management thread
+        $oaStylist = Staff::create([
+            'name' => 'Mariam Hair',
+            'branch' => 'old_airport',
+            'is_remote' => false,
+            'bookable' => true,
+        ]);
+        $complaint = \App\Models\StaffComplaint::create([
+            'complaint_date' => '2026-12-27',
+            'complaint_time' => '11:00:00',
+            'branch' => 'old_airport',
+            'customer_name' => 'Noor Client',
+            'customer_phone' => '+97455991122',
+            'category' => 'Service Quality',
+            'description' => 'Blowdry did not hold.',
+            'is_staff_mistake' => null,
+            'resolved_at' => null,
+        ]);
+        $complaint->staffMembers()->attach($oaStylist->id);
+
+        $prodThread = \App\Models\EaManagementThread::create([
+            'staff_user_id' => $ladenUser->id,
+            'category' => \App\Models\EaManagementThread::CATEGORY_OPS_TASK,
+            'title' => 'Overdue Google Review follow-up',
+            'status' => \App\Models\EaManagementThread::STATUS_ACTION_REQUIRED,
+            'priority' => \App\Models\EaManagementThread::PRIORITY_HIGH,
+            'due_at' => $now->copy()->addHours(2),
+            'is_test' => false,
+        ]);
+        \App\Models\EaManagementMessage::create([
+            'thread_id' => $prodThread->id,
+            'sender_type' => \App\Models\EaManagementMessage::SENDER_EA,
+            'body' => 'Laden, your Google Review task is 5h overdue — confirm exact ETA.',
+        ]);
+
+        \App\Models\EaManagementThread::create([
+            'staff_user_id' => $ladenUser->id,
+            'category' => \App\Models\EaManagementThread::CATEGORY_BLOCKER,
+            'title' => 'SIMULATOR TEST THREAD — MUST NEVER LEAK',
+            'status' => \App\Models\EaManagementThread::STATUS_ESCALATED,
+            'priority' => \App\Models\EaManagementThread::PRIORITY_CRITICAL,
+            'is_test' => true,
+        ]);
+
+        // --- ASSERT PART 1: KPI Retirements, Laden Ops 50/50 & Chat Agent QA Cleanup ---
+        $hubResp = $this->actingAs($afnanNoAddRole)
+            ->get(route('kpi.hub', ['month' => '2026-12']))
+            ->assertOk()
+            ->assertDontSee('data-select-owner="arbab"', false)
+            ->assertDontSee('data-select-owner="sundus"', false)
+            ->assertDontSee('data-select-owner="sana"', false)
+            ->assertDontSee('Branch Mystery Shopper Score');
+
+        $sc = $hubResp->viewData('scorecard');
+        $this->assertArrayNotHasKey('arbab', $sc);
+        $this->assertArrayNotHasKey('sundus', $sc);
+        $this->assertArrayNotHasKey('sana', $sc);
+
+        $this->assertSame(2, $sc['laden']['period_total_count']);
+        $this->assertSame(1, $sc['laden']['period_completed_count']);
+        $this->assertSame(1, $sc['laden']['open_ops_count']);
+        $this->assertSame(1, $sc['laden']['overdue_ops_count']);
+        $this->assertSame(50.0, (float) $sc['laden']['completion_pct']);
+        $this->assertSame(75.0, (float) $sc['laden']['overdue_compliance_pct']);
+        $this->assertSame(62.5, (float) $sc['laden']['overall_score_pct']);
+        $this->assertSame(0, $sc['laden']['passing_kpis_count']);
+        $this->assertSame(2, $sc['laden']['total_kpis_count']);
+
+        $rosterSvc = app(\App\Services\Ea\EaRosterAndKpiTelemetryService::class);
+        $agentCatalogJson = json_encode($rosterSvc->roleKpiStructure('agent'), JSON_UNESCAPED_SLASHES);
+        $this->assertStringNotContainsString('85% QA', $agentCatalogJson);
+        $this->assertStringNotContainsString('Chat QA', $agentCatalogJson);
+
+        // --- ASSERT PART 2: CrmOperationalBible & Console Schedule Switched to CRM EA Management Inbox ---
+        $bible = app(CrmOperationalBible::class);
+        $voiceBible = $bible->forVoicePrompt();
+        $routineBible = $bible->forRoutineClassificationPrompt();
+
+        $this->assertStringContainsString('CRM EA MANAGEMENT INBOX CADENCE', $voiceBible);
+        $this->assertStringContainsString('09:30 AST', $voiceBible);
+        $this->assertStringContainsString('15:00 AST', $voiceBible);
+        $this->assertStringContainsString('Hourly (09:00–22:00 AST)', $voiceBible);
+        $this->assertStringNotContainsString('HQ Topic Routing', $voiceBible);
+        $this->assertStringNotContainsString('Strike 1:', $voiceBible);
+        $this->assertStringNotContainsString('Strike 2', $voiceBible);
+        $this->assertStringNotContainsString('14:00 & 18:00', $voiceBible);
+        $this->assertStringNotContainsString('HQ Topics:', $routineBible);
+        $this->assertStringContainsString('ea_management_threads', $routineBible);
+
+        $consoleSrc = file_get_contents(base_path('routes/console.php')) ?: '';
+        $this->assertStringContainsString('ea:run-brief morning --owner-only', $consoleSrc);
+        $this->assertStringContainsString('ea:run-brief evening', $consoleSrc);
+        $this->assertStringNotContainsString("ea:run-brief nudge", $consoleSrc);
+
+        // --- ASSERT PART 3: Live Voice Full Parity ---
+        $voiceSvc = app(\App\Services\Ea\GeminiLiveVoiceService::class);
+        $declaredNames = array_column($voiceSvc->toolDeclarations(), 'name');
+        $this->assertSame([
+            'get_live_ops_audit',
+            'get_branch_pulse',
+            'get_staff_kpi_status',
+            'read_ops_actions',
+            'read_ea_management_threads',
+            'read_branch_complaints_and_evals',
+            'create_ops_action_item',
+        ], $declaredNames);
+
+        // Build call-start system instruction and inspect snapshot + Tool-First Rule + Afnan 50/50 + legacy filtering
+        $audit = app(\App\Services\OpsAuditService::class)->runFullAudit($now);
+        $sysInstruction = $voiceSvc->buildVoiceSystemInstruction($audit);
+
+        $this->assertStringContainsString('MANDATORY TOOL-FIRST RULE:', $sysInstruction);
+        $this->assertStringContainsString('"owner_editor_scorecard":', $sysInstruction);
+        $this->assertStringContainsString('"overall_score":75', $sysInstruction);
+        $this->assertStringContainsString('"grade_band":"Needs Improvement"', $sysInstruction);
+        $this->assertStringContainsString('"laleen_beauty_salon":', $sysInstruction);
+        $this->assertStringContainsString('"laleen_rituals":', $sysInstruction);
+
+        // Extract JSON snapshot portion to assert legacy retired names are stripped from `team_roster`
+        $snapPos = strpos($sysInstruction, '{"meta":');
+        $this->assertNotFalse($snapPos);
+        $snap = json_decode(substr($sysInstruction, $snapPos), true);
+        $this->assertIsArray($snap);
+        $rosterNames = array_column($snap['team_roster']['active_team'] ?? [], 'name');
+        foreach (['Arbab Legacy', 'Sana Former', 'Sundus Auditor', 'Faye OldMgr'] as $retired) {
+            $this->assertNotContains($retired, $rosterNames);
+        }
+        $this->assertSame(75.0, (float) $snap['owner_editor_scorecard']['overall_score']);
+        $this->assertSame(100.0, (float) $snap['owner_editor_scorecard']['laleen_beauty_salon']['execution_pct']);
+        $this->assertSame(50.0, (float) $snap['owner_editor_scorecard']['laleen_rituals']['execution_pct']);
+
+        // `extractKpiForCrmUser()` resolves Afnan's 50/50 Editor Scorecard even when `additional_roles` is NULL
+        $afnanKpiTool = $voiceSvc->executeTool('get_staff_kpi_status', ['staff_name' => 'Afnan Owner']);
+        $this->assertTrue($afnanKpiTool['ok']);
+        $this->assertCount(1, $afnanKpiTool['staff_kpis']);
+        $this->assertSame(75.0, (float) ($afnanKpiTool['staff_kpis'][0]['kpi']['overall_score'] ?? 0));
+        $this->assertSame(50.0, (float) ($afnanKpiTool['staff_kpis'][0]['content_execution_by_brand']['laleen_beauty_salon']['points'] ?? 0));
+        $this->assertSame(25.0, (float) ($afnanKpiTool['staff_kpis'][0]['content_execution_by_brand']['laleen_rituals']['points'] ?? 0));
+
+        // Enhanced `get_staff_kpi_status` for Laden returns ops_tasks_open & ops_tasks_overdue + open titles
+        $ladenKpiTool = $voiceSvc->executeTool('get_staff_kpi_status', ['staff_name' => 'Laden']);
+        $this->assertTrue($ladenKpiTool['ok']);
+        $this->assertSame(1, $ladenKpiTool['staff_kpis'][0]['ops_tasks_open']);
+        $this->assertSame(1, $ladenKpiTool['staff_kpis'][0]['ops_tasks_overdue']);
+        $this->assertSame(1, $ladenKpiTool['staff_kpis'][0]['ops_tasks_completed_mtd']);
+        $this->assertNotEmpty($ladenKpiTool['staff_kpis'][0]['open_ops_titles']);
+
+        // New tool: `read_ops_actions` answers "What is Laden working on right now?"
+        $opsRes = $voiceSvc->executeTool('read_ops_actions', ['assigned_to' => 'Laden', 'status' => 'open']);
+        $this->assertTrue($opsRes['ok']);
+        $this->assertSame(1, $opsRes['open_count']);
+        $this->assertSame(1, $opsRes['overdue_count']);
+        $this->assertSame('Follow up on 3-star Google Review recovery with Ahana', $opsRes['items'][0]['title']);
+
+        // New tool: `read_ea_management_threads` returns real production threads and excludes simulator test threads
+        $threadsRes = $voiceSvc->executeTool('read_ea_management_threads', ['status' => 'active']);
+        $this->assertTrue($threadsRes['ok']);
+        $this->assertSame(1, $threadsRes['counts_by_status']['action_required']);
+        $this->assertSame(0, $threadsRes['counts_by_status']['escalated']);
+        $this->assertCount(1, $threadsRes['threads']);
+        $this->assertSame('Overdue Google Review follow-up', $threadsRes['threads'][0]['title']);
+
+        // New tool: `read_branch_complaints_and_evals` returns open complaint age + missing weekly eval staff, zero phone leakage
+        $cmpEvalRes = $voiceSvc->executeTool('read_branch_complaints_and_evals', ['branch' => 'old_airport']);
+        $this->assertTrue($cmpEvalRes['ok']);
+        $oa = $cmpEvalRes['branches']['old_airport'];
+        $this->assertSame(1, $oa['complaints']['open_count']);
+        $this->assertGreaterThanOrEqual(24, $oa['complaints']['open_tickets'][0]['age_hours']);
+        $this->assertContains('Mariam Hair', $oa['weekly_staff_evaluations']['missing_staff_names']);
+        $this->assertStringNotContainsString('55991122', json_encode($cmpEvalRes));
+    }
 }

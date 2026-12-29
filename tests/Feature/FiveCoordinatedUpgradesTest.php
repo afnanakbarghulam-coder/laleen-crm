@@ -158,33 +158,22 @@ class FiveCoordinatedUpgradesTest extends TestCase
             'created_by' => $this->admin->id,
         ]);
 
-        // 2026-11-01 to 2026-11-25 has 4 Mondays (Nov 2, 9, 16, 23) -> 4 * 3 = 12 MTD target per branch
+        // Organized /kpis hub renders Admin & Managers (2 active branch managers; retired Sundus excluded), Remote Team, and Salon Staff
         $hubResp = $this->actingAs($this->admin)->get(route('kpi.hub', ['month' => '2026-11']))->assertOk();
         $hubResp->assertSee('Admin &amp; Managers', false);
+        $hubResp->assertSee('2 members');
         $hubResp->assertSee('Remote Team');
         $hubResp->assertSee('Salon Staff');
         $hubResp->assertSee('<optgroup label="Admin &amp; Managers">', false);
         $hubResp->assertSee('<optgroup label="Remote Team">', false);
-        $hubResp->assertSee('Sundus');
-        $hubResp->assertSee('Old Airport: 2/12 (2/3 wk)');
-        $hubResp->assertSee('Al Wakrah: 1/12 (1/3 wk)');
+        $hubResp->assertDontSee('data-select-owner="sundus"', false);
         $hubResp->assertSee('Nadia Stylist');
         $hubResp->assertSee('Lina Stylist');
 
-        // Verify exact 1-to-1 sync on Sundus's /my-profile?tab=performance
-        $portalResp = $this->actingAs($sundusUser)
-            ->get(route('portal.profile', ['tab' => 'performance', 'month' => '2026-11']))
-            ->assertOk();
-
-        $portalScorecard = $portalResp->viewData('performanceScorecard');
-        $this->assertNotNull($portalScorecard);
-        $this->assertSame('sundus', $portalScorecard['owner_key']);
-        $this->assertSame('2', $portalScorecard['cards'][0]['hero_main']); // Old Airport MTD = 2 (NOT 3!)
-        $this->assertSame('1', $portalScorecard['cards'][1]['hero_main']); // Al Wakrah MTD = 1
-        $portalResp->assertSee('Old Airport Branch Evaluations');
-        $portalResp->assertSee('Al Wakrah Branch Evaluations');
-        $portalResp->assertSee('2/3 This Week');
-        $portalResp->assertSee('1/3 This Week');
+        $sc = $hubResp->viewData('scorecard');
+        $this->assertArrayNotHasKey('sundus', $sc);
+        $this->assertArrayNotHasKey('arbab', $sc);
+        $this->assertArrayNotHasKey('sana', $sc);
     }
 
     public function test_kpis_dashboard_renders_active_salon_staff_with_real_evaluations_and_complaints_columns(): void

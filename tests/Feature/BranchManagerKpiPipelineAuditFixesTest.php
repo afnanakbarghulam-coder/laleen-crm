@@ -113,21 +113,21 @@ class BranchManagerKpiPipelineAuditFixesTest extends TestCase
         $this->seedStaffEvaluation($oaStylist, $this->ahana, 'old_airport', '2026-11-02');
         $this->seedStaffEvaluation($oaStylist, $this->ahana, 'old_airport', '2026-11-09');
 
-        // 1. 0 Mystery Shopper evaluations MTD -> 0.0% FAIL, Overall = 50.0% when Card 1 is 100.0%
+        // 1. 0 Mystery Shopper evaluations MTD MUST NOT drag Branch Manager score down:
+        //    Branch Mystery Shopper is retired from active % scoring -> 2/2 KPIs PASSING (100.0%)!
         $hubRes = $this->actingAs($this->admin)->get(route('kpi.hub', ['month' => '2026-11']));
         $hubRes->assertOk();
         $ahanaCard = $hubRes->viewData('scorecard')['ahana'];
 
         $this->assertSame(100.0, (float) $ahanaCard['eval_compliance_pct']);
         $this->assertTrue($ahanaCard['eval_compliance_passing']);
-        $this->assertSame(0, $ahanaCard['audits_count_mtd']);
-        $this->assertSame(0.0, (float) $ahanaCard['mystery_shopper_avg_pct']);
-        $this->assertSame(0.0, (float) $ahanaCard['mystery_shopper_attainment_pct']);
-        $this->assertFalse($ahanaCard['mystery_shopper_passing']);
+        $this->assertArrayNotHasKey('mystery_shopper_avg_pct', $ahanaCard);
+        $this->assertArrayNotHasKey('mystery_shopper_passing', $ahanaCard);
         $this->assertSame(100.0, (float) $ahanaCard['complaint_sla_pct']);
         $this->assertTrue($ahanaCard['complaint_passing']);
-        $this->assertSame(3, $ahanaCard['total_kpis_count']);
-        $this->assertSame(round((100.0 + 0.0 + 100.0) / 3, 1), (float) $ahanaCard['overall_score_pct']);
+        $this->assertSame(2, $ahanaCard['total_kpis_count']);
+        $this->assertSame(2, $ahanaCard['passing_kpis_count']);
+        $this->assertSame(100.0, (float) $ahanaCard['overall_score_pct']);
 
         // 2. Admin creates & updates a Mystery Shopper evaluation -> created_by and updated_by recorded
         $storePayload = [
@@ -479,8 +479,7 @@ class BranchManagerKpiPipelineAuditFixesTest extends TestCase
 
         $this->assertStringContainsString(e(route('kpi.evaluations.index', ['branch' => 'old_airport', 'month' => '2026-11'])), $hubHtml);
         $this->assertStringContainsString(e(route('kpi.evaluations.index', ['branch' => 'wakrah', 'month' => '2026-11'])), $hubHtml);
-        $this->assertStringContainsString(e(route('kpi.branch-evaluation.index', ['branch' => 'old_airport', 'month' => '2026-11'])), $hubHtml);
-        $this->assertStringContainsString(e(route('kpi.branch-evaluation.index', ['branch' => 'wakrah', 'month' => '2026-11'])), $hubHtml);
+        $this->assertStringNotContainsString('Branch Mystery Shopper Score', $hubHtml);
         $this->assertStringContainsString('1/2 Evaluated</span> &bull; 2 Mons MTD (100% Target)', $hubHtml);
         $this->assertStringContainsString('<span>85% Target</span>', $hubHtml);
 

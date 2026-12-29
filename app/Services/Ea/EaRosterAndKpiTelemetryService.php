@@ -29,6 +29,35 @@ use Illuminate\Support\Facades\Schema;
 class EaRosterAndKpiTelemetryService
 {
     /**
+     * Retired / legacy staff names excluded from dynamic active EA roster summaries.
+     *
+     * @var list<string>
+     */
+    public const LEGACY_RETIRED_NAMES = [
+        'arbab',
+        'sana',
+        'sundus',
+        'sundas',
+        'faye',
+    ];
+
+    public static function isLegacyRetiredName(string $name): bool
+    {
+        $clean = strtolower(trim($name));
+        if ($clean === '') {
+            return false;
+        }
+
+        foreach (self::LEGACY_RETIRED_NAMES as $legacy) {
+            if (preg_match('/\b' . preg_quote($legacy, '/') . '\b/i', $clean) === 1) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * Sensitive keys scrubbed defensively from every payload.
      *
      * @var list<string>
@@ -124,6 +153,9 @@ class EaRosterAndKpiTelemetryService
                 ->get($columns);
 
             foreach ($users as $user) {
+                if (self::isLegacyRetiredName((string) $user->name)) {
+                    continue;
+                }
                 $roles = $user->allRoles();
                 if (empty($roles)) {
                     $fallbackRole = User::normalizeRoleSlug((string) $user->role);
@@ -594,14 +626,11 @@ class EaRosterAndKpiTelemetryService
     protected function buildRoleKpiCatalog(): array
     {
         $agentDaily = StaffKpiScorecardService::AGENT_DAILY_BOOKING_QUOTA;
-        $teamDaily = StaffKpiScorecardService::LADEN_DAILY_BOOKING_QUOTA;
-        $chatQa = (int) round(StaffKpiScorecardService::LADEN_CHAT_EVAL_TARGET_PCT);
-        $leadConv = (int) round(StaffKpiScorecardService::LADEN_LEAD_CONVERSION_TARGET_PCT);
+        $ladenOpsTarget = (int) round(StaffKpiScorecardService::LADEN_OPS_COMPLETION_TARGET_PCT);
         $complaintSla = StaffKpiScorecardService::LADEN_COMPLAINT_SLA_HOURS;
         $branchAd = number_format(StaffKpiScorecardService::AYAN_BRANCH_AD_REVENUE_TARGET_QAR, 0);
         $combinedAd = number_format(StaffKpiScorecardService::AYAN_COMBINED_AD_REVENUE_TARGET_QAR, 0);
         $adConv = (int) round(StaffKpiScorecardService::AYAN_AD_CONVERSION_TARGET_PCT);
-        $mystery = (int) round(StaffKpiScorecardService::BRANCH_MYSTERY_SHOPPER_TARGET_PCT);
         $stock = (int) round(StaffKpiScorecardService::BRANCH_STOCK_HEALTH_TARGET_PCT);
         $evalTarget = (int) round(StaffKpiScorecardService::BRANCH_STAFF_EVAL_COMPLIANCE_TARGET_PCT);
         $upsell = number_format((float) StaffSalesAnalytics::DEFAULT_MONTHLY_TARGET, 0);
@@ -631,28 +660,25 @@ class EaRosterAndKpiTelemetryService
             'salon_manager' => [
                 'role' => 'salon_manager',
                 'label' => 'Salon Manager',
-                'responsibilities' => 'Branch-isolated floor operations, POS paid checkout logging, Blind EOD Close, Monday staff evaluations, complaints recovery, stock control, stylist upsell coaching.',
-                'scoring_formula' => 'Equal average of active branch pillars (4 x 25% when stock tracked; 3 x 33.3% otherwise).',
+                'responsibilities' => 'Branch-isolated floor operations, POS paid checkout logging, Blind EOD Close, Monday staff evaluations, branch complaints recovery, stock control, stylist upsell coaching.',
+                'scoring_formula' => 'Equal average of active branch pillars (3 x 33.3% when stock tracked: Monday Staff Evaluations + Branch Complaints SLA + Branch Stock Health; 2 x 50% otherwise).',
                 'pass_rule' => 'All active branch pillars passing (0 below-floor KPIs).',
                 'metrics' => [
-                    ['name' => 'Monday Staff Evaluations', 'target' => "{$evalTarget}% of branch roster", 'frequency' => 'Weekly (Mon–Tue; locks Wed 00:00 AST)', 'weight' => '25%', 'pass_rule' => 'completed >= expected (Mon–Tue grace for active week)'],
-                    ['name' => 'Branch Mystery Shopper', 'target' => ">= {$mystery}% avg (27-pt audit)", 'frequency' => 'Weekly / MTD', 'weight' => '25%', 'pass_rule' => "audits > 0 and avg >= {$mystery}%"],
-                    ['name' => 'Branch Complaints SLA', 'target' => "<= {$complaintSla}h & 0 open", 'frequency' => 'Continuous / MTD', 'weight' => '25%', 'pass_rule' => "0 open tickets (even 1 open fails) & 100% resolved <= {$complaintSla}h"],
-                    ['name' => 'Branch Stock Health', 'target' => ">= {$stock}% above par", 'frequency' => 'Weekly / MTD', 'weight' => '25% (when stock tracked)', 'pass_rule' => "stock_health_pct >= {$stock}%"],
+                    ['name' => 'Monday Staff Evaluations', 'target' => "{$evalTarget}% of branch roster", 'frequency' => 'Weekly (Mon–Tue; locks Wed 00:00 AST)', 'weight' => '33.3% (50% if no stock)', 'pass_rule' => 'completed >= expected (Mon–Tue grace for active week)'],
+                    ['name' => 'Branch Complaints SLA', 'target' => "<= {$complaintSla}h & 0 open", 'frequency' => 'Continuous / MTD', 'weight' => '33.3% (50% if no stock)', 'pass_rule' => "0 open tickets (even 1 open fails) & 100% resolved <= {$complaintSla}h"],
+                    ['name' => 'Branch Stock Health', 'target' => ">= {$stock}% above par", 'frequency' => 'Weekly / MTD', 'weight' => '33.3% (when stock tracked)', 'pass_rule' => "stock_health_pct >= {$stock}%"],
                     ['name' => 'Daily POS & Stylist Upsells', 'target' => "0 unpaid gaps; {$upsell} QAR/stylist/mo", 'frequency' => 'Daily / Monthly', 'weight' => 'Floor standard', 'pass_rule' => 'POS logged before Blind EOD Close'],
                 ],
             ],
             'sales_coordinator' => [
                 'role' => 'sales_coordinator',
-                'label' => 'Sales & Chat Coordinator / Google Reviews',
-                'responsibilities' => 'Google Reviews & marketing coordination only (does NOT manage staff or manual lead tracking; lead & KPI tracking is automated in Laleen-CRM).',
-                'scoring_formula' => 'Equal 4-pillar average (25% each: Bookings + Chat QA + Lead Conversion + Complaints SLA).',
-                'pass_rule' => '4/4 pillars passing.',
+                'label' => 'Sales Coordinator / Google Reviews',
+                'responsibilities' => 'Google Reviews & marketing coordination via assigned Ops Tracker action items (does NOT manage chat agents, branch complaints, or manual lead tracking; lead & KPI tracking is automated in Laleen-CRM).',
+                'scoring_formula' => "50/50 average of MTD Ops Task Completion % (>= {$ladenOpsTarget}%) + Overdue Ops Compliance % (0 overdue, -25% each; neutral 100% completion when 0 due).",
+                'pass_rule' => "MTD Ops Task Completion >= {$ladenOpsTarget}% AND 0 overdue Ops tasks.",
                 'metrics' => [
-                    ['name' => 'Team Booking Pulse', 'target' => "{$teamDaily}/day ({$teamDaily} x days_elapsed MTD)", 'frequency' => 'Daily / MTD', 'weight' => '25%', 'pass_rule' => 'mtd_bookings >= mtd_target'],
-                    ['name' => 'Agent Chat QA', 'target' => ">= {$chatQa}% avg", 'frequency' => 'Weekly / MTD', 'weight' => '25%', 'pass_rule' => "evals > 0 and avg >= {$chatQa}%"],
-                    ['name' => 'Lead Conversion Rate', 'target' => ">= {$leadConv}% booked", 'frequency' => 'MTD', 'weight' => '25%', 'pass_rule' => "leads > 0 and conversion >= {$leadConv}%"],
-                    ['name' => 'Complaints & Review SLA', 'target' => "<= {$complaintSla}h company-wide", 'frequency' => 'Continuous / MTD', 'weight' => '25%', 'pass_rule' => "0 unresolved > {$complaintSla}h or carried-over open"],
+                    ['name' => 'MTD Ops Task Completion', 'target' => ">= {$ladenOpsTarget}% of assigned Ops tasks (Google Reviews & coordination)", 'frequency' => 'MTD', 'weight' => '50%', 'pass_rule' => "completion_pct >= {$ladenOpsTarget}% (or 0 due)"],
+                    ['name' => 'Overdue Ops Compliance', 'target' => '0 overdue assigned Ops tasks (-25% each)', 'frequency' => 'Continuous', 'weight' => '50%', 'pass_rule' => 'overdue_ops_count === 0'],
                 ],
             ],
             'agent' => [
@@ -663,7 +689,7 @@ class EaRosterAndKpiTelemetryService
                 'pass_rule' => "mtd_bookings >= {$agentDaily} x days_elapsed (12 AM–12 AM AST creation date, max 1 booking/client/day).",
                 'metrics' => [
                     ['name' => 'Confirmed Bookings Quota', 'target' => "{$agentDaily}/day ({$agentDaily} x days_elapsed MTD)", 'frequency' => 'Daily / MTD', 'weight' => '100%', 'pass_rule' => 'mtd_bookings >= mtd_target (own Booking Agent name)'],
-                    ['name' => 'Lead Follow-Up & Chat QA', 'target' => "<5 min reply, 0 overdue/>24h stalled, >= {$chatQa}% QA", 'frequency' => 'Daily', 'weight' => 'SLA guardrail', 'pass_rule' => 'Zero overdue follow-ups'],
+                    ['name' => 'Lead Follow-Up & Speed SLA', 'target' => '<5 min reply, 0 overdue / >24h stalled leads', 'frequency' => 'Daily', 'weight' => 'SLA guardrail', 'pass_rule' => 'Zero overdue follow-ups'],
                 ],
             ],
             'marketing_specialist' => [
@@ -791,7 +817,11 @@ class EaRosterAndKpiTelemetryService
             return [];
         }
 
-        if (in_array('social_media_editor', $roles, true) || in_array('social_media_agent', $roles, true)) {
+        if (
+            in_array('social_media_editor', $roles, true)
+            || in_array('social_media_agent', $roles, true)
+            || (in_array('admin', $roles, true) && (str_contains(strtolower((string) ($userInfo['name'] ?? '')), 'afnan') || empty($scorecard['social_media_list'])))
+        ) {
             foreach ((array) ($scorecard['social_media_list'] ?? []) as $row) {
                 if ((int) ($row['user_id'] ?? 0) === $userId) {
                     return (array) $row;
@@ -867,6 +897,9 @@ class EaRosterAndKpiTelemetryService
      */
     protected function fallbackScorecardEntryForUnseededTest(string $needle, array $scorecard, array $audit): ?array
     {
+        $editorMonth = (string) ($scorecard['month'] ?? now(OpsAuditService::TIMEZONE)->format('Y-m'));
+        $afnanEditorScorecard = app(SocialMediaKpiScoreService::class)->buildEditorScorecard($editorMonth);
+
         $map = [
             'ahana' => ['name' => 'Ahana', 'role' => 'Salon Manager', 'roles' => ['salon_manager'], 'branch' => 'Old Airport', 'data' => $scorecard['ahana'] ?? []],
             'rhea' => ['name' => 'Rhea', 'role' => 'Salon Manager', 'roles' => ['salon_manager'], 'branch' => 'Al Wakrah', 'data' => $scorecard['rhea'] ?? []],
@@ -874,7 +907,7 @@ class EaRosterAndKpiTelemetryService
             'areeba' => ['name' => 'Areeba', 'role' => 'Chat Agent', 'roles' => ['agent'], 'branch' => 'Remote', 'data' => $scorecard['areeba'] ?? []],
             'laden' => ['name' => 'Laden', 'role' => 'Sales Coordinator', 'roles' => ['sales_coordinator'], 'branch' => 'Remote', 'data' => $scorecard['laden'] ?? []],
             'ayan' => ['name' => 'Ayan', 'role' => 'Marketing Specialist', 'roles' => ['marketing_specialist'], 'branch' => 'Remote', 'data' => $scorecard['ayan'] ?? []],
-            'afnan' => ['name' => 'Afnan', 'role' => 'Admin + Social Media Editor', 'roles' => ['admin', 'social_media_editor'], 'branch' => 'Remote', 'data' => $scorecard['sana'] ?? []],
+            'afnan' => ['name' => 'Afnan', 'role' => 'Admin + Social Media Editor', 'roles' => ['admin', 'social_media_editor'], 'branch' => 'Remote', 'data' => $afnanEditorScorecard],
         ];
 
         foreach ($map as $key => $cfg) {
@@ -891,7 +924,7 @@ class EaRosterAndKpiTelemetryService
                 if ($key === 'afnan') {
                     $out['monthly_content_execution'] = $audit['content_and_offers']['content_execution'] ?? [];
                     $out['content_execution_by_brand'] = $this->buildBrandEditorBreakdown(
-                        app(SocialMediaKpiScoreService::class)->buildEditorScorecard((string) ($scorecard['month'] ?? now(OpsAuditService::TIMEZONE)->format('Y-m'))),
+                        $afnanEditorScorecard,
                         $audit
                     );
                 }

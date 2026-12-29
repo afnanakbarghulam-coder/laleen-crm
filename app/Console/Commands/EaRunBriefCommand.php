@@ -9,14 +9,16 @@ class EaRunBriefCommand extends Command
 {
     protected $signature = 'ea:run-brief
         {type=morning : Brief cycle to execute: morning | evening | nudge}
-        {--dry-run : Generate audit & preview without sending Telegram messages}';
+        {--dry-run : Generate audit & preview without sending Telegram messages}
+        {--owner-only : Deliver Owner DM brief only and skip legacy HQ topic kickoffs}';
 
-    protected $description = 'Run scheduled AI Chief of Staff briefs (morning/evening) or 2-strike accountability nudges.';
+    protected $description = 'Run scheduled AI Chief of Staff Owner DM briefs (morning/evening) or manual legacy nudge check.';
 
     public function handle(AiEaBriefingService $briefingService): int
     {
         $type = strtolower(trim((string) $this->argument('type')));
         $dryRun = (bool) $this->option('dry-run');
+        $ownerOnly = (bool) $this->option('owner-only');
 
         if (! in_array($type, ['morning', 'evening', 'nudge'], true)) {
             $this->error("Invalid brief type '{$type}'. Expected: morning, evening, or nudge.");
@@ -25,8 +27,8 @@ class EaRunBriefCommand extends Command
         }
 
         if ($type === 'morning') {
-            $res = $briefingService->runMorningBrief(dryRun: $dryRun);
-            $this->info('Morning Brief completed [' . ($dryRun ? 'DRY RUN' : 'LIVE') . '] — Model: ' . $res['model_used']);
+            $res = $briefingService->runMorningBrief(dryRun: $dryRun, ownerOnly: $ownerOnly);
+            $this->info('Morning Brief completed [' . ($dryRun ? 'DRY RUN' : 'LIVE') . ($ownerOnly ? ' · OWNER ONLY' : '') . '] — Model: ' . $res['model_used']);
             $this->line('Owner sent: ' . ($res['owner_sent'] ? 'yes' : 'no') . ' | Tokens: ' . $res['tokens_in'] . ' in / ' . $res['tokens_out'] . ' out');
 
             return self::SUCCESS;

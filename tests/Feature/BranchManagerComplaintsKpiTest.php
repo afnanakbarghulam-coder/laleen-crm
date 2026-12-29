@@ -122,23 +122,23 @@ class BranchManagerComplaintsKpiTest extends TestCase
     {
         $month = '2026-12';
 
-        // 0. Clean state (0 complaints in both branches) -> both managers show 3 / 3 KPIs PASSING, 100% · 0 Open
+        // 0. Clean state (0 complaints in both branches) -> both managers show 2 / 2 KPIs PASSING (Staff Evals + Complaints; Mystery Shopper retired), 100% · 0 Open
         $cleanResp = $this->actingAs($this->admin)
             ->get(route('kpi.hub', ['month' => $month]))
             ->assertOk()
-            ->assertSee('3 / 3 KPIs PASSING')
+            ->assertSee('2 / 2 KPIs PASSING')
             ->assertSee('0 Open Complaints')
             ->assertSee('Branch Complaints');
 
         $cleanSc = $cleanResp->viewData('scorecard');
-        $this->assertSame(3, $cleanSc['ahana']['total_kpis_count']);
-        $this->assertSame(3, $cleanSc['ahana']['passing_kpis_count']);
+        $this->assertSame(2, $cleanSc['ahana']['total_kpis_count']);
+        $this->assertSame(2, $cleanSc['ahana']['passing_kpis_count']);
         $this->assertSame(100.0, (float) $cleanSc['ahana']['complaint_sla_pct']);
         $this->assertTrue($cleanSc['ahana']['complaint_passing']);
         $this->assertSame(100.0, (float) $cleanSc['ahana']['overall_score_pct']);
 
-        $this->assertSame(3, $cleanSc['rhea']['total_kpis_count']);
-        $this->assertSame(3, $cleanSc['rhea']['passing_kpis_count']);
+        $this->assertSame(2, $cleanSc['rhea']['total_kpis_count']);
+        $this->assertSame(2, $cleanSc['rhea']['passing_kpis_count']);
         $this->assertSame(100.0, (float) $cleanSc['rhea']['complaint_sla_pct']);
         $this->assertTrue($cleanSc['rhea']['complaint_passing']);
         $this->assertSame(100.0, (float) $cleanSc['rhea']['overall_score_pct']);
@@ -160,22 +160,22 @@ class BranchManagerComplaintsKpiTest extends TestCase
         $res = $this->actingAs($this->admin)
             ->get(route('kpi.hub', ['month' => $month]))
             ->assertOk()
-            ->assertSee('2 / 3 KPIs PASSING')
-            ->assertSee('3 / 3 KPIs PASSING')
+            ->assertSee('1 / 2 KPIs PASSING')
+            ->assertSee('2 / 2 KPIs PASSING')
             ->assertSee('1 Open Complaint')
             ->assertSee('0 Open Complaints');
 
         $sc = $res->viewData('scorecard');
         $vms = $res->viewData('scorecardViewModels');
 
-        // Ahana (Old Airport) is penalized: 0% Branch Complaints SLA, 2/3 passing, 66.7% overall
+        // Ahana (Old Airport) is penalized: 0% Branch Complaints SLA, 1/2 passing, 50.0% overall
         $this->assertSame(1, $sc['ahana']['total_complaints_count']);
         $this->assertSame(1, $sc['ahana']['open_complaints_count']);
         $this->assertSame(0.0, (float) $sc['ahana']['complaint_sla_pct']);
         $this->assertFalse($sc['ahana']['complaint_passing']);
-        $this->assertSame(2, $sc['ahana']['passing_kpis_count']);
-        $this->assertSame(3, $sc['ahana']['total_kpis_count']);
-        $this->assertSame(66.7, (float) $sc['ahana']['overall_score_pct']);
+        $this->assertSame(1, $sc['ahana']['passing_kpis_count']);
+        $this->assertSame(2, $sc['ahana']['total_kpis_count']);
+        $this->assertSame(50.0, (float) $sc['ahana']['overall_score_pct']);
         $this->assertContains('Branch Complaints', array_column($vms['ahana']['cards'], 'label'));
 
         // Rhea (Wakrah) is 100% UNAFFECTED by Old Airport's complaint!
@@ -183,14 +183,12 @@ class BranchManagerComplaintsKpiTest extends TestCase
         $this->assertSame(0, $sc['rhea']['open_complaints_count']);
         $this->assertSame(100.0, (float) $sc['rhea']['complaint_sla_pct']);
         $this->assertTrue($sc['rhea']['complaint_passing']);
-        $this->assertSame(3, $sc['rhea']['passing_kpis_count']);
-        $this->assertSame(3, $sc['rhea']['total_kpis_count']);
+        $this->assertSame(2, $sc['rhea']['passing_kpis_count']);
+        $this->assertSame(2, $sc['rhea']['total_kpis_count']);
         $this->assertSame(100.0, (float) $sc['rhea']['overall_score_pct']);
 
-        // Ops Lead Isolation: Branch Managers MUST NOT appear inside Ops Lead's Remote Teams roll-up
-        $arbabTeamKeys = array_column($sc['arbab']['remote_teams'], 'owner_key');
-        $this->assertNotContains('ahana', $arbabTeamKeys);
-        $this->assertNotContains('rhea', $arbabTeamKeys);
+        // Legacy Arbab Ops Lead scorecard is retired from /kpis executive scorecard
+        $this->assertArrayNotHasKey('arbab', $sc);
 
         // Filtered Complaints page respects complaints_branch strictly
         $this->actingAs($this->admin)
@@ -267,14 +265,14 @@ class BranchManagerComplaintsKpiTest extends TestCase
         $this->assertSame(1, $rheaFail['open_complaints_count']);
         $this->assertSame(50.0, (float) $rheaFail['complaint_sla_pct']);
         $this->assertFalse($rheaFail['complaint_passing']);
-        $this->assertSame(2, $rheaFail['passing_kpis_count']);
-        $this->assertSame(3, $rheaFail['total_kpis_count']);
-        $this->assertSame(round((100.0 + 100.0 + 50.0) / 3, 1), (float) $rheaFail['overall_score_pct']);
+        $this->assertSame(1, $rheaFail['passing_kpis_count']);
+        $this->assertSame(2, $rheaFail['total_kpis_count']);
+        $this->assertSame(round((100.0 + 50.0) / 2, 1), (float) $rheaFail['overall_score_pct']);
 
         // Ahana stays 100% clean
         $this->assertSame(0, $scFail['ahana']['total_complaints_count']);
         $this->assertTrue($scFail['ahana']['complaint_passing']);
-        $this->assertSame(3, $scFail['ahana']['passing_kpis_count']);
+        $this->assertSame(2, $scFail['ahana']['passing_kpis_count']);
 
         // Verify Rhea's Staff Portal (`/my-profile?tab=performance`) matches 1-to-1
         $portalFail = $this->actingAs($this->rheaUser)
@@ -282,13 +280,13 @@ class BranchManagerComplaintsKpiTest extends TestCase
             ->assertOk()
             ->assertSee('Branch Complaints')
             ->assertSee('1 Open (1 carried over)')
-            ->assertSee('2/3 Passing')
+            ->assertSee('1/2 Passing')
             ->assertSee(route('staffs.index', [
                 'tab' => 'complaints',
                 'complaints_branch' => 'wakrah',
                 'complaints_to' => '2026-12-10',
             ]));
-        $this->assertCount(4, $portalFail->viewData('performanceScorecard')['cards']);
+        $this->assertCount(3, $portalFail->viewData('performanceScorecard')['cards']);
 
         // Verify Home Dashboard (`/`) reflects Wakrah carried-over complaint on Rhea's card and NOT on Ahana's
         $dashFail = $this->actingAs($this->admin)->get(route('dashboard'))->assertOk();
@@ -333,8 +331,8 @@ class BranchManagerComplaintsKpiTest extends TestCase
         $this->assertSame(2, $rheaPass['resolved_within_48h_count']);
         $this->assertSame(100.0, (float) $rheaPass['complaint_sla_pct']);
         $this->assertTrue($rheaPass['complaint_passing']);
-        $this->assertSame(3, $rheaPass['passing_kpis_count']);
-        $this->assertSame(3, $rheaPass['total_kpis_count']);
+        $this->assertSame(2, $rheaPass['passing_kpis_count']);
+        $this->assertSame(2, $rheaPass['total_kpis_count']);
         $this->assertSame(100.0, (float) $rheaPass['overall_score_pct']);
     }
 }

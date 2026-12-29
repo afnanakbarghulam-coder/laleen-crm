@@ -14,19 +14,11 @@ Artisan::command('inspire', function () {
 // anything just browsing (customer profile, reports) between visits.
 Schedule::command('packages:expire')->daily();
 
-// AI Chief of Staff (@Laleen_bot) — Doha Time (Asia/Qatar) Operational Cadence
-Schedule::command('ea:run-brief morning')
+// AI Chief of Staff (@Laleen_bot) — Doha Time (Asia/Qatar) Owner DM Executive Briefs
+// Legacy Telegram HQ topic kickoffs and 14:00/18:00 topic nudge cycles are disabled so they do
+// not duplicate the CRM EA Management Inbox (`ea:management`) below.
+Schedule::command('ea:run-brief morning --owner-only')
     ->dailyAt('09:00')
-    ->timezone('Asia/Qatar')
-    ->withoutOverlapping();
-
-Schedule::command('ea:run-brief nudge')
-    ->dailyAt('14:00')
-    ->timezone('Asia/Qatar')
-    ->withoutOverlapping();
-
-Schedule::command('ea:run-brief nudge')
-    ->dailyAt('18:00')
     ->timezone('Asia/Qatar')
     ->withoutOverlapping();
 

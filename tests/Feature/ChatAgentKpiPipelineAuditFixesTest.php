@@ -254,8 +254,6 @@ class ChatAgentKpiPipelineAuditFixesTest extends TestCase
             $this->assertSame(1, $scorecard['areeba']['mtd_bookings']);
             $this->assertSame(1, $scorecard['zoya']['today_bookings']);
             $this->assertSame(1, $scorecard['zoya']['mtd_bookings']);
-            $this->assertSame(2, $scorecard['laden']['today_bookings_count']);
-            $this->assertSame(2, $scorecard['laden']['mtd_bookings_count']);
 
             $liveCards = collect(KpiAgentTargetReport::liveAgentScorecards('2026-11'))->keyBy('id');
             $this->assertSame(1, $liveCards[$this->areeba->id]['today_bookings']);
@@ -359,7 +357,6 @@ class ChatAgentKpiPipelineAuditFixesTest extends TestCase
             $this->assertSame(4, $scorecardBeforeSchedule['areeba']['mtd_bookings']);
             $this->assertSame(1, $scorecardBeforeSchedule['zoya']['today_bookings'], 'Pending Time booking counts on creation day');
             $this->assertSame(1, $scorecardBeforeSchedule['zoya']['today_pending_time_count'], 'Pending Time count is surfaced transparently');
-            $this->assertSame(5, $scorecardBeforeSchedule['laden']['today_bookings_count']);
 
             // 4. Scheduling Zoya's pending-time booking onto the calendar via reschedule() keeps total at 1 (never double-counted) and clears pending count to 0
             $this->actingAs($this->manager)
@@ -376,7 +373,6 @@ class ChatAgentKpiPipelineAuditFixesTest extends TestCase
 
             $this->assertSame(1, $scorecardAfterSchedule['zoya']['today_bookings']);
             $this->assertSame(0, $scorecardAfterSchedule['zoya']['today_pending_time_count']);
-            $this->assertSame(5, $scorecardAfterSchedule['laden']['today_bookings_count']);
         } finally {
             Carbon::setTestNow();
         }

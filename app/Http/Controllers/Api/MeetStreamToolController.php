@@ -565,21 +565,10 @@ class MeetStreamToolController extends Controller
             $recordCount += $bookings + $openLeads + $bookedLeads;
         }
 
-        // Sales & Chat Coordinator / Google Reviews
+        // Sales Coordinator / Google Reviews (tracks assigned Ops Tracker items below; branch complaints belong strictly to Branch Managers)
         if ($isCoordinator) {
             $metrics['role'] = $metrics['role'] ?? 'Sales Coordinator';
-            $complaintsInPeriod = 0;
-            $resolvedComplaints = 0;
-            if (Schema::hasTable('staff_complaints')) {
-                $complaints = StaffComplaint::query()
-                    ->whereBetween('created_at', [$windowStart, $windowEnd])
-                    ->get(['resolved_at']);
-                $complaintsInPeriod = $complaints->count();
-                $resolvedComplaints = $complaints->filter(fn ($c) => $c->resolved_at !== null)->count();
-            }
-            $metrics['complaints_logged_in_period'] = $complaintsInPeriod;
-            $metrics['complaints_resolved_in_period'] = $resolvedComplaints;
-            $recordCount += $complaintsInPeriod;
+            $metrics['kpi_focus'] = 'Ops Action Item Completion & Overdue Compliance (Google Reviews & coordination)';
         }
 
         // Paid Ads / Marketing Specialist

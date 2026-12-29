@@ -46,6 +46,7 @@ class StaffKpiScorecardService
     public const LADEN_CHAT_EVAL_TARGET_PCT = 85.0;
     public const LADEN_LEAD_CONVERSION_TARGET_PCT = 30.0;
     public const LADEN_COMPLAINT_SLA_HOURS = 48;
+    public const LADEN_OPS_COMPLETION_TARGET_PCT = 85.0;
 
     public const SANA_WEEKLY_REELS_TARGET = 4;
     public const SANA_WEEKLY_STORIES_TARGET = 7;
@@ -73,15 +74,6 @@ class StaffKpiScorecardService
         bool $isCurrentMonth
     ): array {
         $window = $this->resolvePeriodWindow($selectedMonth, $monthStart, $monthEnd, $isCurrentMonth);
-
-        $sanaData = $this->buildSanaSection(
-            periodStart: $window['period_start'],
-            periodEnd: $window['period_end'],
-            monthStart: $monthStart,
-            isCurrentMonth: $isCurrentMonth,
-            daysElapsed: $window['days_elapsed'],
-            shortPeriodBadge: $window['short_period_badge']
-        );
 
         $ayanData = $this->buildAyanSection(
             selectedMonth: $selectedMonth,
@@ -150,23 +142,6 @@ class StaffKpiScorecardService
 
         $socialMediaRows = $this->buildSocialMediaSpecialistSections($selectedMonth);
 
-        $arbabData = $this->buildArbabSection(
-            selectedMonth: $selectedMonth,
-            periodStart: $window['period_start'],
-            periodEnd: $window['period_end'],
-            referenceDate: $window['reference_date'],
-            ayanData: $ayanData,
-            ladenData: $ladenData,
-            socialMediaRows: $socialMediaRows
-        );
-
-        $sundusData = $this->buildSundusSection(
-            periodStart: $window['period_start'],
-            periodEnd: $window['period_end'],
-            referenceDate: $window['reference_date'],
-            isCurrentMonth: $isCurrentMonth
-        );
-
         $salonStaffRows = $this->buildSalonStaffSections(
             periodStart: $window['period_start'],
             periodEnd: $window['period_end'],
@@ -189,15 +164,12 @@ class StaffKpiScorecardService
             'days_elapsed' => $window['days_elapsed'],
             'days_in_month' => $window['days_in_month'],
             'mondays_elapsed_count' => $mondaysElapsedCount,
-            'sundus' => $sundusData,
             'ayan' => $ayanData,
             'laden' => $ladenData,
-            'sana' => $sanaData,
             'ahana' => $ahanaData,
             'rhea' => $rheaData,
             'areeba' => $areebaData,
             'zoya' => $zoyaData,
-            'arbab' => $arbabData,
             'salon_staff_list' => $salonStaffRows,
             'legal_team_list' => $legalTeamRows,
             'social_media_list' => $socialMediaRows,
@@ -259,13 +231,10 @@ class StaffKpiScorecardService
         $ctx = $this->extractContextFromExecutiveScorecard($scorecard);
 
         $models = [
-            'sundus' => $this->presentSundus($scorecard['sundus'] ?? [], $ctx, $viewer),
             'ahana' => $this->presentBranchManager('ahana', $scorecard['ahana'], $ctx, $viewer),
             'rhea' => $this->presentBranchManager('rhea', $scorecard['rhea'], $ctx, $viewer),
             'laden' => $this->presentLaden($scorecard['laden'], $ctx, $viewer),
-            'arbab' => $this->presentArbab($scorecard['arbab'], $ctx, $viewer),
             'ayan' => $this->presentAyan($scorecard['ayan'], $ctx, $viewer),
-            'sana' => $this->presentSana($scorecard['sana'], $ctx, $viewer),
             'areeba' => $this->presentChatAgent('areeba', $scorecard['areeba'], $ctx, $viewer),
             'zoya' => $this->presentChatAgent('zoya', $scorecard['zoya'], $ctx, $viewer),
         ];
@@ -293,20 +262,16 @@ class StaffKpiScorecardService
             $models[$ownerKey] = $vm;
         }
 
-        $socialMediaList = $scorecard['social_media_list'] ?? [];
-        if (!empty($socialMediaList)) {
-            unset($models['sana']);
-            foreach ($socialMediaList as $smRow) {
-                $ownerKey = (string) ($smRow['owner_key'] ?? '');
-                if ($ownerKey === '') {
-                    continue;
-                }
-                $vm = ($smRow['role_key'] ?? '') === 'social_media_agent'
-                    ? $this->presentSocialMediaAgent($smRow, $ctx, $viewer)
-                    : $this->presentSocialMediaEditor($smRow, $ctx, $viewer);
-                $vm['team_group'] = 'remote';
-                $models[$ownerKey] = $vm;
+        foreach (($scorecard['social_media_list'] ?? []) as $smRow) {
+            $ownerKey = (string) ($smRow['owner_key'] ?? '');
+            if ($ownerKey === '') {
+                continue;
             }
+            $vm = ($smRow['role_key'] ?? '') === 'social_media_agent'
+                ? $this->presentSocialMediaAgent($smRow, $ctx, $viewer)
+                : $this->presentSocialMediaEditor($smRow, $ctx, $viewer);
+            $vm['team_group'] = 'remote';
+            $models[$ownerKey] = $vm;
         }
 
         foreach (($scorecard['legal_team_list'] ?? []) as $legalRow) {
@@ -329,13 +294,17 @@ class StaffKpiScorecardService
     public function resolveScorecardKey(User $user, ?Staff $staff = null): ?string
     {
         $roleSlug = strtolower(trim((string) $user->role));
-        if ($roleSlug === 'legal_team') {
+        if ($roleSlug === 'legal_team' || $user->hasRole('legal_team')) {
             return 'legal_team';
         }
-        if ($roleSlug === 'social_media_editor' || $roleSlug === 'social_media_specialist') {
+        if (
+            $roleSlug === 'social_media_editor'
+            || $roleSlug === 'social_media_specialist'
+            || $user->hasRole('social_media_editor')
+        ) {
             return 'social_media_editor';
         }
-        if ($roleSlug === 'social_media_agent') {
+        if ($roleSlug === 'social_media_agent' || $user->hasRole('social_media_agent')) {
             return 'social_media_agent';
         }
 
@@ -345,17 +314,16 @@ class StaffKpiScorecardService
             strtolower(trim(explode('@', (string) ($user->email ?? ''))[0] ?? '')),
         ]);
 
-        $namedKeys = ['sundus', 'sundas', 'laden', 'arbab', 'sana', 'ayan', 'areeba', 'zoya', 'ahana', 'rhea'];
+        $namedKeys = ['laden', 'ayan', 'areeba', 'zoya', 'ahana', 'rhea'];
         foreach ($candidates as $haystack) {
             foreach ($namedKeys as $key) {
                 if ($haystack === $key || preg_match('/\b' . preg_quote($key, '/') . '\b/i', $haystack)) {
-                    return $key === 'sundas' ? 'sundus' : $key;
+                    return $key;
                 }
             }
-            // Email local-part prefix check (e.g., sundus@..., laden.khan@..., arbab.ops@..., sana.kazi@...)
             foreach ($namedKeys as $key) {
                 if (preg_match('/^' . preg_quote($key, '/') . '([._-]|$)/i', $haystack)) {
-                    return $key === 'sundas' ? 'sundus' : $key;
+                    return $key;
                 }
             }
         }
@@ -363,9 +331,8 @@ class StaffKpiScorecardService
         // Role & branch fallback so renamed/new staff always receive the exact KPIs-module scorecard for their role
         return match ($roleSlug) {
             'sales_coordinator' => 'laden',
-            'ops_lead' => 'arbab',
             'marketing_specialist' => 'ayan',
-            'social_media_editor' => 'sana',
+            'social_media_editor' => 'social_media_editor',
             'salon_manager', 'manager' => $this->resolveBranchManagerKey($user, $staff),
             'agent' => 'chat_agent',
             'salon_staff' => 'salon_staff',
@@ -1025,6 +992,16 @@ class StaffKpiScorecardService
         ];
     }
 
+    /**
+     * Build Sales Coordinator (Laden) KPIs: Ops Action Item Completion & Overdue Compliance.
+     *
+     * Retires legacy Customer Service Manager pillars (Team Bookings, Chat QA, Lead Conversion,
+     * and Company-Wide Complaints — complaints belong strictly to Branch Managers). Tracks
+     * Laden's assigned Ops Tracker tasks (including Google Reviews & marketing coordination)
+     * on a clean 50/50 scorecard until a dedicated Google Reviews table is introduced:
+     *   1. MTD Ops Task Completion (50%): >= 85.0% of due/completed/overdue-carried tasks (neutral 100% if 0 due).
+     *   2. Overdue Ops Compliance  (50%): 0 overdue open tasks (100% - 25% per overdue task).
+     */
     private function buildLadenSection(
         Carbon $periodStart,
         Carbon $periodEnd,
@@ -1034,154 +1011,162 @@ class StaffKpiScorecardService
         int $daysElapsed
     ): array {
         $qatarTz = AgentBookingQuotaCalculator::QATAR_TIMEZONE;
-        $referenceDate = $isCurrentMonth ? now($qatarTz) : $monthEnd->copy()->timezone($qatarTz);
-        $todayBounds = AgentBookingQuotaCalculator::qatarDayBounds($referenceDate);
+        $periodStartQatar = $periodStart->copy()->timezone($qatarTz)->startOfDay();
+        $periodEndQatar = $periodEnd->copy()->timezone($qatarTz)->endOfDay();
+        $referenceDate = $isCurrentMonth ? now($qatarTz) : $monthEnd->copy()->timezone($qatarTz)->endOfDay();
 
-        $chatAgentIds = AgentBookingQuotaCalculator::allChatAgentUserIds();
-        $todayBookingsCount = 0;
-        $mtdBookingsCount = 0;
+        $coordinatorUsers = Schema::hasTable('users')
+            ? User::query()
+                ->where('is_active', true)
+                ->where(function ($q) {
+                    $q->withRole('sales_coordinator')
+                        ->orWhereRaw("LOWER(COALESCE(name, '')) LIKE '%laden%'")
+                        ->orWhereRaw("LOWER(COALESCE(email, '')) LIKE '%laden%'");
+                })
+                ->orderBy('id')
+                ->get(['id', 'name', 'email', 'role', 'additional_roles'])
+            : collect();
 
-        if ($chatAgentIds->isNotEmpty()) {
-            $dedupedMtdAppointments = AgentBookingQuotaCalculator::fetchForRange(
-                $chatAgentIds,
-                $periodStart,
-                $periodEnd
-            );
-            $mtdBookingsCount = $dedupedMtdAppointments->count();
-            $todayBookingsCount = $dedupedMtdAppointments
-                ->filter(fn (Appointment $appt) => AgentBookingQuotaCalculator::isCreatedWithinBounds($appt, $todayBounds))
-                ->count();
+        $coordinatorUserIds = $coordinatorUsers->pluck('id')->map(fn ($id) => (int) $id)->unique()->values()->all();
+        $ownerName = 'Laden';
+        if ($coordinatorUsers->isNotEmpty()) {
+            $firstCoordinator = trim((string) $coordinatorUsers->first()->name);
+            if ($firstCoordinator !== '' && ! preg_match('/^laden\b/i', $firstCoordinator)) {
+                $ownerName = $firstCoordinator;
+            }
         }
 
-        $dailyTarget = self::LADEN_DAILY_BOOKING_QUOTA;
-        $fullMonthTargetBookings = $dailyTarget * $daysInMonth;
-        $mtdTargetBookings = $dailyTarget * $daysElapsed;
-        $todayBookingQuotaPct = round(min(100.0, ($todayBookingsCount / $dailyTarget) * 100), 1);
-        $mtdBookingQuotaPct = min(100.0, round(($mtdBookingsCount / max(1, $mtdTargetBookings)) * 100, 1));
-        $ladenBookingPassing = ($mtdBookingsCount >= $mtdTargetBookings);
-        $bookingStatusLabel = $mtdBookingQuotaPct >= 100.0
-            ? 'ON TARGET'
-            : ($mtdBookingQuotaPct >= 85.0 ? 'NEAR TARGET' : 'BELOW QUOTA');
+        $nameTokens = ['laden'];
+        foreach ($coordinatorUsers as $u) {
+            $full = strtolower(trim((string) $u->name));
+            if ($full !== '') {
+                $nameTokens[] = $full;
+                $first = explode(' ', $full)[0] ?? '';
+                if (strlen($first) >= 3) {
+                    $nameTokens[] = $first;
+                }
+            }
+        }
+        $nameTokens = array_values(array_unique($nameTokens));
 
-        // KPI 2: Agent Chat Evaluation Score (Target: >= 85%)
-        $monthChatEvals = Schema::hasTable('kpi_chat_evaluations')
-            ? KpiChatEvaluation::query()
-                ->whereBetween('evaluation_date', [$periodStart, $periodEnd])
-                ->get(['id', 'agent_id', 'percentage', 'total_score'])
+        $scopedItems = Schema::hasTable('ops_action_items')
+            ? OpsActionItem::query()
+                ->executionOrder()
+                ->get()
+                ->filter(function (OpsActionItem $item) use ($coordinatorUserIds, $nameTokens): bool {
+                    $assignedIds = array_values(array_map('intval', (array) ($item->assigned_user_ids ?? [])));
+                    if (! empty($coordinatorUserIds) && ! empty(array_intersect($coordinatorUserIds, $assignedIds))) {
+                        return true;
+                    }
+
+                    $ownersBlob = strtolower(
+                        implode(' ', $item->assignee_list) . ' ' . trim((string) ($item->pending_with_name ?? ''))
+                    );
+                    if (trim($ownersBlob) === '') {
+                        return false;
+                    }
+
+                    foreach ($nameTokens as $token) {
+                        if (preg_match('/\b' . preg_quote($token, '/') . '\b/i', $ownersBlob) === 1) {
+                            return true;
+                        }
+                    }
+
+                    return false;
+                })
+                ->values()
             : collect();
 
-        $chatEvalsCount = $monthChatEvals->count();
-        $chatEvalAvgPct = $chatEvalsCount > 0
-            ? round((float) $monthChatEvals->avg('percentage'), 1)
-            : 0.0;
-        $ladenChatPassing = ($chatEvalsCount > 0 && $chatEvalAvgPct >= self::LADEN_CHAT_EVAL_TARGET_PCT);
-        $chatEvalAchievementPct = round(min(100.0, ($chatEvalAvgPct / self::LADEN_CHAT_EVAL_TARGET_PCT) * 100), 1);
-        $chatStatusLabel = $ladenChatPassing ? 'PASS' : 'BELOW TARGET';
+        $openItems = $scopedItems->where('is_completed', false)->values();
+        $overdueOpenItems = $openItems->filter(function (OpsActionItem $item) use ($referenceDate, $qatarTz): bool {
+            return $item->effectiveDueAt()->copy()->timezone($qatarTz)->lte($referenceDate);
+        })->values();
 
-        // KPI 3: Lead Management & Conversion Rate (Target: >= 30%)
-        $monthLeads = Schema::hasTable('leads')
-            ? Lead::with('appointment:id,status')
-                ->whereBetween('created_at', [$periodStart, $periodEnd])
-                ->get(['id', 'appointment_id', 'needful_done', 'assigned_agent_id', 'next_followup_date'])
-            : collect();
+        $dueInPeriodItems = $scopedItems->filter(function (OpsActionItem $item) use ($periodStartQatar, $periodEndQatar, $qatarTz): bool {
+            $dueQatar = $item->effectiveDueAt()->copy()->timezone($qatarTz);
 
-        $totalLeadsCount = $monthLeads->count();
-        $bookedLeadsCount = $monthLeads->filter(fn (Lead $lead) => $lead->isBookedConversion())->count();
-        $leadConversionPct = $totalLeadsCount > 0
-            ? round(($bookedLeadsCount / $totalLeadsCount) * 100, 1)
-            : 0.0;
-        $ladenLeadConvPassing = ($totalLeadsCount > 0 && $leadConversionPct >= self::LADEN_LEAD_CONVERSION_TARGET_PCT);
-        $leadConvAchievementPct = round(min(100.0, ($leadConversionPct / self::LADEN_LEAD_CONVERSION_TARGET_PCT) * 100), 1);
-        $leadStatusLabel = $ladenLeadConvPassing ? 'ON TRACK' : 'BELOW FLOOR';
+            return $dueQatar->betweenIncluded($periodStartQatar, $periodEndQatar);
+        });
 
-        $overdueFollowupsCount = Schema::hasTable('leads')
-            ? Lead::query()->overdue()->count()
-            : 0;
+        $completedInPeriodItems = $scopedItems->filter(function (OpsActionItem $item) use ($periodStartQatar, $periodEndQatar, $qatarTz): bool {
+            if (! $item->is_completed) {
+                return false;
+            }
+            $completedRaw = $item->completed_at ?? $item->updated_at;
+            if (! $completedRaw) {
+                return false;
+            }
 
-        // KPI 4: Complaint Resolution SLA (<= 48 Hours) — includes unresolved complaints carried over from prior months
-        $complaintStats = $this->computeComplaintSlaMetrics(
-            periodStart: $periodStart,
-            periodEnd: $periodEnd,
-            isCurrentMonth: $isCurrentMonth,
-            branch: null,
-            requireZeroOpenToPass: false
-        );
+            return Carbon::parse($completedRaw)->timezone($qatarTz)->betweenIncluded($periodStartQatar, $periodEndQatar);
+        });
 
-        $totalComplaintsCount = $complaintStats['total_complaints_count'];
-        $carriedOverComplaintsCount = $complaintStats['carried_over_complaints_count'];
-        $carriedOverOpenCount = $complaintStats['carried_over_open_complaints_count'];
-        $resolvedWithin48hCount = $complaintStats['resolved_within_48h_count'];
-        $breachingResolvedCount = $complaintStats['breaching_resolved_count'];
-        $openWithin48hCount = $complaintStats['open_within_48h_count'];
-        $openComplaintsCount = $complaintStats['open_complaints_count'];
-        $breachingOpenCount = $complaintStats['breaching_open_count'];
-        $oldestOpenAgeHours = $complaintStats['oldest_open_age_hours'];
-        $compliantComplaintsCount = $complaintStats['compliant_complaints_count'];
-        $complaintSlaPct = $complaintStats['complaint_sla_pct'];
-        $ladenComplaintPassing = $complaintStats['complaint_passing'];
+        $periodPool = $dueInPeriodItems
+            ->concat($completedInPeriodItems)
+            ->concat($overdueOpenItems)
+            ->unique('id')
+            ->values();
 
-        $ladenPassingCount = ($ladenBookingPassing ? 1 : 0)
-            + ($ladenChatPassing ? 1 : 0)
-            + ($ladenLeadConvPassing ? 1 : 0)
-            + ($ladenComplaintPassing ? 1 : 0);
-        $ladenTotalKpis = 4;
-        $ladenFailingCount = $ladenTotalKpis - $ladenPassingCount;
+        $periodTotalCount = $periodPool->count();
+        $periodCompletedItems = $periodPool->where('is_completed', true)->values();
+        $periodCompletedCount = $periodCompletedItems->count();
 
-        $ladenOverallScorePct = round((
-            $mtdBookingQuotaPct +
-            $chatEvalAchievementPct +
-            $leadConvAchievementPct +
-            $complaintSlaPct
-        ) / 4, 1);
+        $completedOnTimeCount = 0;
+        $completedLateCount = 0;
+        foreach ($periodCompletedItems as $item) {
+            $dueQatar = $item->effectiveDueAt()->copy()->timezone($qatarTz);
+            $completedRaw = $item->completed_at ?? $item->updated_at;
+            $completedQatar = $completedRaw ? Carbon::parse($completedRaw)->timezone($qatarTz) : $dueQatar;
+
+            if ($completedQatar->lte($dueQatar)) {
+                $completedOnTimeCount++;
+            } else {
+                $completedLateCount++;
+            }
+        }
+
+        $completionIsNeutral = ($periodTotalCount === 0);
+        $completionPct = $completionIsNeutral
+            ? 100.0
+            : round(($periodCompletedCount / $periodTotalCount) * 100, 1);
+        $completionPassing = $completionIsNeutral || ($completionPct >= self::LADEN_OPS_COMPLETION_TARGET_PCT);
+
+        $openOpsCount = $openItems->count();
+        $overdueOpsCount = $overdueOpenItems->count();
+        $completedMtdCount = $completedInPeriodItems->count();
+
+        $overdueCompliancePct = $overdueOpsCount === 0
+            ? 100.0
+            : max(0.0, round(100.0 - ($overdueOpsCount * 25.0), 1));
+        $overdueCompliancePassing = ($overdueOpsCount === 0);
+
+        $passingCount = ($completionPassing ? 1 : 0) + ($overdueCompliancePassing ? 1 : 0);
+        $totalKpis = 2;
+        $failingCount = $totalKpis - $passingCount;
+        $overallPct = $completionIsNeutral
+            ? $overdueCompliancePct
+            : round(($completionPct + $overdueCompliancePct) / 2, 1);
 
         return [
-            'owner' => 'Laden',
-            'role' => 'Customer Service, Bookings, Chat Quality & Complaints SLA',
-            'daily_booking_target' => $dailyTarget,
-            'today_bookings_count' => $todayBookingsCount,
-            'today_booking_quota_pct' => $todayBookingQuotaPct,
-            'mtd_bookings_count' => $mtdBookingsCount,
-            'mtd_target_bookings' => $mtdTargetBookings,
-            'full_month_target_bookings' => $fullMonthTargetBookings,
-            'mtd_booking_quota_pct' => $mtdBookingQuotaPct,
-            'booking_status_label' => $bookingStatusLabel,
-            'booking_passing' => $ladenBookingPassing,
-            'chat_eval_target_pct' => self::LADEN_CHAT_EVAL_TARGET_PCT,
-            'chat_evals_count' => $chatEvalsCount,
-            'total_evaluations_count' => $chatEvalsCount,
-            'chat_eval_avg_pct' => $chatEvalAvgPct,
-            'average_score_percent' => $chatEvalAvgPct,
-            'chat_eval_achievement_pct' => $chatEvalAchievementPct,
-            'chat_status_label' => $chatStatusLabel,
-            'chat_passing' => $ladenChatPassing,
-            'lead_conversion_target_pct' => self::LADEN_LEAD_CONVERSION_TARGET_PCT,
-            'total_leads_count' => $totalLeadsCount,
-            'booked_leads_count' => $bookedLeadsCount,
-            'lead_conversion_pct' => $leadConversionPct,
-            'lead_conv_achievement_pct' => $leadConvAchievementPct,
-            'lead_status_label' => $leadStatusLabel,
-            'lead_conv_passing' => $ladenLeadConvPassing,
-            'overdue_followups_count' => $overdueFollowupsCount,
-            'complaint_sla_hours' => self::LADEN_COMPLAINT_SLA_HOURS,
-            'total_complaints_count' => $totalComplaintsCount,
-            'carried_over_complaints_count' => $carriedOverComplaintsCount,
-            'carried_over_open_complaints_count' => $carriedOverOpenCount,
-            'resolved_within_48h_count' => $resolvedWithin48hCount,
-            'breaching_resolved_count' => $breachingResolvedCount,
-            'open_within_48h_count' => $openWithin48hCount,
-            'open_complaints_count' => $openComplaintsCount,
-            'breaching_open_count' => $breachingOpenCount,
-            'oldest_open_age_hours' => $oldestOpenAgeHours,
-            'complaint_sla_pct' => $complaintSlaPct,
-            'complaint_sla_label' => $totalComplaintsCount === 0
-                ? '100% — 0 Complaints'
-                : "{$compliantComplaintsCount} / {$totalComplaintsCount} Within 48h SLA ({$complaintSlaPct}%)",
-            'complaint_passing' => $ladenComplaintPassing,
-            'overall_score_pct' => $ladenOverallScorePct,
-            'passing_kpis_count' => $ladenPassingCount,
-            'total_kpis_count' => $ladenTotalKpis,
-            'below_floor_count' => $ladenFailingCount,
-            'is_passing_all' => $ladenFailingCount === 0,
+            'owner' => $ownerName,
+            'role' => 'Sales Coordinator — Ops & Google Reviews Coordination',
+            'period_total_count' => $periodTotalCount,
+            'period_completed_count' => $periodCompletedCount,
+            'completed_on_time_count' => $completedOnTimeCount,
+            'completed_late_count' => $completedLateCount,
+            'completed_mtd_count' => $completedMtdCount,
+            'open_ops_count' => $openOpsCount,
+            'overdue_ops_count' => $overdueOpsCount,
+            'completion_target_pct' => self::LADEN_OPS_COMPLETION_TARGET_PCT,
+            'completion_is_neutral' => $completionIsNeutral,
+            'completion_pct' => $completionPct,
+            'completion_passing' => $completionPassing,
+            'overdue_compliance_pct' => $overdueCompliancePct,
+            'overdue_compliance_passing' => $overdueCompliancePassing,
+            'overall_score_pct' => $overallPct,
+            'passing_kpis_count' => $passingCount,
+            'total_kpis_count' => $totalKpis,
+            'below_floor_count' => $failingCount,
+            'is_passing_all' => $failingCount === 0,
         ];
     }
 
@@ -1377,32 +1362,13 @@ class StaffKpiScorecardService
             $evalCompliancePassing = ($expectedEvaluationsMtd > 0 && $completedEvaluationsMtd >= $expectedEvaluationsMtd);
         }
 
-        // KPI 2: Branch Mystery Shopper Average (Target: >= 85.0%)
-        $audits = Schema::hasTable('branch_evaluations')
-            ? BranchEvaluation::query()
-                ->where('branch', $branch)
-                ->whereDate('evaluation_date', '>=', $periodStart->toDateString())
-                ->whereDate('evaluation_date', '<=', $periodEnd->toDateString())
-                ->get(['id', 'percentage', 'total_score', 'grade', 'evaluation_date'])
-            : collect();
-
-        $auditsCountMtd = $audits->count();
-        $mysteryShopperAvgPct = $auditsCountMtd > 0
-            ? round((float) $audits->avg('percentage'), 1)
-            : 0.0;
-
-        $mysteryShopperAttainmentPct = $auditsCountMtd > 0
-            ? min(100.0, round(($mysteryShopperAvgPct / self::BRANCH_MYSTERY_SHOPPER_TARGET_PCT) * 100, 1))
-            : 0.0;
-
-        $mysteryShopperPassing = ($auditsCountMtd > 0 && $mysteryShopperAvgPct >= self::BRANCH_MYSTERY_SHOPPER_TARGET_PCT);
-
-        // KPI 3: Branch Complaints Resolution SLA (<= 48h, strictly branch-scoped, with prior-month carry-over)
+        // KPI 2: Branch Complaints Resolution SLA (<= 48h, strictly branch-scoped, with prior-month carry-over)
+        // (Branch Mystery Shopper Average is retired from active manager % scoring so missing visits never drag managers to 0%.)
         $complaints = $this->computeBranchComplaintSlaMetrics($branch, $periodStart, $periodEnd, $isCurrentMonth);
         $complaintSlaPct = (float) $complaints['complaint_sla_pct'];
         $complaintPassing = (bool) $complaints['complaint_passing'];
 
-        // KPI 4 (conditional when stock items configured): Branch-Scoped Stock Management Health & MTD Activity
+        // KPI 3 (conditional when stock items configured): Branch-Scoped Stock Management Health & MTD Activity
         $stock = $this->computeBranchStockMetrics($branch, $periodStart, $periodEnd);
         $hasStockData = (bool) $stock['has_stock_data'];
         $stockHealthPct = $stock['stock_health_pct'];
@@ -1410,17 +1376,15 @@ class StaffKpiScorecardService
 
         if ($hasStockData && $stockHealthPct !== null) {
             $passingCount = ($evalCompliancePassing ? 1 : 0)
-                + ($mysteryShopperPassing ? 1 : 0)
                 + ($complaintPassing ? 1 : 0)
                 + ($stockPassing ? 1 : 0);
-            $totalKpis = 4;
-            $overallPct = round(($evalCompliancePct + $mysteryShopperAttainmentPct + $complaintSlaPct + (float) $stockHealthPct) / 4, 1);
+            $totalKpis = 3;
+            $overallPct = round(($evalCompliancePct + $complaintSlaPct + (float) $stockHealthPct) / 3, 1);
         } else {
             $passingCount = ($evalCompliancePassing ? 1 : 0)
-                + ($mysteryShopperPassing ? 1 : 0)
                 + ($complaintPassing ? 1 : 0);
-            $totalKpis = 3;
-            $overallPct = round(($evalCompliancePct + $mysteryShopperAttainmentPct + $complaintSlaPct) / 3, 1);
+            $totalKpis = 2;
+            $overallPct = round(($evalCompliancePct + $complaintSlaPct) / 2, 1);
         }
         $failingCount = $totalKpis - $passingCount;
 
@@ -1434,11 +1398,6 @@ class StaffKpiScorecardService
             'completed_evaluations_mtd' => $completedEvaluationsMtd,
             'eval_compliance_pct' => $evalCompliancePct,
             'eval_compliance_passing' => $evalCompliancePassing,
-            'audits_count_mtd' => $auditsCountMtd,
-            'mystery_shopper_avg_pct' => $mysteryShopperAvgPct,
-            'mystery_shopper_target_pct' => self::BRANCH_MYSTERY_SHOPPER_TARGET_PCT,
-            'mystery_shopper_attainment_pct' => $mysteryShopperAttainmentPct,
-            'mystery_shopper_passing' => $mysteryShopperPassing,
             'total_complaints_count' => $complaints['total_complaints_count'],
             'carried_over_complaints_count' => $complaints['carried_over_complaints_count'],
             'carried_over_open_complaints_count' => $complaints['carried_over_open_complaints_count'],
@@ -1936,30 +1895,21 @@ class StaffKpiScorecardService
             icon: 'trending-up'
         );
 
-        // 2. Customer Service & Sales Lead (Laden — 4 CS/Sales KPIs including carried-over complaints; rolls up chat agents without double-counting)
+        // 2. Sales Coordinator (Laden — Ops Action Item Completion & Overdue Compliance)
         $ladenPct = (float) ($ladenData['overall_score_pct'] ?? 0.0);
         $ladenPassing = !empty($ladenData['is_passing_all']);
-        $openCmp = (int) ($ladenData['open_complaints_count'] ?? 0);
-        $carriedOpenCmp = (int) ($ladenData['carried_over_open_complaints_count'] ?? 0);
-        $ladenGap = 'All 4 CS & Sales KPIs passing';
+        $ladenOverdue = (int) ($ladenData['overdue_ops_count'] ?? 0);
+        $ladenGap = 'All Ops & Coordination KPIs passing';
         if (!$ladenPassing) {
-            if (empty($ladenData['complaint_passing']) && $openCmp > 0) {
-                $ladenGap = "{$openCmp} Open " . Str::plural('Complaint', $openCmp)
-                    . ($carriedOpenCmp > 0 ? " ({$carriedOpenCmp} carried over)" : '');
-            } elseif (empty($ladenData['booking_passing'])) {
-                $ladenGap = 'Bookings ' . (int) ($ladenData['mtd_bookings_count'] ?? 0)
-                    . '/' . (int) ($ladenData['mtd_target_bookings'] ?? 0) . ' MTD';
-            } elseif (empty($ladenData['chat_passing'])) {
-                $ladenGap = 'Chat QA ' . number_format((float) ($ladenData['chat_eval_avg_pct'] ?? 0), 1) . '% (Target ≥ 85%)';
-            } elseif (empty($ladenData['lead_conv_passing'])) {
-                $ladenGap = 'Lead Conv ' . number_format((float) ($ladenData['lead_conversion_pct'] ?? 0), 1) . '% (Target ≥ 30%)';
+            if ($ladenOverdue > 0) {
+                $ladenGap = "{$ladenOverdue} Overdue Ops " . Str::plural('Task', $ladenOverdue);
             } else {
-                $ladenGap = 'Complaint SLA ' . number_format((float) ($ladenData['complaint_sla_pct'] ?? 0), 0) . '%';
+                $ladenGap = 'Ops Completion ' . number_format((float) ($ladenData['completion_pct'] ?? 0), 1) . '% (Target ≥ 85%)';
             }
         }
         $remoteTeams[] = $this->formatRemoteTeamRow(
             teamKey: 'laden',
-            teamLabel: 'Customer Service & Sales Lead',
+            teamLabel: 'Sales Coordinator',
             staffName: (string) ($ladenData['owner'] ?? 'Laden'),
             ownerKey: 'laden',
             inHub: true,
@@ -2921,62 +2871,32 @@ class StaffKpiScorecardService
 
     private function presentLaden(array $laden, array $ctx, ?User $viewer): array
     {
-        $dailyTarget = (int) ($laden['daily_booking_target'] ?? 26);
-        $todayBk = (int) ($laden['today_bookings_count'] ?? 0);
-        $mtdBk = (int) ($laden['mtd_bookings_count'] ?? 0);
-        $mtdBkTarget = (int) ($laden['mtd_target_bookings'] ?? ($dailyTarget * $ctx['days_elapsed']));
-        $mtdBkPct = (float) ($laden['mtd_booking_quota_pct'] ?? 0);
-        $fullMoBkTarget = (int) ($laden['full_month_target_bookings'] ?? ($dailyTarget * $ctx['days_in_month']));
-        $bkPass = !empty($laden['booking_passing']);
+        $ownerName = (string) ($laden['owner'] ?? 'Laden');
+        $periodTotal = (int) ($laden['period_total_count'] ?? 0);
+        $periodCompleted = (int) ($laden['period_completed_count'] ?? 0);
+        $onTimeCount = (int) ($laden['completed_on_time_count'] ?? 0);
+        $completionNeutral = !empty($laden['completion_is_neutral']);
+        $completionPct = (float) ($laden['completion_pct'] ?? 100.0);
+        $completionPass = array_key_exists('completion_passing', $laden) ? (bool) $laden['completion_passing'] : true;
 
-        $chatAvg = (float) ($laden['chat_eval_avg_pct'] ?? 0);
-        $chatBarPct = (float) ($laden['chat_eval_achievement_pct'] ?? 0);
-        $chatPass = !empty($laden['chat_passing']);
+        $openOps = (int) ($laden['open_ops_count'] ?? 0);
+        $overdueOps = (int) ($laden['overdue_ops_count'] ?? 0);
+        $completedMtd = (int) ($laden['completed_mtd_count'] ?? 0);
+        $overdueCompliancePct = (float) ($laden['overdue_compliance_pct'] ?? 100.0);
+        $overduePass = array_key_exists('overdue_compliance_passing', $laden) ? (bool) $laden['overdue_compliance_passing'] : ($overdueOps === 0);
 
-        $leadConv = (float) ($laden['lead_conversion_pct'] ?? 0);
-        $leadConvBarPct = (float) ($laden['lead_conv_achievement_pct'] ?? 0);
-        $bookedLeads = (int) ($laden['booked_leads_count'] ?? 0);
-        $totalLeads = (int) ($laden['total_leads_count'] ?? 0);
-        $leadPass = !empty($laden['lead_conv_passing']);
-        $overdue = (int) ($laden['overdue_followups_count'] ?? 0);
-
-        $cmpPct = (float) ($laden['complaint_sla_pct'] ?? 100);
-        $cmpPass = !empty($laden['complaint_passing']);
-        $openCmp = (int) ($laden['open_complaints_count'] ?? 0);
-        $carriedOverOpen = (int) ($laden['carried_over_open_complaints_count'] ?? 0);
-
-        $overallPct = (float) ($laden['overall_score_pct'] ?? 0);
+        $overallPct = (float) ($laden['overall_score_pct'] ?? 100.0);
         $passing = (int) ($laden['passing_kpis_count'] ?? 0);
-        $total = (int) ($laden['total_kpis_count'] ?? 4);
+        $total = (int) ($laden['total_kpis_count'] ?? 2);
 
-        $agentsUrl = $this->safeUrl($viewer, 'kpis', 'kpi.agents.index', [
-            'month' => $ctx['month'],
-            'logs_from' => $ctx['period_start'],
-            'logs_to' => $ctx['period_end'],
-        ]);
-        $chatEvalUrl = $this->safeUrl($viewer, 'kpis', 'kpi.chat-eval.index', ['month' => $ctx['month']]);
-        $leadsUrl = $this->safeUrl($viewer, 'leads', 'leads.index', [
-            'start_date' => $ctx['period_start'],
-            'end_date' => $ctx['period_end'],
-        ]);
-        $complaintsParams = ['tab' => 'complaints'];
-        if ($carriedOverOpen === 0) {
-            $complaintsParams['complaints_from'] = $ctx['period_start'];
-            $complaintsParams['complaints_to'] = $ctx['period_end'];
-        }
-        $complaintsUrl = $this->safeUrl($viewer, 'staff', 'staffs.index', $complaintsParams);
-        $kpiHubUrl = $this->safeUrl($viewer, 'kpis', 'kpi.hub', ['month' => $ctx['month']]);
-
-        $openCmpText = $carriedOverOpen > 0
-            ? "{$openCmp} Open ({$carriedOverOpen} carried over)"
-            : "{$openCmp} Open";
+        $opsUrl = $this->safeUrl($viewer, 'staff', 'staff.ops-tracker.index');
 
         return [
             'owner_key' => 'laden',
-            'initials' => 'LA',
-            'name' => 'Laden',
-            'display_name' => 'Laden',
-            'role_subtitle' => "Customer Service & Sales Lead — {$total} Executive KPIs",
+            'initials' => $this->initialsFor($ownerName),
+            'name' => $ownerName,
+            'display_name' => $ownerName,
+            'role_subtitle' => "Sales Coordinator — Ops & Google Reviews Coordination ({$total} Executive KPIs)",
             'period_label' => $ctx['period_range_label'],
             'overall_pct' => $overallPct,
             'passing_count' => $passing,
@@ -2985,89 +2905,53 @@ class StaffKpiScorecardService
             'orb_class' => self::healthOrbClass($overallPct),
             'tag_class' => $passing === $total ? 'tag-pass' : 'tag-laden',
             'columns' => 2,
-            'action_label' => $kpiHubUrl ? 'Open Executive KPIs' : null,
-            'action_url' => $kpiHubUrl,
+            'action_label' => $opsUrl ? 'Open Ops Tracker' : null,
+            'action_url' => $opsUrl,
             'cards' => [
                 [
                     'owner_key' => 'laden',
-                    'icon' => 'calendar-check',
-                    'orb_class' => 'orb-amber',
+                    'icon' => 'check-circle',
+                    'orb_class' => $completionPass ? 'orb-emerald' : 'orb-amber',
                     'tag_label' => 'LADEN',
-                    'tag_class' => 'tag-laden',
-                    'tag_url' => $agentsUrl,
-                    'tag_title' => 'Open Agent Targets',
-                    'label' => 'Daily Booking Quota',
-                    'hero_main' => (string) $mtdBk,
-                    'hero_unit' => "/ {$mtdBkTarget}",
-                    'delta_segments' => [
-                        ['text' => number_format($mtdBkPct, 0) . '% MTD', 'class' => $bkPass ? 'hl-emerald' : 'hl-champagne'],
-                        ['text' => " ({$todayBk}/{$dailyTarget} Today • {$fullMoBkTarget} Full Mo)"],
-                    ],
-                    'bar_pct' => min(100.0, max(4.0, $mtdBkPct)),
-                    'bar_class' => $bkPass ? 'fill-emerald' : 'fill-champagne',
-                    'scale_left' => '0%',
-                    'scale_right' => '100%',
-                ],
-                [
-                    'owner_key' => 'laden',
-                    'icon' => 'chat-lines',
-                    'orb_class' => 'orb-rose',
-                    'tag_label' => 'LADEN',
-                    'tag_class' => 'tag-laden',
-                    'tag_url' => $chatEvalUrl,
-                    'tag_title' => 'Grade Agent Chats',
-                    'label' => 'Agent Chat Quality',
-                    'hero_main' => number_format($chatAvg, 1) . '%',
-                    'hero_unit' => null,
-                    'delta_segments' => [
-                        ['text' => 'Target: '],
-                        ['text' => '≥ 85.0%', 'class' => $chatPass ? 'hl-emerald' : 'hl-ruby'],
-                        ['text' => ' avg quality (' . ($laden['total_evaluations_count'] ?? 0) . ' graded)'],
-                    ],
-                    'bar_pct' => min(100.0, max(4.0, $chatBarPct)),
-                    'bar_class' => $chatPass ? 'fill-emerald' : 'fill-rose-gold',
+                    'tag_class' => $completionPass ? 'tag-pass' : 'tag-laden',
+                    'tag_url' => $opsUrl,
+                    'tag_title' => 'Open Ops Action Tracker',
+                    'label' => 'MTD Ops Task Completion',
+                    'subnote' => 'Assigned Ops Tracker tasks (Google Reviews & marketing coordination)',
+                    'hero_main' => $completionNeutral ? '100%' : (number_format($completionPct, 1) . '%'),
+                    'hero_unit' => $completionNeutral ? 'No tasks due' : null,
+                    'delta_segments' => $completionNeutral
+                        ? [
+                            ['text' => '0 tasks due yet', 'class' => 'hl-emerald'],
+                            ['text' => " • {$completedMtd} completed MTD • Target ≥ 85%"],
+                        ]
+                        : [
+                            ['text' => "{$periodCompleted}/{$periodTotal} Completed", 'class' => $completionPass ? 'hl-emerald' : 'hl-champagne'],
+                            ['text' => " ({$onTimeCount} on-time) • Target ≥ 85.0%"],
+                        ],
+                    'bar_pct' => min(100.0, max(4.0, $completionPct)),
+                    'bar_class' => $completionPass ? 'fill-emerald' : 'fill-champagne',
                     'scale_left' => '0%',
                     'scale_right' => '85% Target',
                 ],
                 [
                     'owner_key' => 'laden',
-                    'icon' => 'users-check',
-                    'orb_class' => 'orb-berry',
-                    'tag_label' => 'LADEN',
-                    'tag_class' => 'tag-laden',
-                    'tag_url' => $leadsUrl,
-                    'tag_title' => 'Open CRM Leads',
-                    'label' => 'Lead Conversion Rate',
-                    'hero_main' => number_format($leadConv, 1) . '%',
-                    'hero_unit' => null,
-                    'delta_segments' => [
-                        ['text' => 'Target: '],
-                        ['text' => "≥ 30.0% ({$bookedLeads}/{$totalLeads})", 'class' => $leadPass ? 'hl-emerald' : 'hl-champagne'],
-                        ['text' => ' • '],
-                        ['text' => "{$overdue} Overdue", 'class' => $overdue > 0 ? 'hl-champagne' : 'hl-emerald'],
-                    ],
-                    'bar_pct' => min(100.0, max(4.0, $leadConvBarPct)),
-                    'bar_class' => $leadPass ? 'fill-emerald' : 'fill-champagne',
-                    'scale_left' => '0%',
-                    'scale_right' => '30% Target',
-                ],
-                [
-                    'owner_key' => 'laden',
                     'icon' => 'shield-check',
-                    'orb_class' => $cmpPass ? 'orb-emerald' : 'orb-ruby',
-                    'tag_label' => 'LADEN',
-                    'tag_class' => 'tag-laden',
-                    'tag_url' => $complaintsUrl,
-                    'tag_title' => 'Resolve Complaints',
-                    'label' => 'Complaint Resolution SLA',
-                    'hero_main' => number_format($cmpPct, 0) . '%',
-                    'hero_unit' => null,
+                    'orb_class' => $overduePass ? 'orb-emerald' : 'orb-ruby',
+                    'tag_label' => 'OPS SLA',
+                    'tag_class' => $overduePass ? 'tag-pass' : 'tag-ruby',
+                    'tag_url' => $opsUrl,
+                    'tag_title' => 'Review Overdue Ops Tasks',
+                    'label' => 'Overdue Ops Compliance',
+                    'subnote' => '0 overdue open tasks required (-25% per overdue task)',
+                    'hero_main' => number_format($overdueCompliancePct, 0) . '%',
+                    'hero_unit' => $overdueOps === 0 ? '0 Overdue' : null,
                     'delta_segments' => [
-                        ['text' => $openCmpText, 'class' => $openCmp === 0 ? 'hl-emerald' : ($cmpPass ? 'hl-champagne' : 'hl-ruby')],
-                        ['text' => ' • ≤ 48h resolution'],
+                        ['text' => $overdueOps === 0 ? '0 Overdue' : "{$overdueOps} Overdue", 'class' => $overdueOps === 0 ? 'hl-emerald' : 'hl-ruby'],
+                        ['text' => " • {$openOps} open assigned • {$completedMtd} completed MTD"],
                     ],
-                    'bar_pct' => min(100.0, max(4.0, $cmpPct)),
-                    'bar_class' => $cmpPass ? 'fill-emerald' : 'fill-rose-gold',
+                    'bar_pct' => min(100.0, max(4.0, $overdueCompliancePct)),
+                    'bar_class' => $overduePass ? 'fill-emerald' : 'fill-rose-gold',
                     'scale_left' => '0%',
                     'scale_right' => '100% SLA',
                 ],
@@ -3518,11 +3402,6 @@ class StaffKpiScorecardService
         $evalPct = (float) ($mgr['eval_compliance_pct'] ?? 0);
         $evalPass = !empty($mgr['eval_compliance_passing']);
 
-        $auditsCount = (int) ($mgr['audits_count_mtd'] ?? 0);
-        $mysteryAvg = (float) ($mgr['mystery_shopper_avg_pct'] ?? 0);
-        $mysteryAttain = (float) ($mgr['mystery_shopper_attainment_pct'] ?? 0);
-        $mysteryPass = !empty($mgr['mystery_shopper_passing']);
-
         $totalCmp = (int) ($mgr['total_complaints_count'] ?? 0);
         $openCmp = (int) ($mgr['open_complaints_count'] ?? 0);
         $carriedOverOpenCmp = (int) ($mgr['carried_over_open_complaints_count'] ?? 0);
@@ -3542,13 +3421,9 @@ class StaffKpiScorecardService
 
         $overallPct = (float) ($mgr['overall_score_pct'] ?? 0);
         $passing = (int) ($mgr['passing_kpis_count'] ?? 0);
-        $total = (int) ($mgr['total_kpis_count'] ?? 3);
+        $total = (int) ($mgr['total_kpis_count'] ?? 2);
 
         $evalUrl = $this->safeUrl($viewer, 'kpis', 'kpi.evaluations.index', [
-            'branch' => $branch,
-            'month' => $ctx['month'],
-        ]);
-        $auditUrl = $this->safeUrl($viewer, 'kpis', 'kpi.branch-evaluation.index', [
             'branch' => $branch,
             'month' => $ctx['month'],
         ]);
@@ -3638,7 +3513,7 @@ class StaffKpiScorecardService
             'overall_badge' => number_format($overallPct, 1) . "% Overall ({$passing}/{$total} Passing)",
             'orb_class' => self::healthOrbClass($overallPct),
             'tag_class' => $passing === $total ? 'tag-pass' : $tagClassKey,
-            'columns' => 2,
+            'columns' => 3,
             'action_label' => $evalUrl ? 'Open Staff Evaluations' : null,
             'action_url' => $evalUrl,
             'cards' => [
@@ -3661,27 +3536,6 @@ class StaffKpiScorecardService
                     'bar_class' => $evalPass ? 'fill-emerald' : 'fill-rose-gold',
                     'scale_left' => '0%',
                     'scale_right' => '100%',
-                ],
-                [
-                    'owner_key' => $ownerKey,
-                    'icon' => 'clipboard-check',
-                    'orb_class' => $mysteryPass ? 'orb-emerald' : 'orb-rose',
-                    'tag_label' => $tagUpper,
-                    'tag_class' => $tagClassKey,
-                    'tag_url' => $auditUrl,
-                    'tag_title' => "Open {$branchLabel} Branch Evaluations",
-                    'label' => 'Branch Mystery Shopper Score',
-                    'hero_main' => number_format($mysteryAvg, 1) . '%',
-                    'hero_unit' => null,
-                    'delta_segments' => [
-                        ['text' => 'Target: '],
-                        ['text' => '≥ 85.0% avg', 'class' => $mysteryPass ? 'hl-emerald' : 'hl-ruby'],
-                        ['text' => " ({$auditsCount} Evaluations MTD)"],
-                    ],
-                    'bar_pct' => min(100.0, max(4.0, $mysteryAttain)),
-                    'bar_class' => $mysteryPass ? 'fill-emerald' : 'fill-rose-gold',
-                    'scale_left' => '0%',
-                    'scale_right' => '85% Target',
                 ],
                 $complaintsCard,
                 $stockCard,

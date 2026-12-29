@@ -44,6 +44,9 @@
         get_live_ops_audit: 'Checking live Ops audit...',
         get_branch_pulse: 'Checking branch bookings & revenue...',
         get_staff_kpi_status: 'Checking staff KPI status...',
+        read_ops_actions: 'Checking Ops Tracker tasks...',
+        read_ea_management_threads: 'Checking EA Management inbox...',
+        read_branch_complaints_and_evals: 'Checking branch complaints & evals...',
         create_ops_action_item: 'Updating Ops Tracker...',
     };
 
@@ -137,6 +140,16 @@
             }
         } else if (toolName === 'get_staff_kpi_status' && args && args.staff_name) {
             label = 'Checking ' + args.staff_name + ' KPI status...';
+        } else if (toolName === 'read_ops_actions' && args && args.assigned_to) {
+            label = 'Checking ' + args.assigned_to + '\'s Ops tasks...';
+        } else if (toolName === 'read_ea_management_threads' && args && args.staff_name) {
+            label = 'Checking ' + args.staff_name + '\'s EA Inbox...';
+        } else if (toolName === 'read_branch_complaints_and_evals' && args && args.branch) {
+            if (String(args.branch).toLowerCase().includes('airport')) {
+                label = 'Checking Old Airport complaints & evals...';
+            } else if (String(args.branch).toLowerCase().includes('wakrah')) {
+                label = 'Checking Al Wakrah complaints & evals...';
+            }
         }
 
         const pillId = 'ea-tool-pill-' + String(callId || Date.now()).replace(/[^a-zA-Z0-9_-]/g, '');

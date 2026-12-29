@@ -25,7 +25,7 @@ use Illuminate\Support\Carbon;
  */
 class CrmOperationalBible
 {
-    public const VERSION = '2026.12-v7';
+    public const VERSION = '2026.12-v8';
 
     /**
      * Structured machine-readable sections for inspection, auditing, and testing.
@@ -228,14 +228,14 @@ TXT;
 
     /**
      * Ultra-compact operational context for Routine Tier (`gemini-3.5-flash-lite`)
-     * remark validation and HQ topic reply parsing.
+     * remark validation and CRM EA Management Inbox reply classification.
      */
     public function forRoutineClassificationPrompt(): string
     {
         return implode("\n", [
             'LALEEN CRM OPS CONTEXT (v' . self::VERSION . '):',
             '- Brands & Branches: Laleen Beauty Salon (Doha: Old Airport [Ahana] & Al Wakrah [Rhea], Asia/Qatar) + Laleen Rituals (separate haircare e-commerce product brand at laleenrituals.com for Qatar & Pakistan, NOT in-salon treatments).',
-            '- HQ Topics: old_airport, al_wakrah, chat_leads, content_offers, escalations.',
+            '- Staff Accountability Channel: CRM EA Management Inbox (`ea_management_threads`: morning_brief, pos_audit, lead_backlog, ops_task, kpi_review, blocker). Telegram is reserved strictly for Owner DM Executive Briefs & Tier-2 urgent escalations.',
             '- Ops Tracker closure requires concrete proof/outcome remarks (>=10 chars; never "done"/"ok"/"fixed").',
             '- Valid proof examples: calendar updated, POS/Blind EOD submitted, Drive link/asset uploaded, client rebooked/refunded, offer graphic/workflow/T&Cs published, Story/Reel published.',
         ]);
@@ -269,8 +269,8 @@ TXT;
    - Execution to Date %: counts ONLY Reels + Story slots with `scheduled_date <= today` in brand timezone (`round(published_due / due_total * 100, 1)`). Future dates never penalize %. Status bands: `Scheduled` (`0 due yet`), `On Track` (`100%`), `In Progress` (`70–99.9%`), `Behind` (`<70%`).
    - Overdue Rule: Any Reel or Story slot with `scheduled_date < today` (strictly past) and `status !== 'published'`.
 4. Weekly QA & Accountability Loops:
+   - CRM EA Management Inbox (`ea_management_threads`): Proactive role-scoped staff accountability threads (`morning_brief`, `pos_audit`, `lead_backlog`, `ops_task`, `kpi_review`, `blocker`) with live DB claim verification and Tier-2 Telegram Owner DM escalation.
    - Ops Tracker (`ops_action_items`): Default 48h SLA (`due_at`), unfinished tasks auto-carry over week-to-week; only Owner / Admin (Afnan) can verify closure; concrete completion remarks (>=10 chars) are mandatory.
-   - Branch Mystery Shopper Audits (`branch_evaluations`): 27 binary 1/5 questions (`>=90%` Excellent, `>=75%` Pass, `<75%` Warning; 0 monthly audits = 0%).
    - Staff Evaluations (`kpi_staff_evaluations`): Mon–Tue Doha window (locks permanently Wed 00:00 AST); 6 binary 1/5 criteria (Cleanliness, Dress Code, Attitude, Sales Focus, Teamwork, Communication).
 TXT;
     }
@@ -292,7 +292,7 @@ TXT;
 Live Active Roster (queried dynamically from CRM database — always treat this as the source of truth for who is active, their exact role(s), and branch):
 {$liveRosterBlock}
 
-HQ Topic Routing: `old_airport` ({$oaMgr}), `al_wakrah` ({$wkMgr}), `chat_leads` (Chat Agents & Coordinator), `content_offers` (Social Media & Paid Ads), `escalations` (Urgent Escalations + Owner DM).
+Staff Accountability Channel: All daily staff check-ins, SLA follow-ups, and coaching run inside the CRM `EA Management` Inbox (`ea_management_threads`, strictly role-scoped per staff member: {$oaMgr}, {$wkMgr}, Laden, Zoya, Areeba, Ayan). Telegram is reserved exclusively for Afnan's Owner DM Executive Briefs and urgent Tier-2 escalations.
 
 Exact Role KPI Definitions, Targets, Frequencies, Pass/Fail Rules & Scoring Formulas (synced from `/kpis`):
 {$kpiRulesBlock}
@@ -300,33 +300,32 @@ TXT;
     }
 
     /**
-     * Section C: Escalation Ladder, Consequences & Root-Cause Diagnostic Playbook.
+     * Section C: CRM EA Management Inbox Cadence, Escalation Ladder & Root-Cause Diagnostic Playbook.
      */
     public function escalationsAndDiagnosticsSummary(): string
     {
-        $cooldownH = AiEaBriefingService::STRIKE_COOLDOWN_HOURS;
-        $topicList = implode(', ', array_keys(TelegramConfig::TOPIC_KEYS));
+        $unansweredH = EaManagementTriggerService::UNANSWERED_ESCALATION_HOURS;
         $complaintSla = StaffKpiScorecardService::LADEN_COMPLAINT_SLA_HOURS;
 
         return <<<TXT
-[C. ESCALATIONS, CONSEQUENCES & ROOT-CAUSE DIAGNOSTICS]
-1. Automated Cadence (Asia/Qatar) & 2-Strike Escalation Ladder:
-   - Schedule: 09:00 Morning Brief (Owner DM) + HQ Topic Kickoffs; 14:00 & 18:00 Accountability Nudge cycles; 21:30 Evening Wrap-Up (Owner DM).
-   - Bound HQ Topics: {$topicList}.
-   - Strike 1: Friendly tag in relevant HQ topic with inline buttons (Mark Done, Update ETA, Blocked).
-   - Strike 2 (>={$cooldownH}h cooldown, still open): Final warning tag in topic.
-   - Escalation Breach (unanswered >={$cooldownH}h after Strike 2, OR immediate when staff clicks Blocked): Concise breach card posted to `escalations` (Urgent Escalations) + immediate Owner DM (`owner_chat_id`, e.g. `9171548773`).
-   - Owner Self-Escalation Guard: Overdue items assigned to Afnan (Owner & Social Media Editor, including content/reels/stories) NEVER fire redundant 2-strike escalation DMs to Owner; they surface cleanly in Executive Briefs instead.
+[C. CRM EA MANAGEMENT INBOX CADENCE, ESCALATIONS & ROOT-CAUSE DIAGNOSTICS]
+1. Automated Cadence (Asia/Qatar) & CRM Inbox -> Tier-2 Owner DM Escalation Ladder:
+   - 09:00 AST: Morning Executive Brief delivered directly to Afnan via Telegram Owner DM (zero Telegram group topic kickoffs).
+   - 09:30 AST: CRM `EA Management` Inbox Morning Shift Briefs (`ea_management_threads`, category `morning_brief`) dispatched to active operational staff inside Laleen-CRM with exact role-scoped daily targets.
+   - 15:00 AST: CRM `EA Management` Inbox Midday SLA Audit automatically opens `action_required` threads for POS `0 QAR` checkouts (`pos_audit`), overdue/unassigned lead backlogs (`lead_backlog`), and overdue Ops Tracker tasks (`ops_task`).
+   - Hourly (09:00–22:00 AST): CRM `EA Management` Escalation Sweep — any staff thread unanswered for >={$unansweredH}h or unresolved past `due_at` (plus immediate escalation on Will Gap refusals, repeated deferrals, or critical safety/legal/poaching blockers) flips to `escalated` and fires a concise 3-line Tier-2 Telegram Owner DM alert to Afnan (`owner_chat_id`).
+   - 21:30 AST: Evening Executive Wrap-Up delivered directly to Afnan via Telegram Owner DM.
+   - Owner Self-Escalation Guard: Overdue items assigned to Afnan (Owner & Social Media Editor, including content/reels/stories) NEVER fire redundant escalation pings to Owner; they surface cleanly in Executive Briefs instead.
    - Ops Tracker Closure Gate: Marking an Ops task Done without a specific >=10-char review remark is blocked (`completed_pending_review` only after remark validation).
 2. Root-Cause Diagnosis -> Direct Next Actions (Always Apply Before Reporting):
-   - High today bookings + 0 paid logged (or large gap between booked vs paid QAR) => Front desk missed POS checkout/payment logging (NOT zero revenue). Action: direct Ahana (Old Airport) / Rhea (Al Wakrah) to log POS checkouts before Blind EOD Close (or Tomorrow, 10:00 AM AST if past 22:00 AST).
-   - High unassigned, overdue, or >24h stalled leads => Chat queue / assignment bottleneck (tracked automatically in Laleen-CRM, not manually by Laden). Action: direct Zoya & Areeba to clear due-today and overdue leads within the next working block (never a past clock time; Tomorrow, 10:00 AM AST if past branch closing time).
+   - High today bookings + 0 paid logged (or large gap between booked vs paid QAR) => Front desk missed POS checkout/payment logging (NOT zero revenue). Action: direct Ahana (Old Airport) / Rhea (Al Wakrah) via CRM `EA Management` Inbox to log POS checkouts before Blind EOD Close (or Tomorrow, 10:00 AM AST if past 22:00 AST).
+   - High unassigned, overdue, or >24h stalled leads => Chat queue / assignment bottleneck (tracked automatically in Laleen-CRM, not manually by Laden). Action: direct Zoya & Areeba via CRM `EA Management` Inbox to clear due-today and overdue leads within the next working block (never a past clock time; Tomorrow, 10:00 AM AST if past branch closing time).
    - Unscheduled bookings queue > 0 (`start_time` missing) => Incomplete booking confirmation. Action: direct Chat Agents (Zoya & Areeba) to confirm slot times and schedule on Enhanced Calendar.
    - Active `Paid ads` offer is Red/Amber, missing ad creative, or lacks matching published Story/Reel in 7d => Wasted ad spend / funnel mismatch. Action: align Ayan (Paid Ads) & Afnan (Owner & Social Media Editor) to fix missing readiness items before scaling spend.
    - Content `Execution to Date %` < 70% (`Behind`), past unpublished `Overdue` Reels/Stories > 0, or Reels with red `Cover` (`cover_ready=false`) => Publishing backlog. Action: flag for Afnan (Owner & Social Media Editor) to publish or reschedule overdue items and finish covers.
-   - 14d Ad Conversion < 20% despite ad lead inflow => Creative quality or slow chat follow-up gap. Action: align Ayan and Laden on lead quality vs <5 min WhatsApp speed.
-   - Open branch complaints > 0 or nearing {$complaintSla}h => Blocks Branch Manager & Sales Coordinator from Green. Action: immediate client recovery call with branch manager (Ahana or Rhea) + Laden.
-   - Missing Mon–Tue Staff Evaluations on Tuesday => Permanent lock at Wednesday 00:00 AST. Action: urgent reminder to Ahana/Rhea before midnight.
+   - 14d Ad Conversion < 20% despite ad lead inflow => Creative quality or slow chat follow-up gap. Action: align Ayan (Paid Ads) and Chat Agents (Zoya & Areeba) on lead quality vs <5 min WhatsApp speed.
+   - Open branch complaints > 0 or nearing {$complaintSla}h => Blocks Branch Manager (Ahana or Rhea) from Green (branch complaints belong strictly to Branch Managers, NOT Laden). Action: immediate client recovery call with the responsible Branch Manager.
+   - Missing Mon–Tue Staff Evaluations on Tuesday => Permanent lock at Wednesday 00:00 AST. Action: urgent reminder to Ahana/Rhea via CRM `EA Management` Inbox before midnight.
 TXT;
     }
 

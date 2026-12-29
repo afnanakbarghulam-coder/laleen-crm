@@ -270,36 +270,37 @@ class StaffKpiUpgradesTest extends TestCase
         $novCarriedOpen->forceFill(['created_at' => Carbon::parse('2026-11-27 12:00:00', 'Asia/Qatar')])->saveQuietly();
 
         // Check December 2026 scorecard with ZERO December complaints:
-        // Carried-over unresolved Nov complaint MUST appear as 1 Open (1 carried over), SLA = 0%, NOT 100% · 0 Open!
+        // Carried-over unresolved Nov Wakrah complaint MUST appear on Rhea (Wakrah Branch Manager) as 1 Open (1 carried over),
+        // while Laden (Sales Coordinator) tracks Ops Action Items only (branch complaints belong strictly to Branch Managers).
         $decResp = $this->actingAs($this->admin)
             ->get(route('kpi.hub', ['month' => $decMonth]))
             ->assertOk();
 
         $laden = $decResp->viewData('scorecard')['laden'];
-        $this->assertSame(1, $laden['total_complaints_count']);
-        $this->assertSame(1, $laden['carried_over_complaints_count']);
-        $this->assertSame(1, $laden['carried_over_open_complaints_count']);
-        $this->assertSame(1, $laden['open_complaints_count']);
-        $this->assertSame(1, $laden['breaching_open_count']);
-        $this->assertSame(0.0, (float) $laden['complaint_sla_pct']);
-        $this->assertFalse($laden['complaint_passing']);
+        $this->assertArrayNotHasKey('total_complaints_count', $laden);
+        $this->assertSame(2, $laden['total_kpis_count']);
 
-        $ladenVm = $decResp->viewData('scorecardViewModels')['laden'];
-        $cmpCard = collect($ladenVm['cards'])->firstWhere('label', 'Complaint Resolution SLA');
-        $this->assertSame('0%', $cmpCard['hero_main']);
-        $this->assertSame('1 Open (1 carried over)', $cmpCard['delta_segments'][0]['text']);
+        $rhea = $decResp->viewData('scorecard')['rhea'];
+        $this->assertSame(1, $rhea['total_complaints_count']);
+        $this->assertSame(1, $rhea['carried_over_complaints_count']);
+        $this->assertSame(1, $rhea['carried_over_open_complaints_count']);
+        $this->assertSame(1, $rhea['open_complaints_count']);
+        $this->assertSame(1, $rhea['breaching_open_count']);
+        $this->assertSame(0.0, (float) $rhea['complaint_sla_pct']);
+        $this->assertFalse($rhea['complaint_passing']);
 
-        // Portal view matches identically
+        // Portal view for Laden shows his clean Ops Action Item scorecard (no complaints card)
         $this->actingAs($this->ladenUser)
             ->get('/my-profile?tab=performance')
             ->assertOk()
-            ->assertSee('1 Open (1 carried over)');
+            ->assertSee('MTD Ops Task Completion')
+            ->assertSee('Overdue Ops Compliance');
 
-        // 3. Add a fresh December complaint resolved within 48h -> 2 total (1 compliant + 1 carried-over open = 50%, still failing)
+        // 3. Add a fresh December Wakrah complaint resolved within 48h -> 2 total on Rhea (1 compliant + 1 carried-over open = 50%, still failing)
         $decResolved = StaffComplaint::create([
             'complaint_date' => '2026-12-01',
             'complaint_time' => '09:00:00',
-            'branch' => 'old_airport',
+            'branch' => 'wakrah',
             'customer_name' => 'Quick Dec Client',
             'customer_phone' => '+97455200003',
             'category' => 'Wait Time',
@@ -309,14 +310,14 @@ class StaffKpiUpgradesTest extends TestCase
         ]);
         $decResolved->forceFill(['created_at' => Carbon::parse('2026-12-01 09:00:00', 'Asia/Qatar')])->saveQuietly();
 
-        $midLaden = $this->actingAs($this->admin)
+        $midRhea = $this->actingAs($this->admin)
             ->get(route('kpi.hub', ['month' => $decMonth]))
-            ->viewData('scorecard')['laden'];
-        $this->assertSame(2, $midLaden['total_complaints_count']);
-        $this->assertSame(1, $midLaden['open_complaints_count']);
-        $this->assertSame(1, $midLaden['carried_over_open_complaints_count']);
-        $this->assertSame(50.0, (float) $midLaden['complaint_sla_pct']);
-        $this->assertFalse($midLaden['complaint_passing']);
+            ->viewData('scorecard')['rhea'];
+        $this->assertSame(2, $midRhea['total_complaints_count']);
+        $this->assertSame(1, $midRhea['open_complaints_count']);
+        $this->assertSame(1, $midRhea['carried_over_open_complaints_count']);
+        $this->assertSame(50.0, (float) $midRhea['complaint_sla_pct']);
+        $this->assertFalse($midRhea['complaint_passing']);
 
         // 4. Resolve a carried-over complaint from Nov 30 (created 20h ago) within 48h on Dec 1 -> open count drops to 0 & passes!
         $novCarriedOpen->delete();
@@ -334,11 +335,11 @@ class StaffKpiUpgradesTest extends TestCase
         $novRecent->forceFill(['created_at' => Carbon::parse('2026-11-30 18:00:00', 'Asia/Qatar')])->saveQuietly();
 
         // Still open on Dec 1 -> carried over open prevents passing until resolved!
-        $stillOpenLaden = $this->actingAs($this->admin)
+        $stillOpenRhea = $this->actingAs($this->admin)
             ->get(route('kpi.hub', ['month' => $decMonth]))
-            ->viewData('scorecard')['laden'];
-        $this->assertSame(1, $stillOpenLaden['carried_over_open_complaints_count']);
-        $this->assertFalse($stillOpenLaden['complaint_passing']);
+            ->viewData('scorecard')['rhea'];
+        $this->assertSame(1, $stillOpenRhea['carried_over_open_complaints_count']);
+        $this->assertFalse($stillOpenRhea['complaint_passing']);
 
         // Resolve it on Dec 1 at 13:00 (19 hours total <= 48h SLA) -> 0 Open & 100% SLA Passing!
         $novRecent->update([
@@ -346,14 +347,14 @@ class StaffKpiUpgradesTest extends TestCase
             'resolved_at' => Carbon::parse('2026-12-01 13:00:00', 'Asia/Qatar'),
         ]);
 
-        $resolvedLaden = $this->actingAs($this->admin)
+        $resolvedRhea = $this->actingAs($this->admin)
             ->get(route('kpi.hub', ['month' => $decMonth]))
-            ->viewData('scorecard')['laden'];
-        $this->assertSame(0, $resolvedLaden['open_complaints_count']);
-        $this->assertSame(0, $resolvedLaden['carried_over_open_complaints_count']);
-        $this->assertSame(2, $resolvedLaden['resolved_within_48h_count']);
-        $this->assertSame(100.0, (float) $resolvedLaden['complaint_sla_pct']);
-        $this->assertTrue($resolvedLaden['complaint_passing']);
+            ->viewData('scorecard')['rhea'];
+        $this->assertSame(0, $resolvedRhea['open_complaints_count']);
+        $this->assertSame(0, $resolvedRhea['carried_over_open_complaints_count']);
+        $this->assertSame(2, $resolvedRhea['resolved_within_48h_count']);
+        $this->assertSame(100.0, (float) $resolvedRhea['complaint_sla_pct']);
+        $this->assertTrue($resolvedRhea['complaint_passing']);
     }
 
     public function test_ops_lead_remote_team_kpi_attainment_rolls_up_all_four_remote_teams_with_strict_pass_rule(): void
@@ -541,89 +542,24 @@ class StaffKpiUpgradesTest extends TestCase
         DB::table('leads')->insert($organicRows);
 
         // =====================================================================
-        // STATE 1: 3/4 Remote Teams Passing (Laden failing due to carried-over complaint)
-        //          -> Ops Lead MUST be Action Required / NOT Passing!
+        // Legacy Arbab (`ops_lead`) scorecard is retired from `/kpis` executive hub
+        // while active remote teams (Laden Ops, Ayan Ads, SM Editor, SM Agent) render cleanly!
         // =====================================================================
-        $hubFailResp = $this->actingAs($this->admin)
+        $hubResp = $this->actingAs($this->admin)
             ->get(route('kpi.hub', ['month' => $month]))
             ->assertOk()
-            ->assertSee('Remote Operations Oversight')
-            ->assertSee('Action Required')
-            ->assertSee('3/4 Remote Teams Passing')
-            ->assertSee('1 Open Complaint (1 carried over)')
-            ->assertSee('View Scorecard');
+            ->assertDontSee('data-select-owner="arbab"', false)
+            ->assertDontSee('Remote Operations Oversight')
+            ->assertSee('Laden')
+            ->assertSee('Ayan');
 
-        $arbabFail = $hubFailResp->viewData('scorecard')['arbab'];
-        $this->assertSame(3, $arbabFail['teams_passing_count']);
-        $this->assertSame(4, $arbabFail['total_remote_teams_count']);
-        $this->assertSame(1, $arbabFail['teams_needing_attention_count']);
-        $this->assertSame(75.0, (float) $arbabFail['overall_score_pct']);
-        $this->assertFalse($arbabFail['is_passing_all']);
-        $this->assertSame('Action Required', $arbabFail['status_label']);
-
-        $arbabFailVm = $hubFailResp->viewData('scorecardViewModels')['arbab'];
-        $this->assertCount(4, $arbabFailVm['cards']);
-        $this->assertSame([
-            'Marketing & Ads Lead',
-            'Customer Service & Sales Lead',
-            'Social Media Editor',
-            'Social Media Agent',
-        ], array_column($arbabFailVm['cards'], 'label'));
-
-        // Ops Lead Portal (`/my-profile?tab=performance`) matches `/kpis` 1-to-1 and includes deep-links to `/kpis?month=...&owner=...`
-        $portalFailResp = $this->actingAs($this->opsLeadUser)
-            ->get('/my-profile?tab=performance')
-            ->assertOk()
-            ->assertSee('Remote Operations Oversight')
-            ->assertSee('Action Required')
-            ->assertSee('3/4 Remote Teams Passing')
-            ->assertSee('1 Open Complaint (1 carried over)')
-            ->assertSee('View Scorecard')
-            ->assertSee(route('kpi.hub', ['month' => $month, 'owner' => 'laden']));
-        $portalFailVm = $portalFailResp->viewData('performanceScorecard');
-        $this->assertSame($arbabFailVm['overall_badge'], $portalFailVm['overall_badge']);
-        $this->assertCount(4, $portalFailVm['cards']);
-
-        // Home Dashboard card reflects strict pass rule (At Risk, NOT On Target when 3/4 passing)
-        $dashFail = $this->actingAs($this->admin)->get(route('dashboard'))->assertOk();
-        $dashArbabFail = collect($dashFail->viewData('teamScorecards'))->firstWhere('key', 'arbab');
-        $this->assertNotNull($dashArbabFail);
-        $this->assertSame('At Risk', $dashArbabFail['status']);
-        $this->assertSame('3 / 4 Passing', $dashArbabFail['kpis'][0]['value_label']);
-
-        // =====================================================================
-        // STATE 2: Resolve the carried-over complaint within 48h -> ALL 4/4 Remote Teams Pass!
-        //          -> Ops Lead flips automatically to 100.0% · Target Met / Passing!
-        // =====================================================================
-        $carriedComplaint->update([
-            'is_staff_mistake' => false,
-            'resolved_at' => Carbon::parse('2026-12-01 13:30:00', 'Asia/Qatar'),
-        ]);
-
-        $hubPassResp = $this->actingAs($this->admin)
-            ->get(route('kpi.hub', ['month' => $month]))
-            ->assertOk()
-            ->assertSee('4/4 Remote Teams Passing')
-            ->assertSee('Target Met');
-
-        $arbabPass = $hubPassResp->viewData('scorecard')['arbab'];
-        $this->assertSame(4, $arbabPass['teams_passing_count']);
-        $this->assertSame(4, $arbabPass['total_remote_teams_count']);
-        $this->assertSame(0, $arbabPass['teams_needing_attention_count']);
-        $this->assertSame(100.0, (float) $arbabPass['overall_score_pct']);
-        $this->assertTrue($arbabPass['is_passing_all']);
-        $this->assertSame('Target Met', $arbabPass['status_label']);
-
-        // Staff Portal & Home Dashboard both flip cleanly to Target Met / On Target (100%)
-        $this->actingAs($this->opsLeadUser)
-            ->get('/my-profile?tab=performance')
-            ->assertOk()
-            ->assertSee('100.0% · Target Met (4/4 Remote Teams Passing)');
-
-        $dashPass = $this->actingAs($this->admin)->get(route('dashboard'))->assertOk();
-        $dashArbabPass = collect($dashPass->viewData('teamScorecards'))->firstWhere('key', 'arbab');
-        $this->assertSame('On Target', $dashArbabPass['status']);
-        $this->assertSame(100, $dashArbabPass['overall_rounded']);
-        $this->assertSame('4 / 4 Passing', $dashArbabPass['kpis'][0]['value_label']);
+        $sc = $hubResp->viewData('scorecard');
+        $vms = $hubResp->viewData('scorecardViewModels');
+        $this->assertArrayNotHasKey('arbab', $sc);
+        $this->assertArrayNotHasKey('arbab', $vms);
+        $this->assertSame(100.0, (float) $sc['ayan']['overall_score_pct']);
+        $this->assertTrue($sc['ayan']['is_passing_all']);
+        $this->assertSame(100.0, (float) $sc['laden']['overall_score_pct']);
+        $this->assertTrue($sc['laden']['is_passing_all']);
     }
 }

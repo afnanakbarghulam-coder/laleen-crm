@@ -3,15 +3,12 @@
 
 @section('content')
     @php
-        $sundus = $scorecard['sundus'] ?? [];
         $ayan = $scorecard['ayan'] ?? [];
         $laden = $scorecard['laden'] ?? [];
-        $sana = $scorecard['sana'] ?? [];
         $ahana = $scorecard['ahana'] ?? [];
         $rhea = $scorecard['rhea'] ?? [];
         $areeba = $scorecard['areeba'] ?? [];
         $zoya = $scorecard['zoya'] ?? [];
-        $arbab = $scorecard['arbab'] ?? [];
         $salonStaffList = collect($scorecard['salon_staff_list'] ?? []);
         $legalTeamList = collect($scorecard['legal_team_list'] ?? []);
         $socialMediaList = collect($scorecard['social_media_list'] ?? []);
@@ -50,58 +47,24 @@
         $ayanPassingCount = (int) ($ayan['passing_kpis_count'] ?? 0);
         $ayanTotalKpis = (int) ($ayan['total_kpis_count'] ?? 3);
 
-        // Laden metrics (Month-to-Date 01 – Current Day)
-        $ladenDailyBkTarget = (int) ($laden['daily_booking_target'] ?? 26);
-        $todayBk = (int) ($laden['today_bookings_count'] ?? 0);
-        $mtdBk = (int) ($laden['mtd_bookings_count'] ?? 0);
-        $mtdBkTarget = (int) ($laden['mtd_target_bookings'] ?? (26 * $daysElapsedVal));
-        $mtdBkPct = (float) ($laden['mtd_booking_quota_pct'] ?? 0);
-        $fullMoBkTarget = (int) ($laden['full_month_target_bookings'] ?? 780);
-        $bkPass = !empty($laden['booking_passing']);
-
-        $chatAvg = (float) ($laden['chat_eval_avg_pct'] ?? 0);
-        $chatBarPct = (float) ($laden['chat_eval_achievement_pct'] ?? min(100.0, ($chatAvg / 85.0) * 100));
-        $chatPass = !empty($laden['chat_passing']);
-
-        $leadConv = (float) ($laden['lead_conversion_pct'] ?? 0);
-        $leadConvBarPct = (float) ($laden['lead_conv_achievement_pct'] ?? min(100.0, ($leadConv / 30.0) * 100));
-        $bookedLeadsCnt = (int) ($laden['booked_leads_count'] ?? 0);
-        $totalLeadsCnt = (int) ($laden['total_leads_count'] ?? 0);
-        $leadPass = !empty($laden['lead_conv_passing']);
-        $overdueCnt = (int) ($laden['overdue_followups_count'] ?? 0);
-
-        $cmpPct = (float) ($laden['complaint_sla_pct'] ?? 100);
-        $cmpPass = !empty($laden['complaint_passing']);
-        $openCmp = (int) ($laden['open_complaints_count'] ?? 0);
-        $carriedOverOpenCmp = (int) ($laden['carried_over_open_complaints_count'] ?? 0);
-
-        $ladenSelectedMonth = $selectedMonth ?? ($scorecard['month'] ?? now()->format('Y-m'));
-        $ladenPeriodStart = $scorecard['period_start'] ?? $monthCarbon->copy()->startOfMonth()->toDateString();
-        $ladenPeriodEnd = $scorecard['period_end'] ?? now()->toDateString();
-
-        $ladenOverallPct = (float) ($laden['overall_score_pct'] ?? 0);
+        // Laden metrics (Sales Coordinator — Ops Action Item Completion & Overdue Compliance)
+        $ladenName = (string) ($laden['owner'] ?? 'Laden');
+        $ladenInitials = (string) ($scorecardViewModels['laden']['initials'] ?? 'LA');
+        $ladenPeriodCompleted = (int) ($laden['period_completed_count'] ?? 0);
+        $ladenPeriodTotal = (int) ($laden['period_total_count'] ?? 0);
+        $ladenNeutral = !empty($laden['completion_is_neutral']);
+        $ladenCompPass = array_key_exists('completion_passing', $laden) ? (bool) $laden['completion_passing'] : true;
+        $ladenOverdueOps = (int) ($laden['overdue_ops_count'] ?? 0);
+        $ladenOpenOps = (int) ($laden['open_ops_count'] ?? 0);
+        $ladenCompletedMtd = (int) ($laden['completed_mtd_count'] ?? 0);
+        $ladenOverduePass = array_key_exists('overdue_compliance_passing', $laden) ? (bool) $laden['overdue_compliance_passing'] : ($ladenOverdueOps === 0);
+        $ladenOverallPct = (float) ($laden['overall_score_pct'] ?? 100.0);
         $ladenPassingCount = (int) ($laden['passing_kpis_count'] ?? 0);
-        $ladenTotalKpis = (int) ($laden['total_kpis_count'] ?? 4);
+        $ladenTotalKpis = (int) ($laden['total_kpis_count'] ?? 2);
 
-        // Sana metrics (strict same-month MTD)
-        $sanaReels = (int) ($sana['mtd_published_reels'] ?? 0);
-        $sanaReelsTarget = (int) ($sana['mtd_reels_target'] ?? 0);
-        $sanaStories = (int) ($sana['mtd_published_stories'] ?? 0);
-        $sanaStoriesTarget = (int) ($sana['mtd_stories_target'] ?? 0);
-        $sanaPostedTotal = (int) ($sana['mtd_items_completed'] ?? ($sanaReels + $sanaStories));
-        $sanaCumulativeTarget = (int) ($sana['mtd_items_target'] ?? ($sana['cumulative_mtd_target'] ?? 0));
-        $sanaInMonthWeek = $sana['in_month_week_start'] ?? ($sana['week_start_date'] ?? now()->startOfWeek(\Illuminate\Support\Carbon::MONDAY)->toDateString());
-        $execPct = (float) ($sana['weekly_execution_pct'] ?? 0);
-        $contentPass = !empty($sana['content_passing']);
-
-        $lateCount = (int) ($sana['late_replies_count'] ?? 0);
-        $lateReplyLogs = collect($sana['late_reply_logs'] ?? []);
-        $repliesPass = !empty($sana['replies_sla_passing']);
         $isAdminUser = (bool) (auth()->user()?->isAdmin());
-
-        $sanaOverallPct = (float) ($sana['overall_score_pct'] ?? 0);
-        $sanaPassingCount = (int) ($sana['passing_kpis_count'] ?? 0);
-        $sanaTotalKpis = (int) ($sana['total_kpis_count'] ?? 2);
+        $lateCount = 0;
+        $lateReplyLogs = collect();
 
         // Old Airport Branch Manager metrics (dynamically resolved — e.g. Ahana)
         $ahanaName = (string) ($ahana['owner'] ?? 'Ahana');
@@ -111,11 +74,6 @@
         $ahanaMondaysElapsed = (int) ($ahana['mondays_elapsed_count'] ?? ($scorecard['mondays_elapsed_count'] ?? 0));
         $ahanaEvalCompliancePct = (float) ($ahana['eval_compliance_pct'] ?? 0);
         $ahanaEvalPass = !empty($ahana['eval_compliance_passing']);
-
-        $ahanaAuditsCount = (int) ($ahana['audits_count_mtd'] ?? 0);
-        $ahanaMysteryAvgPct = (float) ($ahana['mystery_shopper_avg_pct'] ?? 0);
-        $ahanaMysteryAttainmentPct = (float) ($ahana['mystery_shopper_attainment_pct'] ?? 0);
-        $ahanaMysteryPass = !empty($ahana['mystery_shopper_passing']);
 
         $ahanaOpenCmp = (int) ($ahana['open_complaints_count'] ?? 0);
         $ahanaCarriedOverOpenCmp = (int) ($ahana['carried_over_open_complaints_count'] ?? 0);
@@ -130,7 +88,7 @@
 
         $ahanaOverallPct = (float) ($ahana['overall_score_pct'] ?? 0);
         $ahanaPassingCount = (int) ($ahana['passing_kpis_count'] ?? 0);
-        $ahanaTotalKpis = (int) ($ahana['total_kpis_count'] ?? 3);
+        $ahanaTotalKpis = (int) ($ahana['total_kpis_count'] ?? 2);
 
         // Wakrah Branch Manager metrics (dynamically resolved — e.g. Rhea)
         $rheaName = (string) ($rhea['owner'] ?? 'Rhea');
@@ -140,11 +98,6 @@
         $rheaMondaysElapsed = (int) ($rhea['mondays_elapsed_count'] ?? ($scorecard['mondays_elapsed_count'] ?? 0));
         $rheaEvalCompliancePct = (float) ($rhea['eval_compliance_pct'] ?? 0);
         $rheaEvalPass = !empty($rhea['eval_compliance_passing']);
-
-        $rheaAuditsCount = (int) ($rhea['audits_count_mtd'] ?? 0);
-        $rheaMysteryAvgPct = (float) ($rhea['mystery_shopper_avg_pct'] ?? 0);
-        $rheaMysteryAttainmentPct = (float) ($rhea['mystery_shopper_attainment_pct'] ?? 0);
-        $rheaMysteryPass = !empty($rhea['mystery_shopper_passing']);
 
         $rheaOpenCmp = (int) ($rhea['open_complaints_count'] ?? 0);
         $rheaCarriedOverOpenCmp = (int) ($rhea['carried_over_open_complaints_count'] ?? 0);
@@ -159,7 +112,7 @@
 
         $rheaOverallPct = (float) ($rhea['overall_score_pct'] ?? 0);
         $rheaPassingCount = (int) ($rhea['passing_kpis_count'] ?? 0);
-        $rheaTotalKpis = (int) ($rhea['total_kpis_count'] ?? 3);
+        $rheaTotalKpis = (int) ($rhea['total_kpis_count'] ?? 2);
 
         // Areeba metrics (Chat Agent — 13 Bookings / Day)
         $areebaTodayBk = (int) ($areeba['today_bookings'] ?? 0);
@@ -193,41 +146,11 @@
         $zoyaPassingCount = (int) ($zoya['passing_kpis_count'] ?? ($zoyaBkPass ? 1 : 0));
         $zoyaTotalKpis = (int) ($zoya['total_kpis_count'] ?? 1);
 
-        // Ops Lead (Arbab / active ops_lead) metrics — Remote Team KPI Attainment
-        $arbabName = (string) ($arbab['owner'] ?? 'Arbab');
-        $arbabInitials = (string) ($scorecardViewModels['arbab']['initials'] ?? 'AR');
-        $arbabTeamsPassing = (int) ($arbab['teams_passing_count'] ?? 0);
-        $arbabTotalTeams = (int) ($arbab['total_remote_teams_count'] ?? 0);
-        $arbabTeamsNeedingAttn = (int) ($arbab['teams_needing_attention_count'] ?? max(0, $arbabTotalTeams - $arbabTeamsPassing));
-        $arbabAvgTeamScore = (float) ($arbab['avg_remote_team_score_pct'] ?? 0);
-        $arbabPassingAll = !empty($arbab['is_passing_all']);
-        $arbabStatusLabel = (string) ($arbab['status_label'] ?? ($arbabPassingAll ? 'Target Met' : 'Action Required'));
-        $arbabOverallPct = (float) ($arbab['overall_score_pct'] ?? 0);
-        $arbabPassingCount = (int) ($arbab['passing_kpis_count'] ?? $arbabTeamsPassing);
-        $arbabTotalKpis = (int) ($arbab['total_kpis_count'] ?? $arbabTotalTeams);
-
-        // Sundus metrics (Admin — Branch Execution Audits: 3/week per branch)
-        $sundusOaMtd = (int) ($sundus['old_airport_mtd'] ?? 0);
-        $sundusOaWeek = (int) ($sundus['old_airport_week'] ?? 0);
-        $sundusWkMtd = (int) ($sundus['wakrah_mtd'] ?? 0);
-        $sundusWkWeek = (int) ($sundus['wakrah_week'] ?? 0);
-        $sundusMtdTarget = (int) ($sundus['mtd_target_per_branch'] ?? 3);
-        $sundusWeeklyTarget = (int) ($sundus['weekly_target'] ?? 3);
-        $sundusOaPass = !empty($sundus['old_airport_passing']);
-        $sundusWkPass = !empty($sundus['wakrah_passing']);
-        $sundusOverallPct = (float) ($sundus['overall_score_pct'] ?? 0);
-        $sundusPassingCount = (int) ($sundus['passing_kpis_count'] ?? 0);
-        $sundusTotalKpis = (int) ($sundus['total_kpis_count'] ?? 2);
-
-        // Team Averages & Branch Buckets for Organized Overview
-        $leadershipAvgPct = round(($sundusOverallPct + $ahanaOverallPct + $rheaOverallPct) / 3, 1);
-        $remoteScoresPool = [$ladenOverallPct, $arbabOverallPct, $ayanOverallPct, $areebaOverallPct, $zoyaOverallPct];
-        if ($socialMediaList->isNotEmpty()) {
-            foreach ($socialMediaList as $smItem) {
-                $remoteScoresPool[] = (float) ($smItem['overall_score'] ?? 0);
-            }
-        } else {
-            $remoteScoresPool[] = $sanaOverallPct;
+        // Team Averages & Branch Buckets for Organized Overview (retired legacy Sundus, Arbab, Sana excluded)
+        $leadershipAvgPct = round(($ahanaOverallPct + $rheaOverallPct) / 2, 1);
+        $remoteScoresPool = [$ladenOverallPct, $ayanOverallPct, $areebaOverallPct, $zoyaOverallPct];
+        foreach ($socialMediaList as $smItem) {
+            $remoteScoresPool[] = (float) ($smItem['overall_score'] ?? 0);
         }
         $remoteMembersCount = count($remoteScoresPool);
         $remoteAvgPct = round(array_sum($remoteScoresPool) / max(1, $remoteMembersCount), 1);
@@ -312,21 +235,15 @@
                         <select id="staffScorecardDropdown" class="luxe-staff-select" aria-label="Select Staff Scorecard">
                             <option value="all">Select Staff Scorecard (All Overview)</option>
                             <optgroup label="Admin &amp; Managers">
-                                <option value="sundus">Sundus &mdash; Admin Audits ({{ number_format($sundusOverallPct, 0) }}%)</option>
                                 <option value="ahana">{{ $ahanaName }} &mdash; Old Airport Manager ({{ number_format($ahanaOverallPct, 0) }}%)</option>
                                 <option value="rhea">{{ $rheaName }} &mdash; Wakrah Manager ({{ number_format($rheaOverallPct, 0) }}%)</option>
                             </optgroup>
                             <optgroup label="Remote Team">
-                                <option value="laden">Laden &mdash; Customer Service &amp; Sales ({{ number_format($ladenOverallPct, 0) }}%)</option>
-                                <option value="arbab">{{ $arbabName }} &mdash; Remote Operations Oversight ({{ $arbabTeamsPassing }}/{{ $arbabTotalTeams }} Teams Passing)</option>
+                                <option value="laden">{{ $ladenName }} &mdash; Sales Coordinator ({{ number_format($ladenOverallPct, 0) }}%)</option>
                                 <option value="ayan">Ayan &mdash; Marketing &amp; Ads ({{ number_format($ayanOverallPct, 0) }}%)</option>
-                                @if ($socialMediaList->isNotEmpty())
-                                    @foreach ($socialMediaList as $smOpt)
-                                        <option value="{{ $smOpt['owner_key'] }}">{{ $smOpt['name'] }} &mdash; {{ $smOpt['role_label'] ?? 'Social Media' }} ({{ number_format((float) $smOpt['overall_score'], 0) }}%)</option>
-                                    @endforeach
-                                @else
-                                    <option value="sana">Sana &mdash; Organic Content &amp; Social ({{ number_format($sanaOverallPct, 0) }}%)</option>
-                                @endif
+                                @foreach ($socialMediaList as $smOpt)
+                                    <option value="{{ $smOpt['owner_key'] }}">{{ $smOpt['name'] }} &mdash; {{ $smOpt['role_label'] ?? 'Social Media' }} ({{ number_format((float) $smOpt['overall_score'], 0) }}%)</option>
+                                @endforeach
                                 <option value="areeba">Areeba &mdash; Chat Agent ({{ number_format($areebaOverallPct, 0) }}%)</option>
                                 <option value="zoya">Zoya &mdash; Chat Agent ({{ number_format($zoyaOverallPct, 0) }}%)</option>
                             </optgroup>
@@ -394,49 +311,12 @@
                 <div class="luxe-section-head">
                     <div class="luxe-section-head-left">
                         <h2 class="luxe-section-title">Admin &amp; Managers</h2>
-                        <span class="luxe-section-pill">3 members</span>
+                        <span class="luxe-section-pill">2 members</span>
                         <span class="luxe-section-pill is-avg">{{ number_format($leadershipAvgPct, 1) }}% Team Avg</span>
                     </div>
                 </div>
 
                 <div class="luxe-staff-overview-grid">
-                    {{-- SUNDUS (ADMIN — BRANCH EXECUTION AUDITS) --}}
-                    <article class="luxe-kpi-card luxe-staff-master-card" data-select-owner="sundus" role="button" tabindex="0" title="Click to inspect Sundus's Branch Execution Audit KPIs">
-                        <div class="luxe-card-top">
-                            <div class="luxe-icon-orb {{ $healthOrbClass($sundusOverallPct) }} luxe-avatar-initials">
-                                SU
-                            </div>
-                            <span class="luxe-owner-tag {{ $sundusPassingCount === $sundusTotalKpis ? 'tag-pass' : 'tag-champagne' }}">
-                                {{ $sundusPassingCount }} / {{ $sundusTotalKpis }} KPIs PASSING &nearr;
-                            </span>
-                        </div>
-
-                        <div>
-                            <h3 class="luxe-staff-name">Sundus</h3>
-                            <div class="luxe-staff-role">Admin &mdash; Branch Execution Audits</div>
-                        </div>
-
-                        <div class="luxe-card-hero">
-                            {{ number_format($sundusOverallPct, 1) }}%
-                        </div>
-
-                        <div class="luxe-card-delta">
-                            <span class="{{ $sundusOaPass ? 'hl-emerald' : 'hl-rose' }}">Old Airport: {{ $sundusOaMtd }}/{{ $sundusMtdTarget }} ({{ $sundusOaWeek }}/{{ $sundusWeeklyTarget }} wk)</span> &bull;
-                            <span class="{{ $sundusWkPass ? 'hl-emerald' : 'hl-champagne' }}">Al Wakrah: {{ $sundusWkMtd }}/{{ $sundusMtdTarget }} ({{ $sundusWkWeek }}/{{ $sundusWeeklyTarget }} wk)</span>
-                        </div>
-
-                        <div class="luxe-card-viz viz-bar">
-                            <div class="luxe-bar-track">
-                                <div class="luxe-bar-fill {{ $healthBarClass($sundusOverallPct) }}" style="width: {{ min(100, max(4, $sundusOverallPct)) }}%"></div>
-                            </div>
-                            <div class="luxe-bar-scale">
-                                <span>0%</span>
-                                <span class="luxe-click-hint">Click to inspect individual KPIs &rarr;</span>
-                                <span>100%</span>
-                            </div>
-                        </div>
-                    </article>
-
                     {{-- OLD AIRPORT BRANCH MANAGER --}}
                     <article class="luxe-kpi-card luxe-staff-master-card" data-select-owner="ahana" role="button" tabindex="0" title="Click to inspect {{ $ahanaName }}'s KPIs">
                         <div class="luxe-card-top">
@@ -459,7 +339,6 @@
 
                         <div class="luxe-card-delta">
                             <span class="{{ $ahanaEvalPass ? 'hl-emerald' : 'hl-rose' }}">{{ $ahanaCompletedEvals }}/{{ $ahanaExpectedEvals }} Staff Evals</span> &bull;
-                            <span class="{{ $ahanaMysteryPass ? 'hl-emerald' : 'hl-champagne' }}">{{ number_format($ahanaMysteryAvgPct, 1) }}% Branch Audit ({{ $ahanaAuditsCount }} {{ $ahanaAuditsCount === 1 ? 'visit' : 'visits' }})</span> &bull;
                             <span class="{{ $ahanaOpenCmp > 0 ? 'hl-ruby' : ($ahanaCmpPass ? 'hl-emerald' : 'hl-champagne') }}">{{ $ahanaOpenCmp }} Open {{ $ahanaOpenCmp === 1 ? 'Complaint' : 'Complaints' }}{{ $ahanaCarriedOverOpenCmp > 0 ? " ({$ahanaCarriedOverOpenCmp} carried over)" : '' }}</span>
                             @if ($ahanaStockHasData && $ahanaStockHealthPct !== null)
                                 &bull; <span class="{{ $ahanaStockPass ? 'hl-emerald' : ($ahanaStockOut > 0 ? 'hl-ruby' : 'hl-champagne') }}">{{ number_format($ahanaStockHealthPct, 1) }}% Stock</span>
@@ -500,7 +379,6 @@
 
                         <div class="luxe-card-delta">
                             <span class="{{ $rheaEvalPass ? 'hl-emerald' : 'hl-rose' }}">{{ $rheaCompletedEvals }}/{{ $rheaExpectedEvals }} Staff Evals</span> &bull;
-                            <span class="{{ $rheaMysteryPass ? 'hl-emerald' : 'hl-champagne' }}">{{ number_format($rheaMysteryAvgPct, 1) }}% Branch Audit ({{ $rheaAuditsCount }} {{ $rheaAuditsCount === 1 ? 'visit' : 'visits' }})</span> &bull;
                             <span class="{{ $rheaOpenCmp > 0 ? 'hl-ruby' : ($rheaCmpPass ? 'hl-emerald' : 'hl-champagne') }}">{{ $rheaOpenCmp }} Open {{ $rheaOpenCmp === 1 ? 'Complaint' : 'Complaints' }}{{ $rheaCarriedOverOpenCmp > 0 ? " ({$rheaCarriedOverOpenCmp} carried over)" : '' }}</span>
                             @if ($rheaStockHasData && $rheaStockHealthPct !== null)
                                 &bull; <span class="{{ $rheaStockPass ? 'hl-emerald' : ($rheaStockOut > 0 ? 'hl-ruby' : 'hl-champagne') }}">{{ number_format($rheaStockHealthPct, 1) }}% Stock</span>
@@ -532,11 +410,11 @@
                 </div>
 
                 <div class="luxe-staff-overview-grid">
-                    {{-- LADEN --}}
-                    <article class="luxe-kpi-card luxe-staff-master-card" data-select-owner="laden" role="button" tabindex="0" title="Click to inspect Laden's 4 KPIs">
+                    {{-- LADEN (SALES COORDINATOR — OPS ACTION ITEM COMPLETION & OVERDUE COMPLIANCE) --}}
+                    <article class="luxe-kpi-card luxe-staff-master-card" data-select-owner="laden" role="button" tabindex="0" title="Click to inspect {{ $ladenName }}'s Ops &amp; Coordination KPIs">
                         <div class="luxe-card-top">
                             <div class="luxe-icon-orb {{ $healthOrbClass($ladenOverallPct) }} luxe-avatar-initials">
-                                LA
+                                {{ $ladenInitials }}
                             </div>
                             <span class="luxe-owner-tag {{ $ladenPassingCount === $ladenTotalKpis ? 'tag-pass' : 'tag-laden' }}">
                                 {{ $ladenPassingCount }} / {{ $ladenTotalKpis }} KPIs PASSING &nearr;
@@ -544,8 +422,8 @@
                         </div>
 
                         <div>
-                            <h3 class="luxe-staff-name">Laden</h3>
-                            <div class="luxe-staff-role">Customer Service &amp; Sales Lead</div>
+                            <h3 class="luxe-staff-name">{{ $ladenName }}</h3>
+                            <div class="luxe-staff-role">Sales Coordinator &middot; Ops &amp; Google Reviews</div>
                         </div>
 
                         <div class="luxe-card-hero">
@@ -553,12 +431,13 @@
                         </div>
 
                         <div class="luxe-card-delta">
-                            <span class="{{ $bkPass ? 'hl-emerald' : 'hl-champagne' }}">{{ $mtdBk }}/{{ $mtdBkTarget }} Bookings MTD ({{ $todayBk }}/{{ $ladenDailyBkTarget }} Today)</span> &bull;
-                            <span class="{{ $chatPass ? 'hl-emerald' : 'hl-rose' }}">{{ number_format($chatAvg, 1) }}% Chat QA</span> &bull;
-                            <span class="{{ $leadPass ? 'hl-emerald' : 'hl-champagne' }}">{{ number_format($leadConv, 1) }}% Lead Conv</span> &bull;
-                            <span class="{{ $cmpPass ? 'hl-emerald' : 'hl-ruby' }}">
-                                {{ number_format($cmpPct, 0) }}% SLA{{ $openCmp > 0 ? " ({$openCmp} Open)" : '' }}
-                            </span>
+                            <span class="{{ $ladenCompPass ? 'hl-emerald' : 'hl-champagne' }}">
+                                {{ $ladenNeutral ? 'No tasks due' : ($ladenPeriodCompleted . '/' . $ladenPeriodTotal . ' Completed MTD') }}
+                            </span> &bull;
+                            <span class="{{ $ladenOverdueOps === 0 ? 'hl-emerald' : 'hl-ruby' }}">
+                                {{ $ladenOverdueOps }} Overdue
+                            </span> &bull;
+                            <span>{{ $ladenOpenOps }} Open</span>
                         </div>
 
                         <div class="luxe-card-viz viz-bar">
@@ -568,48 +447,6 @@
                             <div class="luxe-bar-scale">
                                 <span>0%</span>
                                 <span class="luxe-click-hint">Click to inspect individual KPIs &rarr;</span>
-                                <span>100%</span>
-                            </div>
-                        </div>
-                    </article>
-
-                    {{-- OPS LEAD (ARBAB / ACTIVE OPS LEAD — REMOTE TEAM KPI ATTAINMENT) --}}
-                    <article class="luxe-kpi-card luxe-staff-master-card" data-select-owner="arbab" role="button" tabindex="0" title="Click to inspect {{ $arbabName }}'s Remote Operations Oversight">
-                        <div class="luxe-card-top">
-                            <div class="luxe-icon-orb {{ $arbabPassingAll ? 'orb-emerald' : $healthOrbClass($arbabOverallPct) }} luxe-avatar-initials">
-                                {{ $arbabInitials }}
-                            </div>
-                            <span class="luxe-owner-tag {{ $arbabPassingAll ? 'tag-pass' : ($arbabOverallPct >= 50.0 ? 'tag-champagne' : 'tag-ruby') }}">
-                                {{ $arbabStatusLabel }} &nearr;
-                            </span>
-                        </div>
-
-                        <div>
-                            <h3 class="luxe-staff-name">{{ $arbabName }}</h3>
-                            <div class="luxe-staff-role">Operations Lead &middot; Remote Operations Oversight</div>
-                        </div>
-
-                        <div class="luxe-card-hero">
-                            {{ number_format($arbabOverallPct, 1) }}%
-                        </div>
-
-                        <div class="luxe-card-delta">
-                            <span class="{{ $arbabPassingAll ? 'hl-emerald' : 'hl-champagne' }}">{{ $arbabTeamsPassing }}/{{ $arbabTotalTeams }} Remote Teams Passing</span> &bull;
-                            <span>Avg {{ number_format($arbabAvgTeamScore, 1) }}%</span> &bull;
-                            @if ($arbabPassingAll)
-                                <span class="hl-emerald">All teams on target</span>
-                            @else
-                                <span class="hl-ruby">{{ $arbabTeamsNeedingAttn }} {{ \Illuminate\Support\Str::plural('team', $arbabTeamsNeedingAttn) }} need follow-up</span>
-                            @endif
-                        </div>
-
-                        <div class="luxe-card-viz viz-bar">
-                            <div class="luxe-bar-track">
-                                <div class="luxe-bar-fill {{ $arbabPassingAll ? 'fill-emerald' : $healthBarClass($arbabOverallPct) }}" style="width: {{ min(100, max(4, $arbabOverallPct)) }}%"></div>
-                            </div>
-                            <div class="luxe-bar-scale">
-                                <span>0%</span>
-                                <span class="luxe-click-hint">Click to inspect remote teams &rarr;</span>
                                 <span>100%</span>
                             </div>
                         </div>
@@ -653,131 +490,91 @@
                         </div>
                     </article>
 
-                    {{-- SPLIT SOCIAL MEDIA SCORECARDS (EDITOR 45/35/20 + AGENT 45/30/25) OR LEGACY SANA FALLBACK --}}
-                    @if ($socialMediaList->isNotEmpty())
-                        @foreach ($socialMediaList as $sm)
-                            @php
-                                $smScore = (float) ($sm['overall_score'] ?? 0);
-                                $smBand = $sm['band'] ?? \App\Support\SocialMediaKpiScoreService::gradeBand($smScore);
-                                $smBandTag = match ($smBand['tone'] ?? 'rose') {
-                                    'emerald' => 'tag-pass',
-                                    'amber' => 'tag-champagne',
-                                    default => 'tag-ruby',
-                                };
-                                $isAgentRoleCard = ($sm['role_key'] ?? '') === 'social_media_agent';
-                                $isAssignedRole = array_key_exists('is_assigned', $sm) ? (bool) $sm['is_assigned'] : true;
-                                $smRoleTitle = (string) ($sm['role_label'] ?? ($isAgentRoleCard ? 'Social Media Agent' : 'Social Media Editor'));
-                                $smPillars = $sm['pillars'] ?? [];
-                                $smSalon = $smPillars[\App\Support\ContentCalendarBrand::SALON] ?? [];
-                                $smRituals = $smPillars[\App\Support\ContentCalendarBrand::RITUALS] ?? [];
-                                $smInbound = $smPillars['inbound_queries'] ?? [];
-                                $smInf = $smPillars['influencers'] ?? [];
-                                $smDm = $smPillars['dm_management'] ?? [];
-                                $smInfTotalTarget = max(2, (int) ($smInf['total_target'] ?? 4));
-                            @endphp
-                            <article class="luxe-kpi-card luxe-staff-master-card"
-                                     data-select-owner="{{ $sm['owner_key'] }}"
-                                     role="button"
-                                     tabindex="0"
-                                     title="Click to inspect {{ $sm['name'] }}'s {{ $isAgentRoleCard ? '3-pillar' : 'dual-brand' }} {{ $smRoleTitle }} scorecard">
-                                <div class="luxe-card-top">
-                                    <div class="luxe-icon-orb {{ $healthOrbClass($smScore) }} luxe-avatar-initials">
-                                        {{ $sm['initials'] }}
-                                    </div>
-                                    <span class="luxe-owner-tag {{ $smBandTag }}">
-                                        {{ $smBand['label'] }} &nearr;
-                                    </span>
-                                </div>
-
-                                <div>
-                                    <h3 class="luxe-staff-name">{{ $sm['name'] }}</h3>
-                                    <div class="luxe-staff-role">
-                                        @if ($isAgentRoleCard)
-                                            {{ $smRoleTitle }} &middot; {{ $isAssignedRole ? ($sm['employment_stage_label'] ?? '100-Point Scorecard') : 'Unassigned' }}
-                                        @else
-                                            {{ $smRoleTitle }} &middot; {{ $isAssignedRole ? 'Dual-Brand Content Execution' : 'Unassigned' }}
-                                        @endif
-                                    </div>
-                                </div>
-
-                                <div class="luxe-card-hero">
-                                    {{ number_format($smScore, 1) }}<span class="luxe-unit"> / 100</span>
-                                </div>
-
-                                <div class="luxe-card-delta">
-                                    @if ($isAgentRoleCard)
-                                        <span>
-                                            Queries {{ number_format((int) ($smInbound['total_qualified'] ?? 0)) }}{{ !empty($smInbound['is_baseline']) ? ' (Baseline)' : ('/' . number_format((int) ($smInbound['target'] ?? 0))) }}
-                                        </span> &bull;
-                                        <span class="{{ !empty($smInf['passing']) ? 'hl-emerald' : 'hl-rose' }}">
-                                            Influencers {{ (int) ($smInf['qualified_capped'] ?? 0) }}/{{ $smInfTotalTarget }}
-                                        </span> &bull;
-                                        <span class="{{ !empty($smDm['passing']) ? 'hl-emerald' : 'hl-champagne' }}">
-                                            DM SLA {{ !empty($smDm['scored']) ? (number_format((float) $smDm['pct'], 0) . '%') : '—' }}
-                                        </span>
-                                    @else
-                                        <span class="{{ !empty($smSalon['passing']) ? 'hl-emerald' : 'hl-champagne' }}">
-                                            Salon {{ !empty($smSalon['scored']) ? (number_format((float) $smSalon['pct'], 0) . '%') : '—' }}
-                                        </span> &bull;
-                                        <span class="{{ !empty($smRituals['passing']) ? 'hl-emerald' : 'hl-champagne' }}">
-                                            Rituals {{ !empty($smRituals['scored']) ? (number_format((float) $smRituals['pct'], 0) . '%') : '—' }}
-                                        </span>
-                                    @endif
-                                </div>
-
-                                <div class="luxe-card-viz viz-bar">
-                                    <div class="luxe-bar-track">
-                                        <div class="luxe-bar-fill {{ $healthBarClass($smScore) }}" style="width: {{ min(100, max(4, $smScore)) }}%"></div>
-                                    </div>
-                                    <div class="luxe-bar-scale">
-                                        <span>0</span>
-                                        <span class="luxe-click-hint">
-                                            {{ $isAgentRoleCard ? 'Click to inspect 3 KPI pillars →' : 'Click to inspect 2 brand content pillars →' }}
-                                        </span>
-                                        <span>100</span>
-                                    </div>
-                                </div>
-                            </article>
-                        @endforeach
-                    @else
-                        {{-- LEGACY SANA FALLBACK (when no social_media_editor or social_media_agent user is active) --}}
-                        <article class="luxe-kpi-card luxe-staff-master-card" data-select-owner="sana" role="button" tabindex="0" title="Click to inspect Sana's 2 KPIs">
+                    {{-- SPLIT SOCIAL MEDIA SCORECARDS (DUAL-BRAND 50/50 EDITOR + 45/30/25 AGENT) --}}
+                    @foreach ($socialMediaList as $sm)
+                        @php
+                            $smScore = (float) ($sm['overall_score'] ?? 0);
+                            $smBand = $sm['band'] ?? \App\Support\SocialMediaKpiScoreService::gradeBand($smScore);
+                            $smBandTag = match ($smBand['tone'] ?? 'rose') {
+                                'emerald' => 'tag-pass',
+                                'amber' => 'tag-champagne',
+                                default => 'tag-ruby',
+                            };
+                            $isAgentRoleCard = ($sm['role_key'] ?? '') === 'social_media_agent';
+                            $isAssignedRole = array_key_exists('is_assigned', $sm) ? (bool) $sm['is_assigned'] : true;
+                            $smRoleTitle = (string) ($sm['role_label'] ?? ($isAgentRoleCard ? 'Social Media Agent' : 'Social Media Editor'));
+                            $smPillars = $sm['pillars'] ?? [];
+                            $smSalon = $smPillars[\App\Support\ContentCalendarBrand::SALON] ?? [];
+                            $smRituals = $smPillars[\App\Support\ContentCalendarBrand::RITUALS] ?? [];
+                            $smInbound = $smPillars['inbound_queries'] ?? [];
+                            $smInf = $smPillars['influencers'] ?? [];
+                            $smDm = $smPillars['dm_management'] ?? [];
+                            $smInfTotalTarget = max(2, (int) ($smInf['total_target'] ?? 4));
+                        @endphp
+                        <article class="luxe-kpi-card luxe-staff-master-card"
+                                 data-select-owner="{{ $sm['owner_key'] }}"
+                                 role="button"
+                                 tabindex="0"
+                                 title="Click to inspect {{ $sm['name'] }}'s {{ $isAgentRoleCard ? '3-pillar' : 'dual-brand' }} {{ $smRoleTitle }} scorecard">
                             <div class="luxe-card-top">
-                                <div class="luxe-icon-orb {{ $healthOrbClass($sanaOverallPct) }} luxe-avatar-initials">
-                                    SA
+                                <div class="luxe-icon-orb {{ $healthOrbClass($smScore) }} luxe-avatar-initials">
+                                    {{ $sm['initials'] }}
                                 </div>
-                                <span class="luxe-owner-tag {{ $sanaPassingCount === $sanaTotalKpis ? 'tag-pass' : 'tag-sana' }}">
-                                    {{ $sanaPassingCount }} / {{ $sanaTotalKpis }} KPIs PASSING &nearr;
+                                <span class="luxe-owner-tag {{ $smBandTag }}">
+                                    {{ $smBand['label'] }} &nearr;
                                 </span>
                             </div>
 
                             <div>
-                                <h3 class="luxe-staff-name">Sana</h3>
-                                <div class="luxe-staff-role">Organic Content &amp; Social</div>
+                                <h3 class="luxe-staff-name">{{ $sm['name'] }}</h3>
+                                <div class="luxe-staff-role">
+                                    @if ($isAgentRoleCard)
+                                        {{ $smRoleTitle }} &middot; {{ $isAssignedRole ? ($sm['employment_stage_label'] ?? '100-Point Scorecard') : 'Unassigned' }}
+                                    @else
+                                        {{ $smRoleTitle }} &middot; {{ $isAssignedRole ? 'Dual-Brand Content Execution' : 'Unassigned' }}
+                                    @endif
+                                </div>
                             </div>
 
                             <div class="luxe-card-hero">
-                                {{ number_format($sanaOverallPct, 1) }}%
+                                {{ number_format($smScore, 1) }}<span class="luxe-unit"> / 100</span>
                             </div>
 
                             <div class="luxe-card-delta">
-                                <span class="{{ ($contentPass || ($sanaReelsTarget > 0 && $sanaReels >= $sanaReelsTarget)) ? 'hl-emerald' : 'hl-rose' }}">{{ $sanaReels }}/{{ $sanaReelsTarget }} Reels</span> &bull;
-                                <span class="{{ ($contentPass || ($sanaStoriesTarget > 0 && $sanaStories >= $sanaStoriesTarget)) ? 'hl-emerald' : 'hl-champagne' }}">{{ $sanaStories }}/{{ $sanaStoriesTarget }} Stories</span> &bull;
-                                <span class="{{ $repliesPass ? 'hl-emerald' : 'hl-ruby' }}">{{ $lateCount }} {{ $lateCount === 1 ? 'Late Reply' : 'Late Replies' }}</span>
+                                @if ($isAgentRoleCard)
+                                    <span>
+                                        Queries {{ number_format((int) ($smInbound['total_qualified'] ?? 0)) }}{{ !empty($smInbound['is_baseline']) ? ' (Baseline)' : ('/' . number_format((int) ($smInbound['target'] ?? 0))) }}
+                                    </span> &bull;
+                                    <span class="{{ !empty($smInf['passing']) ? 'hl-emerald' : 'hl-rose' }}">
+                                        Influencers {{ (int) ($smInf['qualified_capped'] ?? 0) }}/{{ $smInfTotalTarget }}
+                                    </span> &bull;
+                                    <span class="{{ !empty($smDm['passing']) ? 'hl-emerald' : 'hl-champagne' }}">
+                                        DM SLA {{ !empty($smDm['scored']) ? (number_format((float) $smDm['pct'], 0) . '%') : '—' }}
+                                    </span>
+                                @else
+                                    <span class="{{ !empty($smSalon['passing']) ? 'hl-emerald' : 'hl-champagne' }}">
+                                        Salon {{ !empty($smSalon['scored']) ? (number_format((float) $smSalon['pct'], 0) . '%') : '—' }}
+                                    </span> &bull;
+                                    <span class="{{ !empty($smRituals['passing']) ? 'hl-emerald' : 'hl-champagne' }}">
+                                        Rituals {{ !empty($smRituals['scored']) ? (number_format((float) $smRituals['pct'], 0) . '%') : '—' }}
+                                    </span>
+                                @endif
                             </div>
 
                             <div class="luxe-card-viz viz-bar">
                                 <div class="luxe-bar-track">
-                                    <div class="luxe-bar-fill {{ $healthBarClass($sanaOverallPct) }}" style="width: {{ min(100, max(4, $sanaOverallPct)) }}%"></div>
+                                    <div class="luxe-bar-fill {{ $healthBarClass($smScore) }}" style="width: {{ min(100, max(4, $smScore)) }}%"></div>
                                 </div>
                                 <div class="luxe-bar-scale">
-                                    <span>0%</span>
-                                    <span class="luxe-click-hint">Click to inspect individual KPIs &rarr;</span>
-                                    <span>100%</span>
+                                    <span>0</span>
+                                    <span class="luxe-click-hint">
+                                        {{ $isAgentRoleCard ? 'Click to inspect 3 KPI pillars →' : 'Click to inspect 2 brand content pillars →' }}
+                                    </span>
+                                    <span>100</span>
                                 </div>
                             </div>
                         </article>
-                    @endif
+                    @endforeach
 
                     {{-- AREEBA --}}
                     <article class="luxe-kpi-card luxe-staff-master-card" data-select-owner="areeba" role="button" tabindex="0" title="Click to inspect Areeba's KPIs">
