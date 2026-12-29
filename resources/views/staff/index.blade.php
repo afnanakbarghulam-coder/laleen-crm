@@ -456,6 +456,170 @@
         font-size: 12px;
     }
 
+    /* Searchable Service Combobox (Dark Laleen Ops Modal Theme) */
+    .svc-combobox {
+        position: relative;
+        width: 100%;
+    }
+
+    .svc-combobox-control {
+        position: relative;
+        display: flex;
+        align-items: center;
+        background: var(--luxe-surface-2, #1b1615);
+        border: 1px solid var(--luxe-border-strong, rgba(217, 143, 131, 0.28));
+        border-radius: 6px;
+        transition: border-color 0.15s ease, box-shadow 0.15s ease;
+    }
+
+    .svc-combobox.is-open .svc-combobox-control,
+    .svc-combobox-control:focus-within {
+        border-color: rgba(217, 143, 131, 0.62);
+        box-shadow: 0 0 0 2px rgba(217, 143, 131, 0.14);
+    }
+
+    .svc-combobox.is-invalid .svc-combobox-control {
+        border-color: rgba(244, 63, 94, 0.72);
+        box-shadow: 0 0 0 2px rgba(244, 63, 94, 0.15);
+    }
+
+    .svc-combobox-input {
+        width: 100%;
+        background: transparent !important;
+        border: none !important;
+        box-shadow: none !important;
+        color: #f2e6e2 !important;
+        font-size: 0.9rem;
+        padding: 0.48rem 56px 0.48rem 0.78rem;
+        outline: none;
+        line-height: 1.4;
+    }
+
+    .svc-combobox.is-sm .svc-combobox-input {
+        font-size: 0.82rem;
+        padding: 0.28rem 48px 0.28rem 0.55rem;
+    }
+
+    .svc-combobox-input::placeholder {
+        color: var(--luxe-muted, #a7928b);
+    }
+
+    .svc-combobox-actions {
+        position: absolute;
+        right: 6px;
+        top: 50%;
+        transform: translateY(-50%);
+        display: inline-flex;
+        align-items: center;
+        gap: 2px;
+    }
+
+    .svc-combobox-clear,
+    .svc-combobox-toggle {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 24px;
+        height: 24px;
+        border: none;
+        background: transparent;
+        color: var(--luxe-muted, #a7928b);
+        border-radius: 999px;
+        padding: 0;
+        cursor: pointer;
+        transition: color 0.14s ease, background 0.14s ease, transform 0.16s ease;
+    }
+
+    .svc-combobox-clear {
+        font-size: 16px;
+        line-height: 1;
+    }
+
+    .svc-combobox-clear:hover {
+        color: #fda4af;
+        background: rgba(244, 63, 94, 0.14);
+    }
+
+    .svc-combobox-toggle {
+        font-size: 17px;
+        line-height: 1;
+    }
+
+    .svc-combobox-toggle:hover {
+        color: #f2e6e2;
+        background: rgba(217, 143, 131, 0.12);
+    }
+
+    .svc-combobox.is-open .svc-combobox-toggle {
+        transform: rotate(180deg);
+        color: #e5b8a8;
+    }
+
+    .svc-combobox-menu {
+        position: absolute;
+        top: calc(100% + 4px);
+        left: 0;
+        right: 0;
+        z-index: 1080;
+        background: #211a18;
+        border: 1px solid rgba(217, 143, 131, 0.30);
+        border-radius: 8px;
+        max-height: 15rem; /* max-h-60 */
+        overflow-y: auto;
+        padding: 4px;
+        box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+        scrollbar-width: thin;
+        scrollbar-color: rgba(217, 143, 131, 0.32) transparent;
+    }
+
+    .svc-combobox-menu::-webkit-scrollbar {
+        width: 6px;
+    }
+
+    .svc-combobox-menu::-webkit-scrollbar-thumb {
+        background: rgba(217, 143, 131, 0.30);
+        border-radius: 999px;
+    }
+
+    .svc-combobox-option {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 7px 10px;
+        border-radius: 6px;
+        font-size: 13px;
+        color: #e9dfda;
+        cursor: pointer;
+        user-select: none;
+        transition: background 0.1s ease, color 0.1s ease;
+    }
+
+    .svc-combobox-option:hover,
+    .svc-combobox-option.is-highlighted {
+        background: rgba(217, 143, 131, 0.17);
+        color: #ffffff;
+    }
+
+    .svc-combobox-option.is-selected {
+        background: rgba(217, 143, 131, 0.22);
+        color: #f8d4cc;
+        font-weight: 600;
+    }
+
+    .svc-combobox-check {
+        color: #e5b8a8;
+        font-size: 15px;
+        flex-shrink: 0;
+    }
+
+    .svc-combobox-empty {
+        padding: 14px 12px;
+        text-align: center;
+        color: var(--luxe-muted, #a7928b);
+        font-size: 12.5px;
+    }
+
     /* ---------------- STAFF WORKSPACE ---------------- */
     .svc-catalog-row {
         display: flex;
@@ -2888,13 +3052,36 @@
                                 <button type="button" class="btn btn-link btn-sm p-0 mt-1" onclick="openQuickAddClientModal('coQa')">+ Add new client</button>
                             </div>
                             <div class="col-md-6">
-                                <label class="form-label">Service Received *</label>
-                                <select class="form-select" id="coQaService">
-                                    <option value="">Select service</option>
-                                    @foreach ($services as $svc)
-                                        <option value="{{ $svc->id }}">{{ $svc->name }}</option>
-                                    @endforeach
-                                </select>
+                                <label class="form-label" for="coQaServiceInput">Service Received *</label>
+                                <div class="svc-combobox" id="coQaServiceWrap">
+                                    <div class="svc-combobox-control">
+                                        <input type="text"
+                                               class="svc-combobox-input"
+                                               id="coQaServiceInput"
+                                               placeholder="Search &amp; select service..."
+                                               autocomplete="off"
+                                               role="combobox"
+                                               aria-autocomplete="list"
+                                               aria-expanded="false"
+                                               aria-controls="coQaServiceMenu">
+                                        <div class="svc-combobox-actions">
+                                            <button type="button"
+                                                    class="svc-combobox-clear d-none"
+                                                    id="coQaServiceClear"
+                                                    title="Clear selected service"
+                                                    aria-label="Clear selected service">&times;</button>
+                                            <button type="button"
+                                                    class="svc-combobox-toggle"
+                                                    id="coQaServiceToggle"
+                                                    tabindex="-1"
+                                                    aria-label="Toggle service list">
+                                                <i class="bx bx-chevron-down"></i>
+                                            </button>
+                                        </div>
+                                    </div>
+                                    <div class="svc-combobox-menu d-none" id="coQaServiceMenu" role="listbox"></div>
+                                    <input type="hidden" name="service_id" id="coQaService" value="" required>
+                                </div>
                             </div>
                         </div>
 
@@ -2954,6 +3141,38 @@
                         <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
                     </div>
                     <div class="modal-body">
+                        <div class="mb-3">
+                            <label class="form-label" for="editCoServiceInput">Service Received *</label>
+                            <div class="svc-combobox" id="editCoServiceWrap">
+                                <div class="svc-combobox-control">
+                                    <input type="text"
+                                           class="svc-combobox-input"
+                                           id="editCoServiceInput"
+                                           placeholder="Search &amp; select service..."
+                                           autocomplete="off"
+                                           role="combobox"
+                                           aria-autocomplete="list"
+                                           aria-expanded="false"
+                                           aria-controls="editCoServiceMenu">
+                                    <div class="svc-combobox-actions">
+                                        <button type="button"
+                                                class="svc-combobox-clear d-none"
+                                                id="editCoServiceClear"
+                                                title="Clear selected service"
+                                                aria-label="Clear selected service">&times;</button>
+                                        <button type="button"
+                                                class="svc-combobox-toggle"
+                                                id="editCoServiceToggle"
+                                                tabindex="-1"
+                                                aria-label="Toggle service list">
+                                            <i class="bx bx-chevron-down"></i>
+                                        </button>
+                                    </div>
+                                </div>
+                                <div class="svc-combobox-menu d-none" id="editCoServiceMenu" role="listbox"></div>
+                                <input type="hidden" name="service_id" id="editCoService" value="" required>
+                            </div>
+                        </div>
                         <div class="mb-3">
                             <label class="form-label">What Happened *</label>
                             <textarea class="form-control" name="what_happened" id="editCoWhatHappened" rows="4" required placeholder="Describe what happened..."></textarea>
@@ -3637,6 +3856,298 @@
             return opts;
         }
 
+        /* ---------- SEARCHABLE SERVICE COMBOBOX (Log / Edit Complaint Modals & Inline Edit) ---------- */
+        const serviceComboboxState = {};
+
+        function serviceComboboxCellHtml(prefix, selectedId) {
+            return `
+                <div class="svc-combobox is-sm" id="${prefix}ServiceWrap">
+                    <div class="svc-combobox-control">
+                        <input type="text"
+                               class="svc-combobox-input"
+                               id="${prefix}ServiceInput"
+                               placeholder="Search service..."
+                               autocomplete="off"
+                               role="combobox"
+                               aria-autocomplete="list"
+                               aria-expanded="false"
+                               aria-controls="${prefix}ServiceMenu">
+                        <div class="svc-combobox-actions">
+                            <button type="button" class="svc-combobox-clear d-none" id="${prefix}ServiceClear" title="Clear service" aria-label="Clear service">&times;</button>
+                            <button type="button" class="svc-combobox-toggle" id="${prefix}ServiceToggle" tabindex="-1" aria-label="Toggle services"><i class="bx bx-chevron-down"></i></button>
+                        </div>
+                    </div>
+                    <div class="svc-combobox-menu d-none" id="${prefix}ServiceMenu" role="listbox"></div>
+                    <input type="hidden" data-field="service_id" name="service_id" id="${prefix}Service" value="${selectedId ? Number(selectedId) : ''}" required>
+                </div>
+            `;
+        }
+
+        function findServiceById(serviceId) {
+            if (serviceId === null || serviceId === undefined || serviceId === '') return null;
+            const numId = Number(serviceId);
+            return ALL_SERVICES.find(s => Number(s.id) === numId) || null;
+        }
+
+        function closeServiceCombobox(prefix, restoreCommitted = true) {
+            const st = serviceComboboxState[prefix];
+            if (!st) return;
+            st.isOpen = false;
+            st.highlightedIdx = -1;
+            st.wrap.classList.remove('is-open');
+            st.menu.classList.add('d-none');
+            st.input.setAttribute('aria-expanded', 'false');
+
+            if (restoreCommitted) {
+                const committed = findServiceById(st.hidden.value);
+                st.input.value = committed ? committed.name : '';
+                st.clearBtn?.classList.toggle('d-none', !committed);
+            }
+        }
+
+        function renderServiceComboboxOptions(prefix, queryText) {
+            const st = serviceComboboxState[prefix];
+            if (!st) return;
+            const q = String(queryText || '').trim().toLowerCase();
+            const currentId = st.hidden.value ? Number(st.hidden.value) : null;
+
+            const filtered = q === ''
+                ? ALL_SERVICES
+                : ALL_SERVICES.filter(s => String(s.name || '').toLowerCase().includes(q));
+            st.filtered = filtered;
+
+            if (!filtered.length) {
+                st.highlightedIdx = -1;
+                st.menu.innerHTML = '<div class="svc-combobox-empty">No matching services</div>';
+                return;
+            }
+
+            if (st.highlightedIdx >= filtered.length) {
+                st.highlightedIdx = 0;
+            }
+            if (st.highlightedIdx < 0) {
+                const selectedIdx = currentId ? filtered.findIndex(s => Number(s.id) === currentId) : -1;
+                st.highlightedIdx = selectedIdx >= 0 ? selectedIdx : (q !== '' ? 0 : -1);
+            }
+
+            st.menu.innerHTML = filtered.map((svc, idx) => {
+                const isSelected = currentId !== null && Number(svc.id) === currentId;
+                const isHi = idx === st.highlightedIdx;
+                return `
+                    <div class="svc-combobox-option ${isSelected ? 'is-selected' : ''} ${isHi ? 'is-highlighted' : ''}"
+                         role="option"
+                         aria-selected="${isSelected ? 'true' : 'false'}"
+                         data-svc-id="${svc.id}"
+                         data-svc-idx="${idx}">
+                        <span>${escapeHtml(svc.name)}</span>
+                        ${isSelected ? '<i class="bx bx-check svc-combobox-check" aria-hidden="true"></i>' : ''}
+                    </div>
+                `;
+            }).join('');
+
+            if (st.highlightedIdx >= 0) {
+                const activeEl = st.menu.querySelector(`.svc-combobox-option[data-svc-idx="${st.highlightedIdx}"]`);
+                activeEl?.scrollIntoView({ block: 'nearest' });
+            }
+        }
+
+        function openServiceCombobox(prefix, showAll = false) {
+            const st = serviceComboboxState[prefix];
+            if (!st) return;
+            Object.keys(serviceComboboxState).forEach(k => {
+                if (k !== prefix) closeServiceCombobox(k, true);
+            });
+            st.isOpen = true;
+            st.wrap.classList.add('is-open');
+            st.menu.classList.remove('d-none');
+            st.input.setAttribute('aria-expanded', 'true');
+            renderServiceComboboxOptions(prefix, showAll ? '' : st.input.value);
+        }
+
+        window.setServiceComboboxValue = function (prefix, serviceId, fallbackName = '') {
+            const st = serviceComboboxState[prefix];
+            if (!st) return;
+            const svc = findServiceById(serviceId);
+            if (svc) {
+                st.hidden.value = String(svc.id);
+                st.input.value = svc.name;
+                st.clearBtn?.classList.remove('d-none');
+                st.wrap.classList.remove('is-invalid');
+            } else if (fallbackName && fallbackName !== '—') {
+                const byName = ALL_SERVICES.find(s => String(s.name || '').toLowerCase() === String(fallbackName).trim().toLowerCase());
+                if (byName) {
+                    st.hidden.value = String(byName.id);
+                    st.input.value = byName.name;
+                    st.clearBtn?.classList.remove('d-none');
+                    st.wrap.classList.remove('is-invalid');
+                } else {
+                    st.hidden.value = '';
+                    st.input.value = '';
+                    st.clearBtn?.classList.add('d-none');
+                    st.wrap.classList.remove('is-invalid');
+                }
+            } else {
+                st.hidden.value = '';
+                st.input.value = '';
+                st.clearBtn?.classList.add('d-none');
+                st.wrap.classList.remove('is-invalid');
+            }
+            closeServiceCombobox(prefix, false);
+        };
+
+        function wireServiceCombobox(prefix, initialServiceId = null) {
+            const wrap = document.getElementById(`${prefix}ServiceWrap`);
+            const input = document.getElementById(`${prefix}ServiceInput`);
+            const menu = document.getElementById(`${prefix}ServiceMenu`);
+            const hidden = document.getElementById(`${prefix}Service`);
+            const clearBtn = document.getElementById(`${prefix}ServiceClear`);
+            const toggleBtn = document.getElementById(`${prefix}ServiceToggle`);
+            if (!wrap || !input || !menu || !hidden) return;
+
+            if (wrap.dataset.wired === '1') {
+                if (initialServiceId !== null) {
+                    setServiceComboboxValue(prefix, initialServiceId);
+                }
+                return;
+            }
+            wrap.dataset.wired = '1';
+
+            serviceComboboxState[prefix] = {
+                wrap,
+                input,
+                menu,
+                hidden,
+                clearBtn,
+                toggleBtn,
+                isOpen: false,
+                highlightedIdx: -1,
+                filtered: ALL_SERVICES.slice(),
+            };
+
+            const selectOptionById = (svcId) => {
+                setServiceComboboxValue(prefix, svcId);
+                hidden.dispatchEvent(new Event('change', { bubbles: true }));
+            };
+
+            input.addEventListener('focus', () => {
+                // When a service is already committed, show all options so the user can easily switch
+                const hasCommitted = Boolean(hidden.value);
+                openServiceCombobox(prefix, hasCommitted);
+            });
+
+            input.addEventListener('click', () => {
+                const st = serviceComboboxState[prefix];
+                if (!st.isOpen) {
+                    openServiceCombobox(prefix, Boolean(hidden.value));
+                }
+            });
+
+            input.addEventListener('input', () => {
+                const st = serviceComboboxState[prefix];
+                const rawVal = input.value;
+                const committed = findServiceById(hidden.value);
+
+                // Clear hidden value whenever the typed text diverges from the committed service
+                if (!committed || committed.name.toLowerCase() !== rawVal.trim().toLowerCase()) {
+                    hidden.value = '';
+                }
+                clearBtn?.classList.toggle('d-none', rawVal.trim() === '');
+                wrap.classList.remove('is-invalid');
+                st.highlightedIdx = 0;
+                openServiceCombobox(prefix, false);
+            });
+
+            input.addEventListener('keydown', (e) => {
+                const st = serviceComboboxState[prefix];
+                if (e.key === 'ArrowDown') {
+                    e.preventDefault();
+                    if (!st.isOpen) {
+                        openServiceCombobox(prefix, Boolean(hidden.value));
+                        if (st.filtered.length) {
+                            st.highlightedIdx = st.highlightedIdx >= 0 ? st.highlightedIdx : 0;
+                            renderServiceComboboxOptions(prefix, hidden.value ? '' : input.value);
+                        }
+                        return;
+                    }
+                    if (!st.filtered.length) return;
+                    st.highlightedIdx = (st.highlightedIdx + 1) % st.filtered.length;
+                    renderServiceComboboxOptions(prefix, hidden.value && input.value === findServiceById(hidden.value)?.name ? '' : input.value);
+                } else if (e.key === 'ArrowUp') {
+                    e.preventDefault();
+                    if (!st.isOpen) {
+                        openServiceCombobox(prefix, Boolean(hidden.value));
+                        if (st.filtered.length) {
+                            st.highlightedIdx = st.filtered.length - 1;
+                            renderServiceComboboxOptions(prefix, hidden.value ? '' : input.value);
+                        }
+                        return;
+                    }
+                    if (!st.filtered.length) return;
+                    st.highlightedIdx = st.highlightedIdx <= 0 ? st.filtered.length - 1 : st.highlightedIdx - 1;
+                    renderServiceComboboxOptions(prefix, hidden.value && input.value === findServiceById(hidden.value)?.name ? '' : input.value);
+                } else if (e.key === 'Enter') {
+                    if (st.isOpen) {
+                        e.preventDefault();
+                        const pick = st.filtered[st.highlightedIdx] || (st.filtered.length === 1 ? st.filtered[0] : null);
+                        if (pick) {
+                            selectOptionById(pick.id);
+                        }
+                    }
+                } else if (e.key === 'Escape') {
+                    if (st.isOpen) {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        closeServiceCombobox(prefix, true);
+                    }
+                } else if (e.key === 'Tab') {
+                    closeServiceCombobox(prefix, true);
+                }
+            });
+
+            menu.addEventListener('mousedown', (e) => {
+                const optionEl = e.target.closest('.svc-combobox-option');
+                if (!optionEl) return;
+                e.preventDefault();
+                selectOptionById(optionEl.dataset.svcId);
+            });
+
+            clearBtn?.addEventListener('click', (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                hidden.value = '';
+                input.value = '';
+                clearBtn.classList.add('d-none');
+                wrap.classList.remove('is-invalid');
+                input.focus();
+                openServiceCombobox(prefix, true);
+            });
+
+            toggleBtn?.addEventListener('mousedown', (e) => {
+                e.preventDefault();
+                const st = serviceComboboxState[prefix];
+                if (st.isOpen) {
+                    closeServiceCombobox(prefix, true);
+                } else {
+                    input.focus();
+                    openServiceCombobox(prefix, Boolean(hidden.value));
+                }
+            });
+
+            const seedId = initialServiceId !== null ? initialServiceId : hidden.value;
+            if (seedId) {
+                setServiceComboboxValue(prefix, seedId);
+            }
+        }
+
+        document.addEventListener('mousedown', function (e) {
+            Object.keys(serviceComboboxState).forEach(prefix => {
+                const st = serviceComboboxState[prefix];
+                if (st && st.isOpen && !st.wrap.contains(e.target)) {
+                    closeServiceCombobox(prefix, true);
+                }
+            });
+        });
+
         function plainOptionsHtml(list, selected) {
             return list.map(v => `<option value="${v}" ${v === selected ? 'selected' : ''}>${v}</option>`).join('');
         }
@@ -3994,7 +4505,7 @@
                 </td>
                 <td><select class="form-select form-select-sm" data-field="branch">${branchOptionsHtml(e.branch)}</select></td>
                 <td>${clientPickerCellHtml(prefix, e.customer_name, e.customer_phone)}</td>
-                <td><select class="form-select form-select-sm" data-field="service_id">${serviceOptionsHtml(e.service_id)}</select></td>
+                <td>${serviceComboboxCellHtml(prefix, e.service_id)}</td>
                 <td><select class="form-select form-select-sm" data-field="category">${plainOptionsHtml(COMPLAINT_CATEGORIES, e.category)}</select></td>
                 <td>${staffTagSelectHtml(prefix, e.staff_ids)}</td>
                 <td>${CAN_MANAGE_HR_RESOLUTION ? `
@@ -4015,6 +4526,7 @@
             row.removeAttribute('data-bs-toggle');
             row.innerHTML = coEditRowHtml(coEntries[id]);
             wireClientPicker(`coEdit${id}`);
+            wireServiceCombobox(`coEdit${id}`, coEntries[id]?.service_id || null);
             renderStaffTagSelect(`coEdit${id}`);
         };
         window.cancelEditCo = function (id) {
@@ -4204,6 +4716,12 @@
             if (!modalEl || !formEl) return;
 
             formEl.action = `/staff-complaints/${id}`;
+            wireServiceCombobox('editCo');
+            setServiceComboboxValue('editCo', e.service_id || '', e.service_name || '');
+            const editCoHiddenSvc = document.getElementById('editCoService');
+            if (editCoHiddenSvc) {
+                editCoHiddenSvc.required = Boolean(e.service_id);
+            }
             if (titleEl) {
                 titleEl.textContent = `Edit Incident Details — ${e.reference_number || ''}`;
             }
@@ -4230,11 +4748,40 @@
             bootstrap.Modal.getOrCreateInstance(modalEl).show();
         };
 
+        const editComplaintFormEl = document.getElementById('editComplaintForm');
+        if (editComplaintFormEl) {
+            wireServiceCombobox('editCo');
+            editComplaintFormEl.addEventListener('submit', function (ev) {
+                const svcHidden = document.getElementById('editCoService');
+                const svcWrap = document.getElementById('editCoServiceWrap');
+                const svcInput = document.getElementById('editCoServiceInput');
+                if (svcHidden && svcHidden.required && !svcHidden.value) {
+                    ev.preventDefault();
+                    svcWrap?.classList.add('is-invalid');
+                    svcInput?.focus();
+                    openServiceCombobox('editCo', true);
+                    showStaffToast('Please select a Service Received from the list.', 'error');
+                }
+            });
+        }
+
+        const editComplaintModalEl = document.getElementById('editComplaintModal');
+        if (editComplaintModalEl) {
+            editComplaintModalEl.addEventListener('hidden.bs.modal', function () {
+                closeServiceCombobox('editCo', false);
+            });
+        }
+
         const logComplaintModalEl = document.getElementById('logComplaintModal');
         if (logComplaintModalEl) {
+            wireServiceCombobox('coQa');
             logComplaintModalEl.addEventListener('show.bs.modal', function () {
                 const ca = document.getElementById('coQaCorrectiveAction');
                 if (ca) ca.value = '';
+                setServiceComboboxValue('coQa', '');
+            });
+            logComplaintModalEl.addEventListener('hidden.bs.modal', function () {
+                closeServiceCombobox('coQa', false);
             });
         }
 
@@ -4407,6 +4954,7 @@
         const coQaSaveBtn = document.getElementById('coQaSaveBtn');
         if (coQaSaveBtn) {
             wireClientPicker('coQa');
+            wireServiceCombobox('coQa');
             renderStaffTagSelect('coQa');
             coQaSaveBtn.addEventListener('click', function () {
                 const whatHappened = document.getElementById('coQaWhatHappened')?.value || '';
@@ -4424,8 +4972,14 @@
                     description: whatHappened,
                     corrective_action: correctiveAction,
                 };
+                if (!fields.service_id) {
+                    document.getElementById('coQaServiceWrap')?.classList.add('is-invalid');
+                }
                 if (!fields.complaint_date || !fields.branch || !fields.staff_ids.length || !fields.customer_name.trim() || !fields.service_id || !fields.category || !fields.what_happened.trim()) {
                     showStaffToast('Date, branch, staff involved, client name, service received, category, and What Happened are required.', 'error');
+                    if (!fields.service_id) {
+                        document.getElementById('coQaServiceInput')?.focus();
+                    }
                     return;
                 }
                 jsonFetch(`{{ route('staff-complaints.store') }}`, 'POST', fields).then(({ ok, data }) => {

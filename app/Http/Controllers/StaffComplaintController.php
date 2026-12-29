@@ -64,8 +64,9 @@ class StaffComplaintController extends Controller
             abort(403, 'Only Admin users can submit or edit HR Resolutions.');
         }
 
-        if (!$request->has('staff_ids') && $request->hasAny(['what_happened', 'corrective_action', 'manager_feedback'])) {
+        if (!$request->has('staff_ids') && $request->hasAny(['what_happened', 'corrective_action', 'manager_feedback', 'service_id'])) {
             $data = $request->validate([
+                'service_id' => 'sometimes|nullable|integer|exists:services,id',
                 'what_happened' => 'required|string|max:5000',
                 'corrective_action' => 'nullable|string|max:5000',
                 'manager_feedback' => 'nullable|string|max:5000',
@@ -79,12 +80,17 @@ class StaffComplaintController extends Controller
                 ? trim($data['manager_feedback'])
                 : null;
 
-            $staffComplaint->update([
+            $updatePayload = [
                 'what_happened' => $whatHappened,
                 'description' => $whatHappened,
                 'corrective_action' => $correctiveAction,
                 'manager_feedback' => $managerFeedback,
-            ]);
+            ];
+            if ($request->has('service_id') && $data['service_id'] !== null && $data['service_id'] !== '') {
+                $updatePayload['service_id'] = (int) $data['service_id'];
+            }
+
+            $staffComplaint->update($updatePayload);
 
             if ($request->wantsJson()) {
                 return response()->json([

@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\Service;
 use App\Models\Staff;
 use App\Models\StaffComplaint;
 use App\Models\User;
@@ -252,5 +253,100 @@ class ComplaintsBranchFilterAndTotalsTest extends TestCase
 
         $searchOnly->assertSee('Showing 1 of 21 total')
             ->assertSee('VIP Nadia Target');
+    }
+
+    public function test_complaints_modals_render_searchable_service_combobox_and_persist_service_id(): void
+    {
+        $admin = $this->createAdmin();
+
+        $serviceOne = Service::create([
+            'name' => 'Russian Manicure Luxury',
+            'category' => 'Nails',
+            'price' => 180,
+            'duration' => 60,
+        ]);
+
+        $serviceTwo = Service::create([
+            'name' => 'Organic Keratin Treatment',
+            'category' => 'Hair',
+            'price' => 450,
+            'duration' => 120,
+        ]);
+
+        $staff = Staff::create([
+            'name' => 'Lina Specialist',
+            'role' => 'Stylist',
+            'branch' => 'old_airport',
+            'bookable' => true,
+        ]);
+
+        // 1. Page renders the dark searchable combobox in both Log Complaint & Edit Complaint modals
+        //    and no longer uses a native <select> for #coQaService.
+        $page = $this->actingAs($admin)
+            ->get(route('staffs.index', ['tab' => 'complaints']))
+            ->assertOk();
+
+        $page->assertSee('id="coQaServiceInput"', false)
+            ->assertSee('id="coQaServiceClear"', false)
+            ->assertSee('id="coQaServiceMenu"', false)
+            ->assertSee('<input type="hidden" name="service_id" id="coQaService" value="" required>', false)
+            ->assertSee('id="editCoServiceInput"', false)
+            ->assertSee('id="editCoServiceClear"', false)
+            ->assertSee('id="editCoServiceMenu"', false)
+            ->assertSee('<input type="hidden" name="service_id" id="editCoService" value="" required>', false)
+            ->assertSee('No matching services')
+            ->assertSee('Russian Manicure Luxury')
+            ->assertSee('Organic Keratin Treatment')
+            ->assertDontSee('<select class="form-select" id="coQaService">', false);
+
+        // 2. Backend store still requires service_id and persists the selected service cleanly
+        $this->actingAs($admin)
+            ->postJson(route('staff-complaints.store'), [
+                'complaint_date' => '2026-12-20',
+                'branch' => 'old_airport',
+                'customer_name' => 'Mariam Guest',
+                'category' => 'Service Quality',
+                'staff_ids' => [$staff->id],
+                'what_happened' => 'Missing service should fail validation.',
+            ])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['service_id']);
+
+        $storeResp = $this->actingAs($admin)
+            ->postJson(route('staff-complaints.store'), [
+                'complaint_date' => '2026-12-20',
+                'branch' => 'old_airport',
+                'customer_name' => 'Mariam Guest',
+                'service_id' => $serviceOne->id,
+                'category' => 'Service Quality',
+                'staff_ids' => [$staff->id],
+                'what_happened' => 'Cuticle finish needed touch-up.',
+            ])
+            ->assertOk()
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('entry.service_id', $serviceOne->id)
+            ->assertJsonPath('entry.service_name', 'Russian Manicure Luxury');
+
+        $complaintId = (int) $storeResp->json('entry.id');
+        $this->assertDatabaseHas('staff_complaints', [
+            'id' => $complaintId,
+            'service_id' => $serviceOne->id,
+            'customer_name' => 'Mariam Guest',
+        ]);
+
+        // 3. Edit Complaint modal PUT updates service_id alongside incident notes
+        $this->actingAs($admin)
+            ->put(route('staff-complaints.update', $complaintId), [
+                'service_id' => $serviceTwo->id,
+                'what_happened' => 'Updated incident details with correct service received.',
+                'corrective_action' => 'Complimentary follow-up session booked.',
+            ])
+            ->assertRedirect(route('staffs.index', ['tab' => 'complaints']));
+
+        $this->assertDatabaseHas('staff_complaints', [
+            'id' => $complaintId,
+            'service_id' => $serviceTwo->id,
+            'what_happened' => 'Updated incident details with correct service received.',
+        ]);
     }
 }
