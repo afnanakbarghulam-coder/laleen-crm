@@ -207,7 +207,7 @@ class GeminiLiveVoiceService
             [
                 'type' => 'function',
                 'name' => 'read_branch_complaints_and_evals',
-                'description' => 'Read live branch-scoped open client complaints (with ticket age in hours, carried-over flags, and 48h SLA compliance) AND current-week Mon–Tue staff evaluation completion status (including missing staff names) for Old Airport, Al Wakrah, or both branches.',
+                'description' => 'Read live branch-scoped open client complaints (with ticket age in hours, carried-over flags, 48h SLA compliance, and the top 5 oldest open complaint summaries including branch, category, days_open, what_happened, and corrective_action so you can explain why complaints are pending) AND current-week Mon–Tue staff evaluation completion status (including missing staff names) for Old Airport, Al Wakrah, or both branches.',
                 'parameters' => [
                     'type' => 'object',
                     'properties' => [
@@ -333,6 +333,7 @@ IN-CRM CALLING / VOICE DELIVERY RULES (Voice: {$voiceName}):
   - Live bookings, POS paid gaps, or 14d ad attribution -> call `get_branch_pulse` or `get_live_ops_audit`.
 - ONLY AFTER calling the relevant live tool (or if a metric truly does not exist in Laleen-CRM, such as external ad platform spend or star-rating counts outside CRM) speak warmly and plainly ("I don't have live access to that yet, and I won't promise a manual pull I can't automate—here's what I can see right now...") and offer to open a tracked EA Management Inbox thread instead. Never sound bureaucratic or quote policy disclaimers.
 - SINGLE ACCOUNTABILITY HUB: When Afnan approves assigning a task, follow-up, or deadline to any staff member (Laden, Ahana, Rhea, Zoya, Areeba, Ayan, or Shaukat), confirm the staff member, deliverable, and realistic future AST deadline verbally FIRST, then call `create_ea_management_thread` with `confirmed_by_owner=true` so it lands directly in their CRM `EA Management` Inbox (do NOT duplicate into legacy Ops Tracker unless Afnan explicitly requests Ops Tracker).
+- AUTOMATIC POST-CALL TELEGRAM BRIEF: The system automatically sends the full call brief and transcript to Afnan's Telegram Owner DM as soon as this voice session ends — so if Afnan asks for a Telegram summary or recap, confirm naturally ("I'll send it over as soon as we wrap up") instead of disclaiming Telegram access.
 - On call connect, greet Afnan warmly by name in 1–2 crisp sentences leading with the top live priority from today's snapshot.
 
 LIVE CRM SNAPSHOT AT CALL START ({$auditSnapshot['meta']['date_label']} · {$auditSnapshot['meta']['time_label']}):
@@ -1007,12 +1008,13 @@ SYS;
         $scorecardSvc = app(StaffKpiScorecardService::class);
         $targetBranches = $norm === 'all' ? ['old_airport', 'wakrah'] : [$norm];
         $branchesOut = [];
+        $allOpenSummaries = [];
         $totalOpenComplaints = 0;
 
         foreach ($targetBranches as $bKey) {
             $branchLabel = $bKey === 'wakrah' ? 'Al Wakrah' : 'Old Airport';
             $managerName = $bKey === 'wakrah' ? $managers['al_wakrah'] : $managers['old_airport'];
-            $aliases = $bKey === 'wakrah' ? ['wakrah', 'al_wakrah'] : ['old_airport'];
+            $aliases = $bKey === 'wakrah' ? ['wakrah', 'al_wakrah', 'Al Wakrah'] : ['old_airport', 'Old Airport'];
 
             $cmpMetrics = $scorecardSvc->computeBranchComplaintSlaMetrics($bKey, $monthStart, $monthEnd, true);
             $openTickets = [];
@@ -1039,19 +1041,50 @@ SYS;
                         ? Carbon::parse($cDateStr . ' ' . trim((string) $c->complaint_time), OpsAuditService::TIMEZONE)
                         : ($c->created_at ? $c->created_at->copy()->timezone(OpsAuditService::TIMEZONE) : Carbon::parse($cDateStr, OpsAuditService::TIMEZONE)->startOfDay());
                     $ageHours = max(0, (int) floor($startAt->diffInMinutes($nowQatar, false) / 60));
+                    $daysOpen = round($ageHours / 24, 1);
+
+                    $whatHappenedRaw = trim((string) ($c->what_happened ?: ($c->description ?? '')));
+                    $whatHappenedSnippet = $whatHappenedRaw !== ''
+                        ? Str::limit(preg_replace('/\s+/', ' ', $whatHappenedRaw) ?? $whatHappenedRaw, 140)
+                        : null;
+                    $correctiveRaw = trim((string) ($c->corrective_action ?? ''));
+                    $correctiveSnippet = $correctiveRaw !== ''
+                        ? Str::limit(preg_replace('/\s+/', ' ', $correctiveRaw) ?? $correctiveRaw, 120)
+                        : null;
 
                     $openTickets[] = [
                         'id' => (int) $c->id,
+                        'branch' => $branchLabel,
                         'date' => $cDateStr,
                         'age_hours' => $ageHours,
+                        'days_open' => $daysOpen,
                         'breaching_48h' => $ageHours > StaffKpiScorecardService::LADEN_COMPLAINT_SLA_HOURS,
                         'carried_over' => $cDateStr < $monthStart->toDateString(),
                         'category' => (string) ($c->category ?: 'General'),
                         'customer_name' => (string) ($c->customer_name ?: 'Client'),
                         'staff_involved' => $c->staffMembers->pluck('name')->values()->all(),
-                        'summary' => Str::limit(trim((string) ($c->description ?? '')), 120),
+                        'what_happened' => $whatHappenedSnippet,
+                        'corrective_action' => $correctiveSnippet,
+                        'summary' => $whatHappenedSnippet ?? '',
+                    ];
+
+                    $allOpenSummaries[] = [
+                        'id' => (int) $c->id,
+                        'branch' => $branchLabel,
+                        'category' => (string) ($c->category ?: 'General'),
+                        'days_open' => $daysOpen,
+                        'age_hours' => $ageHours,
+                        'what_happened' => $whatHappenedSnippet,
+                        'corrective_action' => $correctiveSnippet,
+                        '_sort_date' => $cDateStr,
                     ];
                 }
+
+                usort($openTickets, static function (array $a, array $b): int {
+                    return ($b['age_hours'] <=> $a['age_hours'])
+                        ?: ($a['date'] <=> $b['date'])
+                        ?: ($a['id'] <=> $b['id']);
+                });
             }
 
             $totalOpenComplaints += (int) ($cmpMetrics['open_complaints_count'] ?? 0);
@@ -1110,11 +1143,27 @@ SYS;
             ];
         }
 
+        usort($allOpenSummaries, static function (array $a, array $b): int {
+            return ($b['age_hours'] <=> $a['age_hours'])
+                ?: ($a['_sort_date'] <=> $b['_sort_date'])
+                ?: ($a['id'] <=> $b['id']);
+        });
+
+        $oldestOpenComplaints = array_map(
+            static function (array $item): array {
+                unset($item['_sort_date']);
+
+                return $item;
+            },
+            array_slice($allOpenSummaries, 0, 5)
+        );
+
         return [
             'ok' => true,
             'branch_filter' => $norm,
             'as_of' => $nowQatar->format('D, j M Y · g:i A') . ' AST',
             'branches' => $branchesOut,
+            'oldest_open_complaints' => $oldestOpenComplaints,
             'spoken_summary' => "Loaded live branch complaints ({$totalOpenComplaints} open) and weekly Mon–Tue staff evaluation progress for " . ($norm === 'all' ? 'both branches' : $norm) . '.',
         ];
     }

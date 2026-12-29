@@ -2812,4 +2812,94 @@ class AiChiefOfStaffPhaseTwoVoiceAndMeetingsTest extends TestCase
             Carbon::setTestNow();
         }
     }
+
+    /**
+     * Test 18: Live Voice polish — `read_branch_complaints_and_evals` returns the top 5 oldest open complaint
+     * summaries (`branch`, `category`, `days_open`, `what_happened`, `corrective_action`), and
+     * `buildVoiceSystemInstruction()` instructs Nika that the full brief & transcript auto-send to Afnan's
+     * Telegram Owner DM on session end.
+     */
+    public function test_live_voice_returns_top_5_oldest_open_complaints_and_auto_telegram_brief_note(): void
+    {
+        $now = Carbon::create(2026, 12, 29, 14, 0, 0, 'Asia/Qatar');
+        Carbon::setTestNow($now);
+
+        try {
+            $voiceSvc = app(\App\Services\Ea\GeminiLiveVoiceService::class);
+
+            // 1. Seed 6 open complaints across both branches (with distinct ages) + 1 resolved complaint
+            $fixtures = [
+                ['date' => '2026-12-20', 'time' => '10:00:00', 'branch' => 'old_airport', 'cat' => 'Service Quality', 'what' => 'Keratin finish looked frizzy after first wash.', 'ca' => 'Scheduled complimentary redo with senior stylist.'],
+                ['date' => '2026-12-22', 'time' => '11:00:00', 'branch' => 'wakrah', 'cat' => 'Wait Time', 'what' => 'Client waited 40 minutes past booking slot.', 'ca' => 'Manager apologized and logged reception buffer fix.'],
+                ['date' => '2026-12-24', 'time' => '12:00:00', 'branch' => 'old_airport', 'cat' => 'Pricing / Billing', 'what' => 'Promo bundle discount missed at POS checkout.', 'ca' => 'Pending manager refund confirmation.'],
+                ['date' => '2026-12-25', 'time' => '14:00:00', 'branch' => 'wakrah', 'cat' => 'Staff Behavior', 'what' => 'Abrupt tone reported during nail consultation.', 'ca' => null],
+                ['date' => '2026-12-27', 'time' => '14:00:00', 'branch' => 'old_airport', 'cat' => 'Product Issue', 'what' => 'Gel polish chipped within 24 hours.', 'ca' => 'Offering free repair visit.'],
+                ['date' => '2026-12-28', 'time' => '14:00:00', 'branch' => 'wakrah', 'cat' => 'Cleanliness / Facility', 'what' => 'Towel warmer was off at pedicure station.', 'ca' => 'Checked electrical switch.'],
+            ];
+
+            foreach ($fixtures as $i => $fx) {
+                \App\Models\StaffComplaint::create([
+                    'complaint_date' => $fx['date'],
+                    'complaint_time' => $fx['time'],
+                    'branch' => $fx['branch'],
+                    'customer_name' => 'Guest #' . ($i + 1),
+                    'customer_phone' => '+9745500000' . $i,
+                    'category' => $fx['cat'],
+                    'description' => $fx['what'],
+                    'what_happened' => $fx['what'],
+                    'corrective_action' => $fx['ca'],
+                    'is_staff_mistake' => null,
+                    'resolved_at' => null,
+                ]);
+            }
+
+            // Resolved complaint must NOT appear in oldest_open_complaints
+            \App\Models\StaffComplaint::create([
+                'complaint_date' => '2026-12-10',
+                'complaint_time' => '09:00:00',
+                'branch' => 'old_airport',
+                'customer_name' => 'Resolved Guest',
+                'category' => 'Other',
+                'description' => 'Already closed complaint.',
+                'what_happened' => 'Already closed complaint.',
+                'is_staff_mistake' => false,
+                'resolved_at' => $now->copy()->subDays(10),
+            ]);
+
+            $res = $voiceSvc->executeTool('read_branch_complaints_and_evals', ['branch' => 'all']);
+            $this->assertTrue($res['ok']);
+            $this->assertArrayHasKey('oldest_open_complaints', $res);
+            $this->assertCount(5, $res['oldest_open_complaints'], 'Must cap at top 5 oldest open complaints');
+
+            // Oldest (Dec 20, ~9.2 days open) is first; newest (Dec 28) is excluded from top 5
+            $oldest = $res['oldest_open_complaints'][0];
+            $this->assertSame('Old Airport', $oldest['branch']);
+            $this->assertSame('Service Quality', $oldest['category']);
+            $this->assertGreaterThanOrEqual(9.0, (float) $oldest['days_open']);
+            $this->assertStringContainsString('Keratin finish looked frizzy', (string) $oldest['what_happened']);
+            $this->assertStringContainsString('Scheduled complimentary redo', (string) $oldest['corrective_action']);
+
+            $second = $res['oldest_open_complaints'][1];
+            $this->assertSame('Al Wakrah', $second['branch']);
+            $this->assertSame('Wait Time', $second['category']);
+            $this->assertGreaterThanOrEqual(7.0, (float) $second['days_open']);
+            $this->assertStringContainsString('waited 40 minutes', (string) $second['what_happened']);
+            $this->assertStringContainsString('reception buffer fix', (string) $second['corrective_action']);
+
+            // Confirm 6th newest complaint & resolved complaint are not in top 5, and zero phone leakage
+            $top5Json = json_encode($res['oldest_open_complaints']);
+            $this->assertStringNotContainsString('Towel warmer', (string) $top5Json);
+            $this->assertStringNotContainsString('Already closed complaint', (string) $top5Json);
+            $this->assertStringNotContainsString('5500000', json_encode($res));
+
+            // 2. System instruction includes the automatic Telegram Owner DM post-call brief note
+            $audit = app(\App\Services\OpsAuditService::class)->runFullAudit($now);
+            $sysInstruction = $voiceSvc->buildVoiceSystemInstruction($audit);
+            $this->assertStringContainsString('AUTOMATIC POST-CALL TELEGRAM BRIEF:', $sysInstruction);
+            $this->assertStringContainsString('automatically sends the full call brief and transcript to Afnan\'s Telegram Owner DM', $sysInstruction);
+            $this->assertStringContainsString("I'll send it over as soon as we wrap up", $sysInstruction);
+        } finally {
+            Carbon::setTestNow();
+        }
+    }
 }
