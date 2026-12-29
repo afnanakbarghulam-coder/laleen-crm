@@ -446,4 +446,84 @@ class CommandCenterTest extends TestCase
             \Illuminate\Support\Carbon::setTestNow();
         }
     }
+
+    public function test_deep_mode_falls_back_on_timeout_and_preserves_empty_function_call_args_object_and_tools_on_hop_one(): void
+    {
+        config([
+            'services.gemini.api_key' => 'mock-gemini-deep-key',
+            'services.gemini.thinking_model' => 'gemini-3.5-flash',
+            'services.gemini.command_fallback_models' => ['gemini-2.5-flash'],
+        ]);
+
+        $capturedHopPayloads = [];
+
+        Http::fake(function (\Illuminate\Http\Client\Request $req) use (&$capturedHopPayloads) {
+            $url = $req->url();
+            $capturedHopPayloads[] = [
+                'url' => $url,
+                'raw_body' => $req->body(),
+                'data' => $req->data(),
+            ];
+
+            // 1. Primary thinking model times out -> must NOT abort; must fall back cleanly to gemini-2.5-flash
+            if (str_contains($url, 'models/gemini-3.5-flash:generateContent') && count($capturedHopPayloads) === 1) {
+                throw new \Illuminate\Http\Client\ConnectionException('cURL error 28: Operation timed out after 35000 milliseconds');
+            }
+
+            // 2. Fallback model on Hop 0 returns a functionCall with empty args `{}`
+            if (str_contains($url, 'models/gemini-2.5-flash:generateContent') && count($capturedHopPayloads) === 2) {
+                return Http::response([
+                    'candidates' => [
+                        [
+                            'content' => [
+                                'parts' => [
+                                    [
+                                        'functionCall' => [
+                                            'name' => 'read_team_roster_and_kpis',
+                                            'args' => new \stdClass(),
+                                        ],
+                                    ],
+                                ],
+                            ],
+                        ],
+                    ],
+                ], 200);
+            }
+
+            // 3. Hop 1 completes cleanly with final executive action plan
+            return Http::response([
+                'candidates' => [
+                    [
+                        'content' => [
+                            'parts' => [
+                                [
+                                    'text' => '**Bottom Line:** Fix the 4 CRM Offer Readiness pillars before scaling Meta ad spend.',
+                                ],
+                            ],
+                        ],
+                    ],
+                ],
+            ], 200);
+        });
+
+        $resp = $this->actingAs($this->admin)->postJson(route('command-center.ask'), [
+            'prompt' => 'Give me an exact action plan for the 230 QAR promo offer readiness.',
+            'mode' => 'deep',
+        ]);
+
+        $resp->assertOk()
+            ->assertJsonPath('ok', true)
+            ->assertJsonPath('ai_live', true);
+        $this->assertStringContainsString('4 CRM Offer Readiness pillars', (string) $resp->json('reply'));
+        $this->assertContains('read_team_roster_and_kpis', $resp->json('tools_used'));
+
+        // Verify at least 3 HTTP calls: Hop 0 primary timeout -> Hop 0 fallback tool call -> Hop 1 final synthesis
+        $this->assertGreaterThanOrEqual(3, count($capturedHopPayloads));
+        $hopOne = $capturedHopPayloads[2];
+
+        // Hop 1 MUST still declare `tools` AND serialize empty `functionCall.args` as `{}` (never `[]`)
+        $this->assertArrayHasKey('tools', $hopOne['data']);
+        $this->assertStringContainsString('"args":{}', $hopOne['raw_body']);
+        $this->assertStringNotContainsString('"args":[]', $hopOne['raw_body']);
+    }
 }

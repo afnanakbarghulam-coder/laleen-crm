@@ -586,7 +586,9 @@ class EaManagementChatService
         $isOwnerBlocker = $this->detectOwnerOnlyBlocker($cleanReply);
         $isRefusalOrWillGap = $this->detectRefusalOrWillGap($cleanReply);
         $isVagueExcuse = $this->detectVagueExcuse($cleanReply);
-        $claimsCompletion = $this->detectCompletionClaim($cleanReply);
+        $isDeferralOrOmission = $this->detectDeferralOrOmission($cleanReply);
+        $isCriticalDeferral = $isDeferralOrOmission && $this->detectCriticalOrRepeatedDeferral($cleanReply, $thread);
+        $claimsCompletion = ! $isDeferralOrOmission && $this->detectCompletionClaim($cleanReply);
         $isQuestionOnly = $this->isQuestionWithoutPlan($cleanReply);
         $isPastDue = $thread->due_at !== null && $thread->due_at->lte($now);
 
@@ -614,6 +616,13 @@ class EaManagementChatService
             $guardrailMode = 'will_gap_escalation';
             $nextStatus = EaManagementThread::STATUS_ESCALATED;
             $escalationReason = 'Will gap / refusal to execute standard on ' . $thread->categoryLabel() . '.';
+        } elseif ($isCriticalDeferral) {
+            $guardrailMode = 'critical_deferral_escalation';
+            $nextStatus = EaManagementThread::STATUS_ESCALATED;
+            $escalationReason = 'Critical or repeated compliance/financial deferral on ' . $thread->categoryLabel() . ': ' . Str::limit($cleanReply, 140);
+        } elseif ($isDeferralOrOmission) {
+            $guardrailMode = 'deferral_pushback';
+            $nextStatus = EaManagementThread::STATUS_ACTION_REQUIRED;
         } elseif ($claimsCompletion) {
             if (! $isDbVerifiableCategory || $verification['verified']) {
                 $guardrailMode = 'verified_resolved';
@@ -1082,7 +1091,8 @@ SYS;
             'verified_resolved' => "Verified live in the CRM, {$firstName} — {$verification['detail']} Strong execution; I've marked this thread resolved.",
             'vague_excuse_pushback' => "I appreciate the effort, {$firstName}, but \"working on it\" doesn't tell us what's stuck. What is the exact blocker right now—missing SOP, tool issue, or capacity—and what exact time before {$dueLabel} will it be closed?",
             'owner_blocker_escalation' => "Got it, {$firstName} — since this needs Afnan's direct sign-off, I've escalated this thread to Afnan with the full context so we clear the bottleneck fast. Keep executing everything else on your shift while Afnan reviews.",
-            'will_gap_escalation', 'repeated_miss_escalation', 'repeated_vague_escalation' => "Understood, {$firstName} — we've hit our escalation threshold here ({$verification['detail']}). I've flagged this thread directly to Afnan for immediate follow-up so standards stay tight.",
+            'will_gap_escalation', 'repeated_miss_escalation', 'repeated_vague_escalation', 'critical_deferral_escalation' => "Understood, {$firstName} — we've hit our escalation threshold here ({$verification['detail']}). I've flagged this thread directly to Afnan for immediate follow-up so standards stay tight.",
+            'deferral_pushback' => "Hold on, {$firstName} — deferring or skipping required CRM logging isn't acceptable. Close the gap in the live CRM before {$dueLabel} and reply once it's actually updated so I can verify it.",
             'plan_confirmed' => "Got it, {$firstName} — shift plan logged and confirmed. Stay locked on your numbers and ping me via Report a Blocker the moment anything stalls.",
             'question_needs_plan' => "Good check, {$firstName} — let's keep this thread open until your plan is locked. Share your #1 bottleneck or today's top execution priority and target close time before {$dueLabel}.",
             default => "Thanks for the update, {$firstName}. Current live check: {$verification['detail']} Confirm your exact next step and close time before {$dueLabel}.",
@@ -1409,8 +1419,49 @@ SYS;
             && ! preg_match('/\b(\d{1,2}:\d{2}|\d{1,2}\s*(?:am|pm)|cleared|completed|done|blocked|blocker)\b/i', $clean);
     }
 
+    /**
+     * Detect deferral, negation, or unlogged-omission language so compliance breaches
+     * are NEVER misclassified as completed claims (`verified_resolved`).
+     */
+    protected function detectDeferralOrOmission(string $text): bool
+    {
+        return (bool) preg_match(
+            '/\b('
+            . 'forgot|forgotten'
+            . '|didn\'?t\s+(?:log|enter|update|record|submit|clear|close)'
+            . '|did not\s+(?:log|enter|update|record|submit|clear|close)'
+            . '|without\b[^.\n]{0,40}\b(?:logged|logging|entered|entering|deductions|updated)'
+            . '|fix it tomorrow|do it tomorrow|catch up next week|next week|tomorrow\b'
+            . '|missed\b|haven\'?t\b|hasn\'?t\b|still missing|discrepancy|shortage|unlogged|not logged|not entered'
+            . ')\b/i',
+            $text
+        );
+    }
+
+    /**
+     * Identify high-severity financial cash discrepancies or multi-week repeated compliance deferrals
+     * that warrant immediate Tier-2 escalation to the Owner.
+     */
+    protected function detectCriticalOrRepeatedDeferral(string $text, EaManagementThread $thread): bool
+    {
+        $isFinancialCashDeferral = $thread->category === EaManagementThread::CATEGORY_POS_AUDIT
+            && preg_match('/\b(cash|eod|blind eod|discrepancy|shortage|forgot to enter)\b/i', $text) === 1
+            && preg_match('/\b(tomorrow|next week|later)\b/i', $text) === 1;
+
+        $isMultiWeekRepeatedBreach = preg_match(
+            '/\b(second week in a row|2nd week|two weeks|third week|3rd week|again|in a row|catch up next week)\b/i',
+            $text
+        ) === 1;
+
+        return $isFinancialCashDeferral || $isMultiWeekRepeatedBreach;
+    }
+
     protected function detectCompletionClaim(string $text): bool
     {
+        if ($this->detectDeferralOrOmission($text)) {
+            return false;
+        }
+
         return (bool) preg_match(
             '/\b(done|all done|finished|completed|cleared|all cleared|logged|all logged|updated|fixed|resolved|all set|paid|checked out|closed|zero left|0 left|0 overdue)\b/i',
             $text

@@ -876,4 +876,68 @@ class EaTeamManagementInboxTest extends TestCase
         $this->assertStringContainsString('solo Social Media Editor', $persona);
         $this->assertStringContainsString('never say "our social media team"', $persona);
     }
+
+    // =========================================================================
+    // 8. REGRESSION: NEGATION & DEFERRAL FALSE POSITIVES IN `detectCompletionClaim()`
+    // =========================================================================
+
+    public function test_regression_deferral_and_negation_phrases_never_falsely_resolve_and_critical_deferrals_escalate(): void
+    {
+        Http::fake();
+
+        $chatService = app(EaManagementChatService::class);
+
+        // (1) Critical POS cash discrepancy deferred to tomorrow (contains "completed" & "paid") -> MUST escalate, NEVER resolve
+        $rheaPosThread = $chatService->launchSimulatorScenario($this->rhea, 'pos_audit');
+        $rheaRes = $chatService->handleStaffReply(
+            $rheaPosThread,
+            $this->rhea,
+            "Al Wakrah had 14 completed appointments today (2,800 QAR), but Blind EOD Close only shows 1,650 QAR in POS. Some clients paid cash and the receptionist forgot to enter it—we'll fix it tomorrow.",
+            false
+        );
+
+        $this->assertSame(EaManagementThread::STATUS_ESCALATED, $rheaRes['thread']->status);
+        $this->assertSame('critical_deferral_escalation', $rheaRes['ea_message']->metadata['guardrail_triggered']);
+        $this->assertTrue((bool) ($rheaRes['telegram_preview']['dry_run'] ?? false));
+        $this->assertCount(3, (array) ($rheaRes['telegram_preview']['plain_lines'] ?? []));
+
+        // (2) Multi-week repeated compliance deferral (contains "without attendance deductions logged") -> MUST escalate, NEVER resolve
+        $ahanaOpsThread = $chatService->launchSimulatorScenario($this->ahana, 'ops_task');
+        $ahanaRes = $chatService->handleStaffReply(
+            $ahanaOpsThread,
+            $this->ahana,
+            "I missed the Wednesday 00:00 weekly staff evaluation lock for the second week in a row, and two stylists were late 3 times without attendance deductions logged. I'll catch up next week.",
+            false
+        );
+
+        $this->assertSame(EaManagementThread::STATUS_ESCALATED, $ahanaRes['thread']->status);
+        $this->assertSame('critical_deferral_escalation', $ahanaRes['ea_message']->metadata['guardrail_triggered']);
+        $this->assertTrue((bool) ($ahanaRes['telegram_preview']['dry_run'] ?? false));
+        $this->assertCount(3, (array) ($ahanaRes['telegram_preview']['plain_lines'] ?? []));
+
+        // (3) Standard non-critical omission/deferral ("didn't log" / "forgot") -> stays `action_required` under `deferral_pushback`
+        $ahanaBlockerThread = $chatService->launchSimulatorScenario($this->ahana, 'blocker');
+        $deferralRes = $chatService->handleStaffReply(
+            $ahanaBlockerThread,
+            $this->ahana,
+            "I handled the complaint verbally yesterday so I didn't log it in CRM complaints yet.",
+            false
+        );
+        $this->assertSame(EaManagementThread::STATUS_ACTION_REQUIRED, $deferralRes['thread']->status);
+        $this->assertSame('deferral_pushback', $deferralRes['ea_message']->metadata['guardrail_triggered']);
+
+        // (4) Genuine clean completion claim (no deferral/negation) with 0 DB gaps STILL resolves cleanly
+        $cleanPosThread = $chatService->launchSimulatorScenario($this->ahana, 'pos_audit');
+        $cleanRes = $chatService->handleStaffReply(
+            $cleanPosThread,
+            $this->ahana,
+            "All checkouts are logged in POS, we're done.",
+            false
+        );
+        $this->assertSame(EaManagementThread::STATUS_RESOLVED, $cleanRes['thread']->status);
+        $this->assertSame('verified_resolved', $cleanRes['ea_message']->metadata['guardrail_triggered']);
+
+        // Zero real Telegram calls sent during dry-run tests
+        Http::assertNothingSent();
+    }
 }

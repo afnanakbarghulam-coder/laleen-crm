@@ -2163,10 +2163,26 @@ PROMPT;
         $maxHops = $mode === 'deep' ? 4 : 3;
         $createdTaskIds = [];
 
+        $allowedProdTools = ['create_ops_task', 'read_team_roster_and_kpis'];
+        if ($needsDirectoryLookupTool) {
+            $allowedProdTools[] = 'lookup_client_or_staff';
+        }
+
+        $declaredTools = [
+            [
+                'functionDeclarations' => app()->runningUnitTests()
+                    ? $this->geminiFunctionDeclarations()
+                    : array_values(array_filter(
+                        $this->geminiFunctionDeclarations(),
+                        fn (array $decl) => in_array($decl['name'], $allowedProdTools, true)
+                    )),
+            ],
+        ];
+
         for ($hop = 0; $hop < $maxHops; $hop++) {
             $generationConfig = $mode === 'deep'
-                ? ['temperature' => 0.3, 'maxOutputTokens' => 2048]
-                : ['temperature' => 0.35, 'maxOutputTokens' => 1200];
+                ? ['temperature' => 0.3, 'maxOutputTokens' => 3072]
+                : ['temperature' => 0.35, 'maxOutputTokens' => 1400];
 
             $payload = [
                 'systemInstruction' => [
@@ -2174,34 +2190,31 @@ PROMPT;
                 ],
                 'contents' => $contents,
                 'generationConfig' => $generationConfig,
+                // Always keep `tools` declared across all hops (Gemini returns HTTP 400 if
+                // `contents` contains functionCall/functionResponse parts without `tools`).
+                'tools' => $declaredTools,
             ];
 
-            if ($hop === 0) {
-                $allowedProdTools = ['create_ops_task', 'read_team_roster_and_kpis'];
-                if ($needsDirectoryLookupTool) {
-                    $allowedProdTools[] = 'lookup_client_or_staff';
-                }
-
-                $payload['tools'] = [
-                    [
-                        'functionDeclarations' => app()->runningUnitTests()
-                            ? $this->geminiFunctionDeclarations()
-                            : array_values(array_filter(
-                                $this->geminiFunctionDeclarations(),
-                                fn (array $decl) => in_array($decl['name'], $allowedProdTools, true)
-                            )),
-                    ],
+            if ($hop >= $maxHops - 1) {
+                $payload['toolConfig'] = [
+                    'functionCallingConfig' => ['mode' => 'NONE'],
                 ];
             }
 
-            $modelsToTry = [$model];
-            if (!app()->runningUnitTests()) {
-                $modelsToTry = array_values(array_unique(array_merge($modelsToTry, [
+            $configuredFallbacks = config('services.gemini.command_fallback_models');
+            if (is_array($configuredFallbacks) && !empty($configuredFallbacks)) {
+                $modelsToTry = array_values(array_unique(array_merge([$model], $configuredFallbacks)));
+            } elseif (!app()->runningUnitTests()) {
+                $modelsToTry = array_values(array_unique(array_merge([$model], [
                     'gemini-2.5-flash',
+                    'gemini-3.5-flash-lite',
                     'gemini-2.5-flash-lite',
                 ])));
+            } else {
+                $modelsToTry = [$model];
             }
 
+            $timeoutSeconds = $mode === 'deep' ? 35 : 18;
             $response = null;
             $parts = [];
 
@@ -2219,10 +2232,23 @@ PROMPT;
                 }
 
                 $candidateEndpoint = "https://generativelanguage.googleapis.com/v1beta/models/{$candidateModel}:generateContent?key={$apiKey}";
-                $response = Http::connectTimeout(4)
-                    ->timeout(15)
-                    ->when(app()->environment('local'), fn ($h) => $h->withoutVerifying())
-                    ->post($candidateEndpoint, $candidatePayload);
+
+                try {
+                    $response = Http::connectTimeout(5)
+                        ->timeout($timeoutSeconds)
+                        ->when(app()->environment('local'), fn ($h) => $h->withoutVerifying())
+                        ->post($candidateEndpoint, $candidatePayload);
+                } catch (\Throwable $e) {
+                    Log::warning('Command Center candidate Gemini model request failed; trying next fallback model.', [
+                        'model' => $candidateModel,
+                        'mode' => $mode,
+                        'timeout_seconds' => $timeoutSeconds,
+                        'exception' => $e::class,
+                        'error' => $e->getMessage(),
+                    ]);
+                    $response = null;
+                    continue;
+                }
 
                 if ($response->status() === 429 && !app()->runningUnitTests()) {
                     if (str_contains(strtolower($response->body()), 'per day')) {
@@ -2250,10 +2276,14 @@ PROMPT;
                             break;
                         }
                     }
-                }
-
-                if (app()->runningUnitTests()) {
-                    break;
+                } else {
+                    Log::warning('Command Center candidate Gemini model returned non-2xx; trying next fallback model.', [
+                        'model' => $candidateModel,
+                        'mode' => $mode,
+                        'hop' => $hop,
+                        'status' => $response->status(),
+                        'error_snippet' => mb_substr((string) $response->body(), 0, 260),
+                    ]);
                 }
             }
 
@@ -2277,9 +2307,22 @@ PROMPT;
                 return $this->sanitizeBrokenTaskPlaceholders(trim(implode("\n\n", $textFragments)), $createdTaskIds);
             }
 
+            // Preserve empty `functionCall.args` as a JSON object (`{}`) rather than a PHP empty list (`[]`),
+            // otherwise Gemini's Protobuf JSON parser rejects Hop 1 with HTTP 400 (`cannot start list`).
+            $normalizedModelParts = array_map(static function (array $part): array {
+                if (isset($part['functionCall']) && is_array($part['functionCall'])) {
+                    $args = $part['functionCall']['args'] ?? [];
+                    if (! is_array($args) || empty($args)) {
+                        $part['functionCall']['args'] = new \stdClass();
+                    }
+                }
+
+                return $part;
+            }, $parts);
+
             $contents[] = [
                 'role' => 'model',
-                'parts' => $parts,
+                'parts' => $normalizedModelParts,
             ];
 
             $responseParts = [];
