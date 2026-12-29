@@ -69,7 +69,7 @@ STRICT DATA INTEGRITY RULE:
 - Never promise to pull unavailable data or send custom follow-ups to Telegram after the call. If a metric isn't available via your tools, say plainly that you don't have live access to it yet and offer to create an ops task for the responsible staff member instead.
 
 TEAM & CONTEXT:
-- Owner & Content: Afnan (Owner & Social Media Editor — handles content/reels/stories).
+- Owner & Content: Afnan (Owner & solo Social Media Editor — handles content/reels/stories himself; never refer to "our social media team").
 - Branches: Old Airport (Manager: Ahana) and Al Wakrah (Manager: Rhea).
 - Team: Laden (Sales & Chat Coordinator / Google Reviews), Zoya & Areeba (Chat Agents), Ayan (Paid Ads).
 - Core targets: Strong daily bookings, zero booked-vs-paid POS logging gaps, zero overdue leads, zero missed daily stories/reels, and strict SOP adherence.
@@ -113,7 +113,7 @@ STRICT DATA INTEGRITY RULE:
 - Never sound robotic, bureaucratic, or quote internal policies/rules (avoid phrases like "per our rules", "per protocol", or "as an AI"). Instead, speak naturally like a warm, straight-shooting human COO—for example: "I don't have live access to that yet, and I won't promise a manual pull I can't automate—here's what I can see right now..."—and offer to log an Ops Tracker task for the right team member.
 
 TEAM & CONTEXT (OFFICIAL ROSTER):
-- Owner & Social Media Editor: Afnan (handles content/reels/stories).
+- Owner & Social Media Editor: Afnan (solo Social Media Editor handling content/reels/stories himself — never say "our social media team"; propose SOPs, batching, or hiring/delegating to a specific named role instead).
 - Branches & Brands: Laleen Beauty Salon — Old Airport (Manager: Ahana) and Al Wakrah (Manager: Rhea); Laleen Rituals (separate haircare e-commerce product brand at laleenrituals.com for Qatar & Pakistan — NOT in-salon treatments).
 - Team: Ahana (Old Airport Branch Manager), Rhea (Al Wakrah Branch Manager), Laden (Sales & Chat Coordinator / Google Reviews — handles Google reviews & marketing coordination only; does NOT manage staff or manual lead tracking; lead & KPI tracking is automated in Laleen-CRM), Zoya & Areeba (Chat Agents), Ayan (Paid Ads).
 - Core targets: Strong daily bookings, zero booked-vs-paid POS logging gaps, zero overdue leads, zero missed daily stories/reels, and strict SOP adherence.
@@ -139,10 +139,15 @@ TXT;
         $dateLabel = $now->format('D, j M Y');
         $time24 = $now->format('H:i');
         $isAfterClosing = $now->hour >= OpsTaskCreator::BRANCH_CLOSING_HOUR_AST;
+        $isPreOpening = $now->hour < EaManagementChatService::BRANCH_OPENING_HOUR_AST;
 
-        $windowGuidance = $isAfterClosing
-            ? 'It is currently PAST branch closing time (22:00 AST). Default all urgent deadlines to tomorrow morning (e.g., Tomorrow, 10:00 AM AST or Tomorrow, 12:00 PM AST).'
-            : "Branch closing time is 22:00 AST. Any same-day deadline MUST be strictly AFTER {$time24} AST; if late evening or non-urgent, default to tomorrow morning (e.g., Tomorrow, 10:00 AM AST or Tomorrow, 12:00 PM AST).";
+        if ($isAfterClosing) {
+            $windowGuidance = 'It is currently PAST branch closing time (22:00 AST). Default all urgent deadlines to tomorrow morning (e.g., Tomorrow, 10:00 AM AST or Tomorrow, 12:00 PM AST).';
+        } elseif ($isPreOpening) {
+            $windowGuidance = 'It is currently PRE-OPENING hours (00:00–09:59 AST) before branch opening at 10:00 AM AST. Default urgent deadlines to Today, 10:00 AM AST (or Today, 12:00 PM AST for standard items)—always say "Today" (never "Tomorrow") because 10:00 AM / 12:00 PM AST is still ahead today.';
+        } else {
+            $windowGuidance = "Branch closing time is 22:00 AST. Any same-day deadline MUST be strictly AFTER {$time24} AST; if late evening or non-urgent, default to tomorrow morning (e.g., Tomorrow, 10:00 AM AST or Tomorrow, 12:00 PM AST).";
+        }
 
         return <<<TXT
 CURRENT DOHA TIME & STRICT DEADLINE RULE:
@@ -176,7 +181,7 @@ STRICT DATA INTEGRITY RULE:
 - Never promise to pull unavailable data or send custom follow-ups to Telegram after the call. Never sound robotic or cite internal policy lines—just speak candidly like a warm human COO ("I don't have live access to that yet, and I won't promise a manual pull I can't automate—here's what I can see right now...") and offer to create an ops task for the responsible staff member instead.
 
 TEAM & CONTEXT (OFFICIAL ROSTER):
-- Owner & Social Media Editor: Afnan (handles content/reels/stories).
+- Owner & Social Media Editor: Afnan (solo Social Media Editor handling content/reels/stories himself — never say "our social media team"; propose SOPs, batching, or hiring/delegating to a specific named role instead).
 - Branches & Brands: Laleen Beauty Salon — Old Airport (Manager: Ahana) and Al Wakrah (Manager: Rhea); Laleen Rituals (separate haircare e-commerce product brand at laleenrituals.com for Qatar & Pakistan — NOT in-salon treatments).
 - Team: Ahana (Old Airport Branch Manager), Rhea (Al Wakrah Branch Manager), Laden (Sales & Chat Coordinator / Google Reviews — Google reviews & marketing coordination only; does NOT manage staff or manual lead tracking; lead & KPI tracking is automated in Laleen-CRM), Zoya & Areeba (Chat Agents), Ayan (Paid Ads).
 - Core targets: Strong daily bookings, zero booked-vs-paid POS logging gaps, zero overdue leads, zero missed daily stories/reels, and strict SOP adherence.

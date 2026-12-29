@@ -653,9 +653,12 @@ class EaManagementChatService
         } elseif (in_array($thread->category, [EaManagementThread::CATEGORY_MORNING_BRIEF, EaManagementThread::CATEGORY_KPI_REVIEW], true) && $isQuestionOnly) {
             $guardrailMode = 'question_needs_plan';
             $nextStatus = EaManagementThread::STATUS_ACTION_REQUIRED;
-        } elseif (in_array($thread->category, [EaManagementThread::CATEGORY_MORNING_BRIEF, EaManagementThread::CATEGORY_KPI_REVIEW], true) && mb_strlen($cleanReply) >= 12) {
+        } elseif (in_array($thread->category, [EaManagementThread::CATEGORY_MORNING_BRIEF, EaManagementThread::CATEGORY_KPI_REVIEW], true) && $this->isExplicitPlanConfirmation($cleanReply)) {
             $guardrailMode = 'plan_confirmed';
             $nextStatus = EaManagementThread::STATUS_RESOLVED;
+        } elseif (in_array($thread->category, [EaManagementThread::CATEGORY_MORNING_BRIEF, EaManagementThread::CATEGORY_KPI_REVIEW], true)) {
+            $guardrailMode = 'coaching';
+            $nextStatus = EaManagementThread::STATUS_ACTION_REQUIRED;
         } else {
             $guardrailMode = 'coaching';
             $nextStatus = $isDbVerifiableCategory && ! $verification['verified']
@@ -1341,10 +1344,55 @@ SYS;
         );
     }
 
+    /**
+     * Only auto-resolve `morning_brief` / `kpi_review` threads when the staff reply states explicit
+     * ownership/action/commitment AND contains zero defeatism, SLA dismissal, excuse, or cross-team blame.
+     */
+    protected function isExplicitPlanConfirmation(string $text): bool
+    {
+        $clean = trim($text);
+        if (mb_strlen($clean) < 12) {
+            return false;
+        }
+
+        // Reject defeatism, SLA dismissal, off-scope excuses, or cross-team blame
+        $hasPushbackOrBlame = preg_match(
+            '/\b('
+            . 'nothing i can do|nothing we can do|can\'?t do anything'
+            . '|waste of time|no point|why bother'
+            . '|is fine|are fine|it\'?s fine'
+            . '|fault|trash|busy updating|manual excel|excel sheets'
+            . '|never rebook|won\'?t rebook|walk-?ins are slow|too busy'
+            . ')\b/i',
+            $clean
+        ) === 1;
+
+        if ($hasPushbackOrBlame) {
+            return false;
+        }
+
+        // Require explicit ownership / commitment / concrete action language
+        return preg_match(
+            '/\b('
+            . 'will|i\'?ll|confirm(?:ed|ing)?|on it'
+            . '|clearing|closing|updating|logging|reconciling|calling|focusing|priorit(?:y|izing)'
+            . '|my plan|our plan|action plan'
+            . '|by\s+(?:\d{1,2}(?::\d{2})?\s*(?:am|pm)|noon|eod|today|tonight|tomorrow|closing)'
+            . ')\b/i',
+            $clean
+        ) === 1;
+    }
+
     protected function detectRefusalOrWillGap(string $text): bool
     {
         return (bool) preg_match(
-            '/\b(i won\'?t|i will not|i refuse|not my job|stop messaging|don\'?t care|not doing this|can\'?t be bothered|ignore this)\b/i',
+            '/\b('
+            . 'i won\'?t|i will not|won\'?t touch|won\'?t chase|won\'?t do'
+            . '|not touching|not chasing|not doing'
+            . '|i refuse|refuse to'
+            . '|isn\'?t\s+(?:really\s+)?my job|is not\s+(?:really\s+)?my job|not\s+(?:really\s+)?my job|not my problem|not my responsibility'
+            . '|stop messaging|don\'?t care|can\'?t be bothered|ignore this'
+            . ')\b/i',
             $text
         );
     }

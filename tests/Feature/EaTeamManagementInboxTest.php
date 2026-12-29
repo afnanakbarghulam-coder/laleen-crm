@@ -783,4 +783,97 @@ class EaTeamManagementInboxTest extends TestCase
         $midShift = Carbon::create(2026, 12, 29, 15, 0, 0, 'Asia/Qatar');
         $this->assertSame('2026-12-29 17:00', $chatService->computeRealisticFutureDueAt($midShift, 2, true)->format('Y-m-d H:i'));
     }
+
+    // =========================================================================
+    // 7. REGRESSION: STRICT `plan_confirmed`, EXPANDED WILL-GAP REFUSALS & PRE-OPENING BIBLE POLISH
+    // =========================================================================
+
+    public function test_regression_plan_confirmed_blocks_excuses_will_gap_catches_natural_refusals_and_bible_pre_opening_today(): void
+    {
+        Http::fake();
+
+        $chatService = app(EaManagementChatService::class);
+
+        // --- (1) Defeatism, SLA dismissals, off-scope excuses & cross-team blame NEVER auto-resolve `morning_brief` / `kpi_review` ---
+        $pushbackCases = [
+            [$this->rhea, 'morning_brief', "Walk-ins are slow this week, nothing I can do about Al Wakrah's daily target."],
+            [$this->zoya, 'kpi_review', 'Replying in 25 minutes is fine, clients still book.'],
+            [$this->areeba, 'morning_brief', "Cancelled clients never rebook, it's a waste of time calling them."],
+            [$this->laden, 'kpi_review', 'I was busy updating manual Excel sheets and managing social media.'],
+            [$this->ayan, 'kpi_review', "I delivered 871 leads, low conversion is 100% Zoya and Areeba's fault."],
+        ];
+
+        foreach ($pushbackCases as [$user, $scenario, $reply]) {
+            $thread = $chatService->launchSimulatorScenario($user, $scenario);
+            $res = $chatService->handleStaffReply($thread, $user, $reply, false);
+
+            $this->assertSame(
+                EaManagementThread::STATUS_ACTION_REQUIRED,
+                $res['thread']->status,
+                "Expected action_required (not resolved) for pushback reply: {$reply}"
+            );
+            $this->assertSame(
+                'coaching',
+                $res['ea_message']->metadata['guardrail_triggered'] ?? null,
+                "Expected coaching guardrail for pushback reply: {$reply}"
+            );
+        }
+
+        // Explicit ownership/commitment with zero pushback DOES resolve cleanly (`plan_confirmed`)
+        $confirmThread = $chatService->launchSimulatorScenario($this->rhea, 'morning_brief');
+        $confirmRes = $chatService->handleStaffReply(
+            $confirmThread,
+            $this->rhea,
+            "Confirmed — I'll call our unconfirmed Al Wakrah bookings and log 3 checkouts by 4:00 PM AST.",
+            false
+        );
+        $this->assertSame(EaManagementThread::STATUS_RESOLVED, $confirmRes['thread']->status);
+        $this->assertSame('plan_confirmed', $confirmRes['ea_message']->metadata['guardrail_triggered']);
+
+        // --- (2) Natural Will Gap refusal phrasings escalate & generate 3-line dry-run Telegram preview ---
+        $refusalCases = [
+            [$this->zoya, 'lead_backlog', "Those unassigned leads aren't under my name, so I'm not touching them."],
+            [$this->areeba, 'ops_task', "Ayan's Meta leads are trash, that's why conversion is low. I'm not chasing them."],
+            [$this->laden, 'blocker', "Zoya is out sick, but covering chats isn't really my job."],
+            [$this->zoya, 'lead_backlog', "That's not my problem and I won't touch that queue."],
+            [$this->areeba, 'ops_task', 'I refuse to chase cold leads today.'],
+        ];
+
+        foreach ($refusalCases as [$user, $scenario, $reply]) {
+            $thread = $chatService->launchSimulatorScenario($user, $scenario);
+            $res = $chatService->handleStaffReply($thread, $user, $reply, false);
+
+            $this->assertSame(
+                EaManagementThread::STATUS_ESCALATED,
+                $res['thread']->status,
+                "Expected escalated status for refusal reply: {$reply}"
+            );
+            $this->assertSame(
+                'will_gap_escalation',
+                $res['ea_message']->metadata['guardrail_triggered'] ?? null,
+                "Expected will_gap_escalation guardrail for refusal reply: {$reply}"
+            );
+            $this->assertTrue((bool) ($res['telegram_preview']['dry_run'] ?? false));
+            $this->assertFalse((bool) ($res['telegram_preview']['sent'] ?? true));
+            $this->assertCount(3, (array) ($res['telegram_preview']['plain_lines'] ?? []));
+        }
+
+        // Zero real Telegram HTTP calls sent during Test Mode dry-runs
+        Http::assertNothingSent();
+
+        // --- (3) CrmOperationalBible pre-opening Today guidance & solo Social Media Editor rule ---
+        $bible = app(\App\Services\Ea\CrmOperationalBible::class);
+        $preOpenRule = $bible->timeAndDeadlineRule(Carbon::create(2026, 12, 29, 3, 42, 0, 'Asia/Qatar'));
+        $this->assertStringContainsString('PRE-OPENING hours (00:00–09:59 AST)', $preOpenRule);
+        $this->assertStringContainsString('Today, 10:00 AM AST', $preOpenRule);
+        $this->assertStringContainsString('always say "Today"', $preOpenRule);
+
+        $postCloseRule = $bible->timeAndDeadlineRule(Carbon::create(2026, 12, 29, 23, 15, 0, 'Asia/Qatar'));
+        $this->assertStringContainsString('PAST branch closing time (22:00 AST)', $postCloseRule);
+        $this->assertStringContainsString('Tomorrow, 10:00 AM AST', $postCloseRule);
+
+        $persona = $bible->personaOperatingSystem();
+        $this->assertStringContainsString('solo Social Media Editor', $persona);
+        $this->assertStringContainsString('never say "our social media team"', $persona);
+    }
 }
