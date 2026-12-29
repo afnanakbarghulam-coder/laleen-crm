@@ -59,7 +59,7 @@ class EaManagementInboxController extends Controller
             }
 
             $listQuery = (clone $baseQuery)
-                ->with(['latestMessage', 'relatedTask:id,title,is_completed']);
+                ->with(['staffUser:id,name,role,additional_roles', 'relatedTask:id,title,is_completed']);
 
             if ($statusFilter === 'escalations') {
                 $listQuery
@@ -85,7 +85,7 @@ class EaManagementInboxController extends Controller
                 $activeThread = EaManagementThread::query()
                     ->production()
                     ->forStaff($user)
-                    ->with(['messages.senderUser:id,name', 'relatedTask:id,title,is_completed,due_at'])
+                    ->with(['staffUser:id,name,role,additional_roles', 'messages.senderUser:id,name', 'relatedTask:id,title,is_completed,due_at'])
                     ->find($selectedId);
             }
 
@@ -93,7 +93,7 @@ class EaManagementInboxController extends Controller
                 $activeThread = EaManagementThread::query()
                     ->production()
                     ->forStaff($user)
-                    ->with(['messages.senderUser:id,name', 'relatedTask:id,title,is_completed,due_at'])
+                    ->with(['staffUser:id,name,role,additional_roles', 'messages.senderUser:id,name', 'relatedTask:id,title,is_completed,due_at'])
                     ->find($threads->first()->id);
             }
         }

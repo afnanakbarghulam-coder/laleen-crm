@@ -8,6 +8,7 @@ use App\Models\Appointment;
 use App\Models\ClientPackage;
 use App\Models\Combo;
 use App\Models\Customer;
+use App\Models\EaExecutiveMemory;
 use App\Models\EcommerceExpense;
 use App\Models\EcommerceProduct;
 use App\Models\EcommerceSale;
@@ -28,6 +29,7 @@ use App\Models\Staff;
 use App\Models\StaffComplaint;
 use App\Models\StaffNotice;
 use App\Services\Ea\CrmOperationalBible;
+use App\Services\Ea\EaExecutiveMemoryService;
 use App\Services\Ea\EaManagementThreadCreator;
 use App\Services\Ea\EaRosterAndKpiTelemetryService;
 use App\Services\Ea\OpsTaskCreator;
@@ -55,6 +57,7 @@ class LaleenCommandCenterService
         'read_leads_and_money_brief' => 'Leads & Follow-Ups',
         'read_ops_actions' => 'Pending Ops Actions',
         'create_ea_management_thread' => 'Open EA Management Thread',
+        'save_executive_memory' => 'Save Executive Memory',
         'create_ops_task' => 'Create Ops Task',
         'read_retention_radar' => 'Retention Radar',
         'read_staff_upsells_and_evaluations' => 'Staff Upsells & Evaluations',
@@ -417,6 +420,12 @@ class LaleenCommandCenterService
                 (string) ($args['category'] ?? 'ops_task'),
                 (string) ($args['priority'] ?? 'high')
             ),
+            'save_executive_memory' => $this->save_executive_memory(
+                (string) ($args['category'] ?? EaExecutiveMemory::CATEGORY_OWNER_DIRECTIVE),
+                (string) ($args['content'] ?? ''),
+                isset($args['subject']) ? (string) $args['subject'] : null,
+                isset($args['expires_in_days']) && is_numeric($args['expires_in_days']) ? (int) $args['expires_in_days'] : null
+            ),
             'create_ops_task' => $this->create_ops_task(
                 (string) ($args['title'] ?? ''),
                 (string) ($args['owner'] ?? ($args['assigned_to'] ?? '')),
@@ -486,6 +495,45 @@ class LaleenCommandCenterService
         }
 
         return $result;
+    }
+
+    /**
+     * Save a durable high-signal executive memory from Owner Chat (`ea_executive_memories`).
+     */
+    public function save_executive_memory(
+        string $category,
+        string $content,
+        ?string $subject = null,
+        ?int $expiresInDays = null
+    ): array {
+        $stored = app(EaExecutiveMemoryService::class)->storeSanitizedMemories(
+            rawItems: [[
+                'category' => $category,
+                'subject' => $subject,
+                'content' => $content,
+                'expires_in_days' => $expiresInDays,
+            ]],
+            source: EaExecutiveMemory::SOURCE_OWNER_CHAT,
+            maxItems: 1
+        );
+
+        $saved = $stored->first();
+        if (! $saved) {
+            return [
+                'ok' => false,
+                'error' => 'Memory was either already saved, too short, or not a valid durable executive fact.',
+            ];
+        }
+
+        return [
+            'ok' => true,
+            'memory_id' => (int) $saved->id,
+            'category' => $saved->category,
+            'subject' => $saved->subject,
+            'content' => $saved->content,
+            'expires_label' => $saved->expiresLabelAst(),
+            'summary' => "Saved Executive Memory #{$saved->id} ({$saved->categoryLabel()}): {$saved->content}",
+        ];
     }
 
     /**
@@ -2028,6 +2076,11 @@ class LaleenCommandCenterService
         $bible = app(CrmOperationalBible::class);
         $biblePrompt = $bible->forExecutivePrompt();
         $timeRule = $bible->timeAndDeadlineRule($nowQatar);
+        $memoriesBlock = app(EaExecutiveMemoryService::class)->formatForPrompt(
+            EaExecutiveMemoryService::DEFAULT_INJECTION_LIMIT,
+            $nowQatar
+        );
+        $memoriesSection = $memoriesBlock !== '' ? "\n\n{$memoriesBlock}" : '';
         $depthInstruction = $mode === 'deep'
             ? 'DEEP ANALYSIS MODE: Provide a thorough operational breakdown across Old Airport (Ahana), Al Wakrah (Rhea), and Laleen Rituals (laleenrituals.com haircare e-commerce for Qatar & Pakistan) using concise markdown headings or bullet points, specific client/staff names, exact QAR figures, root bottlenecks, and prioritized next steps.'
             : 'CONCISE CHAT MODE: Keep replies crisp, scannable, and high-signal (short summary line + 2 to 5 clean bullet points with **bold** highlights, exact QAR figures, and 1 clear action step).';
@@ -2035,7 +2088,7 @@ class LaleenCommandCenterService
         return <<<PROMPT
 {$biblePrompt}
 
-{$timeRule}
+{$timeRule}{$memoriesSection}
 
 IN-CRM COMMAND CENTER CHAT RULES:
 - Apply our Warm, Human, Leila Hormozi COO Standard in every reply: bottom line first, then clean scannable bullets with **bold** numbers, then the bottleneck—ending operational problems with Owner + Exact Metric + realistic future Deadline (never a past clock time).
@@ -2093,6 +2146,20 @@ PROMPT;
                         'priority' => ['type' => 'STRING', 'description' => 'normal, high, or critical (default high).'],
                     ],
                     'required' => ['staff_name', 'title', 'deadline'],
+                ],
+            ],
+            [
+                'name' => 'save_executive_memory',
+                'description' => 'Store a durable, high-signal executive fact (owner_directive, team_context, temporary_exception, or strategic_decision) in `ea_executive_memories` so Laleen EA retains it across future calls and chats. Use ONLY when Afnan states a standing directive, onboarding/temporary exception, or strategic decision (max 300 chars; never casual chatter or payroll/PINs).',
+                'parameters' => [
+                    'type' => 'OBJECT',
+                    'properties' => [
+                        'category' => ['type' => 'STRING', 'description' => 'owner_directive, team_context, temporary_exception, or strategic_decision'],
+                        'subject' => ['type' => 'STRING', 'description' => 'Optional staff, branch, or module tag (e.g. Old Airport, Laden, Offers).'],
+                        'content' => ['type' => 'STRING', 'description' => 'Concise durable fact (max 300 chars).'],
+                        'expires_in_days' => ['type' => 'INTEGER', 'description' => 'Optional number of days until temporary exception expires (1-365).'],
+                    ],
+                    'required' => ['category', 'content'],
                 ],
             ],
             [
@@ -2232,7 +2299,7 @@ PROMPT;
         $createdTaskIds = [];
         $createdThreadIds = [];
 
-        $allowedProdTools = ['create_ea_management_thread', 'create_ops_task', 'read_team_roster_and_kpis'];
+        $allowedProdTools = ['create_ea_management_thread', 'save_executive_memory', 'create_ops_task', 'read_team_roster_and_kpis'];
         if ($needsDirectoryLookupTool) {
             $allowedProdTools[] = 'lookup_client_or_staff';
         }

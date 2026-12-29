@@ -1060,7 +1060,7 @@ class AiChiefOfStaffPhaseOneTest extends TestCase
                 && str_contains($sys, 'Google Reviews 48h SLA & backup chat coverage')
                 && ! str_contains($sys, 'Faye')
                 && ! str_contains($sys, 'pull right after we hang up')
-                && str_contains($sys, 'LALEEN CRM OPERATIONAL BIBLE (v2026.12-v8)')
+                && str_contains($sys, 'LALEEN CRM OPERATIONAL BIBLE (v' . CrmOperationalBible::VERSION . ')')
                 && str_contains($sys, 'CRM EA MANAGEMENT INBOX CADENCE')
                 && str_contains($sys, 'ea_management_threads')
                 && ! str_contains($sys, 'HQ Topic Routing')

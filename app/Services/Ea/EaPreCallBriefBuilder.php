@@ -52,6 +52,11 @@ class EaPreCallBriefBuilder
         $overdueLeads = $this->collectOverdueLeads($todayStart);
         $opsTasks = $this->collectUrgentOpsTasks($now, $todayStr);
         $manager7d = $this->collectSevenDayManagerKpis($todayStart, $now->copy()->endOfDay());
+        $monthlyPrep = app(EaMonthlyPrepBriefService::class)->compile($now);
+        $executiveMemoriesBlock = app(EaExecutiveMemoryService::class)->formatForPrompt(
+            EaExecutiveMemoryService::DEFAULT_INJECTION_LIMIT,
+            $now
+        );
 
         $lines = [
             self::LEAD_IN_INSTRUCTION,
@@ -70,6 +75,16 @@ class EaPreCallBriefBuilder
             $this->formatManager7dLine("{$wkManager} (Al Wakrah)", $manager7d['al_wakrah']),
         ];
 
+        if ($monthlyPrep['has_prep'] && $monthlyPrep['brief'] !== '') {
+            $lines[] = '';
+            $lines[] = $monthlyPrep['brief'];
+        }
+
+        if ($executiveMemoriesBlock !== '') {
+            $lines[] = '';
+            $lines[] = $executiveMemoriesBlock;
+        }
+
         $brief = implode("\n", $lines);
 
         return [
@@ -77,11 +92,14 @@ class EaPreCallBriefBuilder
             'snapshot_time' => $snapshotTime,
             'date' => $todayStr,
             'word_count' => str_word_count($brief),
+            'monthly_prep_brief' => $monthlyPrep['brief'],
+            'executive_memories_block' => $executiveMemoriesBlock,
             'data' => [
                 'branches_today' => $branchToday,
                 'overdue_leads' => $overdueLeads,
                 'ops_tasks' => $opsTasks,
                 'manager_7d' => $manager7d,
+                'monthly_prep' => $monthlyPrep,
             ],
         ];
     }

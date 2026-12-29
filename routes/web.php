@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Admin\AiEaAdminController;
+use App\Http\Controllers\Admin\EaExecutiveMemoryController;
 use App\Http\Controllers\Admin\AiEaMeetingController;
 use App\Http\Controllers\Admin\AiEaVoiceController;
 use App\Http\Controllers\Admin\EaOversightController;
@@ -228,6 +229,12 @@ Route::middleware(['auth', 'active', 'portal-isolated'])->group(function () {
         Route::post('/ai-ea/simulator/threads/{thread}/reply', [EaOversightController::class, 'simulatorReply'])->whereNumber('thread')->middleware('throttle:30,1')->name('ai-ea.simulator.reply');
         Route::post('/ai-ea/simulator/threads/{thread}/reset', [EaOversightController::class, 'resetSimulatorThread'])->whereNumber('thread')->name('ai-ea.simulator.reset');
         Route::delete('/ai-ea/simulator/clear-all', [EaOversightController::class, 'clearAllTestThreads'])->name('ai-ea.simulator.clear-all');
+
+        // Structured Executive Memory (`ea_executive_memories`) — Strict Admin-Only
+        Route::get('/ai-ea/memories', [EaExecutiveMemoryController::class, 'index'])->name('ai-ea.memories.index');
+        Route::post('/ai-ea/memories', [EaExecutiveMemoryController::class, 'store'])->name('ai-ea.memories.store');
+        Route::patch('/ai-ea/memories/{memory}/expire', [EaExecutiveMemoryController::class, 'expire'])->whereNumber('memory')->name('ai-ea.memories.expire');
+        Route::delete('/ai-ea/memories/{memory}', [EaExecutiveMemoryController::class, 'destroy'])->whereNumber('memory')->name('ai-ea.memories.destroy');
     });
 
     // ---- Staff-Facing EA Management Accountability Inbox (Strictly Own Production Threads Only) ----

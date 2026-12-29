@@ -5,8 +5,10 @@ namespace App\Http\Controllers;
 use App\Http\Controllers\Admin\AiEaAdminController;
 use App\Models\AiEaMeeting;
 use App\Models\AiEaVoiceSession;
+use App\Models\EaExecutiveMemory;
 use App\Models\EaManagementThread;
 use App\Models\User;
+use App\Services\Ea\EaExecutiveMemoryService;
 use App\Services\Ea\EaManagementChatService;
 use App\Services\Ea\EaRosterAndKpiTelemetryService;
 use App\Services\Ea\GeminiLiveVoiceService;
@@ -59,6 +61,7 @@ class CommandCenterController extends Controller
             : collect();
 
         $oversightData = $this->buildOversightViewData($request, $activeTab === 'oversight');
+        $activeExecutiveMemories = app(EaExecutiveMemoryService::class)->activeMemories(50);
 
         return view('command-center.index', array_merge($eaData, $oversightData, [
             'activeTab' => $activeTab,
@@ -75,6 +78,8 @@ class CommandCenterController extends Controller
             'meetStreamVoiceAgentConfigured' => $meetStreamService->hasVoiceAgent(),
             'meetStreamBotName' => $meetStreamService->botName(),
             'meetStreamWebhookUrl' => $meetStreamService->webhookUrl(),
+            'activeExecutiveMemories' => $activeExecutiveMemories,
+            'executiveMemoryCategories' => EaExecutiveMemory::CATEGORIES,
         ]));
     }
 

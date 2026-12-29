@@ -3,7 +3,9 @@
 namespace App\Services;
 
 use App\Models\AiEaLog;
+use App\Models\EaExecutiveMemory;
 use App\Services\Ea\CrmOperationalBible;
+use App\Services\Ea\EaExecutiveMemoryService;
 use App\Services\OpsAuditService;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Http;
@@ -530,6 +532,7 @@ SYS;
                 'summary' => "Completed {$kind} session ({$title}) with no recorded transcript lines.",
                 'decisions' => [],
                 'action_items' => [],
+                'executive_memories' => [],
                 'model_used' => 'rule:empty-transcript',
                 'tokens_in' => 0,
                 'tokens_out' => 0,
@@ -558,6 +561,14 @@ Analyze the {$kind} transcript below under the Leila Hormozi COO Standard and re
       "scope": "Old Airport|Al Wakrah|Marketing & Ads|Laleen Rituals|CRM & General",
       "priority": "normal|urgent"
     }
+  ],
+  "executive_memories": [
+    {
+      "category": "owner_directive|team_context|temporary_exception|strategic_decision",
+      "subject": "Optional staff/branch/module tag (e.g. Old Airport, Laden, Offers)",
+      "content": "Concise durable fact worth retaining across future calls (max 300 chars; NEVER casual chatter, questions, daily numbers, or salary/PIN info)",
+      "expires_in_days": 14
+    }
   ]
 }
 STRICT ACTION ITEM RULES:
@@ -566,6 +577,8 @@ STRICT ACTION ITEM RULES:
 - NEVER use generic placeholder owners like "Ops Team", "Team", or "Staff".
 - If no concrete commitments with an owner and deadline were agreed on the call, return "action_items": [].
 - Keep action_items focused (0 to 8 items). Never fabricate numbers or mention salaries/PINs.
+STRICT EXECUTIVE MEMORY RULES:
+- Extract 0 to 2 HIGH-SIGNAL durable executive context facts ONLY (e.g., onboarding exceptions, standing chain-of-command directives, temporary overrides, or concrete strategic decisions). Return "executive_memories": [] when nothing durable was decided.
 SYS;
 
         $responseSchema = [
@@ -596,6 +609,22 @@ SYS;
                         'required' => ['title', 'owner', 'deadline', 'scope', 'priority'],
                     ],
                 ],
+                'executive_memories' => [
+                    'type' => 'ARRAY',
+                    'items' => [
+                        'type' => 'OBJECT',
+                        'properties' => [
+                            'category' => [
+                                'type' => 'STRING',
+                                'enum' => array_keys(EaExecutiveMemory::CATEGORIES),
+                            ],
+                            'subject' => ['type' => 'STRING'],
+                            'content' => ['type' => 'STRING'],
+                            'expires_in_days' => ['type' => 'INTEGER'],
+                        ],
+                        'required' => ['category', 'content'],
+                    ],
+                ],
             ],
             'required' => ['summary', 'decisions', 'action_items'],
         ];
@@ -617,6 +646,10 @@ SYS;
             $decoded = json_decode($res['text'], true);
             if (is_array($decoded) && ! empty($decoded['summary'])) {
                 $cleanActions = self::sanitizeExtractedActionItems((array) ($decoded['action_items'] ?? []));
+                $cleanMemories = EaExecutiveMemoryService::sanitizeExtractedMemories(
+                    (array) ($decoded['executive_memories'] ?? []),
+                    EaExecutiveMemoryService::MAX_EXTRACTED_PER_SESSION
+                );
 
                 $decisions = array_values(array_filter(array_map(
                     static fn ($d) => trim((string) $d),
@@ -628,6 +661,7 @@ SYS;
                     'summary' => trim((string) $decoded['summary']),
                     'decisions' => $decisions,
                     'action_items' => $cleanActions,
+                    'executive_memories' => $cleanMemories,
                     'model_used' => $res['model_used'],
                     'tokens_in' => $res['tokens_in'],
                     'tokens_out' => $res['tokens_out'],
@@ -645,6 +679,7 @@ SYS;
             'summary' => ucfirst($kind) . " \"{$title}\" captured {$turnCount} transcript turns. Highlights: " . Str::limit($excerpt, 360),
             'decisions' => [],
             'action_items' => [],
+            'executive_memories' => [],
             'model_used' => $res['model_used'] ?: 'fallback:deterministic',
             'tokens_in' => $res['tokens_in'],
             'tokens_out' => $res['tokens_out'],

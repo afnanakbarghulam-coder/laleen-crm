@@ -1047,6 +1047,16 @@
                 </a>
             </nav>
 
+            <button type="button"
+                    class="em-trigger-btn"
+                    data-bs-toggle="modal"
+                    data-bs-target="#executiveMemoryModal"
+                    title="Manage curated executive memories across Voice, Chat, and Google Meet">
+                <i class="bx bx-brain" style="color: #DDA29E;"></i>
+                <span>Executive Memory</span>
+                <span class="em-count-pill ea-num">{{ isset($activeExecutiveMemories) ? $activeExecutiveMemories->count() : 0 }}</span>
+            </button>
+
             @if (($activeTab ?? 'chat') === 'bot')
                 <a href="{{ route('command-center.index', ['tab' => 'bot', 'refresh' => 1]) }}" class="ea-btn-ghost">
                     <i class="bx bx-refresh"></i> Refresh Status
@@ -1143,6 +1153,8 @@
     </div>
     @endif
 </div>
+
+@include('admin.ai-ea._memory-modal')
 
 @if (($activeTab ?? 'chat') === 'chat')
 @php

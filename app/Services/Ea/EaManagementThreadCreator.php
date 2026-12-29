@@ -47,7 +47,9 @@ class EaManagementThreadCreator
         string $priorityRaw = EaManagementThread::PRIORITY_HIGH,
         string $sourceLabel = 'AI Chief of Staff',
         string $modelUsed = 'ea:create_ea_management_thread',
-        ?Carbon $nowQatar = null
+        ?Carbon $nowQatar = null,
+        ?string $idempotencyKey = null,
+        ?Carbon $dueAtOverride = null
     ): array {
         $cleanStaff = trim($staffName);
         $cleanTitle = trim($title);
@@ -86,10 +88,56 @@ class EaManagementThreadCreator
         $category = $this->normalizeCategory($categoryRaw);
         $priority = $this->normalizePriority($priorityRaw);
         $isUrgent = in_array($priority, [EaManagementThread::PRIORITY_HIGH, EaManagementThread::PRIORITY_CRITICAL], true);
+        $cleanIdempotencyKey = $idempotencyKey !== null ? trim($idempotencyKey) : null;
+        if ($cleanIdempotencyKey === '') {
+            $cleanIdempotencyKey = null;
+        }
 
-        $dueAt = $cleanDeadline !== ''
-            ? $this->parseOperatingHoursFutureDeadline($cleanDeadline, $now, $isUrgent)
-            : $this->chatService->computeRealisticFutureDueAt($now, $isUrgent ? 2 : 4, $isUrgent);
+        // Strict idempotency guard (e.g. `monthly_prep:{YYYY-MM}` per staff member)
+        if ($cleanIdempotencyKey !== null && Schema::hasColumn('ea_management_threads', 'idempotency_key')) {
+            $existing = EaManagementThread::query()
+                ->production()
+                ->where('staff_user_id', $targetUser->id)
+                ->where('idempotency_key', $cleanIdempotencyKey)
+                ->first();
+
+            if ($existing) {
+                $existingDueLabel = $existing->dueLabelAst() ?? 'N/A';
+
+                return [
+                    'ok' => true,
+                    'skipped_duplicate' => true,
+                    'tool' => 'create_ea_management_thread',
+                    'thread_id' => (int) $existing->id,
+                    'summary' => sprintf(
+                        'Existing EA Management Inbox thread #%d already open for %s (%s).',
+                        (int) $existing->id,
+                        $targetUser->name,
+                        $cleanIdempotencyKey
+                    ),
+                    'spoken_summary' => "Thread #{$existing->id} already exists for {$targetUser->name}.",
+                    'thread' => [
+                        'id' => (int) $existing->id,
+                        'staff_user_id' => (int) $targetUser->id,
+                        'staff_name' => (string) $targetUser->name,
+                        'pronouns' => EaRosterAndKpiTelemetryService::resolvePronouns((string) $targetUser->name),
+                        'title' => (string) $existing->title,
+                        'category' => (string) $existing->category,
+                        'priority' => (string) $existing->priority,
+                        'status' => (string) $existing->status,
+                        'idempotency_key' => $cleanIdempotencyKey,
+                        'due_at' => $existing->due_at?->toIso8601String(),
+                        'due_label' => $existingDueLabel,
+                    ],
+                ];
+            }
+        }
+
+        $dueAt = $dueAtOverride
+            ? $this->snapToOperatingHoursFuture($dueAtOverride, $now, $isUrgent)
+            : ($cleanDeadline !== ''
+                ? $this->parseOperatingHoursFutureDeadline($cleanDeadline, $now, $isUrgent)
+                : $this->chatService->computeRealisticFutureDueAt($now, $isUrgent ? 2 : 4, $isUrgent));
 
         $dueLabel = $dueAt->copy()->timezone(OpsAuditService::TIMEZONE)->format('D, j M Y · g:i A') . ' AST';
         $firstName = explode(' ', trim((string) $targetUser->name))[0] ?: $targetUser->name;
@@ -104,7 +152,7 @@ class EaManagementThreadCreator
 
         $telemetry = $this->chatService->buildRoleScopedTelemetry($targetUser, $now);
 
-        $thread = EaManagementThread::create([
+        $threadAttributes = [
             'staff_user_id' => $targetUser->id,
             'category' => $category,
             'title' => Str::limit($cleanTitle, 195, ''),
@@ -114,7 +162,12 @@ class EaManagementThreadCreator
             'due_at' => $dueAt,
             'last_ea_message_at' => $now,
             'is_test' => false,
-        ]);
+        ];
+        if ($cleanIdempotencyKey !== null && Schema::hasColumn('ea_management_threads', 'idempotency_key')) {
+            $threadAttributes['idempotency_key'] = $cleanIdempotencyKey;
+        }
+
+        $thread = EaManagementThread::create($threadAttributes);
 
         $verification = $this->chatService->verifyThreadCompletion($thread, $targetUser, $now);
 
@@ -128,9 +181,10 @@ class EaManagementThreadCreator
                 'telemetry_snapshot' => $telemetry['metrics'],
                 'db_verification' => $verification,
                 'created_via_owner_tool' => true,
+                'idempotency_key' => $cleanIdempotencyKey,
                 'source' => $sourceLabel,
                 'deadline_requested' => $cleanDeadline !== '' ? $cleanDeadline : null,
-                'guardrail_triggered' => 'owner_assigned_thread',
+                'guardrail_triggered' => $category === EaManagementThread::CATEGORY_MONTHLY_PREP ? 'monthly_prep_request' : 'owner_assigned_thread',
                 'escalation_triggered' => false,
                 'sent_at_ast' => $now->format('H:i') . ' AST',
             ],
@@ -155,6 +209,7 @@ class EaManagementThreadCreator
 
         return [
             'ok' => true,
+            'skipped_duplicate' => false,
             'tool' => 'create_ea_management_thread',
             'thread_id' => (int) $thread->id,
             'summary' => $summary,
@@ -168,6 +223,7 @@ class EaManagementThreadCreator
                 'category' => $category,
                 'priority' => $priority,
                 'status' => $thread->status,
+                'idempotency_key' => $cleanIdempotencyKey,
                 'due_at' => $dueAt->toIso8601String(),
                 'due_label' => $dueLabel,
             ],
@@ -224,6 +280,7 @@ class EaManagementThreadCreator
         }
 
         return match (true) {
+            str_contains($clean, 'monthly_prep') || str_contains($clean, 'monthly prep') || str_contains($clean, 'prep') => EaManagementThread::CATEGORY_MONTHLY_PREP,
             str_contains($clean, 'pos') || str_contains($clean, 'eod') || str_contains($clean, 'checkout') => EaManagementThread::CATEGORY_POS_AUDIT,
             str_contains($clean, 'lead') || str_contains($clean, 'chat') => EaManagementThread::CATEGORY_LEAD_BACKLOG,
             str_contains($clean, 'kpi') || str_contains($clean, 'review') || str_contains($clean, 'eval') => EaManagementThread::CATEGORY_KPI_REVIEW,
@@ -249,6 +306,13 @@ class EaManagementThreadCreator
     protected function parseOperatingHoursFutureDeadline(string $raw, Carbon $now, bool $isUrgent): Carbon
     {
         $parsed = $this->opsTaskCreator->parseFutureDeadline($raw, $now)->copy()->timezone(OpsAuditService::TIMEZONE);
+
+        return $this->snapToOperatingHoursFuture($parsed, $now, $isUrgent);
+    }
+
+    protected function snapToOperatingHoursFuture(Carbon $candidate, Carbon $now, bool $isUrgent): Carbon
+    {
+        $parsed = $candidate->copy()->timezone(OpsAuditService::TIMEZONE);
 
         // Snap pre-opening deadlines (00:00–09:59 AST) to salon operating hours (10:00 AM urgent / 12:00 PM standard)
         if ($parsed->hour < EaManagementChatService::BRANCH_OPENING_HOUR_AST) {

@@ -48,3 +48,9 @@ Schedule::command('ea:management escalation-sweep')
     ->between('09:00', '22:00')
     ->timezone('Asia/Qatar')
     ->withoutOverlapping();
+
+// Automated Monthly Sales & Marketing Meeting Prep (24th of every month at 10:00 AM AST)
+Schedule::command('ea:monthly-sales-prep')
+    ->monthlyOn(24, '10:00')
+    ->timezone('Asia/Qatar')
+    ->withoutOverlapping();

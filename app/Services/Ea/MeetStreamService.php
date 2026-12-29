@@ -217,11 +217,18 @@ class MeetStreamService
             try {
                 $briefBundle = $this->preCallBriefBuilder()->build($title);
                 if (! empty($briefBundle['brief'])) {
-                    $payload['agent_config_params'] = [
+                    $params = [
                         'pre_call_brief' => $briefBundle['brief'],
                         'meeting_title' => $title,
                         'snapshot_time' => $briefBundle['snapshot_time'],
                     ];
+                    if (! empty($briefBundle['monthly_prep_brief'])) {
+                        $params['monthly_prep_brief'] = $briefBundle['monthly_prep_brief'];
+                    }
+                    if (! empty($briefBundle['executive_memories_block'])) {
+                        $params['executive_memories'] = $briefBundle['executive_memories_block'];
+                    }
+                    $payload['agent_config_params'] = $params;
                     $preCallBriefInjected = true;
                     $preCallBriefWords = (int) ($briefBundle['word_count'] ?? 0);
                 }

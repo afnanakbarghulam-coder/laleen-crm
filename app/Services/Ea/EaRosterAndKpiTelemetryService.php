@@ -348,6 +348,72 @@ class EaRosterAndKpiTelemetryService
     }
 
     /**
+     * Authoritative Non-KPI Operational Ownership Map used by Laleen EA to automatically route
+     * non-KPI operational gaps to the exact responsible owner via `EA Management` Inbox threads.
+     *
+     * @return array<string, array{
+     *   role: string,
+     *   owners: list<string>,
+     *   routing_channel: string,
+     *   responsibilities: list<string>
+     * }>
+     */
+    public function nonKpiOperationalOwnershipMap(?Carbon $asOfQatar = null): array
+    {
+        $managers = $this->activeBranchManagers($asOfQatar);
+        $oaMgr = $managers['old_airport'];
+        $wkMgr = $managers['al_wakrah'];
+
+        return [
+            'sales_coordinator' => [
+                'role' => 'sales_coordinator',
+                'owners' => ['Laden'],
+                'routing_channel' => 'ea_management_inbox',
+                'responsibilities' => [
+                    'Missing Offer Graphic Posts & Offer CRM Workflows',
+                    'Google Business Profile Reviews (48-hour response SLA)',
+                    'Mandatory backup chat coverage during agent absences or peak overflow',
+                    'Weekend CRM, recruitment, and marketing coordination',
+                ],
+            ],
+            'marketing_specialist' => [
+                'role' => 'marketing_specialist',
+                'owners' => ['Ayan'],
+                'routing_channel' => 'ea_management_inbox',
+                'responsibilities' => [
+                    'Offer ad readiness, pre-launch creative/tracking verification, and monthly ad research',
+                ],
+            ],
+            'salon_manager' => [
+                'role' => 'salon_manager',
+                'owners' => [$oaMgr, $wkMgr],
+                'routing_channel' => 'ea_management_inbox',
+                'responsibilities' => [
+                    'Front-desk POS checkout discipline (0 unpaid gaps before same-night Blind EOD Close)',
+                    'Branch floor chain-of-command and facility/equipment readiness',
+                ],
+            ],
+        ];
+    }
+
+    /**
+     * Compact prompt block for the Non-KPI Operational Ownership Map.
+     */
+    public function compactNonKpiOwnershipPromptBlock(?Carbon $asOfQatar = null): string
+    {
+        $map = $this->nonKpiOperationalOwnershipMap($asOfQatar);
+        $lines = [];
+
+        foreach ($map as $roleSlug => $entry) {
+            $ownersStr = implode(' & ', $entry['owners']);
+            $itemsStr = implode('; ', $entry['responsibilities']);
+            $lines[] = "- {$ownersStr} (`{$roleSlug}`): {$itemsStr}.";
+        }
+
+        return implode("\n", $lines);
+    }
+
+    /**
      * Compact, token-efficient active roster text block for system prompts (~60–140 words).
      */
     public function compactRosterPromptBlock(?Carbon $asOfQatar = null): string
@@ -647,6 +713,7 @@ class EaRosterAndKpiTelemetryService
             'roster_source' => 'live_database',
             'active_team_count' => count($entries),
             'staff_kpis' => array_values($matched),
+            'non_kpi_operational_ownership' => $this->nonKpiOperationalOwnershipMap($now),
             'lead_queue_by_agent' => $audit['chat_leads']['by_agent'] ?? [],
             'spoken_summary' => 'Loaded live KPI status and role KPI definitions for ' . ($needle !== '' ? $staffName : (count($entries) . ' active team members')) . '.',
         ];
@@ -708,6 +775,10 @@ class EaRosterAndKpiTelemetryService
                 'role' => 'salon_manager',
                 'label' => 'Salon Manager',
                 'responsibilities' => 'Branch-isolated floor operations, POS paid checkout logging, Blind EOD Close, Monday staff evaluations, branch complaints recovery, stock control, stylist upsell coaching.',
+                'non_kpi_ownership' => [
+                    'Front-desk POS checkout discipline (0 unpaid gaps before same-night Blind EOD Close)',
+                    'Branch floor chain-of-command and facility/equipment readiness',
+                ],
                 'scoring_formula' => 'Equal average of active branch pillars (3 x 33.3% when stock tracked: Monday Staff Evaluations + Branch Complaints SLA + Branch Stock Health; 2 x 50% otherwise).',
                 'pass_rule' => 'All active branch pillars passing (0 below-floor KPIs).',
                 'metrics' => [
@@ -720,7 +791,13 @@ class EaRosterAndKpiTelemetryService
             'sales_coordinator' => [
                 'role' => 'sales_coordinator',
                 'label' => 'Sales & Chat Coordinator / Google Reviews',
-                'responsibilities' => 'Sales & chat coordination across 4 active 25% KPI pillars (Team Booking Pulse 26/day, Agent Chat QA >= 85%, Lead Conversion >= 30%, Company-Wide Complaints SLA <= 48h), plus Google Reviews (48h SLA) and backup chat coverage.',
+                'responsibilities' => 'Sales & chat coordination across 4 active 25% KPI pillars (Team Booking Pulse 26/day, Agent Chat QA >= 85%, Lead Conversion >= 30%, Company-Wide Complaints SLA <= 48h), plus Missing Offer Graphic Posts & CRM Workflows, Google Business Profile Reviews (48h SLA), mandatory backup chat coverage, and weekend CRM/recruitment/marketing coordination.',
+                'non_kpi_ownership' => [
+                    'Missing Offer Graphic Posts & Offer CRM Workflows',
+                    'Google Business Profile Reviews (48-hour response SLA)',
+                    'Mandatory backup chat coverage during agent absences or peak overflow',
+                    'Weekend CRM, recruitment, and marketing coordination',
+                ],
                 'scoring_formula' => 'Equal 4-pillar average (25% each: Team Booking Pulse + Agent Chat QA + Lead Conversion Rate + Company-Wide Complaints Resolution SLA).',
                 'pass_rule' => '4/4 pillars passing.',
                 'metrics' => [
@@ -744,7 +821,10 @@ class EaRosterAndKpiTelemetryService
             'marketing_specialist' => [
                 'role' => 'marketing_specialist',
                 'label' => 'Paid Ads / Marketing Specialist',
-                'responsibilities' => 'Meta Paid Ads, Monthly Ads Plan, offer ad creatives, 14-day rolling ad attribution, e-commerce MER/CAC (PKR/QAR isolated).',
+                'responsibilities' => 'Meta Paid Ads, Monthly Ads Plan, offer ad readiness & pre-launch creative/tracking verification, monthly ad research, 14-day rolling ad attribution, e-commerce MER/CAC (PKR/QAR isolated).',
+                'non_kpi_ownership' => [
+                    'Offer ad readiness, pre-launch creative/tracking verification, and monthly ad research',
+                ],
                 'scoring_formula' => 'Equal 3-pillar average (33.3% each: Old Airport Ad Rev + Al Wakrah Ad Rev + Ad Conversion).',
                 'pass_rule' => '3/3 pillars passing.',
                 'metrics' => [

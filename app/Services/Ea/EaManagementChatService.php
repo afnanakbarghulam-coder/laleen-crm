@@ -675,6 +675,9 @@ class EaManagementChatService
                     $nextStatus = EaManagementThread::STATUS_ACTION_REQUIRED;
                 }
             }
+        } elseif ($thread->category === EaManagementThread::CATEGORY_MONTHLY_PREP && ! $isQuestionOnly && mb_strlen($cleanReply) >= 40) {
+            $guardrailMode = 'monthly_prep_submitted';
+            $nextStatus = EaManagementThread::STATUS_RESOLVED;
         } elseif (in_array($thread->category, [EaManagementThread::CATEGORY_MORNING_BRIEF, EaManagementThread::CATEGORY_KPI_REVIEW], true) && $isQuestionOnly) {
             $guardrailMode = 'question_needs_plan';
             $nextStatus = EaManagementThread::STATUS_ACTION_REQUIRED;
@@ -1111,6 +1114,7 @@ SYS;
             'will_gap_escalation', 'repeated_miss_escalation', 'repeated_vague_escalation', 'critical_deferral_escalation' => "Understood, {$firstName} — we've hit our escalation threshold here ({$verification['detail']}). I've flagged this thread directly to Afnan for immediate follow-up so standards stay tight.",
             'deferral_pushback' => "Hold on, {$firstName} — deferring or skipping required CRM logging isn't acceptable. Close the gap in the live CRM before {$dueLabel} and reply once it's actually updated so I can verify it.",
             'plan_confirmed' => "Got it, {$firstName} — shift plan logged and confirmed. Stay locked on your numbers and ping me via Report a Blocker the moment anything stalls.",
+            'monthly_prep_submitted' => "Got it, {$firstName} — your Monthly Sales & Marketing Prep brief is logged and queued for our strategy meeting. I've marked this thread resolved.",
             'question_needs_plan' => "Good check, {$firstName} — let's keep this thread open until your plan is locked. Share your #1 bottleneck or today's top execution priority and target close time before {$dueLabel}.",
             default => "Thanks for the update, {$firstName}. Current live check: {$verification['detail']} Confirm your exact next step and close time before {$dueLabel}.",
         };

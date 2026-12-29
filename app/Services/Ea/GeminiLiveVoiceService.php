@@ -4,6 +4,7 @@ namespace App\Services\Ea;
 
 use App\Models\AiEaLog;
 use App\Models\AiEaVoiceSession;
+use App\Models\EaExecutiveMemory;
 use App\Models\EaManagementThread;
 use App\Models\KpiStaffEvaluation;
 use App\Models\OpsActionItem;
@@ -578,6 +579,16 @@ SYS;
         );
 
         $sanitizedActions = GeminiEaService::sanitizeExtractedActionItems((array) ($summaryResult['action_items'] ?? []));
+
+        // Persist up to 2 high-signal durable executive memories extracted from the voice call
+        $extractedMemories = (array) ($summaryResult['executive_memories'] ?? []);
+        if (! empty($extractedMemories)) {
+            app(EaExecutiveMemoryService::class)->storeSanitizedMemories(
+                rawItems: $extractedMemories,
+                source: EaExecutiveMemory::SOURCE_LIVE_VOICE,
+                maxItems: EaExecutiveMemoryService::MAX_EXTRACTED_PER_SESSION
+            );
+        }
 
         $session->update([
             'status' => $safeStatus,
@@ -1358,10 +1369,15 @@ SYS;
         $editorScorecard = app(SocialMediaKpiScoreService::class)->buildEditorScorecard($nowQatar->format('Y-m'));
         $salonP = (array) ($editorScorecard['pillars'][ContentCalendarBrand::SALON] ?? []);
         $ritualsP = (array) ($editorScorecard['pillars'][ContentCalendarBrand::RITUALS] ?? []);
+        $executiveMemories = app(EaExecutiveMemoryService::class)->compactSnapshotList(
+            EaExecutiveMemoryService::DEFAULT_INJECTION_LIMIT,
+            $nowQatar
+        );
 
         return [
             'meta' => $audit['meta'] ?? [],
             'team_roster' => $filteredRoster,
+            'executive_memories' => $executiveMemories,
             'owner_editor_scorecard' => [
                 'owner' => 'Afnan',
                 'role' => 'Owner & Social Media Editor (Dual-Brand 50/50)',

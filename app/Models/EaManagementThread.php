@@ -18,6 +18,7 @@ class EaManagementThread extends Model
     public const CATEGORY_OPS_TASK = 'ops_task';
     public const CATEGORY_KPI_REVIEW = 'kpi_review';
     public const CATEGORY_BLOCKER = 'blocker';
+    public const CATEGORY_MONTHLY_PREP = 'monthly_prep';
 
     public const CATEGORIES = [
         self::CATEGORY_MORNING_BRIEF => 'Morning Shift Brief',
@@ -27,6 +28,7 @@ class EaManagementThread extends Model
         self::CATEGORY_OPS_TASK => 'Overdue Ops Task',
         self::CATEGORY_KPI_REVIEW => 'Weekly KPI Review',
         self::CATEGORY_BLOCKER => 'Staff Blocker',
+        self::CATEGORY_MONTHLY_PREP => 'Monthly Sales & Marketing Prep',
     ];
 
     public const STATUS_ACTION_REQUIRED = 'action_required';
@@ -60,6 +62,7 @@ class EaManagementThread extends Model
         'status',
         'priority',
         'related_task_id',
+        'idempotency_key',
         'due_at',
         'last_ea_message_at',
         'last_staff_reply_at',
@@ -177,6 +180,69 @@ class EaManagementThread extends Model
         }
 
         return $this->due_at->copy()->timezone(OpsAuditService::TIMEZONE)->format('D, j M · g:i A') . ' AST';
+    }
+
+    /**
+     * Compact relative due / SLA countdown string for minimal thread cards (e.g., "Due in 4h", "3h overdue").
+     */
+    public function slaCountdownLabel(?\Illuminate\Support\Carbon $nowQatar = null): ?string
+    {
+        if (! $this->due_at) {
+            return null;
+        }
+
+        $now = ($nowQatar ? $nowQatar->copy()->timezone(OpsAuditService::TIMEZONE) : now(OpsAuditService::TIMEZONE));
+        $due = $this->due_at->copy()->timezone(OpsAuditService::TIMEZONE);
+
+        if ($this->status === self::STATUS_RESOLVED) {
+            return 'Closed · ' . $due->format('j M');
+        }
+
+        $diffMins = (int) $now->diffInMinutes($due, false);
+        if ($diffMins <= 0) {
+            return $this->formatDurationShort(abs($diffMins)) . ' overdue';
+        }
+
+        return 'Due in ' . $this->formatDurationShort($diffMins);
+    }
+
+    /**
+     * Clear SLA breach duration label for escalated / overdue threads (e.g., "2h 15m overdue" or "Escalated 40m ago").
+     */
+    public function slaBreachDurationLabel(?\Illuminate\Support\Carbon $nowQatar = null): ?string
+    {
+        $now = ($nowQatar ? $nowQatar->copy()->timezone(OpsAuditService::TIMEZONE) : now(OpsAuditService::TIMEZONE));
+
+        if ($this->status !== self::STATUS_RESOLVED && $this->due_at && $this->due_at->lte($now)) {
+            $mins = max(1, (int) $this->due_at->copy()->timezone(OpsAuditService::TIMEZONE)->diffInMinutes($now));
+
+            return $this->formatDurationShort($mins) . ' past SLA';
+        }
+
+        if ($this->status === self::STATUS_ESCALATED && $this->escalated_at) {
+            $mins = max(1, (int) $this->escalated_at->copy()->timezone(OpsAuditService::TIMEZONE)->diffInMinutes($now));
+
+            return 'Escalated ' . $this->formatDurationShort($mins) . ' ago';
+        }
+
+        return null;
+    }
+
+    protected function formatDurationShort(int $totalMinutes): string
+    {
+        $mins = max(1, $totalMinutes);
+        if ($mins < 60) {
+            return "{$mins}m";
+        }
+        $hours = intdiv($mins, 60);
+        $remMins = $mins % 60;
+        if ($hours < 24) {
+            return $remMins > 0 && $hours < 6 ? "{$hours}h {$remMins}m" : "{$hours}h";
+        }
+        $days = intdiv($hours, 24);
+        $remHours = $hours % 24;
+
+        return $remHours > 0 ? "{$days}d {$remHours}h" : "{$days}d";
     }
 
     /**

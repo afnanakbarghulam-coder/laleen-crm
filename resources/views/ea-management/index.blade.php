@@ -3,35 +3,57 @@
 @section('title', 'EA Management — Laleen Ops')
 
 @section('content')
+@php
+    $resolveRoleLabel = static function (?\App\Models\User $u): string {
+        if (! $u) {
+            return 'Team Member';
+        }
+        $roles = $u->allRoles();
+        if (empty($roles)) {
+            $roles = [\App\Models\User::normalizeRoleSlug((string) $u->role)];
+        }
+        $labels = array_values(array_unique(array_filter(array_map(
+            static fn (string $slug) => \App\Models\User::ROLES[$slug] ?? ucwords(str_replace('_', ' ', $slug)),
+            $roles
+        ))));
+
+        return implode(' · ', $labels) ?: 'Team Member';
+    };
+    $activeStaffUser = $activeThread?->staffUser ?? auth()->user();
+    $activeRoleLabel = $resolveRoleLabel($activeStaffUser);
+    $activeIsBreached = $activeThread && ($activeThread->status === 'escalated' || $activeThread->isOverdue());
+    $activeBreachLabel = $activeThread?->slaBreachDurationLabel();
+@endphp
+
 <style>
     .eam-wrap {
-        max-width: 1120px;
+        max-width: 1180px;
         margin: 0 auto;
-        padding: 4px 0 40px;
+        padding: 4px 0 36px;
         font-family: 'Poppins', sans-serif;
-        color: #f8efe6;
+        color: #f6ede8;
     }
     .eam-num { font-variant-numeric: tabular-nums; }
 
     .eam-top-bar {
         display: flex;
-        align-items: flex-end;
+        align-items: center;
         justify-content: space-between;
         flex-wrap: wrap;
         gap: 14px;
-        margin-bottom: 16px;
+        margin-bottom: 18px;
     }
     .eam-title {
         font-family: 'Playfair Display', serif;
         font-size: 1.55rem;
         font-weight: 700;
         color: #f8efe6;
-        margin: 0 0 3px;
+        margin: 0 0 2px;
         letter-spacing: -0.01em;
     }
     .eam-sub {
-        font-size: 0.82rem;
-        color: #b8a29a;
+        font-size: 0.8rem;
+        color: #9e8c85;
         margin: 0;
     }
 
@@ -39,27 +61,27 @@
         display: inline-flex;
         align-items: center;
         gap: 7px;
-        background: linear-gradient(135deg, #e5b8a8 0%, #d98f83 100%);
-        color: #191013;
+        background: #DDA29E;
+        color: #111111;
         border: none;
         border-radius: 999px;
         padding: 8px 18px;
-        font-size: 0.81rem;
+        font-size: 0.8rem;
         font-weight: 700;
         text-decoration: none;
         cursor: pointer;
         transition: filter 0.15s ease, transform 0.15s ease;
     }
-    .eam-btn-primary:hover { filter: brightness(1.06); transform: translateY(-1px); color: #191013; }
+    .eam-btn-primary:hover { filter: brightness(1.06); transform: translateY(-1px); color: #111111; }
     .eam-btn-primary:disabled { opacity: 0.45; cursor: not-allowed; transform: none; }
 
     .eam-btn-ghost {
         display: inline-flex;
         align-items: center;
         gap: 6px;
-        background: rgba(255, 255, 255, 0.03);
-        color: #e5d5ce;
-        border: 1px solid rgba(229, 184, 168, 0.22);
+        background: transparent;
+        color: #dfd0c8;
+        border: 1px solid rgba(221, 162, 158, 0.24);
         border-radius: 999px;
         padding: 7px 14px;
         font-size: 0.78rem;
@@ -68,10 +90,10 @@
         cursor: pointer;
         transition: border-color 0.15s ease, color 0.15s ease;
     }
-    .eam-btn-ghost:hover { border-color: rgba(229, 184, 168, 0.48); color: #f8efe6; }
+    .eam-btn-ghost:hover { border-color: rgba(221, 162, 158, 0.52); color: #ffffff; }
 
     .eam-flash {
-        padding: 10px 15px;
+        padding: 10px 16px;
         border-radius: 12px;
         font-size: 0.82rem;
         font-weight: 500;
@@ -79,302 +101,333 @@
     }
     .eam-flash.is-success {
         background: rgba(16, 185, 129, 0.10);
-        border: 1px solid rgba(110, 231, 183, 0.34);
+        border: 1px solid rgba(110, 231, 183, 0.30);
         color: #6ee7b7;
     }
     .eam-flash.is-error {
         background: rgba(244, 63, 94, 0.10);
-        border: 1px solid rgba(253, 164, 175, 0.34);
+        border: 1px solid rgba(253, 164, 175, 0.30);
         color: #fda4af;
     }
 
-    /* Horizontal Status Filter Pills */
-    .eam-filter-bar {
-        display: flex;
-        align-items: center;
-        flex-wrap: wrap;
-        gap: 8px;
-        margin-bottom: 14px;
-    }
-    .eam-filter-pill {
-        display: inline-flex;
-        align-items: center;
-        gap: 7px;
-        padding: 6px 14px;
-        border-radius: 999px;
-        font-size: 0.78rem;
-        font-weight: 600;
-        color: #b8a29a;
-        background: rgba(255, 255, 255, 0.03);
-        border: 1px solid rgba(255, 255, 255, 0.07);
-        text-decoration: none;
-        transition: all 0.15s ease;
-    }
-    .eam-filter-pill:hover { color: #f8efe6; border-color: rgba(229, 184, 168, 0.30); }
-    .eam-filter-pill.active {
-        background: rgba(229, 184, 168, 0.16);
-        border-color: rgba(229, 184, 168, 0.42);
-        color: #f8efe6;
-    }
-    .eam-filter-count {
-        font-size: 0.7rem;
-        padding: 1px 7px;
-        border-radius: 999px;
-        background: rgba(255, 255, 255, 0.07);
-        color: #e5d5ce;
-    }
-    .eam-filter-pill.is-alert .eam-filter-count {
-        background: rgba(244, 63, 94, 0.20);
-        color: #fda4af;
-    }
-
-    /* Main 2-Column Unified Surface (Single Bordered Shell, Hairline Divided) */
+    /* Split-Pane Minimal Shell (#111111 canvas + #1b1615 left rail) */
     .eam-shell {
         display: grid;
-        grid-template-columns: 330px minmax(0, 1fr);
-        min-height: calc(100vh - 235px);
-        max-height: calc(100vh - 195px);
-        background: linear-gradient(180deg, rgba(34, 22, 27, 0.92) 0%, rgba(21, 14, 18, 0.96) 100%);
-        border: 1px solid rgba(229, 184, 168, 0.14);
+        grid-template-columns: 350px minmax(0, 1fr);
+        min-height: calc(100vh - 205px);
+        max-height: calc(100vh - 170px);
+        background: #111111;
+        border: 1px solid rgba(221, 162, 158, 0.14);
         border-radius: 16px;
-        box-shadow: 0 20px 50px rgba(0, 0, 0, 0.38);
+        box-shadow: 0 24px 60px rgba(0, 0, 0, 0.48);
         overflow: hidden;
     }
 
-    /* Left Thread List */
-    .eam-list-col {
+    /* Left Rail: Filter Pills + Clean Thread Cards */
+    .eam-rail {
+        background: #1b1615;
         border-right: 1px solid rgba(255, 255, 255, 0.06);
         display: flex;
         flex-direction: column;
         overflow: hidden;
     }
-    .eam-list-head {
-        padding: 14px 16px;
+    .eam-rail-filters {
+        padding: 14px 14px 12px;
         border-bottom: 1px solid rgba(255, 255, 255, 0.06);
         display: flex;
-        align-items: center;
-        justify-content: space-between;
-        font-size: 0.74rem;
-        font-weight: 700;
-        text-transform: uppercase;
-        letter-spacing: 0.07em;
-        color: #b8a29a;
+        flex-wrap: wrap;
+        gap: 6px;
     }
-    .eam-list-scroll {
+    .eam-fpill {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 5px 11px;
+        border-radius: 999px;
+        font-size: 0.73rem;
+        font-weight: 600;
+        color: #a8958e;
+        background: rgba(255, 255, 255, 0.03);
+        border: 1px solid rgba(255, 255, 255, 0.06);
+        text-decoration: none;
+        transition: all 0.14s ease;
+    }
+    .eam-fpill:hover { color: #f8efe6; border-color: rgba(221, 162, 158, 0.30); }
+    .eam-fpill.active {
+        background: rgba(221, 162, 158, 0.16);
+        border-color: rgba(221, 162, 158, 0.46);
+        color: #f8efe6;
+    }
+    .eam-fpill.is-esc-pill.active,
+    .eam-fpill.is-esc-pill.has-count {
+        border-color: rgba(244, 63, 94, 0.36);
+        color: #fda4af;
+    }
+    .eam-fpill.is-esc-pill.active {
+        background: rgba(244, 63, 94, 0.16);
+        color: #ffe4e6;
+    }
+    .eam-fpill-count {
+        font-size: 0.67rem;
+        font-weight: 700;
+        padding: 0 6px;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.07);
+        color: inherit;
+    }
+    .eam-fpill.is-esc-pill.has-count .eam-fpill-count {
+        background: rgba(244, 63, 94, 0.24);
+        color: #fecdd3;
+    }
+
+    .eam-rail-list {
         flex: 1;
         overflow-y: auto;
+        padding: 8px;
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
     }
-    .eam-thread-item {
+    .eam-card {
         display: block;
-        padding: 14px 16px;
-        border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+        padding: 13px 14px;
+        border-radius: 11px;
+        border-left: 3px solid transparent;
         text-decoration: none;
         color: inherit;
-        transition: background 0.14s ease;
-        border-left: 2px solid transparent;
+        background: transparent;
+        transition: background 0.14s ease, border-color 0.14s ease;
     }
-    .eam-thread-item:hover {
-        background: rgba(255, 255, 255, 0.03);
+    .eam-card:hover {
+        background: rgba(255, 255, 255, 0.035);
         color: inherit;
     }
-    .eam-thread-item.is-active {
-        background: rgba(229, 184, 168, 0.08);
-        border-left-color: #e5b8a8;
+    .eam-card.is-active {
+        background: rgba(221, 162, 158, 0.09);
+        border-left-color: #DDA29E;
     }
-    .eam-thread-item.is-escalated {
-        border-left-color: #fda4af;
+    .eam-card.is-breached {
+        background: rgba(244, 63, 94, 0.045);
+        border-left-color: #f43f5e;
     }
-    .eam-item-top {
+    .eam-card.is-breached.is-active {
+        background: rgba(244, 63, 94, 0.10);
+        border-left-color: #fb7185;
+    }
+    .eam-card-top {
         display: flex;
         align-items: center;
         justify-content: space-between;
         gap: 8px;
         margin-bottom: 5px;
     }
-    .eam-item-title {
+    .eam-card-staff {
+        font-size: 0.74rem;
+        font-weight: 700;
+        color: #DDA29E;
+        letter-spacing: 0.01em;
+    }
+    .eam-card-title {
         font-size: 0.84rem;
         font-weight: 600;
         color: #f8efe6;
-        line-height: 1.35;
-        margin-bottom: 4px;
-    }
-    .eam-item-snippet {
-        font-size: 0.75rem;
-        color: #9e8981;
-        line-height: 1.4;
+        line-height: 1.38;
+        margin-bottom: 7px;
         display: -webkit-box;
         -webkit-line-clamp: 2;
         -webkit-box-orient: vertical;
         overflow: hidden;
     }
-    .eam-item-due {
-        margin-top: 6px;
-        font-size: 0.7rem;
-        color: #d4a373;
-        display: inline-flex;
-        align-items: center;
-        gap: 4px;
-    }
-
-    /* Status & Category Pills */
-    .eam-status {
+    .eam-card-sla {
+        font-size: 0.71rem;
+        font-weight: 500;
+        color: #a8958e;
         display: inline-flex;
         align-items: center;
         gap: 5px;
+    }
+    .eam-card-sla.is-breached {
+        color: #fda4af;
+        font-weight: 600;
+    }
+
+    /* Status Pills */
+    .eam-status {
+        display: inline-flex;
+        align-items: center;
+        padding: 2px 8px;
+        border-radius: 999px;
+        font-size: 0.65rem;
+        font-weight: 700;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+        white-space: nowrap;
+    }
+    .eam-status.is-action_required { background: rgba(221, 162, 158, 0.16); color: #f4ccc8; }
+    .eam-status.is-escalated { background: rgba(244, 63, 94, 0.20); color: #fda4af; }
+    .eam-status.is-awaiting_verification { background: rgba(212, 163, 115, 0.18); color: #f3cfa4; }
+    .eam-status.is-resolved { background: rgba(16, 185, 129, 0.15); color: #6ee7b7; }
+    .eam-breach-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
         padding: 2px 9px;
         border-radius: 999px;
         font-size: 0.68rem;
         font-weight: 700;
-        letter-spacing: 0.03em;
-        text-transform: uppercase;
-    }
-    .eam-status.is-action_required {
-        background: rgba(229, 184, 168, 0.16);
-        color: #f4ccc8;
-    }
-    .eam-status.is-escalated {
-        background: rgba(244, 63, 94, 0.18);
+        background: rgba(244, 63, 94, 0.15);
         color: #fda4af;
     }
-    .eam-status.is-awaiting_verification {
-        background: rgba(212, 163, 115, 0.18);
-        color: #f3cfa4;
-    }
-    .eam-status.is-resolved {
-        background: rgba(16, 185, 129, 0.15);
-        color: #6ee7b7;
-    }
-    .eam-cat {
-        font-size: 0.69rem;
-        font-weight: 600;
-        color: #b8a29a;
-    }
 
-    /* Right Active Thread Column */
-    .eam-detail-col {
+    /* Right Pane: Active Thread */
+    .eam-pane {
         display: flex;
         flex-direction: column;
         overflow: hidden;
         min-width: 0;
+        background: #111111;
     }
-    .eam-detail-head {
-        padding: 16px 22px 14px;
+    .eam-pane-head {
+        padding: 18px 26px 16px;
         border-bottom: 1px solid rgba(255, 255, 255, 0.06);
         display: flex;
         align-items: flex-start;
         justify-content: space-between;
-        gap: 12px;
+        gap: 14px;
         flex-wrap: wrap;
+        background: rgba(27, 22, 21, 0.55);
     }
-    .eam-detail-title {
+    .eam-pane-head.is-breached {
+        border-left: 3px solid #f43f5e;
+        background: linear-gradient(90deg, rgba(244, 63, 94, 0.08) 0%, rgba(27, 22, 21, 0.55) 45%);
+    }
+    .eam-pane-who {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-bottom: 6px;
+    }
+    .eam-pane-staff {
+        font-size: 0.85rem;
+        font-weight: 700;
+        color: #DDA29E;
+    }
+    .eam-pane-role {
+        font-size: 0.74rem;
+        color: #9e8c85;
+    }
+    .eam-pane-title {
         font-family: 'Playfair Display', serif;
-        font-size: 1.12rem;
+        font-size: 1.15rem;
         font-weight: 700;
         color: #f8efe6;
-        margin: 0 0 6px;
+        margin: 0 0 8px;
+        line-height: 1.3;
     }
-    .eam-detail-meta {
-        display: flex;
+    .eam-pane-deadline {
+        display: inline-flex;
         align-items: center;
-        flex-wrap: wrap;
-        gap: 10px;
-        font-size: 0.76rem;
-        color: #b8a29a;
+        gap: 6px;
+        font-size: 0.75rem;
+        color: #d4a373;
     }
 
-    /* Single-Line Live Metric Verification Strip */
+    /* Subtle single-line verification hairline */
     .eam-verify-strip {
-        padding: 10px 22px;
-        border-bottom: 1px solid rgba(255, 255, 255, 0.06);
-        background: rgba(255, 255, 255, 0.02);
+        padding: 9px 26px;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+        background: rgba(255, 255, 255, 0.015);
         display: flex;
         align-items: center;
-        justify-content: space-between;
-        flex-wrap: wrap;
         gap: 10px;
-        font-size: 0.78rem;
+        flex-wrap: wrap;
+        font-size: 0.76rem;
     }
     .eam-verify-badge {
         display: inline-flex;
         align-items: center;
-        gap: 5px;
-        padding: 2px 10px;
+        gap: 4px;
+        padding: 2px 9px;
         border-radius: 999px;
-        font-size: 0.7rem;
+        font-size: 0.67rem;
         font-weight: 700;
         flex-shrink: 0;
     }
-    .eam-verify-badge.is-ok {
-        background: rgba(16, 185, 129, 0.14);
-        color: #6ee7b7;
-    }
-    .eam-verify-badge.is-gap {
-        background: rgba(244, 63, 94, 0.15);
-        color: #fda4af;
-    }
-    .eam-verify-text {
-        color: #dfd0c8;
-        flex: 1;
-        min-width: 200px;
-    }
+    .eam-verify-badge.is-ok { background: rgba(16, 185, 129, 0.14); color: #6ee7b7; }
+    .eam-verify-badge.is-gap { background: rgba(244, 63, 94, 0.15); color: #fda4af; }
+    .eam-verify-text { color: #cbbcb5; flex: 1; min-width: 180px; }
 
-    /* Messages Stream */
+    /* Airy Message Stream */
     .eam-messages {
         flex: 1;
         overflow-y: auto;
-        padding: 20px 22px;
+        padding: 24px 26px;
         display: flex;
         flex-direction: column;
-        gap: 14px;
+        gap: 18px;
     }
     .eam-msg {
         display: flex;
         flex-direction: column;
-        max-width: 84%;
-        gap: 4px;
+        max-width: 78%;
+        gap: 5px;
     }
     .eam-msg.is-staff { align-self: flex-end; align-items: flex-end; }
     .eam-msg.is-ea,
     .eam-msg.is-owner { align-self: flex-start; align-items: flex-start; }
 
+    .eam-msg-sender {
+        font-size: 0.68rem;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.07em;
+        padding: 0 4px;
+        color: #DDA29E;
+    }
+    .eam-msg.is-staff .eam-msg-sender { color: #9e8c85; }
+    .eam-msg.is-owner .eam-msg-sender { color: #e2bc8e; }
+
     .eam-bubble {
-        padding: 11px 15px;
-        border-radius: 14px;
-        font-size: 0.84rem;
-        line-height: 1.58;
+        padding: 13px 17px;
+        border-radius: 15px;
+        font-size: 0.85rem;
+        line-height: 1.62;
         white-space: pre-line;
         word-break: break-word;
     }
     .eam-msg.is-ea .eam-bubble {
-        background: rgba(255, 255, 255, 0.04);
-        border: 1px solid rgba(255, 255, 255, 0.07);
-        color: #f8efe6;
+        background: #1b1615;
+        border: 1px solid rgba(255, 255, 255, 0.06);
+        border-left: 2px solid rgba(221, 162, 158, 0.58);
+        color: #f6ede8;
         border-bottom-left-radius: 4px;
     }
     .eam-msg.is-staff .eam-bubble {
-        background: linear-gradient(135deg, rgba(217, 143, 131, 0.24), rgba(212, 163, 115, 0.18));
-        border: 1px solid rgba(229, 184, 168, 0.28);
-        color: #f8efe6;
+        background: rgba(221, 162, 158, 0.14);
+        border: 1px solid rgba(221, 162, 158, 0.28);
+        color: #fff8f5;
         border-bottom-right-radius: 4px;
     }
     .eam-msg.is-owner .eam-bubble {
-        background: rgba(212, 163, 115, 0.14);
-        border: 1px solid rgba(212, 163, 115, 0.36);
-        color: #f8efe6;
+        background: rgba(212, 163, 115, 0.13);
+        border: 1px solid rgba(212, 163, 115, 0.34);
+        color: #fdf6ec;
         border-bottom-left-radius: 4px;
     }
     .eam-msg-meta {
-        font-size: 0.7rem;
-        color: #9e8981;
+        font-size: 0.69rem;
+        color: #7d6d67;
         padding: 0 4px;
     }
-    .eam-msg.is-owner .eam-msg-meta { color: #e2bc8e; font-weight: 600; }
 
-    /* Reply Composer */
+    /* Sticky Compact Reply Composer */
     .eam-composer {
-        padding: 14px 20px 16px;
+        position: sticky;
+        bottom: 0;
+        padding: 14px 24px 16px;
         border-top: 1px solid rgba(255, 255, 255, 0.06);
-        background: rgba(15, 10, 13, 0.55);
+        background: #161211;
     }
     .eam-composer-form {
         display: flex;
@@ -385,68 +438,58 @@
         flex: 1;
         resize: none;
         min-height: 44px;
-        max-height: 130px;
+        max-height: 120px;
         padding: 10px 14px;
         border-radius: 12px;
-        border: 1px solid rgba(229, 184, 168, 0.22);
-        background: rgba(255, 255, 255, 0.04);
+        border: 1px solid rgba(221, 162, 158, 0.20);
+        background: #111111;
         color: #f8efe6;
         font-family: 'Poppins', sans-serif;
         font-size: 0.84rem;
         line-height: 1.45;
         outline: none;
+        transition: border-color 0.15s ease;
     }
-    .eam-textarea:focus { border-color: rgba(229, 184, 168, 0.48); }
-    .eam-textarea::placeholder { color: #8c756d; }
-    .eam-composer-hint {
-        margin-top: 6px;
-        font-size: 0.72rem;
-        color: #8f7b74;
-    }
+    .eam-textarea:focus { border-color: rgba(221, 162, 158, 0.55); }
+    .eam-textarea::placeholder { color: #786862; }
 
     .eam-empty {
         margin: auto;
         text-align: center;
-        padding: 40px 24px;
-        max-width: 420px;
+        padding: 44px 24px;
+        max-width: 380px;
     }
     .eam-empty-title {
         font-family: 'Playfair Display', serif;
-        font-size: 1.15rem;
+        font-size: 1.12rem;
         color: #f8efe6;
         margin-bottom: 6px;
     }
     .eam-empty-copy {
-        font-size: 0.82rem;
-        color: #a9938b;
+        font-size: 0.81rem;
+        color: #9e8c85;
         line-height: 1.55;
         margin-bottom: 16px;
     }
 
-    /* Blocker Modal Styling */
+    /* Blocker Modal */
     .eam-modal-content {
-        background: #1b1216;
-        border: 1px solid rgba(229, 184, 168, 0.24);
+        background: #1b1615;
+        border: 1px solid rgba(221, 162, 158, 0.22);
         border-radius: 16px;
         color: #f8efe6;
     }
-    .eam-modal-header {
-        border-bottom: 1px solid rgba(255, 255, 255, 0.07);
-        padding: 16px 20px;
-    }
+    .eam-modal-header { border-bottom: 1px solid rgba(255, 255, 255, 0.06); padding: 16px 20px; }
     .eam-modal-body { padding: 18px 20px; }
-    .eam-modal-footer {
-        border-top: 1px solid rgba(255, 255, 255, 0.07);
-        padding: 12px 20px;
-    }
+    .eam-modal-footer { border-top: 1px solid rgba(255, 255, 255, 0.06); padding: 12px 20px; }
     .eam-input {
-        background: rgba(255, 255, 255, 0.04) !important;
-        border: 1px solid rgba(229, 184, 168, 0.22) !important;
+        background: #111111 !important;
+        border: 1px solid rgba(221, 162, 158, 0.22) !important;
         color: #f8efe6 !important;
         border-radius: 10px !important;
         font-size: 0.84rem !important;
     }
-    .eam-input::placeholder { color: #8c756d !important; }
+    .eam-input::placeholder { color: #786862 !important; }
 
     @media (max-width: 900px) {
         .eam-shell {
@@ -454,13 +497,14 @@
             max-height: none;
             min-height: auto;
         }
-        .eam-list-col {
+        .eam-rail {
             border-right: none;
             border-bottom: 1px solid rgba(255, 255, 255, 0.06);
-            max-height: 290px;
+            max-height: 310px;
         }
-        .eam-messages { min-height: 280px; max-height: 420px; }
-        .eam-msg { max-width: 94%; }
+        .eam-messages { min-height: 280px; max-height: 440px; padding: 18px 16px; }
+        .eam-pane-head, .eam-composer { padding-left: 16px; padding-right: 16px; }
+        .eam-msg { max-width: 92%; }
     }
 
     @media print {
@@ -472,11 +516,8 @@
             max-height: none !important;
             grid-template-columns: 1fr !important;
         }
-        .eam-list-col,
-        .eam-filter-bar,
-        .eam-composer,
-        .no-print { display: none !important; }
-        .eam-title, .eam-detail-title, .eam-bubble { color: #111111 !important; }
+        .eam-rail, .eam-composer, .no-print { display: none !important; }
+        .eam-title, .eam-pane-title, .eam-bubble { color: #111111 !important; background: #ffffff !important; }
     }
 </style>
 
@@ -484,9 +525,7 @@
     <header class="eam-top-bar">
         <div>
             <h1 class="eam-title">EA Management</h1>
-            <p class="eam-sub">
-                Your shift check-ins, live targets, and action items from Laleen EA &middot; Doha Time (AST)
-            </p>
+            <p class="eam-sub">Shift briefs, deliverables, and SLA check-ins &middot; Doha Time (AST)</p>
         </div>
 
         <div class="no-print">
@@ -504,87 +543,88 @@
         <div class="eam-flash is-error">{{ $errors->first() }}</div>
     @endif
 
-    {{-- Status Filter Pills --}}
-    <nav class="eam-filter-bar no-print" aria-label="Filter threads by status">
-        @php
-            $filterPills = [
-                'all' => 'All',
-                'escalations' => 'Escalations',
-                'action_required' => 'Action Required',
-                'awaiting_verification' => 'Awaiting Verification',
-                'resolved' => 'Resolved',
-            ];
-        @endphp
-        @foreach ($filterPills as $key => $label)
-            @php $count = (int) ($statusCounts[$key] ?? 0); @endphp
-            <a href="{{ route('ea-management.index', ['status' => $key]) }}"
-               class="eam-filter-pill {{ ($statusFilter ?? 'all') === $key ? 'active' : '' }} {{ in_array($key, ['action_required', 'escalated', 'escalations'], true) && $count > 0 ? 'is-alert' : '' }}">
-                <span>{{ $label }}</span>
-                <span class="eam-filter-count eam-num">{{ $count }}</span>
-            </a>
-        @endforeach
-    </nav>
-
     <div class="eam-shell">
-        {{-- Left Column: Assigned Threads --}}
-        <aside class="eam-list-col" aria-label="Assigned threads">
-            <div class="eam-list-head">
-                <span>Assigned Threads</span>
-                <span class="eam-num">{{ $threads->count() }}</span>
-            </div>
+        {{-- Left Rail: Crisp Filter Pills + Minimal Thread Cards --}}
+        <aside class="eam-rail" aria-label="Assigned threads">
+            <nav class="eam-rail-filters no-print" aria-label="Filter threads">
+                @php
+                    $filterPills = [
+                        'all' => 'All',
+                        'action_required' => 'Action Required',
+                        'escalations' => 'Escalations',
+                        'resolved' => 'Resolved',
+                    ];
+                @endphp
+                @foreach ($filterPills as $key => $label)
+                    @php
+                        $count = (int) ($statusCounts[$key] ?? 0);
+                        $isEscPill = $key === 'escalations';
+                    @endphp
+                    <a href="{{ route('ea-management.index', ['status' => $key]) }}"
+                       class="eam-fpill {{ ($statusFilter ?? 'all') === $key ? 'active' : '' }} {{ $isEscPill ? 'is-esc-pill' : '' }} {{ $count > 0 ? 'has-count' : '' }}">
+                        <span>{{ $label }}</span>
+                        <span class="eam-fpill-count eam-num">{{ $count }}</span>
+                    </a>
+                @endforeach
+            </nav>
 
-            <div class="eam-list-scroll">
+            <div class="eam-rail-list">
                 @forelse ($threads as $thread)
                     @php
                         $isActive = $activeThread && (int) $activeThread->id === (int) $thread->id;
-                        $snippet = $thread->latestMessage?->body ?: '';
-                        $isOverdue = $thread->isOverdue();
+                        $isBreached = $thread->status === 'escalated' || $thread->isOverdue();
+                        $staffLabel = $thread->staffUser?->name ?? auth()->user()?->name ?? 'You';
+                        $slaText = $isBreached
+                            ? ($thread->slaBreachDurationLabel() ?: $thread->slaCountdownLabel())
+                            : $thread->slaCountdownLabel();
                     @endphp
                     <a href="{{ route('ea-management.index', ['status' => $statusFilter, 'thread' => $thread->id]) }}"
-                       class="eam-thread-item {{ $isActive ? 'is-active' : '' }} {{ ($thread->status === 'escalated' || $isOverdue) ? 'is-escalated' : '' }}">
-                        <div class="eam-item-top">
-                            <span class="eam-status is-{{ $thread->status }}">{{ $thread->statusLabel() }}{{ ($isOverdue && $thread->status !== 'escalated') ? ' · Overdue' : '' }}</span>
-                            <span class="eam-cat">{{ $thread->categoryLabel() }}</span>
+                       class="eam-card {{ $isActive ? 'is-active' : '' }} {{ $isBreached ? 'is-breached' : '' }}">
+                        <div class="eam-card-top">
+                            <span class="eam-card-staff">{{ $staffLabel }}</span>
+                            <span class="eam-status is-{{ $thread->status }}">{{ $thread->statusLabel() }}</span>
                         </div>
-                        <div class="eam-item-title">{{ $thread->title }}</div>
-                        @if ($snippet !== '')
-                            <div class="eam-item-snippet">{{ \Illuminate\Support\Str::limit($snippet, 92) }}</div>
-                        @endif
-                        @if ($thread->dueLabelAst())
-                            <div class="eam-item-due eam-num">
-                                <i class="bx bx-time-five"></i>
-                                <span>Due {{ $thread->dueLabelAst() }}</span>
+                        <div class="eam-card-title">{{ $thread->title }}</div>
+                        @if ($slaText)
+                            <div class="eam-card-sla eam-num {{ $isBreached ? 'is-breached' : '' }}">
+                                <i class="bx {{ $isBreached ? 'bx-error-circle' : 'bx-time-five' }}"></i>
+                                <span>{{ $slaText }}</span>
                             </div>
                         @endif
                     </a>
                 @empty
                     <div class="eam-empty">
                         <div class="eam-empty-title">All caught up</div>
-                        <p class="eam-empty-copy">
-                            No threads match this filter right now. Morning briefs and live action check-ins will appear here automatically.
-                        </p>
+                        <p class="eam-empty-copy">No threads match this filter right now.</p>
                     </div>
                 @endforelse
             </div>
         </aside>
 
-        {{-- Right Column: Selected Thread Detail & Reply Box --}}
-        <section class="eam-detail-col" aria-label="Active thread conversation">
+        {{-- Right Pane: Active Thread Conversation --}}
+        <section class="eam-pane" aria-label="Active thread conversation">
             @if ($activeThread)
-                <div class="eam-detail-head">
+                <div class="eam-pane-head {{ $activeIsBreached ? 'is-breached' : '' }}">
                     <div>
-                        <h2 class="eam-detail-title">{{ $activeThread->title }}</h2>
-                        <div class="eam-detail-meta">
+                        <div class="eam-pane-who">
+                            <span class="eam-pane-staff">{{ $activeStaffUser?->name ?? 'You' }}</span>
+                            <span class="eam-pane-role">&middot; {{ $activeRoleLabel }}</span>
                             <span id="eamActiveStatusBadge" class="eam-status is-{{ $activeThread->status }}">
                                 {{ $activeThread->statusLabel() }}
                             </span>
-                            <span>{{ $activeThread->categoryLabel() }}</span>
-                            @if ($activeThread->dueLabelAst())
-                                <span class="eam-num" style="color: #d4a373;">
-                                    <i class="bx bx-time-five"></i> Due {{ $activeThread->dueLabelAst() }}
+                            @if ($activeIsBreached && $activeBreachLabel)
+                                <span class="eam-breach-pill eam-num">
+                                    <i class="bx bx-error-circle"></i> {{ $activeBreachLabel }}
                                 </span>
                             @endif
                         </div>
+                        <h2 class="eam-pane-title">{{ $activeThread->title }}</h2>
+                        @if ($activeThread->dueLabelAst())
+                            <div class="eam-pane-deadline eam-num">
+                                <i class="bx bx-calendar-event"></i>
+                                <span>Hard Deadline: {{ $activeThread->dueLabelAst() }}</span>
+                            </div>
+                        @endif
                     </div>
                 </div>
 
@@ -595,7 +635,7 @@
                             <span>{{ $liveVerification['status_label'] ?? 'Checked' }}</span>
                         </span>
                         <span id="eamVerifyDetail" class="eam-verify-text">{{ $liveVerification['detail'] ?? '' }}</span>
-                        <span id="eamVerifyTime" class="eam-num" style="color: #8f7b74; font-size: 0.72rem;">
+                        <span id="eamVerifyTime" class="eam-num" style="color: #7d6d67; font-size: 0.7rem;">
                             {{ $liveVerification['checked_at'] ?? '' }}
                         </span>
                     </div>
@@ -609,8 +649,9 @@
                             $timeAst = $msg->metadata['sent_at_ast'] ?? $msg->created_at?->copy()->timezone('Asia/Qatar')->format('H:i') . ' AST';
                         @endphp
                         <div class="eam-msg {{ $senderClass }}">
+                            <div class="eam-msg-sender">{{ $senderLabel }}</div>
                             <div class="eam-bubble">{{ $msg->body }}</div>
-                            <div class="eam-msg-meta eam-num">{{ $senderLabel }} &middot; {{ $timeAst }}</div>
+                            <div class="eam-msg-meta eam-num">{{ $timeAst }}</div>
                         </div>
                     @endforeach
                 </div>
@@ -625,24 +666,21 @@
                             id="eamReplyInput"
                             name="body"
                             class="eam-textarea"
-                            rows="2"
+                            rows="1"
                             required
-                            placeholder="Reply with your status, exact blocker, or confirm once updated in the CRM..."
+                            placeholder="Reply with your update, blocker, or confirm once completed in CRM..."
                         ></textarea>
                         <button type="submit" id="eamReplyBtn" class="eam-btn-primary">
                             <i class="bx bx-send"></i>
                             <span>Send</span>
                         </button>
                     </form>
-                    <div class="eam-composer-hint">
-                        Laleen EA verifies live CRM records before marking action items resolved.
-                    </div>
                 </div>
             @else
                 <div class="eam-empty">
                     <div class="eam-empty-title">No active EA thread selected</div>
                     <p class="eam-empty-copy">
-                        When Laleen EA opens your Morning Shift Brief or flags an urgent target, it will show up here. Stuck on a shift issue right now?
+                        Morning briefs and assigned deliverables appear here automatically. Hit a blocker right now?
                     </p>
                     <button type="button" class="eam-btn-primary" data-bs-toggle="modal" data-bs-target="#eamReportBlockerModal">
                         <i class="bx bx-error-circle"></i>
@@ -654,7 +692,7 @@
     </div>
 </div>
 
-{{-- Structured "Report a Blocker" Modal (No open-ended AI chat sandbox) --}}
+{{-- Structured "Report a Blocker" Modal --}}
 <div class="modal fade" id="eamReportBlockerModal" tabindex="-1" aria-labelledby="eamReportBlockerLabel" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered">
         <div class="modal-content eam-modal-content">
@@ -731,14 +769,19 @@
         const wrap = document.createElement('div');
         wrap.className = 'eam-msg ' + (senderType === 'staff' ? 'is-staff' : (senderType === 'owner' ? 'is-owner' : 'is-ea'));
 
+        const sender = document.createElement('div');
+        sender.className = 'eam-msg-sender';
+        sender.textContent = senderLabel || 'Laleen EA';
+
         const bubble = document.createElement('div');
         bubble.className = 'eam-bubble';
         bubble.textContent = body || '';
 
         const meta = document.createElement('div');
         meta.className = 'eam-msg-meta eam-num';
-        meta.textContent = (senderLabel || 'Laleen EA') + (timeAst ? ' · ' + timeAst : '');
+        meta.textContent = timeAst || '';
 
+        wrap.appendChild(sender);
         wrap.appendChild(bubble);
         wrap.appendChild(meta);
         list.appendChild(wrap);
