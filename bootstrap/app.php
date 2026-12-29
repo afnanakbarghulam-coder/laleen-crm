@@ -3,6 +3,10 @@
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
+use Illuminate\Http\Request;
+use Illuminate\Session\TokenMismatchException;
+use Illuminate\Support\Facades\Route;
+use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
@@ -12,6 +16,16 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware) {
+        $middleware->trustProxies(
+            at: '*',
+            headers: Request::HEADER_X_FORWARDED_FOR |
+                Request::HEADER_X_FORWARDED_HOST |
+                Request::HEADER_X_FORWARDED_PORT |
+                Request::HEADER_X_FORWARDED_PROTO |
+                Request::HEADER_X_FORWARDED_PREFIX |
+                Request::HEADER_X_FORWARDED_AWS_ELB
+        );
+
         $middleware->validateCsrfTokens(except: [
             'api/webhooks/shopify/*',
             'api/webhooks/ecommerce/*',
@@ -33,5 +47,32 @@ return Application::configure(basePath: dirname(__DIR__))
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions) {
-        //
+        $exceptions->render(function (HttpExceptionInterface $e, Request $request) {
+            $isCsrfMismatch = $e->getStatusCode() === 419
+                || $e->getPrevious() instanceof TokenMismatchException;
+
+            if (! $isCsrfMismatch) {
+                return null;
+            }
+
+            // Preserve JSON 419 responses for AJAX/API calls (handled by window.LaleenCsrf auto-retry)
+            if ($request->expectsJson() || $request->is('api/*')) {
+                return null;
+            }
+
+            if ($request->hasSession()) {
+                $request->session()->regenerateToken();
+            }
+
+            $loginUrl = Route::has('login') ? route('login') : '/login';
+            $redirect = redirect()
+                ->to($loginUrl)
+                ->with('status', 'Your session expired. Please sign in again.');
+
+            if ($request->filled('email')) {
+                $redirect->withInput($request->only('email', 'remember'));
+            }
+
+            return $redirect;
+        });
     })->create();

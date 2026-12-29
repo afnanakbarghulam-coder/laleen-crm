@@ -64,6 +64,12 @@
                         <form method="POST" action="{{ route('login') }}" id="formAuthentication">
                             @csrf
 
+                            @if (session('status'))
+                                <div class="alert alert-warning mb-3" role="alert">
+                                    {{ session('status') }}
+                                </div>
+                            @endif
+
                             @if ($errors->any())
                                 <div class="alert alert-danger mb-3">
                                     <ul class="mb-0">
@@ -155,6 +161,13 @@
                 btn.querySelector('.js-icon-eye-off')?.classList.toggle('d-none', showing);
                 btn.querySelector('.js-icon-eye')?.classList.toggle('d-none', !showing);
             });
+        });
+
+        // Prevent stale CSRF tokens if mobile Safari/Chrome restores /login from BFCache
+        window.addEventListener('pageshow', function (event) {
+            if (event.persisted) {
+                window.location.reload();
+            }
         });
     </script>
 </body>
