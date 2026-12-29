@@ -174,7 +174,8 @@ class LadenKpiPipelineAuditFixesTest extends TestCase
             $this->assertSame(2, $scorecard['areeba']['mtd_bookings']);
             $this->assertSame(1, $scorecard['zoya']['today_bookings']);
             $this->assertSame(1, $scorecard['zoya']['mtd_bookings']);
-            $this->assertArrayNotHasKey('today_bookings_count', $scorecard['laden']);
+            $this->assertSame(3, $scorecard['laden']['today_bookings_count']);
+            $this->assertSame(3, $scorecard['laden']['mtd_bookings_count']);
 
             // 4. Single-day OR pass loophole test:
             // Add 11 more bookings today for Areeba (total 13 today vs 130 MTD target on Nov 10)
@@ -218,6 +219,10 @@ class LadenKpiPipelineAuditFixesTest extends TestCase
                 ->get(route('kpi.hub', ['month' => '2026-11']))
                 ->viewData('scorecard');
 
+            $this->assertSame(26, $loopholeScorecard['laden']['today_bookings_count']);
+            $this->assertSame(26, $loopholeScorecard['laden']['mtd_bookings_count']);
+            $this->assertSame(260, $loopholeScorecard['laden']['mtd_target_bookings']);
+            $this->assertFalse($loopholeScorecard['laden']['booking_passing'], 'Hitting 26 on a single day must NOT pass a 26/260 MTD deficit');
             $this->assertFalse($loopholeScorecard['areeba']['booking_passing'], 'Hitting 13 on a single day must NOT pass a 13/130 MTD deficit');
             $this->assertFalse($loopholeScorecard['zoya']['booking_passing'], 'Hitting 13 on a single day must NOT pass a 13/130 MTD deficit');
         } finally {
@@ -381,15 +386,15 @@ class LadenKpiPipelineAuditFixesTest extends TestCase
         ])->assertForbidden();
         $this->actingAs($this->receptionist)->delete(route('kpi.chat-eval.destroy', $reportThisMonth))->assertForbidden();
 
-        // Admin succeeds on create, and Laden's retired Chat QA pillar is no longer scored on /kpis
+        // Admin succeeds on create & store, and 1 graded evaluation >= 85% passes Card 2 with no minimum sample quota
         $this->actingAs($this->admin)->get(route('kpi.chat-eval.create'))->assertOk();
         $hubScorecard = $this->actingAs($this->admin)
             ->get(route('kpi.hub', ['month' => now()->format('Y-m')]))
             ->viewData('scorecard');
 
-        $this->assertArrayNotHasKey('chat_evals_count', $hubScorecard['laden']);
-        $this->assertArrayNotHasKey('chat_eval_avg_pct', $hubScorecard['laden']);
-        $this->assertSame(2, $hubScorecard['laden']['total_kpis_count']);
+        $this->assertSame(1, $hubScorecard['laden']['chat_evals_count']);
+        $this->assertSame(90.0, (float) $hubScorecard['laden']['chat_eval_avg_pct']);
+        $this->assertTrue($hubScorecard['laden']['chat_passing']);
     }
 
     public function test_lead_conversion_card_passes_purely_on_conversion_rate_and_renders_ratio_and_progress_bars(): void
@@ -431,13 +436,30 @@ class LadenKpiPipelineAuditFixesTest extends TestCase
         $response->assertOk();
 
         $scorecard = $response->viewData('scorecard');
-        $this->assertArrayNotHasKey('lead_conversion_pct', $scorecard['laden']);
+        $this->assertSame(50.0, (float) $scorecard['laden']['lead_conversion_pct']);
+        $this->assertSame(100.0, (float) $scorecard['laden']['lead_conv_achievement_pct']);
+        $this->assertTrue($scorecard['laden']['lead_conv_passing'], 'Overdue count must not fail Lead Conversion Rate');
         $this->assertArrayNotHasKey('unassigned_leads_count', $scorecard['laden']);
+        $this->assertSame(1, $scorecard['laden']['overdue_followups_count']);
 
         $ladenVm = $response->viewData('scorecardViewModels')['laden'];
-        $this->assertSame(['MTD Ops Task Completion', 'Overdue Ops Compliance'], array_column($ladenVm['cards'], 'label'));
+        $leadCard = collect($ladenVm['cards'])->firstWhere('label', 'Lead Conversion Rate');
+        $this->assertNotNull($leadCard);
+        $leadDeltaText = implode('', array_column($leadCard['delta_segments'], 'text'));
+        $this->assertSame('Target: ≥ 30.0% (1/2) • 1 Overdue', $leadDeltaText);
+        $this->assertStringNotContainsString('Unassigned', $leadDeltaText);
 
-        // Home Dashboard (`/dashboard`) still never renders Unassigned leads on Laden's scorecard
+        $html = $response->getContent();
+        $this->assertStringContainsString('(1/2)', $html);
+        $this->assertStringContainsString('1 Overdue', $html);
+        $this->assertStringNotContainsString('1 Unassigned', $html);
+        $this->assertStringNotContainsString('0 Unassigned', $html);
+        $this->assertStringNotContainsString('&bull; &bull;', $html);
+        $this->assertStringContainsString('50.0% Lead Conv', $html);
+        $this->assertStringContainsString('start_date=' . $scorecard['period_start'], $html);
+        $this->assertStringContainsString('complaints_from=' . $scorecard['period_start'], $html);
+
+        // Home Dashboard (`/dashboard`) also never renders Unassigned leads on Laden's scorecard
         $dashResponse = $this->actingAs($this->admin)->get(route('dashboard'));
         $dashResponse->assertOk()
             ->assertDontSee('1 Unassigned')
@@ -489,14 +511,17 @@ class LadenKpiPipelineAuditFixesTest extends TestCase
             $passResp = $this->actingAs($this->admin)->get(route('kpi.hub', ['month' => '2026-11']));
             $passScorecard = $passResp->viewData('scorecard');
 
-            // Complaints belong strictly to Branch Managers (Rhea = Wakrah, Ahana = Old Airport), NOT Laden!
-            $this->assertArrayNotHasKey('total_complaints_count', $passScorecard['laden']);
+            $this->assertSame(1, $passScorecard['laden']['total_complaints_count'], 'October complaint_date must not bleed into November MTD');
+            $this->assertSame(1, $passScorecard['laden']['open_complaints_count']);
+            $this->assertSame(1, $passScorecard['laden']['open_within_48h_count']);
+            $this->assertSame(0, $passScorecard['laden']['breaching_open_count']);
+            $this->assertSame(100.0, (float) $passScorecard['laden']['complaint_sla_pct']);
+            $this->assertTrue($passScorecard['laden']['complaint_passing'], 'Open complaint < 48h old must pass SLA');
             $this->assertSame(0, $passScorecard['ahana']['total_complaints_count'], 'October resolved Old Airport complaint must not bleed into November MTD');
             $this->assertSame(1, $passScorecard['rhea']['total_complaints_count']);
-            $this->assertSame(1, $passScorecard['rhea']['open_complaints_count']);
             $this->assertFalse($passScorecard['rhea']['complaint_passing'], 'Any open branch complaint blocks Branch Manager from green until resolved');
 
-            // 3. Backdated November Old Airport complaint: incident on Nov 03 at 12:00, logged & resolved on Nov 07 at 14:00 (98h > 48h) -> BREACH on Ahana!
+            // 3. Backdated November complaint: incident on Nov 03 at 12:00, logged & resolved on Nov 07 at 14:00 (98h > 48h) -> BREACH!
             $backdatedBreach = StaffComplaint::create([
                 'complaint_date' => '2026-11-03',
                 'complaint_time' => '12:00',
@@ -517,10 +542,12 @@ class LadenKpiPipelineAuditFixesTest extends TestCase
             $failResp = $this->actingAs($this->admin)->get(route('kpi.hub', ['month' => '2026-11']));
             $failScorecard = $failResp->viewData('scorecard');
 
+            $this->assertSame(2, $failScorecard['laden']['total_complaints_count']);
+            $this->assertSame(1, $failScorecard['laden']['breaching_resolved_count']);
+            $this->assertSame(50.0, (float) $failScorecard['laden']['complaint_sla_pct']);
+            $this->assertFalse($failScorecard['laden']['complaint_passing'], 'Backdated complaint resolved > 48h after complaint_date must breach SLA');
             $this->assertSame(1, $failScorecard['ahana']['total_complaints_count']);
-            $this->assertSame(1, $failScorecard['ahana']['breaching_resolved_count']);
-            $this->assertSame(0.0, (float) $failScorecard['ahana']['complaint_sla_pct']);
-            $this->assertFalse($failScorecard['ahana']['complaint_passing'], 'Backdated complaint resolved > 48h after complaint_date must breach Branch Manager SLA');
+            $this->assertFalse($failScorecard['ahana']['complaint_passing']);
             $this->assertStringContainsString('orb-ruby', $failResp->getContent());
         } finally {
             Carbon::setTestNow();

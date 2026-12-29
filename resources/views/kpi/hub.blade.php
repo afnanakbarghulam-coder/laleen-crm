@@ -47,20 +47,38 @@
         $ayanPassingCount = (int) ($ayan['passing_kpis_count'] ?? 0);
         $ayanTotalKpis = (int) ($ayan['total_kpis_count'] ?? 3);
 
-        // Laden metrics (Sales Coordinator — Ops Action Item Completion & Overdue Compliance)
-        $ladenName = (string) ($laden['owner'] ?? 'Laden');
-        $ladenInitials = (string) ($scorecardViewModels['laden']['initials'] ?? 'LA');
-        $ladenPeriodCompleted = (int) ($laden['period_completed_count'] ?? 0);
-        $ladenPeriodTotal = (int) ($laden['period_total_count'] ?? 0);
-        $ladenNeutral = !empty($laden['completion_is_neutral']);
-        $ladenCompPass = array_key_exists('completion_passing', $laden) ? (bool) $laden['completion_passing'] : true;
-        $ladenOverdueOps = (int) ($laden['overdue_ops_count'] ?? 0);
-        $ladenOpenOps = (int) ($laden['open_ops_count'] ?? 0);
-        $ladenCompletedMtd = (int) ($laden['completed_mtd_count'] ?? 0);
-        $ladenOverduePass = array_key_exists('overdue_compliance_passing', $laden) ? (bool) $laden['overdue_compliance_passing'] : ($ladenOverdueOps === 0);
-        $ladenOverallPct = (float) ($laden['overall_score_pct'] ?? 100.0);
+        // Laden metrics (Month-to-Date 01 – Current Day)
+        $ladenDailyBkTarget = (int) ($laden['daily_booking_target'] ?? 26);
+        $todayBk = (int) ($laden['today_bookings_count'] ?? 0);
+        $mtdBk = (int) ($laden['mtd_bookings_count'] ?? 0);
+        $mtdBkTarget = (int) ($laden['mtd_target_bookings'] ?? (26 * $daysElapsedVal));
+        $mtdBkPct = (float) ($laden['mtd_booking_quota_pct'] ?? 0);
+        $fullMoBkTarget = (int) ($laden['full_month_target_bookings'] ?? 780);
+        $bkPass = !empty($laden['booking_passing']);
+
+        $chatAvg = (float) ($laden['chat_eval_avg_pct'] ?? 0);
+        $chatBarPct = (float) ($laden['chat_eval_achievement_pct'] ?? min(100.0, ($chatAvg / 85.0) * 100));
+        $chatPass = !empty($laden['chat_passing']);
+
+        $leadConv = (float) ($laden['lead_conversion_pct'] ?? 0);
+        $leadConvBarPct = (float) ($laden['lead_conv_achievement_pct'] ?? min(100.0, ($leadConv / 30.0) * 100));
+        $bookedLeadsCnt = (int) ($laden['booked_leads_count'] ?? 0);
+        $totalLeadsCnt = (int) ($laden['total_leads_count'] ?? 0);
+        $leadPass = !empty($laden['lead_conv_passing']);
+        $overdueCnt = (int) ($laden['overdue_followups_count'] ?? 0);
+
+        $cmpPct = (float) ($laden['complaint_sla_pct'] ?? 100);
+        $cmpPass = !empty($laden['complaint_passing']);
+        $openCmp = (int) ($laden['open_complaints_count'] ?? 0);
+        $carriedOverOpenCmp = (int) ($laden['carried_over_open_complaints_count'] ?? 0);
+
+        $ladenSelectedMonth = $selectedMonth ?? ($scorecard['month'] ?? now()->format('Y-m'));
+        $ladenPeriodStart = $scorecard['period_start'] ?? $monthCarbon->copy()->startOfMonth()->toDateString();
+        $ladenPeriodEnd = $scorecard['period_end'] ?? now()->toDateString();
+
+        $ladenOverallPct = (float) ($laden['overall_score_pct'] ?? 0);
         $ladenPassingCount = (int) ($laden['passing_kpis_count'] ?? 0);
-        $ladenTotalKpis = (int) ($laden['total_kpis_count'] ?? 2);
+        $ladenTotalKpis = (int) ($laden['total_kpis_count'] ?? 4);
 
         $isAdminUser = (bool) (auth()->user()?->isAdmin());
         $lateCount = 0;
@@ -239,7 +257,7 @@
                                 <option value="rhea">{{ $rheaName }} &mdash; Wakrah Manager ({{ number_format($rheaOverallPct, 0) }}%)</option>
                             </optgroup>
                             <optgroup label="Remote Team">
-                                <option value="laden">{{ $ladenName }} &mdash; Sales Coordinator ({{ number_format($ladenOverallPct, 0) }}%)</option>
+                                <option value="laden">Laden &mdash; Customer Service &amp; Sales ({{ number_format($ladenOverallPct, 0) }}%)</option>
                                 <option value="ayan">Ayan &mdash; Marketing &amp; Ads ({{ number_format($ayanOverallPct, 0) }}%)</option>
                                 @foreach ($socialMediaList as $smOpt)
                                     <option value="{{ $smOpt['owner_key'] }}">{{ $smOpt['name'] }} &mdash; {{ $smOpt['role_label'] ?? 'Social Media' }} ({{ number_format((float) $smOpt['overall_score'], 0) }}%)</option>
@@ -410,11 +428,11 @@
                 </div>
 
                 <div class="luxe-staff-overview-grid">
-                    {{-- LADEN (SALES COORDINATOR — OPS ACTION ITEM COMPLETION & OVERDUE COMPLIANCE) --}}
-                    <article class="luxe-kpi-card luxe-staff-master-card" data-select-owner="laden" role="button" tabindex="0" title="Click to inspect {{ $ladenName }}'s Ops &amp; Coordination KPIs">
+                    {{-- LADEN --}}
+                    <article class="luxe-kpi-card luxe-staff-master-card" data-select-owner="laden" role="button" tabindex="0" title="Click to inspect Laden's 4 KPIs">
                         <div class="luxe-card-top">
                             <div class="luxe-icon-orb {{ $healthOrbClass($ladenOverallPct) }} luxe-avatar-initials">
-                                {{ $ladenInitials }}
+                                LA
                             </div>
                             <span class="luxe-owner-tag {{ $ladenPassingCount === $ladenTotalKpis ? 'tag-pass' : 'tag-laden' }}">
                                 {{ $ladenPassingCount }} / {{ $ladenTotalKpis }} KPIs PASSING &nearr;
@@ -422,8 +440,8 @@
                         </div>
 
                         <div>
-                            <h3 class="luxe-staff-name">{{ $ladenName }}</h3>
-                            <div class="luxe-staff-role">Sales Coordinator &middot; Ops &amp; Google Reviews</div>
+                            <h3 class="luxe-staff-name">Laden</h3>
+                            <div class="luxe-staff-role">Customer Service &amp; Sales Lead</div>
                         </div>
 
                         <div class="luxe-card-hero">
@@ -431,13 +449,12 @@
                         </div>
 
                         <div class="luxe-card-delta">
-                            <span class="{{ $ladenCompPass ? 'hl-emerald' : 'hl-champagne' }}">
-                                {{ $ladenNeutral ? 'No tasks due' : ($ladenPeriodCompleted . '/' . $ladenPeriodTotal . ' Completed MTD') }}
-                            </span> &bull;
-                            <span class="{{ $ladenOverdueOps === 0 ? 'hl-emerald' : 'hl-ruby' }}">
-                                {{ $ladenOverdueOps }} Overdue
-                            </span> &bull;
-                            <span>{{ $ladenOpenOps }} Open</span>
+                            <span class="{{ $bkPass ? 'hl-emerald' : 'hl-champagne' }}">{{ $mtdBk }}/{{ $mtdBkTarget }} Bookings MTD ({{ $todayBk }}/{{ $ladenDailyBkTarget }} Today)</span> &bull;
+                            <span class="{{ $chatPass ? 'hl-emerald' : 'hl-rose' }}">{{ number_format($chatAvg, 1) }}% Chat QA</span> &bull;
+                            <span class="{{ $leadPass ? 'hl-emerald' : 'hl-champagne' }}">{{ number_format($leadConv, 1) }}% Lead Conv</span> &bull;
+                            <span class="{{ $cmpPass ? 'hl-emerald' : 'hl-ruby' }}">
+                                {{ number_format($cmpPct, 0) }}% SLA{{ $openCmp > 0 ? " ({$openCmp} Open)" : '' }}
+                            </span>
                         </div>
 
                         <div class="luxe-card-viz viz-bar">

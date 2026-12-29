@@ -626,7 +626,9 @@ class EaRosterAndKpiTelemetryService
     protected function buildRoleKpiCatalog(): array
     {
         $agentDaily = StaffKpiScorecardService::AGENT_DAILY_BOOKING_QUOTA;
-        $ladenOpsTarget = (int) round(StaffKpiScorecardService::LADEN_OPS_COMPLETION_TARGET_PCT);
+        $teamDaily = StaffKpiScorecardService::LADEN_DAILY_BOOKING_QUOTA;
+        $chatQa = (int) round(StaffKpiScorecardService::LADEN_CHAT_EVAL_TARGET_PCT);
+        $leadConv = (int) round(StaffKpiScorecardService::LADEN_LEAD_CONVERSION_TARGET_PCT);
         $complaintSla = StaffKpiScorecardService::LADEN_COMPLAINT_SLA_HOURS;
         $branchAd = number_format(StaffKpiScorecardService::AYAN_BRANCH_AD_REVENUE_TARGET_QAR, 0);
         $combinedAd = number_format(StaffKpiScorecardService::AYAN_COMBINED_AD_REVENUE_TARGET_QAR, 0);
@@ -672,13 +674,15 @@ class EaRosterAndKpiTelemetryService
             ],
             'sales_coordinator' => [
                 'role' => 'sales_coordinator',
-                'label' => 'Sales Coordinator / Google Reviews',
-                'responsibilities' => 'Google Reviews & marketing coordination via assigned Ops Tracker action items (does NOT manage chat agents, branch complaints, or manual lead tracking; lead & KPI tracking is automated in Laleen-CRM).',
-                'scoring_formula' => "50/50 average of MTD Ops Task Completion % (>= {$ladenOpsTarget}%) + Overdue Ops Compliance % (0 overdue, -25% each; neutral 100% completion when 0 due).",
-                'pass_rule' => "MTD Ops Task Completion >= {$ladenOpsTarget}% AND 0 overdue Ops tasks.",
+                'label' => 'Sales & Chat Coordinator / Google Reviews',
+                'responsibilities' => 'Sales & chat coordination across 4 active 25% KPI pillars (Team Booking Pulse 26/day, Agent Chat QA >= 85%, Lead Conversion >= 30%, Company-Wide Complaints SLA <= 48h), plus Google Reviews (48h SLA) and backup chat coverage.',
+                'scoring_formula' => 'Equal 4-pillar average (25% each: Team Booking Pulse + Agent Chat QA + Lead Conversion Rate + Company-Wide Complaints Resolution SLA).',
+                'pass_rule' => '4/4 pillars passing.',
                 'metrics' => [
-                    ['name' => 'MTD Ops Task Completion', 'target' => ">= {$ladenOpsTarget}% of assigned Ops tasks (Google Reviews & coordination)", 'frequency' => 'MTD', 'weight' => '50%', 'pass_rule' => "completion_pct >= {$ladenOpsTarget}% (or 0 due)"],
-                    ['name' => 'Overdue Ops Compliance', 'target' => '0 overdue assigned Ops tasks (-25% each)', 'frequency' => 'Continuous', 'weight' => '50%', 'pass_rule' => 'overdue_ops_count === 0'],
+                    ['name' => 'Team Booking Pulse', 'target' => "{$teamDaily}/day ({$teamDaily} x days_elapsed MTD)", 'frequency' => 'Daily / MTD', 'weight' => '25%', 'pass_rule' => 'mtd_bookings >= mtd_target'],
+                    ['name' => 'Agent Chat QA', 'target' => ">= {$chatQa}% avg", 'frequency' => 'Weekly / MTD', 'weight' => '25%', 'pass_rule' => "evals > 0 and avg >= {$chatQa}%"],
+                    ['name' => 'Lead Conversion Rate', 'target' => ">= {$leadConv}% booked", 'frequency' => 'MTD', 'weight' => '25%', 'pass_rule' => "leads > 0 and conversion >= {$leadConv}%"],
+                    ['name' => 'Company-Wide Complaints Resolution SLA', 'target' => "<= {$complaintSla}h across all branches", 'frequency' => 'Continuous / MTD', 'weight' => '25%', 'pass_rule' => "0 unresolved > {$complaintSla}h or carried-over open"],
                 ],
             ],
             'agent' => [

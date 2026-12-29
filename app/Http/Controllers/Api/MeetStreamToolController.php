@@ -7,6 +7,7 @@ use App\Models\AdLeadEntry;
 use App\Models\AiEaLog;
 use App\Models\Appointment;
 use App\Models\BranchEvaluation;
+use App\Models\KpiChatEvaluation;
 use App\Models\KpiStaffEvaluation;
 use App\Models\Lead;
 use App\Models\LegalTask;
@@ -565,10 +566,37 @@ class MeetStreamToolController extends Controller
             $recordCount += $bookings + $openLeads + $bookedLeads;
         }
 
-        // Sales Coordinator / Google Reviews (tracks assigned Ops Tracker items below; branch complaints belong strictly to Branch Managers)
+        // Sales & Chat Coordinator / Google Reviews (4 active 25% KPI pillars: Bookings, Chat QA, Lead Conversion, Company-Wide Complaints SLA)
         if ($isCoordinator) {
             $metrics['role'] = $metrics['role'] ?? 'Sales Coordinator';
-            $metrics['kpi_focus'] = 'Ops Action Item Completion & Overdue Compliance (Google Reviews & coordination)';
+            $complaintsInPeriod = 0;
+            $resolvedComplaints = 0;
+            if (Schema::hasTable('staff_complaints')) {
+                $complaints = StaffComplaint::query()
+                    ->whereBetween('created_at', [$windowStart, $windowEnd])
+                    ->get(['resolved_at']);
+                $complaintsInPeriod = $complaints->count();
+                $resolvedComplaints = $complaints->filter(fn ($c) => $c->resolved_at !== null)->count();
+            }
+
+            $chatEvalsCount = 0;
+            $chatEvalsAvgPct = 0.0;
+            if (Schema::hasTable('kpi_chat_evaluations')) {
+                $chatEvals = KpiChatEvaluation::query()
+                    ->whereDate('evaluation_date', '>=', $startDate)
+                    ->whereDate('evaluation_date', '<=', $endDate)
+                    ->get(['percentage']);
+                $chatEvalsCount = $chatEvals->count();
+                $chatEvalsAvgPct = $chatEvalsCount > 0
+                    ? round((float) $chatEvals->avg('percentage'), 1)
+                    : 0.0;
+            }
+
+            $metrics['complaints_logged_in_period'] = $complaintsInPeriod;
+            $metrics['complaints_resolved_in_period'] = $resolvedComplaints;
+            $metrics['chat_evaluations_count'] = $chatEvalsCount;
+            $metrics['chat_evaluations_avg_pct'] = $chatEvalsAvgPct;
+            $recordCount += $complaintsInPeriod + $chatEvalsCount;
         }
 
         // Paid Ads / Marketing Specialist
