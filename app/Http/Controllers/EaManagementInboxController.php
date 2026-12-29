@@ -31,6 +31,7 @@ class EaManagementInboxController extends Controller
         $activeThread = null;
         $statusCounts = [
             'all' => 0,
+            'escalations' => 0,
             'action_required' => 0,
             'awaiting_verification' => 0,
             'escalated' => 0,
@@ -42,25 +43,40 @@ class EaManagementInboxController extends Controller
                 ->production()
                 ->forStaff($user);
 
-            $allMine = (clone $baseQuery)->get(['id', 'status']);
+            $nowUtc = now();
+            $allMine = (clone $baseQuery)->get(['id', 'status', 'due_at']);
             $statusCounts['all'] = $allMine->count();
             foreach ($allMine as $row) {
                 if (isset($statusCounts[$row->status])) {
                     $statusCounts[$row->status]++;
                 }
+                if (
+                    $row->status === EaManagementThread::STATUS_ESCALATED
+                    || ($row->status !== EaManagementThread::STATUS_RESOLVED && $row->due_at !== null && $row->due_at->lte($nowUtc))
+                ) {
+                    $statusCounts['escalations']++;
+                }
             }
 
             $listQuery = (clone $baseQuery)
-                ->with(['latestMessage', 'relatedTask:id,title,is_completed'])
-                ->inboxOrdered();
+                ->with(['latestMessage', 'relatedTask:id,title,is_completed']);
 
-            if (in_array($statusFilter, [
-                EaManagementThread::STATUS_ACTION_REQUIRED,
-                EaManagementThread::STATUS_AWAITING_VERIFICATION,
-                EaManagementThread::STATUS_ESCALATED,
-                EaManagementThread::STATUS_RESOLVED,
-            ], true)) {
-                $listQuery->where('status', $statusFilter);
+            if ($statusFilter === 'escalations') {
+                $listQuery
+                    ->escalatedOrOverdue()
+                    ->orderByRaw("CASE status WHEN 'escalated' THEN 0 ELSE 1 END ASC")
+                    ->orderBy('due_at')
+                    ->orderByDesc('updated_at');
+            } else {
+                $listQuery->inboxOrdered();
+                if (in_array($statusFilter, [
+                    EaManagementThread::STATUS_ACTION_REQUIRED,
+                    EaManagementThread::STATUS_AWAITING_VERIFICATION,
+                    EaManagementThread::STATUS_ESCALATED,
+                    EaManagementThread::STATUS_RESOLVED,
+                ], true)) {
+                    $listQuery->where('status', $statusFilter);
+                }
             }
 
             $threads = $listQuery->limit(50)->get();

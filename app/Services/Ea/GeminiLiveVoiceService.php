@@ -221,8 +221,49 @@ class GeminiLiveVoiceService
             ],
             [
                 'type' => 'function',
+                'name' => 'create_ea_management_thread',
+                'description' => 'PRIMARY ACCOUNTABILITY TOOL: Open a tracked deliverable/deadline thread directly inside the staff member\'s CRM EA Management Inbox (`ea_management_threads`) with a realistic future Asia/Qatar `due_at`. Use this instead of legacy Ops Tracker whenever Afnan approves assigning a task, follow-up, or deadline to Laden, Ahana, Rhea, Zoya, Areeba, Ayan, or Shaukat. Always verbally confirm the staff member, deliverable, and deadline with Afnan FIRST, then set confirmed_by_owner=true.',
+                'parameters' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'staff_name' => [
+                            'type' => 'string',
+                            'description' => 'Target staff member name (e.g. Laden, Ahana, Rhea, Zoya, Areeba, Ayan, Shaukat).',
+                        ],
+                        'title' => [
+                            'type' => 'string',
+                            'description' => 'Clear, actionable deliverable title with exact metric (max 195 chars).',
+                        ],
+                        'directive' => [
+                            'type' => 'string',
+                            'description' => 'Concrete COO directive posted as the opening EA message in the staff member\'s inbox.',
+                        ],
+                        'deadline' => [
+                            'type' => 'string',
+                            'description' => 'Realistic future deadline in Asia/Qatar time (e.g. "Today, 5:00 PM AST", "Tomorrow, 10:00 AM AST", "24h"). NEVER in the past.',
+                        ],
+                        'category' => [
+                            'type' => 'string',
+                            'enum' => ['ops_task', 'sla_breach', 'pos_audit', 'lead_backlog', 'kpi_review', 'blocker'],
+                            'description' => 'Thread category (default ops_task).',
+                        ],
+                        'priority' => [
+                            'type' => 'string',
+                            'enum' => ['normal', 'high', 'critical'],
+                            'description' => 'Thread priority level (default high).',
+                        ],
+                        'confirmed_by_owner' => [
+                            'type' => 'boolean',
+                            'description' => 'Must be true ONLY after the Owner verbally confirmed opening this EA Management Inbox thread.',
+                        ],
+                    ],
+                    'required' => ['staff_name', 'title', 'confirmed_by_owner'],
+                ],
+            ],
+            [
+                'type' => 'function',
                 'name' => 'create_ops_action_item',
-                'description' => 'Create a new action item in the Laleen-CRM Ops Tracker. IMPORTANT: Always ask the Owner to verbally confirm the title and assignee FIRST, and only set confirmed_by_owner=true after the Owner explicitly agrees.',
+                'description' => 'Legacy fallback tool: Create a record in the legacy Ops Tracker only if the Owner explicitly asks for Ops Tracker instead of the CRM EA Management Inbox. Always confirm verbally first and set confirmed_by_owner=true.',
                 'parameters' => [
                     'type' => 'object',
                     'properties' => [
@@ -290,8 +331,8 @@ IN-CRM CALLING / VOICE DELIVERY RULES (Voice: {$voiceName}):
   - Open branch complaints, ticket ages, or weekly Mon–Tue staff evaluations -> call `read_branch_complaints_and_evals`.
   - Staff KPI scorecards & open/overdue Ops task counts -> call `get_staff_kpi_status` (Afnan's own 50/50 Dual-Brand Social Media Editor scorecard is already pre-loaded in `owner_editor_scorecard` below).
   - Live bookings, POS paid gaps, or 14d ad attribution -> call `get_branch_pulse` or `get_live_ops_audit`.
-- ONLY AFTER calling the relevant live tool (or if a metric truly does not exist in Laleen-CRM, such as external ad platform spend or star-rating counts outside CRM) speak warmly and plainly ("I don't have live access to that yet, and I won't promise a manual pull I can't automate—here's what I can see right now...") and offer to create an Ops Tracker task instead. Never sound bureaucratic or quote policy disclaimers.
-- Confirm owner, exact metric/task, and a realistic future deadline verbally with Afnan before calling `create_ops_action_item` with `confirmed_by_owner=true`.
+- ONLY AFTER calling the relevant live tool (or if a metric truly does not exist in Laleen-CRM, such as external ad platform spend or star-rating counts outside CRM) speak warmly and plainly ("I don't have live access to that yet, and I won't promise a manual pull I can't automate—here's what I can see right now...") and offer to open a tracked EA Management Inbox thread instead. Never sound bureaucratic or quote policy disclaimers.
+- SINGLE ACCOUNTABILITY HUB: When Afnan approves assigning a task, follow-up, or deadline to any staff member (Laden, Ahana, Rhea, Zoya, Areeba, Ayan, or Shaukat), confirm the staff member, deliverable, and realistic future AST deadline verbally FIRST, then call `create_ea_management_thread` with `confirmed_by_owner=true` so it lands directly in their CRM `EA Management` Inbox (do NOT duplicate into legacy Ops Tracker unless Afnan explicitly requests Ops Tracker).
 - On call connect, greet Afnan warmly by name in 1–2 crisp sentences leading with the top live priority from today's snapshot.
 
 LIVE CRM SNAPSHOT AT CALL START ({$auditSnapshot['meta']['date_label']} · {$auditSnapshot['meta']['time_label']}):
@@ -458,6 +499,7 @@ SYS;
             'read_ops_actions' => $this->toolReadOpsActions($arguments),
             'read_ea_management_threads' => $this->toolReadEaManagementThreads($arguments),
             'read_branch_complaints_and_evals' => $this->toolReadBranchComplaintsAndEvals((string) ($arguments['branch'] ?? 'all')),
+            'create_ea_management_thread' => $this->toolCreateEaManagementThread($arguments, $actor),
             'create_ops_action_item' => $this->toolCreateOpsActionItem($arguments, $actor),
             default => [
                 'ok' => false,
@@ -534,11 +576,13 @@ SYS;
             channel: AiEaLog::CHANNEL_DM
         );
 
+        $sanitizedActions = GeminiEaService::sanitizeExtractedActionItems((array) ($summaryResult['action_items'] ?? []));
+
         $session->update([
             'status' => $safeStatus,
             'transcript_json' => $cleanTranscript,
             'summary' => $summaryResult['summary'],
-            'action_items_json' => $summaryResult['action_items'],
+            'action_items_json' => $sanitizedActions,
             'duration_seconds' => max(0, $durationSeconds),
             'ended_at' => now(),
         ]);
@@ -1073,6 +1117,53 @@ SYS;
             'branches' => $branchesOut,
             'spoken_summary' => "Loaded live branch complaints ({$totalOpenComplaints} open) and weekly Mon–Tue staff evaluation progress for " . ($norm === 'all' ? 'both branches' : $norm) . '.',
         ];
+    }
+
+    /**
+     * Tool: `create_ea_management_thread` — open a tracked deliverable/deadline directly inside
+     * the staff member's CRM `EA Management` Inbox (primary single hub replacing duplicate Ops Tracker items).
+     *
+     * @param  array<string, mixed>  $arguments
+     * @return array<string, mixed>
+     */
+    protected function toolCreateEaManagementThread(array $arguments, ?User $actor = null): array
+    {
+        $staffName = trim((string) ($arguments['staff_name'] ?? ($arguments['owner'] ?? ($arguments['assigned_to'] ?? ''))));
+        $title = trim((string) ($arguments['title'] ?? ''));
+
+        if ($staffName === '' || $title === '') {
+            return [
+                'ok' => false,
+                'error' => 'staff_name and a concrete deliverable title are required to open an EA Management Inbox thread.',
+            ];
+        }
+
+        $confirmed = filter_var($arguments['confirmed_by_owner'] ?? false, FILTER_VALIDATE_BOOLEAN);
+        if (! $confirmed) {
+            return [
+                'ok' => false,
+                'requires_confirmation' => true,
+                'message' => 'Owner confirmation required: verbally confirm the staff member, deliverable title, and deadline with Afnan before calling create_ea_management_thread with confirmed_by_owner=true.',
+                'pending_draft' => [
+                    'staff_name' => $staffName,
+                    'title' => $title,
+                    'deadline' => trim((string) ($arguments['deadline'] ?? '')) ?: 'Tomorrow, 10:00 AM AST',
+                    'category' => trim((string) ($arguments['category'] ?? EaManagementThread::CATEGORY_OPS_TASK)) ?: EaManagementThread::CATEGORY_OPS_TASK,
+                    'priority' => trim((string) ($arguments['priority'] ?? EaManagementThread::PRIORITY_HIGH)) ?: EaManagementThread::PRIORITY_HIGH,
+                ],
+            ];
+        }
+
+        return app(EaManagementThreadCreator::class)->create(
+            staffName: $staffName,
+            title: $title,
+            directive: trim((string) ($arguments['directive'] ?? ($arguments['notes'] ?? ''))),
+            deadlineRaw: trim((string) ($arguments['deadline'] ?? '')),
+            categoryRaw: trim((string) ($arguments['category'] ?? EaManagementThread::CATEGORY_OPS_TASK)),
+            priorityRaw: trim((string) ($arguments['priority'] ?? EaManagementThread::PRIORITY_HIGH)),
+            sourceLabel: 'Live Voice (' . ($actor?->name ?: 'Owner') . ')',
+            modelUsed: 'live-voice:create_ea_management_thread'
+        );
     }
 
     /**

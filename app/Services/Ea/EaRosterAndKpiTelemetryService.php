@@ -41,6 +41,39 @@ class EaRosterAndKpiTelemetryService
         'faye',
     ];
 
+    /**
+     * Explicit pronouns for active operational team members so Live Voice,
+     * MeetStream, and CRM Chat never misgender staff.
+     *
+     * @var array<string, string>
+     */
+    public const STAFF_PRONOUNS = [
+        'afnan' => 'he/him',
+        'laden' => 'he/him',
+        'ayan' => 'he/him',
+        'shaukat' => 'he/him',
+        'ahana' => 'she/her',
+        'rhea' => 'she/her',
+        'zoya' => 'she/her',
+        'areeba' => 'she/her',
+    ];
+
+    public static function resolvePronouns(string $name): ?string
+    {
+        $clean = strtolower(trim($name));
+        if ($clean === '') {
+            return null;
+        }
+
+        foreach (self::STAFF_PRONOUNS as $token => $pronouns) {
+            if (preg_match('/\b' . preg_quote($token, '/') . '\b/i', $clean) === 1) {
+                return $pronouns;
+            }
+        }
+
+        return null;
+    }
+
     public static function isLegacyRetiredName(string $name): bool
     {
         $clean = strtolower(trim($name));
@@ -176,6 +209,7 @@ class EaRosterAndKpiTelemetryService
                 $crmUsers[] = [
                     'user_id' => (int) $user->id,
                     'name' => trim((string) $user->name),
+                    'pronouns' => self::resolvePronouns((string) $user->name),
                     'primary_role' => $primaryRole,
                     'roles' => $roles,
                     'role_labels' => $roleLabels,
@@ -323,7 +357,8 @@ class EaRosterAndKpiTelemetryService
 
         foreach ($roster['crm_users'] as $u) {
             $rolesStr = implode(' + ', $u['role_labels']);
-            $lines[] = "- {$u['name']} — {$rolesStr} [{$u['branch_label']}]";
+            $pronounSuffix = ! empty($u['pronouns']) ? " ({$u['pronouns']})" : '';
+            $lines[] = "- {$u['name']} — {$rolesStr} [{$u['branch_label']}]{$pronounSuffix}";
         }
 
         $counts = $roster['salon_floor_counts'];
@@ -398,11 +433,18 @@ class EaRosterAndKpiTelemetryService
     {
         $roster = $this->activeRoster($asOfQatar);
 
-        $compactUsers = array_map(static fn (array $u) => [
-            'name' => $u['name'],
-            'roles' => $u['role_labels'],
-            'branch' => $u['branch_label'],
-        ], $roster['crm_users']);
+        $compactUsers = array_map(static function (array $u): array {
+            $row = [
+                'name' => $u['name'],
+                'roles' => $u['role_labels'],
+                'branch' => $u['branch_label'],
+            ];
+            if (! empty($u['pronouns'])) {
+                $row['pronouns'] = $u['pronouns'];
+            }
+
+            return $row;
+        }, $roster['crm_users']);
 
         return [
             'branch_managers' => $roster['branch_managers'],
@@ -435,6 +477,7 @@ class EaRosterAndKpiTelemetryService
                     'user_id' => $u['user_id'],
                     'staff_id' => null,
                     'name' => $u['name'],
+                    'pronouns' => $u['pronouns'] ?? self::resolvePronouns($u['name']),
                     'roles' => $u['roles'],
                     'role_labels' => $u['role_labels'],
                     'branch_key' => $u['branch_key'],
@@ -473,6 +516,7 @@ class EaRosterAndKpiTelemetryService
                     'user_id' => $u['user_id'],
                     'staff_id' => null,
                     'name' => $u['name'],
+                    'pronouns' => $u['pronouns'] ?? self::resolvePronouns($u['name']),
                     'roles' => $u['roles'],
                     'role_labels' => $u['role_labels'],
                     'branch_key' => $u['branch_key'],
@@ -524,6 +568,7 @@ class EaRosterAndKpiTelemetryService
             $kpi = $this->extractKpiForCrmUser($u, $scorecard, $now);
             $entry = [
                 'name' => $u['name'],
+                'pronouns' => $u['pronouns'] ?? self::resolvePronouns($u['name']),
                 'role' => implode(' + ', $u['role_labels']),
                 'roles' => $u['roles'],
                 'branch' => $u['branch_label'],
@@ -747,12 +792,12 @@ class EaRosterAndKpiTelemetryService
             'legal_team' => [
                 'role' => 'legal_team',
                 'label' => 'Legal Team',
-                'responsibilities' => 'Legal & compliance task completion within deadlines (`/legal-tasks`).',
-                'scoring_formula' => '50/50 average of MTD Completion % + Overdue Compliance % (100% - 25% per overdue; completion is neutral 100% when 0 tasks due).',
-                'pass_rule' => "MTD Completion >= {$legalTarget}% AND 0 overdue tasks.",
+                'responsibilities' => 'Legal & compliance task completion within deadlines (`/legal-tasks`); every open legal task MUST carry a real deadline (undated open tasks trigger `unscheduled_backlog`, never 100% neutral).',
+                'scoring_formula' => '50/50 average of MTD Completion % + Overdue Compliance % (100% - 25% per overdue). Neutral 100% applies ONLY when 0 tasks are due AND 0 open tasks lack deadlines; if 0 due this month but >0 open tasks have deadline=NULL, status is `unscheduled_backlog` (NOT 100% passing).',
+                'pass_rule' => "MTD Completion >= {$legalTarget}%, 0 overdue tasks, AND 0 unscheduled undated open tasks (`pending_without_deadline_count === 0`).",
                 'metrics' => [
-                    ['name' => 'MTD Legal Task Completion', 'target' => ">= {$legalTarget}% of tasks due in month", 'frequency' => 'MTD', 'weight' => '50%', 'pass_rule' => "completion_pct >= {$legalTarget}% (or 0 due)"],
-                    ['name' => 'Overdue Legal Compliance', 'target' => '0 overdue tasks (-25% each)', 'frequency' => 'Continuous', 'weight' => '50%', 'pass_rule' => 'overdue_count === 0'],
+                    ['name' => 'MTD Legal Task Completion', 'target' => ">= {$legalTarget}% of tasks due in month (0 undated backlog)", 'frequency' => 'MTD', 'weight' => '50%', 'pass_rule' => "completion_pct >= {$legalTarget}% and pending_without_deadline_count === 0 (or 0 due & 0 undated)"],
+                    ['name' => 'Overdue Legal Compliance', 'target' => '0 overdue tasks (-25% each) & all open tasks dated', 'frequency' => 'Continuous', 'weight' => '50%', 'pass_rule' => 'overdue_count === 0 and status !== unscheduled_backlog'],
                 ],
             ],
         ];
@@ -814,7 +859,15 @@ class EaRosterAndKpiTelemetryService
         if (in_array('legal_team', $roles, true)) {
             foreach ((array) ($scorecard['legal_team_list'] ?? []) as $row) {
                 if ((int) ($row['user_id'] ?? 0) === $userId) {
-                    return (array) $row;
+                    $legalKpi = (array) $row;
+                    $undated = (int) ($legalKpi['pending_without_deadline_count'] ?? 0);
+                    if ($undated > 0) {
+                        $legalKpi['ea_alert'] = ($legalKpi['status'] ?? '') === 'unscheduled_backlog'
+                            ? "UNSCHEDULED BACKLOG: 0 tasks due this month, but {$undated} open legal task(s) have NO deadline set — DO NOT praise as 100% on track; call out undated legal tasks and set deadlines immediately."
+                            : "ATTENTION: {$undated} open legal task(s) have NO deadline set — assign deadlines immediately.";
+                    }
+
+                    return $legalKpi;
                 }
             }
 
@@ -905,19 +958,21 @@ class EaRosterAndKpiTelemetryService
         $afnanEditorScorecard = app(SocialMediaKpiScoreService::class)->buildEditorScorecard($editorMonth);
 
         $map = [
-            'ahana' => ['name' => 'Ahana', 'role' => 'Salon Manager', 'roles' => ['salon_manager'], 'branch' => 'Old Airport', 'data' => $scorecard['ahana'] ?? []],
-            'rhea' => ['name' => 'Rhea', 'role' => 'Salon Manager', 'roles' => ['salon_manager'], 'branch' => 'Al Wakrah', 'data' => $scorecard['rhea'] ?? []],
-            'zoya' => ['name' => 'Zoya', 'role' => 'Chat Agent', 'roles' => ['agent'], 'branch' => 'Remote', 'data' => $scorecard['zoya'] ?? []],
-            'areeba' => ['name' => 'Areeba', 'role' => 'Chat Agent', 'roles' => ['agent'], 'branch' => 'Remote', 'data' => $scorecard['areeba'] ?? []],
-            'laden' => ['name' => 'Laden', 'role' => 'Sales Coordinator', 'roles' => ['sales_coordinator'], 'branch' => 'Remote', 'data' => $scorecard['laden'] ?? []],
-            'ayan' => ['name' => 'Ayan', 'role' => 'Marketing Specialist', 'roles' => ['marketing_specialist'], 'branch' => 'Remote', 'data' => $scorecard['ayan'] ?? []],
-            'afnan' => ['name' => 'Afnan', 'role' => 'Admin + Social Media Editor', 'roles' => ['admin', 'social_media_editor'], 'branch' => 'Remote', 'data' => $afnanEditorScorecard],
+            'ahana' => ['name' => 'Ahana', 'pronouns' => 'she/her', 'role' => 'Salon Manager', 'roles' => ['salon_manager'], 'branch' => 'Old Airport', 'data' => $scorecard['ahana'] ?? []],
+            'rhea' => ['name' => 'Rhea', 'pronouns' => 'she/her', 'role' => 'Salon Manager', 'roles' => ['salon_manager'], 'branch' => 'Al Wakrah', 'data' => $scorecard['rhea'] ?? []],
+            'zoya' => ['name' => 'Zoya', 'pronouns' => 'she/her', 'role' => 'Chat Agent', 'roles' => ['agent'], 'branch' => 'Remote', 'data' => $scorecard['zoya'] ?? []],
+            'areeba' => ['name' => 'Areeba', 'pronouns' => 'she/her', 'role' => 'Chat Agent', 'roles' => ['agent'], 'branch' => 'Remote', 'data' => $scorecard['areeba'] ?? []],
+            'laden' => ['name' => 'Laden', 'pronouns' => 'he/him', 'role' => 'Sales Coordinator', 'roles' => ['sales_coordinator'], 'branch' => 'Remote', 'data' => $scorecard['laden'] ?? []],
+            'ayan' => ['name' => 'Ayan', 'pronouns' => 'he/him', 'role' => 'Marketing Specialist', 'roles' => ['marketing_specialist'], 'branch' => 'Remote', 'data' => $scorecard['ayan'] ?? []],
+            'shaukat' => ['name' => 'Shaukat', 'pronouns' => 'he/him', 'role' => 'Legal Team', 'roles' => ['legal_team'], 'branch' => 'Remote', 'data' => $scorecard['legal_team_list'][0] ?? []],
+            'afnan' => ['name' => 'Afnan', 'pronouns' => 'he/him', 'role' => 'Admin + Social Media Editor', 'roles' => ['admin', 'social_media_editor'], 'branch' => 'Remote', 'data' => $afnanEditorScorecard],
         ];
 
         foreach ($map as $key => $cfg) {
             if (str_contains($needle, $key) || str_contains(strtolower($cfg['role']), $needle)) {
                 $out = [
                     'name' => $cfg['name'],
+                    'pronouns' => $cfg['pronouns'],
                     'role' => $cfg['role'],
                     'roles' => $cfg['roles'],
                     'branch' => $cfg['branch'],

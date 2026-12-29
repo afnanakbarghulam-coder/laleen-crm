@@ -47,6 +47,7 @@
         read_ops_actions: 'Checking Ops Tracker tasks...',
         read_ea_management_threads: 'Checking EA Management inbox...',
         read_branch_complaints_and_evals: 'Checking branch complaints & evals...',
+        create_ea_management_thread: 'Opening EA Management Inbox thread...',
         create_ops_action_item: 'Updating Ops Tracker...',
     };
 
@@ -144,6 +145,8 @@
             label = 'Checking ' + args.assigned_to + '\'s Ops tasks...';
         } else if (toolName === 'read_ea_management_threads' && args && args.staff_name) {
             label = 'Checking ' + args.staff_name + '\'s EA Inbox...';
+        } else if (toolName === 'create_ea_management_thread' && args && args.staff_name) {
+            label = 'Opening EA Inbox thread for ' + args.staff_name + '...';
         } else if (toolName === 'read_branch_complaints_and_evals' && args && args.branch) {
             if (String(args.branch).toLowerCase().includes('airport')) {
                 label = 'Checking Old Airport complaints & evals...';

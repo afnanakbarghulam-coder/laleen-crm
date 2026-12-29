@@ -509,8 +509,8 @@
         @php
             $filterPills = [
                 'all' => 'All',
+                'escalations' => 'Escalations',
                 'action_required' => 'Action Required',
-                'escalated' => 'Escalated',
                 'awaiting_verification' => 'Awaiting Verification',
                 'resolved' => 'Resolved',
             ];
@@ -518,7 +518,7 @@
         @foreach ($filterPills as $key => $label)
             @php $count = (int) ($statusCounts[$key] ?? 0); @endphp
             <a href="{{ route('ea-management.index', ['status' => $key]) }}"
-               class="eam-filter-pill {{ ($statusFilter ?? 'all') === $key ? 'active' : '' }} {{ in_array($key, ['action_required', 'escalated'], true) && $count > 0 ? 'is-alert' : '' }}">
+               class="eam-filter-pill {{ ($statusFilter ?? 'all') === $key ? 'active' : '' }} {{ in_array($key, ['action_required', 'escalated', 'escalations'], true) && $count > 0 ? 'is-alert' : '' }}">
                 <span>{{ $label }}</span>
                 <span class="eam-filter-count eam-num">{{ $count }}</span>
             </a>
@@ -538,11 +538,12 @@
                     @php
                         $isActive = $activeThread && (int) $activeThread->id === (int) $thread->id;
                         $snippet = $thread->latestMessage?->body ?: '';
+                        $isOverdue = $thread->isOverdue();
                     @endphp
                     <a href="{{ route('ea-management.index', ['status' => $statusFilter, 'thread' => $thread->id]) }}"
-                       class="eam-thread-item {{ $isActive ? 'is-active' : '' }} {{ $thread->status === 'escalated' ? 'is-escalated' : '' }}">
+                       class="eam-thread-item {{ $isActive ? 'is-active' : '' }} {{ ($thread->status === 'escalated' || $isOverdue) ? 'is-escalated' : '' }}">
                         <div class="eam-item-top">
-                            <span class="eam-status is-{{ $thread->status }}">{{ $thread->statusLabel() }}</span>
+                            <span class="eam-status is-{{ $thread->status }}">{{ $thread->statusLabel() }}{{ ($isOverdue && $thread->status !== 'escalated') ? ' · Overdue' : '' }}</span>
                             <span class="eam-cat">{{ $thread->categoryLabel() }}</span>
                         </div>
                         <div class="eam-item-title">{{ $thread->title }}</div>

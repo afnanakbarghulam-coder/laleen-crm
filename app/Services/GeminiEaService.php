@@ -86,7 +86,8 @@ class GeminiEaService
         string $channel = AiEaLog::CHANNEL_DM,
         string $promptSummary = '',
         bool $expectJson = false,
-        int $maxOutputTokens = 1024
+        int $maxOutputTokens = 1024,
+        ?array $responseSchema = null
     ): array {
         $primaryModel = $tier === self::TIER_EXECUTIVE ? $this->briefModel() : $this->fastModel();
         $modelsToTry = $tier === self::TIER_EXECUTIVE
@@ -138,6 +139,9 @@ class GeminiEaService
 
             if ($expectJson) {
                 $payload['generationConfig']['responseMimeType'] = 'application/json';
+                if ($responseSchema !== null) {
+                    $payload['generationConfig']['responseSchema'] = $responseSchema;
+                }
             }
 
             // Keep thinking cost & latency tightly aligned to each model's documented thinkingLevel support:
@@ -542,21 +546,59 @@ SYS;
 {$timeRule}
 
 MEETING / CALL BRIEF EXTRACTION RULES:
-Analyze the {$kind} transcript below under the Leila Hormozi COO Standard and return STRICT JSON:
+Analyze the {$kind} transcript below under the Leila Hormozi COO Standard and return STRICT JSON matching the response schema:
 {
   "summary": "Bottom line first in 2-4 short, crisp sentences: exact outcomes, numbers mentioned, and bottlenecks (plain text, zero corporate fluff, no markdown).",
   "decisions": ["Key decision 1", "Key decision 2"],
   "action_items": [
     {
-      "title": "Concrete action task including exact metric & realistic future deadline",
-      "owner": "Exact team member name from the official roster (Afnan, Ahana, Rhea, Laden, Zoya, Areeba, Ayan)",
+      "title": "Imperative verb + concrete deliverable & exact metric (e.g., 'Follow up with Laden on 48h Google Reviews SLA')",
+      "owner": "Exact team member name from the official roster (Afnan, Ahana, Rhea, Laden, Zoya, Areeba, Ayan, Shaukat)",
+      "deadline": "Realistic future deadline in Asia/Qatar time (e.g., 'Today, 5:00 PM AST' or 'Tomorrow, 10:00 AM AST')",
       "scope": "Old Airport|Al Wakrah|Marketing & Ads|Laleen Rituals|CRM & General",
       "priority": "normal|urgent"
     }
   ]
 }
-Keep action_items focused and concrete (0 to 8 items). Every problem must end with who owns it, exact metric, and a realistic future deadline (never in the past). Never fabricate numbers or mention salaries/PINs.
+STRICT ACTION ITEM RULES:
+- ONLY extract explicitly agreed, concrete operational commitments with an imperative action verb, a specific named owner from the roster, AND a realistic future deadline (never in the past).
+- NEVER extract questions, interrogative sentences, brainstorming, or conversational prompts (e.g., "So, what would you send him...", "Should we...", "Can you check...").
+- NEVER use generic placeholder owners like "Ops Team", "Team", or "Staff".
+- If no concrete commitments with an owner and deadline were agreed on the call, return "action_items": [].
+- Keep action_items focused (0 to 8 items). Never fabricate numbers or mention salaries/PINs.
 SYS;
+
+        $responseSchema = [
+            'type' => 'OBJECT',
+            'properties' => [
+                'summary' => ['type' => 'STRING'],
+                'decisions' => [
+                    'type' => 'ARRAY',
+                    'items' => ['type' => 'STRING'],
+                ],
+                'action_items' => [
+                    'type' => 'ARRAY',
+                    'items' => [
+                        'type' => 'OBJECT',
+                        'properties' => [
+                            'title' => ['type' => 'STRING'],
+                            'owner' => ['type' => 'STRING'],
+                            'deadline' => ['type' => 'STRING'],
+                            'scope' => [
+                                'type' => 'STRING',
+                                'enum' => ['Old Airport', 'Al Wakrah', 'Marketing & Ads', 'Laleen Rituals', 'CRM & General'],
+                            ],
+                            'priority' => [
+                                'type' => 'STRING',
+                                'enum' => ['normal', 'urgent'],
+                            ],
+                        ],
+                        'required' => ['title', 'owner', 'deadline', 'scope', 'priority'],
+                    ],
+                ],
+            ],
+            'required' => ['summary', 'decisions', 'action_items'],
+        ];
 
         $userPrompt = strtoupper($kind) . " TITLE: {$title}\n\nTRANSCRIPT:\n{$joinedTranscript}";
 
@@ -567,28 +609,14 @@ SYS;
             channel: $channel,
             promptSummary: ucfirst($kind) . ' summary: ' . Str::limit($title, 120),
             expectJson: true,
-            maxOutputTokens: 2048
+            maxOutputTokens: 2048,
+            responseSchema: $responseSchema
         );
 
         if ($res['ok']) {
             $decoded = json_decode($res['text'], true);
             if (is_array($decoded) && ! empty($decoded['summary'])) {
-                $cleanActions = [];
-                foreach ((array) ($decoded['action_items'] ?? []) as $item) {
-                    if (! is_array($item)) {
-                        continue;
-                    }
-                    $t = trim((string) ($item['title'] ?? ''));
-                    if ($t === '') {
-                        continue;
-                    }
-                    $cleanActions[] = [
-                        'title' => Str::limit($t, 200, ''),
-                        'owner' => trim((string) ($item['owner'] ?? 'Ops Team')) ?: 'Ops Team',
-                        'scope' => trim((string) ($item['scope'] ?? 'CRM & General')) ?: 'CRM & General',
-                        'priority' => strtolower(trim((string) ($item['priority'] ?? 'normal'))) === 'urgent' ? 'urgent' : 'normal',
-                    ];
-                }
+                $cleanActions = self::sanitizeExtractedActionItems((array) ($decoded['action_items'] ?? []));
 
                 $decisions = array_values(array_filter(array_map(
                     static fn ($d) => trim((string) $d),
@@ -607,33 +635,151 @@ SYS;
             }
         }
 
-        // Deterministic fallback summary when Gemini API is unreachable or unconfigured
+        // Deterministic fallback summary when Gemini API is unreachable or unconfigured.
+        // STRICT RULE: NEVER scrape raw transcript turns or user questions into action_items.
         $turnCount = count($lines);
         $excerpt = implode(' | ', array_slice($lines, 0, 3));
-        $fallbackActions = [];
-        foreach ($lines as $line) {
-            if (preg_match('/\b(follow up|confirm|upload|publish|send|fix|check|assign|resolve|audit|update)\b/i', $line)) {
-                $fallbackActions[] = [
-                    'title' => Str::limit(preg_replace('/^[^:]{1,40}:\s*/', '', $line) ?? $line, 160, ''),
-                    'owner' => 'Ops Team',
-                    'scope' => 'CRM & General',
-                    'priority' => 'normal',
-                ];
-                if (count($fallbackActions) >= 4) {
-                    break;
-                }
-            }
-        }
 
         return [
             'ok' => true,
             'summary' => ucfirst($kind) . " \"{$title}\" captured {$turnCount} transcript turns. Highlights: " . Str::limit($excerpt, 360),
             'decisions' => [],
-            'action_items' => $fallbackActions,
+            'action_items' => [],
             'model_used' => $res['model_used'] ?: 'fallback:deterministic',
             'tokens_in' => $res['tokens_in'],
             'tokens_out' => $res['tokens_out'],
         ];
+    }
+
+    /**
+     * Strictly validate and sanitize extracted post-call/post-meeting action items.
+     *
+     * Rejects:
+     *  - Questions / interrogatives (anything containing `?` or opening with question words even after fillers like "So, what would you...").
+     *  - Non-actionable remarks lacking a concrete operational verb.
+     *  - Missing or generic placeholder owners ("Ops Team", "Team", "Staff", "Unassigned", "TBD").
+     *  - Empty or vague placeholder deadlines ("TBD", "none", "later") whenever a `deadline` key is supplied or `$requireDeadline` is true.
+     *
+     * @param  array<int, mixed>  $rawItems
+     * @return list<array<string, string>>
+     */
+    public static function sanitizeExtractedActionItems(array $rawItems, bool $requireDeadline = false): array
+    {
+        $genericOwners = [
+            '',
+            'ops team',
+            'ops',
+            'team',
+            'staff',
+            'all staff',
+            'someone',
+            'anyone',
+            'everyone',
+            'unassigned',
+            'unknown',
+            'tbd',
+            'n/a',
+            'na',
+            'none',
+            'null',
+            'general',
+            'all',
+            'owner',
+            'manager',
+        ];
+
+        $vagueDeadlines = [
+            '',
+            'tbd',
+            'n/a',
+            'na',
+            'none',
+            'null',
+            'unknown',
+            'unassigned',
+            'later',
+            'soon',
+            'whenever',
+            'asap',
+            'no deadline',
+        ];
+
+        $interrogativePrefixPattern = '/^(?:(?:so|well|wait|hey|ok|okay|um|uh|now|actually|right|btw|by\s+the\s+way|and|but)[,\s]+)*(?:what|why|how|when|where|who|which|whose|should|would|could|can|do|does|did|is|are|was|were|have|has|will\s+you|won\'t\s+you|tell\s+me|let\s+me\s+know\s+(?:what|how|if|when)|i\s+was\s+wondering|wondering\s+if|maybe\s+we)\b/i';
+
+        $actionVerbPattern = '/\b(?:send|follow[\s-]?up|call|contact|message|email|schedule|assign|clear|close|log|update|audit|review|resolve|fix|complete|submit|upload|publish|create|open|draft|prepare|verify|confirm|escalate|rebook|refund|collect|set|add|remove|clean|train|coach|deliver|check|reconcile|renew|file|finalize|approve|launch|pause|stop|notify|remind|share|compile|track|issue|request|respond|reply|chase|recover|redistribute|coordinate|prioritize|enforce|book|post|finish|edit|film|shoot|ping|hold|pull|build|run)\b/i';
+
+        $allowedScopes = ['Old Airport', 'Al Wakrah', 'Marketing & Ads', 'Laleen Rituals', 'CRM & General'];
+
+        $clean = [];
+        $seenTitles = [];
+
+        foreach ($rawItems as $item) {
+            if (! is_array($item)) {
+                continue;
+            }
+
+            $title = trim((string) preg_replace('/\s+/', ' ', (string) ($item['title'] ?? '')));
+            if ($title === '' || mb_strlen($title) < 8) {
+                continue;
+            }
+
+            // 1. Reject any question or interrogative phrasing
+            if (str_contains($title, '?') || preg_match($interrogativePrefixPattern, $title) === 1) {
+                continue;
+            }
+
+            // 2. Require a concrete operational action verb
+            if (preg_match($actionVerbPattern, $title) !== 1) {
+                continue;
+            }
+
+            // 3. Require a specific named owner (never generic "Ops Team" / empty)
+            $owner = trim((string) preg_replace('/\s+/', ' ', (string) ($item['owner'] ?? '')));
+            if (in_array(strtolower($owner), $genericOwners, true)) {
+                continue;
+            }
+
+            // 4. Validate deadline when explicitly provided (strict schema responses) or required
+            $hasDeadlineKey = array_key_exists('deadline', $item);
+            $deadline = $hasDeadlineKey ? trim((string) preg_replace('/\s+/', ' ', (string) ($item['deadline'] ?? ''))) : '';
+            if (($hasDeadlineKey || $requireDeadline) && in_array(strtolower($deadline), $vagueDeadlines, true)) {
+                // Allow if a concrete time/date deadline is already embedded inside the title itself
+                $titleHasDeadline = preg_match('/\b(?:today|tomorrow|tonight|eod|end\s+of\s+day|before\s+\w+|by\s+\w+|within\s+\d+\s*(?:h|hr|hrs|hour|hours|d|day|days)|\d{1,2}(?::\d{2})?\s*(?:am|pm)|ast|monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tue|wed|thu|fri|sat|sun)\b/i', $title) === 1;
+                if (! $titleHasDeadline) {
+                    continue;
+                }
+                $deadline = '';
+            }
+
+            $dedupeKey = strtolower($title);
+            if (isset($seenTitles[$dedupeKey])) {
+                continue;
+            }
+            $seenTitles[$dedupeKey] = true;
+
+            $rawScope = trim((string) ($item['scope'] ?? 'CRM & General'));
+            $scope = in_array($rawScope, $allowedScopes, true) ? $rawScope : 'CRM & General';
+            $priority = strtolower(trim((string) ($item['priority'] ?? 'normal'))) === 'urgent' ? 'urgent' : 'normal';
+
+            $entry = [
+                'title' => Str::limit($title, 200, ''),
+                'owner' => Str::limit($owner, 80, ''),
+                'scope' => $scope,
+                'priority' => $priority,
+            ];
+
+            if ($deadline !== '') {
+                $entry['deadline'] = Str::limit($deadline, 80, '');
+            }
+
+            $clean[] = $entry;
+
+            if (count($clean) >= 8) {
+                break;
+            }
+        }
+
+        return $clean;
     }
 
     /**
@@ -669,11 +815,17 @@ SYS;
             $lines[] = '<b>Action Items (' . count($actionItems) . ')</b>';
             foreach (array_slice($actionItems, 0, 8) as $item) {
                 $t = e((string) ($item['title'] ?? 'Task'));
-                $owner = e((string) ($item['owner'] ?? 'Ops Team'));
+                $owner = e((string) ($item['owner'] ?? 'Assigned Owner'));
                 $scope = e((string) ($item['scope'] ?? 'CRM & General'));
+                $rawDeadline = trim((string) ($item['deadline'] ?? ''));
+                $deadlinePart = ($rawDeadline !== '' && ! str_contains(strtolower((string) ($item['title'] ?? '')), strtolower($rawDeadline)))
+                    ? ' · Due ' . e($rawDeadline)
+                    : '';
                 $urgentTag = (($item['priority'] ?? 'normal') === 'urgent') ? ' 🔥' : '';
-                $opsRef = ! empty($item['ops_task_id']) ? ' <code>[Ops #' . (int) $item['ops_task_id'] . ']</code>' : '';
-                $lines[] = "• {$t}{$urgentTag} — <b>{$owner}</b> ({$scope}){$opsRef}";
+                $opsRef = ! empty($item['thread_id'])
+                    ? ' <code>[Inbox #' . (int) $item['thread_id'] . ']</code>'
+                    : (! empty($item['ops_task_id']) ? ' <code>[Ops #' . (int) $item['ops_task_id'] . ']</code>' : '');
+                $lines[] = "• {$t}{$deadlinePart}{$urgentTag} — <b>{$owner}</b> ({$scope}){$opsRef}";
             }
         }
 

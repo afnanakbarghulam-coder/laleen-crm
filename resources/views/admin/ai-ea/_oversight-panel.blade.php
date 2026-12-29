@@ -2,7 +2,7 @@
     $ovView = $oversightView ?? 'live';
     $ovStatus = $oversightStatusFilter ?? 'all';
     $ovStaff = (int) ($oversightStaffFilter ?? 0);
-    $ovCounts = $liveStatusCounts ?? ['all' => 0, 'escalated' => 0, 'action_required' => 0, 'awaiting_verification' => 0, 'resolved' => 0];
+    $ovCounts = $liveStatusCounts ?? ['all' => 0, 'escalations' => 0, 'escalated' => 0, 'overdue' => 0, 'action_required' => 0, 'awaiting_verification' => 0, 'resolved' => 0];
     $ovLiveThreads = $liveThreads ?? collect();
     $ovActiveLive = $activeLiveThread ?? null;
     $ovStaffOptions = $simulatorStaffOptions ?? [];
@@ -47,6 +47,10 @@
     .ov-mode-pill.active {
         background: rgba(229, 184, 168, 0.18);
         color: #f8efe6;
+    }
+    .ov-mode-pill.is-esc-tab.active {
+        background: rgba(244, 63, 94, 0.20);
+        color: #ffe4e6;
     }
     .ov-mode-pill.is-sim.active {
         background: rgba(245, 158, 11, 0.18);
@@ -171,6 +175,7 @@
     .ov-status.is-escalated { background: rgba(244, 63, 94, 0.20); color: #fda4af; }
     .ov-status.is-awaiting_verification { background: rgba(212, 163, 115, 0.18); color: #f3cfa4; }
     .ov-status.is-resolved { background: rgba(16, 185, 129, 0.15); color: #6ee7b7; }
+    .ov-status.is-overdue { background: rgba(244, 63, 94, 0.16); color: #fda4af; border: 1px solid rgba(244, 63, 94, 0.34); }
 
     .ov-detail {
         display: flex;
@@ -417,15 +422,21 @@
     <div class="ea-flash is-error mb-3">{{ $errors->first() }}</div>
 @endif
 
-{{-- Sub-Mode Navigation: Live Team Inbox vs Admin-Only Role Simulator (Test Mode) --}}
+{{-- Sub-Mode Navigation: Live Team Inbox vs Dedicated Escalations Hub vs Admin-Only Role Simulator (Test Mode) --}}
 <div class="ov-subbar">
     <div class="ov-mode-pills" role="tablist" aria-label="Team Oversight modes">
         <a href="{{ route('command-center.index', ['tab' => 'oversight', 'view' => 'live']) }}"
            class="ov-mode-pill {{ $ovView === 'live' ? 'active' : '' }}">
             <i class="bx bx-group"></i>
             <span>Live Team Inbox</span>
-            @if (($ovCounts['escalated'] ?? 0) > 0)
-                <span class="ov-pill-badge is-ruby ea-num">{{ $ovCounts['escalated'] }} Escalated</span>
+            <span class="ov-pill-badge ea-num" style="background: rgba(255, 255, 255, 0.08); color: #e5d5ce;">{{ (int) ($ovCounts['all'] ?? 0) }}</span>
+        </a>
+        <a href="{{ route('command-center.index', ['tab' => 'oversight', 'view' => 'escalations']) }}"
+           class="ov-mode-pill is-esc-tab {{ $ovView === 'escalations' ? 'active' : '' }}">
+            <i class="bx bx-error-alt"></i>
+            <span>Escalations</span>
+            @if (($ovCounts['escalations'] ?? 0) > 0)
+                <span class="ov-pill-badge is-ruby ea-num">{{ (int) ($ovCounts['escalations'] ?? 0) }}</span>
             @endif
         </a>
         <a href="{{ route('command-center.index', ['tab' => 'oversight', 'view' => 'simulator']) }}"
@@ -436,7 +447,7 @@
         </a>
     </div>
 
-    @if ($ovView === 'live')
+    @if ($ovView === 'live' || $ovView === 'escalations')
         <div class="ov-triggers-row">
             <form action="{{ route('ai-ea.oversight.run-trigger', ['action' => 'morning-brief']) }}" method="POST" class="m-0">
                 @csrf
@@ -460,14 +471,22 @@
     @endif
 </div>
 
-@if ($ovView === 'live')
+@if ($ovView === 'live' || $ovView === 'escalations')
     {{-- ===================================================================== --}}
-    {{-- MODE A: LIVE OWNER TEAM OVERSIGHT INBOX (`is_test = false` ONLY)      --}}
+    {{-- MODE A: LIVE OWNER TEAM OVERSIGHT & ESCALATIONS HUB (`is_test=false`) --}}
     {{-- ===================================================================== --}}
+    @if ($ovView === 'escalations')
+        <div class="ov-esc-strip mb-3" style="border-radius: 12px; border: 1px solid rgba(244, 63, 94, 0.24); border-left: 3px solid #fda4af;">
+            <strong>Escalations &amp; Overdue Hub</strong> &mdash;
+            Showing all formally <strong>escalated</strong> ({{ (int) ($ovCounts['escalated'] ?? 0) }}) and <strong>overdue</strong> ({{ (int) ($ovCounts['overdue'] ?? 0) }}) staff accountability threads in one Owner view.
+        </div>
+    @endif
+
     <div class="ov-filter-row">
         <div class="ov-filter-pills">
             @php
                 $liveFilters = [
+                    'escalations' => ['label' => 'Escalations & Overdue', 'esc' => true],
                     'escalated' => ['label' => 'Escalated', 'esc' => true],
                     'all' => ['label' => 'All Live', 'esc' => false],
                     'action_required' => ['label' => 'Action Required', 'esc' => false],
@@ -476,8 +495,13 @@
                 ];
             @endphp
             @foreach ($liveFilters as $fKey => $fMeta)
-                <a href="{{ route('command-center.index', array_filter(['tab' => 'oversight', 'view' => 'live', 'status' => $fKey, 'staff_id' => $ovStaff ?: null])) }}"
-                   class="ov-fpill {{ $ovStatus === $fKey ? 'active' : '' }} {{ $fMeta['esc'] ? 'is-esc' : '' }}">
+                @php
+                    $pillView = $fKey === 'escalations' ? 'escalations' : 'live';
+                    $isActiveFilter = ($fKey === 'escalations' && ($ovView === 'escalations' || $ovStatus === 'escalations'))
+                        || ($fKey !== 'escalations' && $ovView !== 'escalations' && $ovStatus === $fKey);
+                @endphp
+                <a href="{{ route('command-center.index', array_filter(['tab' => 'oversight', 'view' => $pillView, 'status' => $fKey, 'staff_id' => $ovStaff ?: null])) }}"
+                   class="ov-fpill {{ $isActiveFilter ? 'active' : '' }} {{ $fMeta['esc'] ? 'is-esc' : '' }}">
                     <span>{{ $fMeta['label'] }}</span>
                     <span class="ea-num" style="opacity: 0.85;">{{ (int) ($ovCounts[$fKey] ?? 0) }}</span>
                 </a>
@@ -486,7 +510,7 @@
 
         <form action="{{ route('command-center.index') }}" method="GET" class="m-0 d-flex align-items-center gap-2">
             <input type="hidden" name="tab" value="oversight">
-            <input type="hidden" name="view" value="live">
+            <input type="hidden" name="view" value="{{ $ovView }}">
             <input type="hidden" name="status" value="{{ $ovStatus }}">
             <select name="staff_id" onchange="this.form.submit()" class="form-select form-select-sm ea-p2-input ea-p2-select" style="min-width: 210px;">
                 <option value="">All Staff Members</option>
@@ -504,14 +528,22 @@
         <div class="ov-col-list">
             <div class="ov-col-scroll">
                 @forelse ($ovLiveThreads as $lt)
-                    @php $isSel = $ovActiveLive && (int) $ovActiveLive->id === (int) $lt->id; @endphp
-                    <a href="{{ route('command-center.index', array_filter(['tab' => 'oversight', 'view' => 'live', 'status' => $ovStatus, 'staff_id' => $ovStaff ?: null, 'thread' => $lt->id])) }}"
-                       class="ov-thread-row {{ $isSel ? 'is-active' : '' }} {{ $lt->status === 'escalated' ? 'is-escalated' : '' }}">
+                    @php
+                        $isSel = $ovActiveLive && (int) $ovActiveLive->id === (int) $lt->id;
+                        $isLtOverdue = $lt->isOverdue();
+                    @endphp
+                    <a href="{{ route('command-center.index', array_filter(['tab' => 'oversight', 'view' => $ovView, 'status' => $ovStatus, 'staff_id' => $ovStaff ?: null, 'thread' => $lt->id])) }}"
+                       class="ov-thread-row {{ $isSel ? 'is-active' : '' }} {{ ($lt->status === 'escalated' || $isLtOverdue) ? 'is-escalated' : '' }}">
                         <div class="d-flex align-items-center justify-content-between gap-2 mb-1">
                             <span style="font-size: 0.78rem; font-weight: 700; color: #e5b8a8;">
                                 {{ $lt->staffUser?->name ?? 'Staff' }}
                             </span>
-                            <span class="ov-status is-{{ $lt->status }}">{{ $lt->statusLabel() }}</span>
+                            <div class="d-flex align-items-center gap-1">
+                                @if ($isLtOverdue && $lt->status !== 'escalated')
+                                    <span class="ov-status is-overdue">Overdue</span>
+                                @endif
+                                <span class="ov-status is-{{ $lt->status }}">{{ $lt->statusLabel() }}</span>
+                            </div>
                         </div>
                         <div style="font-size: 0.82rem; font-weight: 600; color: #f8efe6; line-height: 1.35;">
                             {{ $lt->title }}

@@ -305,9 +305,20 @@ class EaManagementChatService
                 ->whereNotNull('deadline')
                 ->whereDate('deadline', '<', $todayStr)
                 ->count();
+            $undatedLegal = LegalTask::query()
+                ->where('status', '!=', LegalTask::STATUS_COMPLETED)
+                ->whereNull('deadline')
+                ->count();
+            $dueThisMonthLegal = LegalTask::query()
+                ->whereNotNull('deadline')
+                ->whereDate('deadline', '>=', $monthStart->toDateString())
+                ->whereDate('deadline', '<=', $monthEnd->toDateString())
+                ->count();
             $metrics['legal'] = [
                 'open_tasks' => $openLegal,
                 'overdue_tasks' => $overdueLegal,
+                'pending_without_deadline_count' => $undatedLegal,
+                'status' => ($dueThisMonthLegal === 0 && $undatedLegal > 0) ? 'unscheduled_backlog' : ($overdueLegal > 0 ? 'needs_attention' : 'on_track'),
             ];
         }
 

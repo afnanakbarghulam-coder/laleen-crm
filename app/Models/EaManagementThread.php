@@ -125,6 +125,32 @@ class EaManagementThread extends Model
         return $query->whereIn('status', [self::STATUS_ACTION_REQUIRED, self::STATUS_ESCALATED]);
     }
 
+    /**
+     * All threads that are formally escalated OR still unresolved past their `due_at` deadline.
+     */
+    public function scopeEscalatedOrOverdue(Builder $query): Builder
+    {
+        $now = now();
+
+        return $query->where(function (Builder $q) use ($now) {
+            $q->where('status', self::STATUS_ESCALATED)
+                ->orWhere(function (Builder $sub) use ($now) {
+                    $sub->where('status', '!=', self::STATUS_RESOLVED)
+                        ->whereNotNull('due_at')
+                        ->where('due_at', '<=', $now);
+                });
+        });
+    }
+
+    public function isOverdue(): bool
+    {
+        if ($this->status === self::STATUS_RESOLVED || ! $this->due_at) {
+            return false;
+        }
+
+        return $this->due_at->lte(now());
+    }
+
     public function scopeInboxOrdered(Builder $query): Builder
     {
         return $query

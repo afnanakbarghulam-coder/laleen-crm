@@ -2671,11 +2671,24 @@ class StaffKpiScorecardService
             }
         }
 
-        $completionIsNeutral = ($periodTotalCount === 0);
+        $pendingWithoutDeadlineTasks = $scopedTasks->filter(function (LegalTask $task): bool {
+            return $task->status !== LegalTask::STATUS_COMPLETED && $task->deadline === null;
+        })->values();
+        $pendingWithoutDeadlineCount = $pendingWithoutDeadlineTasks->count();
+        $undatedTaskTitles = $pendingWithoutDeadlineTasks
+            ->take(5)
+            ->map(fn (LegalTask $t) => trim((string) ($t->nature_of_work ?: $t->title ?: "Legal Task #{$t->id}")))
+            ->values()
+            ->all();
+
+        $hasUnscheduledBacklog = ($periodTotalCount === 0 && $pendingWithoutDeadlineCount > 0);
+        $completionIsNeutral = ($periodTotalCount === 0 && $pendingWithoutDeadlineCount === 0);
         $completionPct = $completionIsNeutral
             ? 100.0
-            : round(($periodCompletedCount / $periodTotalCount) * 100, 1);
-        $completionPassing = $completionIsNeutral || ($completionPct >= self::LEGAL_COMPLETION_TARGET_PCT);
+            : ($hasUnscheduledBacklog
+                ? 0.0
+                : round(($periodCompletedCount / $periodTotalCount) * 100, 1));
+        $completionPassing = $completionIsNeutral || (! $hasUnscheduledBacklog && $completionPct >= self::LEGAL_COMPLETION_TARGET_PCT);
 
         // KPI 2: Overdue & Active Legal Compliance
         $overdueCount = $scopedTasks->filter(function (LegalTask $task) use ($asOfDateStr): bool {
@@ -2701,6 +2714,19 @@ class StaffKpiScorecardService
             ? $compliancePct
             : round(($completionPct + $compliancePct) / 2, 1);
 
+        $legalStatus = $hasUnscheduledBacklog
+            ? 'unscheduled_backlog'
+            : ($completionIsNeutral && $overdueCount === 0
+                ? 'neutral'
+                : ($passingCount === $totalKpis ? 'on_track' : 'needs_attention'));
+
+        $legalStatusLabel = match ($legalStatus) {
+            'unscheduled_backlog' => "Unscheduled Backlog ({$pendingWithoutDeadlineCount} open task" . ($pendingWithoutDeadlineCount === 1 ? '' : 's') . ' missing deadlines)',
+            'neutral' => 'No Tasks Due',
+            'on_track' => 'On Track',
+            default => 'Needs Attention',
+        };
+
         $displayName = trim((string) $user->name) ?: 'Legal Team';
 
         return [
@@ -2709,6 +2735,8 @@ class StaffKpiScorecardService
             'name' => $displayName,
             'initials' => $this->initialsFor($displayName),
             'role' => 'Legal Team',
+            'status' => $legalStatus,
+            'status_label' => $legalStatusLabel,
             'period_total_count' => $periodTotalCount,
             'period_completed_count' => $periodCompletedCount,
             'completed_on_time_count' => $completedOnTimeCount,
@@ -2719,6 +2747,8 @@ class StaffKpiScorecardService
             'overdue_count' => $overdueCount,
             'open_count' => $openCount,
             'in_progress_count' => $inProgressCount,
+            'pending_without_deadline_count' => $pendingWithoutDeadlineCount,
+            'undated_task_titles' => $undatedTaskTitles,
             'completed_mtd_count' => $completedMtdCount,
             'compliance_pct' => $compliancePct,
             'compliance_passing' => $compliancePassing,
@@ -4167,6 +4197,8 @@ class StaffKpiScorecardService
         $overdue = (int) ($legal['overdue_count'] ?? 0);
         $openCount = (int) ($legal['open_count'] ?? 0);
         $inProgressCount = (int) ($legal['in_progress_count'] ?? 0);
+        $undatedCount = (int) ($legal['pending_without_deadline_count'] ?? 0);
+        $isUnscheduledBacklog = (($legal['status'] ?? '') === 'unscheduled_backlog') || ($periodTotal === 0 && $undatedCount > 0);
         $completedMtdCount = (int) ($legal['completed_mtd_count'] ?? 0);
         $compliancePct = (float) ($legal['compliance_pct'] ?? 100.0);
         $compliancePass = !empty($legal['compliance_passing']);
@@ -4187,9 +4219,11 @@ class StaffKpiScorecardService
             'overall_pct' => $overallPct,
             'passing_count' => $passing,
             'total_kpis' => $total,
-            'overall_badge' => number_format($overallPct, 1) . "% Overall ({$passing}/{$total} Passing)",
-            'orb_class' => self::healthOrbClass($overallPct),
-            'tag_class' => $passing === $total ? 'tag-pass' : 'tag-champagne',
+            'overall_badge' => $isUnscheduledBacklog
+                ? "Unscheduled Backlog ({$undatedCount} Undated)"
+                : (number_format($overallPct, 1) . "% Overall ({$passing}/{$total} Passing)"),
+            'orb_class' => $isUnscheduledBacklog ? 'orb-amber' : self::healthOrbClass($overallPct),
+            'tag_class' => ($passing === $total && ! $isUnscheduledBacklog) ? 'tag-pass' : 'tag-champagne',
             'columns' => 2,
             'action_label' => $legalUrl ? 'Open Legal Tasks' : null,
             'action_url' => $legalUrl,
@@ -4197,31 +4231,38 @@ class StaffKpiScorecardService
                 [
                     'owner_key' => $ownerKey,
                     'icon' => 'tasks',
-                    'orb_class' => $isNeutral ? 'orb-champagne' : ($completionPass ? 'orb-emerald' : 'orb-amber'),
+                    'orb_class' => $isUnscheduledBacklog ? 'orb-amber' : ($isNeutral ? 'orb-champagne' : ($completionPass ? 'orb-emerald' : 'orb-amber')),
                     'tag_label' => 'LEGAL TASKS',
-                    'tag_class' => $completionPass ? 'tag-pass' : 'tag-champagne',
+                    'tag_class' => ($completionPass && ! $isUnscheduledBacklog) ? 'tag-pass' : 'tag-champagne',
                     'tag_url' => $legalUrl,
                     'tag_title' => 'Open Legal Tasks',
                     'label' => 'MTD Legal Task Completion',
-                    'subnote' => $isNeutral
-                        ? 'No tasks due in ' . $ctx['month_label']
-                        : number_format($completionPct, 1) . '% attainment • ' . $ctx['month_label'],
-                    'hero_main' => (string) $periodCompleted,
-                    'hero_unit' => "/ {$periodTotal}",
-                    'delta_segments' => $isNeutral
+                    'subnote' => $isUnscheduledBacklog
+                        ? "{$undatedCount} open legal " . Str::plural('task', $undatedCount) . ' missing deadlines'
+                        : ($isNeutral
+                            ? 'No tasks due in ' . $ctx['month_label']
+                            : number_format($completionPct, 1) . '% attainment • ' . $ctx['month_label']),
+                    'hero_main' => $isUnscheduledBacklog ? (string) $undatedCount : (string) $periodCompleted,
+                    'hero_unit' => $isUnscheduledBacklog ? 'Undated' : "/ {$periodTotal}",
+                    'delta_segments' => $isUnscheduledBacklog
                         ? [
-                            ['text' => 'No tasks due', 'class' => 'hl-emerald'],
-                            ['text' => ' • 0 completed on time · 0 completed late'],
+                            ['text' => 'Unscheduled Backlog', 'class' => 'hl-champagne'],
+                            ['text' => " • {$undatedCount} open without deadlines (assign deadlines to score MTD)"],
                         ]
-                        : [
-                            ['text' => "{$onTime} completed on time", 'class' => 'hl-emerald'],
-                            ['text' => ' · '],
-                            ['text' => "{$late} completed late", 'class' => $late > 0 ? 'hl-ruby' : 'hl-emerald'],
-                        ],
-                    'bar_pct' => $isNeutral ? 100.0 : min(100.0, max(4.0, $completionPct)),
-                    'bar_class' => $completionPass ? 'fill-emerald' : 'fill-champagne',
+                        : ($isNeutral
+                            ? [
+                                ['text' => 'No tasks due', 'class' => 'hl-emerald'],
+                                ['text' => ' • 0 completed on time · 0 completed late'],
+                            ]
+                            : [
+                                ['text' => "{$onTime} completed on time", 'class' => 'hl-emerald'],
+                                ['text' => ' · '],
+                                ['text' => "{$late} completed late", 'class' => $late > 0 ? 'hl-ruby' : 'hl-emerald'],
+                            ]),
+                    'bar_pct' => $isUnscheduledBacklog ? 12.0 : ($isNeutral ? 100.0 : min(100.0, max(4.0, $completionPct))),
+                    'bar_class' => ($completionPass && ! $isUnscheduledBacklog) ? 'fill-emerald' : 'fill-champagne',
                     'scale_left' => '0%',
-                    'scale_right' => $isNeutral ? 'No tasks due' : '100%',
+                    'scale_right' => $isUnscheduledBacklog ? 'Deadlines Required' : ($isNeutral ? 'No tasks due' : '100%'),
                 ],
                 [
                     'owner_key' => $ownerKey,
@@ -4236,9 +4277,11 @@ class StaffKpiScorecardService
                     'hero_unit' => 'Overdue',
                     'delta_segments' => [
                         $compliancePass
-                            ? ['text' => '100% — On Track', 'class' => 'hl-emerald']
+                            ? ($isUnscheduledBacklog
+                                ? ['text' => "{$undatedCount} Missing Deadlines", 'class' => 'hl-champagne']
+                                : ['text' => '100% — On Track', 'class' => 'hl-emerald'])
                             : ['text' => number_format($compliancePct, 0) . '% Compliance', 'class' => $compliancePct >= 50.0 ? 'hl-champagne' : 'hl-ruby'],
-                        ['text' => " • {$openCount} Open · {$inProgressCount} In Progress · {$completedMtdCount} Completed MTD"],
+                        ['text' => " • {$openCount} Open · {$inProgressCount} In Progress · {$completedMtdCount} Completed MTD" . ($undatedCount > 0 && ! $isUnscheduledBacklog ? " · {$undatedCount} Undated" : '')],
                     ],
                     'bar_pct' => $compliancePass ? 100.0 : max(6.0, $compliancePct),
                     'bar_class' => $compliancePass ? 'fill-emerald' : ($compliancePct >= 50.0 ? 'fill-champagne' : 'fill-ruby'),

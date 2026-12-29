@@ -87,7 +87,7 @@ class CommandCenterController extends Controller
     {
         $hasTables = Schema::hasTable('ea_management_threads') && Schema::hasTable('ea_management_messages');
         $escalatedCount = $hasTables
-            ? EaManagementThread::query()->production()->where('status', EaManagementThread::STATUS_ESCALATED)->count()
+            ? EaManagementThread::query()->production()->escalatedOrOverdue()->count()
             : 0;
 
         if (! $isActiveTab || ! $hasTables) {
@@ -96,8 +96,11 @@ class CommandCenterController extends Controller
             ];
         }
 
-        $oversightView = strtolower(trim((string) $request->query('view', 'live'))) === 'simulator' ? 'simulator' : 'live';
-        $statusFilter = strtolower(trim((string) $request->query('status', 'all')));
+        $rawView = strtolower(trim((string) $request->query('view', 'live')));
+        $oversightView = in_array($rawView, ['live', 'escalations', 'simulator'], true) ? $rawView : 'live';
+        $statusFilter = $oversightView === 'escalations'
+            ? 'escalations'
+            : strtolower(trim((string) $request->query('status', 'all')));
         $staffFilter = (int) $request->query('staff_id', 0);
 
         $rosterService = app(EaRosterAndKpiTelemetryService::class);
@@ -116,10 +119,21 @@ class CommandCenterController extends Controller
         }
 
         // Live production threads
-        $allLive = EaManagementThread::query()->production()->get(['id', 'status']);
+        $nowUtc = now();
+        $allLive = EaManagementThread::query()->production()->get(['id', 'status', 'due_at']);
+        $escalationsCombinedCount = $allLive->filter(function (EaManagementThread $t) use ($nowUtc): bool {
+            return $t->status === EaManagementThread::STATUS_ESCALATED
+                || ($t->status !== EaManagementThread::STATUS_RESOLVED && $t->due_at !== null && $t->due_at->lte($nowUtc));
+        })->count();
+        $overdueOnlyCount = $allLive->filter(function (EaManagementThread $t) use ($nowUtc): bool {
+            return $t->status !== EaManagementThread::STATUS_RESOLVED && $t->due_at !== null && $t->due_at->lte($nowUtc);
+        })->count();
+
         $liveStatusCounts = [
             'all' => $allLive->count(),
+            'escalations' => $escalationsCombinedCount,
             'escalated' => $allLive->where('status', EaManagementThread::STATUS_ESCALATED)->count(),
+            'overdue' => $overdueOnlyCount,
             'action_required' => $allLive->where('status', EaManagementThread::STATUS_ACTION_REQUIRED)->count(),
             'awaiting_verification' => $allLive->where('status', EaManagementThread::STATUS_AWAITING_VERIFICATION)->count(),
             'resolved' => $allLive->where('status', EaManagementThread::STATUS_RESOLVED)->count(),
@@ -127,16 +141,24 @@ class CommandCenterController extends Controller
 
         $liveQuery = EaManagementThread::query()
             ->production()
-            ->with(['staffUser:id,name,role,additional_roles', 'latestMessage', 'relatedTask:id,title,is_completed'])
-            ->inboxOrdered();
+            ->with(['staffUser:id,name,role,additional_roles', 'latestMessage', 'relatedTask:id,title,is_completed']);
 
-        if (in_array($statusFilter, [
-            EaManagementThread::STATUS_ESCALATED,
-            EaManagementThread::STATUS_ACTION_REQUIRED,
-            EaManagementThread::STATUS_AWAITING_VERIFICATION,
-            EaManagementThread::STATUS_RESOLVED,
-        ], true)) {
-            $liveQuery->where('status', $statusFilter);
+        if ($oversightView === 'escalations' || $statusFilter === 'escalations') {
+            $liveQuery
+                ->escalatedOrOverdue()
+                ->orderByRaw("CASE status WHEN 'escalated' THEN 0 ELSE 1 END ASC")
+                ->orderBy('due_at')
+                ->orderByDesc('updated_at');
+        } else {
+            $liveQuery->inboxOrdered();
+            if (in_array($statusFilter, [
+                EaManagementThread::STATUS_ESCALATED,
+                EaManagementThread::STATUS_ACTION_REQUIRED,
+                EaManagementThread::STATUS_AWAITING_VERIFICATION,
+                EaManagementThread::STATUS_RESOLVED,
+            ], true)) {
+                $liveQuery->where('status', $statusFilter);
+            }
         }
 
         if ($staffFilter > 0) {

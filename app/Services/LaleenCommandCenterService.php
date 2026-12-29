@@ -28,6 +28,7 @@ use App\Models\Staff;
 use App\Models\StaffComplaint;
 use App\Models\StaffNotice;
 use App\Services\Ea\CrmOperationalBible;
+use App\Services\Ea\EaManagementThreadCreator;
 use App\Services\Ea\EaRosterAndKpiTelemetryService;
 use App\Services\Ea\OpsTaskCreator;
 use App\Services\OpsAuditService;
@@ -53,6 +54,7 @@ class LaleenCommandCenterService
         'read_revenue_and_bookings' => 'Revenue & Bookings',
         'read_leads_and_money_brief' => 'Leads & Follow-Ups',
         'read_ops_actions' => 'Pending Ops Actions',
+        'create_ea_management_thread' => 'Open EA Management Thread',
         'create_ops_task' => 'Create Ops Task',
         'read_retention_radar' => 'Retention Radar',
         'read_staff_upsells_and_evaluations' => 'Staff Upsells & Evaluations',
@@ -407,6 +409,14 @@ class LaleenCommandCenterService
             ),
             'read_leads_and_money_brief' => $this->read_leads_and_money_brief(),
             'read_ops_actions' => $this->read_ops_actions(),
+            'create_ea_management_thread' => $this->create_ea_management_thread(
+                (string) ($args['staff_name'] ?? ($args['owner'] ?? ($args['assigned_to'] ?? ''))),
+                (string) ($args['title'] ?? ''),
+                (string) ($args['directive'] ?? ($args['notes'] ?? '')),
+                (string) ($args['deadline'] ?? ''),
+                (string) ($args['category'] ?? 'ops_task'),
+                (string) ($args['priority'] ?? 'high')
+            ),
             'create_ops_task' => $this->create_ops_task(
                 (string) ($args['title'] ?? ''),
                 (string) ($args['owner'] ?? ($args['assigned_to'] ?? '')),
@@ -444,6 +454,38 @@ class LaleenCommandCenterService
         };
 
         return $this->scrubSensitiveStaffData($raw);
+    }
+
+    /**
+     * PRIMARY ACCOUNTABILITY WRITE TOOL: Open a tracked deliverable/deadline thread directly inside
+     * the staff member's CRM `EA Management` Inbox (`ea_management_threads`), retiring duplicate
+     * legacy Ops Tracker creation for EA-managed deliverables.
+     */
+    public function create_ea_management_thread(
+        string $staffName,
+        string $title,
+        string $directive = '',
+        string $deadline = '',
+        string $category = 'ops_task',
+        string $priority = 'high'
+    ): array {
+        $result = app(EaManagementThreadCreator::class)->create(
+            staffName: $staffName,
+            title: $title,
+            directive: $directive,
+            deadlineRaw: $deadline,
+            categoryRaw: $category,
+            priorityRaw: $priority,
+            sourceLabel: 'CRM Assistant Chat',
+            modelUsed: 'crm-chat:create_ea_management_thread'
+        );
+
+        if (! empty($result['ok'])) {
+            $this->safeCacheForget('cc_live_telemetry_snapshot');
+            $this->safeCacheForget('cc_live_telemetry_fingerprint');
+        }
+
+        return $result;
     }
 
     /**
@@ -1946,16 +1988,26 @@ class LaleenCommandCenterService
 
         // 5. LEGAL & COMPLIANCE TASKS
         if ($includeAll || $scopeKey === 'legal') {
-            $openLegalTasks = LegalTask::query()
-                ->where('status', '!=', 'completed')
+            $openLegalQuery = LegalTask::query()->where('status', '!=', 'completed');
+            $openLegalCount = (clone $openLegalQuery)->count();
+            $undatedLegalCount = (clone $openLegalQuery)->whereNull('deadline')->count();
+            $dueThisMonthLegalCount = LegalTask::query()
+                ->whereNotNull('deadline')
+                ->whereBetween('deadline', [now('Asia/Qatar')->startOfMonth()->toDateString(), now('Asia/Qatar')->endOfMonth()->toDateString()])
+                ->count();
+            $openLegalTasks = (clone $openLegalQuery)
+                ->orderByRaw('CASE WHEN deadline IS NULL THEN 1 ELSE 0 END ASC')
                 ->orderBy('deadline')
-                ->limit(5)
-                ->get(['id', 'title', 'deadline', 'status', 'person_responsible']);
+                ->limit(8)
+                ->get(['id', 'nature_of_work', 'title', 'deadline', 'status', 'person_responsible']);
 
             $result['legal_tasks'] = [
-                'open_tasks_count' => LegalTask::where('status', '!=', 'completed')->count(),
+                'status' => ($dueThisMonthLegalCount === 0 && $undatedLegalCount > 0) ? 'unscheduled_backlog' : ($openLegalCount > 0 ? 'active' : 'neutral'),
+                'open_tasks_count' => $openLegalCount,
+                'due_this_month_count' => $dueThisMonthLegalCount,
+                'pending_without_deadline_count' => $undatedLegalCount,
                 'upcoming_tasks' => $openLegalTasks->map(fn (LegalTask $t) => [
-                    'title' => $t->title,
+                    'title' => $t->nature_of_work ?: $t->title,
                     'deadline' => $t->deadline ? Carbon::parse($t->deadline)->format('d M Y') : null,
                     'status' => $t->status,
                     'person_responsible' => $t->person_responsible,
@@ -1988,9 +2040,9 @@ class LaleenCommandCenterService
 IN-CRM COMMAND CENTER CHAT RULES:
 - Apply our Warm, Human, Leila Hormozi COO Standard in every reply: bottom line first, then clean scannable bullets with **bold** numbers, then the bottleneck—ending operational problems with Owner + Exact Metric + realistic future Deadline (never a past clock time).
 - Keep replies warm, candid, and human (firm on standards, kind to people). NEVER sound stiff, bureaucratic, or quote internal policy/rules (avoid "per protocol", "per policy", or "as an AI").
-- If a metric isn't available in live telemetry/tools yet, speak naturally like a trusted human COO—for example: "I don't have live access to that yet, and I won't promise a manual pull I can't automate—here's what I can see right now..."—and offer to log an Ops Tracker task for the right owner.
+- If a metric isn't available in live telemetry/tools yet, speak naturally like a trusted human COO—for example: "I don't have live access to that yet, and I won't promise a manual pull I can't automate—here's what I can see right now..."—and offer to open a tracked EA Management Inbox thread for the right owner.
 - Always ground numbers in the live salon telemetry below—cite exact QAR amounts, Content Calendar Execution to Date % & Overdue counts, branch comparisons (Old Airport / Ahana vs. Al Wakrah / Rhea), and named leads, clients, ops items, or stylists.
-- Ops Tracker Task Creation (`create_ops_task`): You have live write access to log real Ops Tracker tasks via the `create_ops_task` tool (all other CRM modules remain read-only). Whenever Afnan asks you to create, log, or assign a task/action item, ALWAYS call `create_ops_task` first and quote the exact numeric `task_id` returned (e.g., `Ops Task #42`). NEVER output a blank, guessed, or placeholder task ID like `Ops Task ID #` or `#`.
+- Single Accountability Hub (`create_ea_management_thread`): The CRM `EA Management` Inbox (`ea_management_threads`) is our single system of record for BOTH daily staff accountability/deliverables AND formal escalations. Whenever Afnan asks you to assign a task, follow-up, or deadline to a staff member (Laden, Ahana, Rhea, Zoya, Areeba, Ayan, or Shaukat), call `create_ea_management_thread` FIRST and quote the exact numeric `thread_id` returned (e.g., `EA Inbox Thread #42`). Only call legacy `create_ops_task` if Afnan explicitly asks to log in the legacy Ops Tracker. NEVER output a blank, guessed, or placeholder ID like `Ops Task ID #` or `Thread #`.
 
 {$depthInstruction}
 
@@ -2028,8 +2080,24 @@ PROMPT;
                 'description' => 'Read pending and overdue Ops Tracker action items, priority levels, due timestamps, and assigned staff.',
             ],
             [
+                'name' => 'create_ea_management_thread',
+                'description' => 'PRIMARY ACCOUNTABILITY TOOL: Open a tracked deliverable/deadline thread directly inside the staff member\'s CRM EA Management Inbox (`ea_management_threads`) with a realistic future Asia/Qatar `due_at`. Use this as the single hub for assigning tasks, follow-ups, and deadlines to Laden, Ahana, Rhea, Zoya, Areeba, Ayan, or Shaukat.',
+                'parameters' => [
+                    'type' => 'OBJECT',
+                    'properties' => [
+                        'staff_name' => ['type' => 'STRING', 'description' => 'Assigned team member from the official roster: Ahana, Rhea, Laden, Zoya, Areeba, Ayan, Shaukat, or Afnan.'],
+                        'title' => ['type' => 'STRING', 'description' => 'Clear, actionable deliverable title with exact metric (max 195 chars).'],
+                        'directive' => ['type' => 'STRING', 'description' => 'Concrete COO directive posted as the opening EA message in the staff member\'s inbox.'],
+                        'deadline' => ['type' => 'STRING', 'description' => 'Future deadline in Asia/Qatar time (e.g., "Today, 5:00 PM AST", "Tomorrow, 10:00 AM AST", "24h"). NEVER a time in the past.'],
+                        'category' => ['type' => 'STRING', 'description' => 'ops_task, sla_breach, pos_audit, lead_backlog, kpi_review, or blocker (default ops_task).'],
+                        'priority' => ['type' => 'STRING', 'description' => 'normal, high, or critical (default high).'],
+                    ],
+                    'required' => ['staff_name', 'title', 'deadline'],
+                ],
+            ],
+            [
                 'name' => 'create_ops_task',
-                'description' => 'Create a real action item in the Laleen-CRM Ops Tracker when Afnan asks to log, create, or assign a task. Returns the real numeric task_id and confirmed future AST due time.',
+                'description' => 'Legacy Ops Tracker tool: Create an item in the legacy Ops Tracker only if Afnan explicitly asks for Ops Tracker instead of the CRM EA Management Inbox. Returns the real numeric task_id and confirmed future AST due time.',
                 'parameters' => [
                     'type' => 'OBJECT',
                     'properties' => [
@@ -2162,8 +2230,9 @@ PROMPT;
         $needsDirectoryLookupTool = (bool) preg_match('/(?:\+?\d{5,}|search|lookup|find\s+client|find\s+customer|staff\s+[a-z]+)/i', $prompt);
         $maxHops = $mode === 'deep' ? 4 : 3;
         $createdTaskIds = [];
+        $createdThreadIds = [];
 
-        $allowedProdTools = ['create_ops_task', 'read_team_roster_and_kpis'];
+        $allowedProdTools = ['create_ea_management_thread', 'create_ops_task', 'read_team_roster_and_kpis'];
         if ($needsDirectoryLookupTool) {
             $allowedProdTools[] = 'lookup_client_or_staff';
         }
@@ -2304,7 +2373,7 @@ PROMPT;
             }
 
             if (empty($functionCalls)) {
-                return $this->sanitizeBrokenTaskPlaceholders(trim(implode("\n\n", $textFragments)), $createdTaskIds);
+                return $this->sanitizeBrokenTaskPlaceholders(trim(implode("\n\n", $textFragments)), $createdTaskIds, $createdThreadIds);
             }
 
             // Preserve empty `functionCall.args` as a JSON object (`{}`) rather than a PHP empty list (`[]`),
@@ -2335,6 +2404,9 @@ PROMPT;
                 if ($fnName === 'create_ops_task' && ! empty($toolOutput['task_id'])) {
                     $createdTaskIds[] = (int) $toolOutput['task_id'];
                 }
+                if ($fnName === 'create_ea_management_thread' && ! empty($toolOutput['thread_id'])) {
+                    $createdThreadIds[] = (int) $toolOutput['thread_id'];
+                }
 
                 $responseParts[] = [
                     'functionResponse' => [
@@ -2356,21 +2428,19 @@ PROMPT;
     }
 
     /**
-     * Guard against any dangling placeholder like "Ops Task ID #" without digits.
-     * If `create_ops_task` created real task IDs during this turn, fills in the real ID;
-     * otherwise removes the broken `#` placeholder cleanly.
+     * Guard against any dangling placeholder like "Ops Task ID #" or "EA Inbox Thread #" without digits.
      *
      * @param  list<int>  $createdTaskIds
+     * @param  list<int>  $createdThreadIds
      */
-    public function sanitizeBrokenTaskPlaceholders(string $reply, array $createdTaskIds = []): string
+    public function sanitizeBrokenTaskPlaceholders(string $reply, array $createdTaskIds = [], array $createdThreadIds = []): string
     {
         if ($reply === '') {
             return '';
         }
 
         $idx = 0;
-
-        return (string) preg_replace_callback(
+        $cleaned = (string) preg_replace_callback(
             '/\b(Ops\s+Task(?:\s+ID)?)\s*#(?!\d)/i',
             static function (array $m) use ($createdTaskIds, &$idx): string {
                 if (isset($createdTaskIds[$idx])) {
@@ -2382,6 +2452,22 @@ PROMPT;
                 return 'Ops Task';
             },
             $reply
+        );
+
+        $tIdx = 0;
+
+        return (string) preg_replace_callback(
+            '/\b((?:EA\s+(?:Management|Inbox)\s+)?Thread(?:\s+ID)?)\s*#(?!\d)/i',
+            static function (array $m) use ($createdThreadIds, &$tIdx): string {
+                if (isset($createdThreadIds[$tIdx])) {
+                    $realId = $createdThreadIds[$tIdx++];
+
+                    return 'EA Inbox Thread #' . $realId;
+                }
+
+                return 'EA Inbox Thread';
+            },
+            $cleaned
         );
     }
 

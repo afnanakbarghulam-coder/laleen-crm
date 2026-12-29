@@ -2415,6 +2415,7 @@ class AiChiefOfStaffPhaseTwoVoiceAndMeetingsTest extends TestCase
             'read_ops_actions',
             'read_ea_management_threads',
             'read_branch_complaints_and_evals',
+            'create_ea_management_thread',
             'create_ops_action_item',
         ], $declaredNames);
 
@@ -2481,5 +2482,334 @@ class AiChiefOfStaffPhaseTwoVoiceAndMeetingsTest extends TestCase
         $this->assertGreaterThanOrEqual(24, $oa['complaints']['open_tickets'][0]['age_hours']);
         $this->assertContains('Mariam Hair', $oa['weekly_staff_evaluations']['missing_staff_names']);
         $this->assertStringNotContainsString('55991122', json_encode($cmpEvalRes));
+    }
+
+    /**
+     * Test 17: Live Voice Session #5 Fixes & Single Accountability Hub:
+     *  1. Strict JSON responseSchema post-call extraction (rejects questions/interrogatives, generic "Ops Team",
+     *     missing verbs/vague deadlines; fallback NEVER scrapes raw transcript questions).
+     *  2. Explicit pronouns across roster telemetry & Operational Bible prompts (all 8 active members).
+     *  3. Shaukat Legal KPI blind spot fixed (`status: unscheduled_backlog` & `pending_without_deadline_count`
+     *     whenever 0 tasks due this month but >0 open tasks lack deadlines — never neutral 100%).
+     *  4. Unified `EA Management` Inbox hub: `create_ea_management_thread` in Live Voice & Owner Chat
+     *     (zero duplicate Ops Tracker rows) + dedicated `Escalations` tab showing escalated & overdue threads.
+     */
+    public function test_session_five_fixes_strict_action_extraction_pronouns_legal_blind_spot_and_unified_ea_inbox_hub(): void
+    {
+        $now = Carbon::create(2026, 12, 29, 14, 0, 0, 'Asia/Qatar');
+        Carbon::setTestNow($now);
+
+        try {
+            config()->set('services.gemini.key', 'test-session5-gemini-key');
+            config()->set('services.gemini.api_key', 'test-session5-gemini-key');
+
+            // Seed active team members (Laden, Shaukat, Ahana) + clear any migration legal tasks
+            \App\Models\LegalTask::query()->delete();
+
+            $laden = User::factory()->create([
+                'name' => 'Laden Coordinator',
+                'email' => 'laden.s5@laleen.qa',
+                'role' => 'sales_coordinator',
+                'is_active' => true,
+            ]);
+            $shaukat = User::factory()->create([
+                'name' => 'Shaukat Ansari',
+                'email' => 'shaukat.s5@laleen.qa',
+                'role' => 'legal_team',
+                'is_active' => true,
+            ]);
+            $ahana = User::factory()->create([
+                'name' => 'Ahana Manager',
+                'email' => 'ahana.s5@laleen.qa',
+                'role' => 'salon_manager',
+                'is_active' => true,
+            ]);
+
+            // =================================================================
+            // 1. STRICT POST-CALL ACTION ITEM EXTRACTION + CLEAN FALLBACK
+            // =================================================================
+            Http::fake([
+                'generativelanguage.googleapis.com/v1beta/models/gemini-4-neon:generateContent*' => Http::sequence()
+                    // Call 1: Mixed response with questions, Ops Team, vague deadline, non-verb, and 1 valid commitment
+                    ->push([
+                        'candidates' => [[
+                            'content' => ['parts' => [[
+                                'text' => json_encode([
+                                    'summary' => 'Bottom line: Afnan reviewed Laden\'s Google Reviews SLA and Shaukat\'s undated legal tasks.',
+                                    'decisions' => ['Laden to clear all pending Google review replies by tomorrow 10 AM AST'],
+                                    'action_items' => [
+                                        [
+                                            'title' => 'So, what would you send him about the pending Google reviews?',
+                                            'owner' => 'Ops Team',
+                                            'deadline' => 'Today, 5:00 PM AST',
+                                            'scope' => 'CRM & General',
+                                            'priority' => 'normal',
+                                        ],
+                                        [
+                                            'title' => 'Should we check with Shaukat on his pending permits',
+                                            'owner' => 'Afnan',
+                                            'deadline' => 'Tomorrow, 10:00 AM AST',
+                                            'scope' => 'CRM & General',
+                                            'priority' => 'normal',
+                                        ],
+                                        [
+                                            'title' => 'Send reminder on overdue follow-ups',
+                                            'owner' => 'Ops Team',
+                                            'deadline' => 'Tomorrow, 10:00 AM AST',
+                                            'scope' => 'CRM & General',
+                                            'priority' => 'normal',
+                                        ],
+                                        [
+                                            'title' => 'Audit all open legal tasks for missing deadlines',
+                                            'owner' => 'Shaukat',
+                                            'deadline' => 'TBD',
+                                            'scope' => 'CRM & General',
+                                            'priority' => 'normal',
+                                        ],
+                                        [
+                                            'title' => 'Reply to all pending Old Airport and Al Wakrah Google reviews',
+                                            'owner' => 'Laden',
+                                            'deadline' => 'Tomorrow, 10:00 AM AST',
+                                            'scope' => 'CRM & General',
+                                            'priority' => 'urgent',
+                                        ],
+                                    ],
+                                ]),
+                            ]]],
+                        ]],
+                        'usageMetadata' => ['promptTokenCount' => 300, 'candidatesTokenCount' => 110],
+                    ], 200)
+                    // Call 2: Simulated API outage (503 on both neon + fallback) -> fallback MUST NEVER scrape questions!
+                    ->push(['error' => 'upstream unavailable'], 503),
+                'generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent*' => Http::response(['error' => 'unavailable'], 503),
+            ]);
+
+            $voiceSvc = app(\App\Services\Ea\GeminiLiveVoiceService::class);
+            $session1 = AiEaVoiceSession::create([
+                'user_id' => $this->admin->id,
+                'interaction_id' => 'int_s5_strict_schema',
+                'model' => 'gemini-live-1',
+                'voice_name' => 'Nika',
+                'status' => AiEaVoiceSession::STATUS_ACTIVE,
+                'started_at' => $now,
+            ]);
+
+            $final1 = $voiceSvc->finalizeSession($session1, [
+                ['source' => 'user', 'text' => 'So, what would you send him right now about Google reviews?'],
+                ['source' => 'model', 'text' => 'I would open an EA Management Inbox thread for Laden to reply to all pending Google reviews by tomorrow 10 AM AST.'],
+            ], 64);
+
+            // Strict schema was sent in the Gemini REST request
+            Http::assertSent(function (HttpClientRequest $req) {
+                if (! str_contains($req->url(), 'gemini-4-neon:generateContent')) {
+                    return false;
+                }
+                $schema = data_get($req->data(), 'generationConfig.responseSchema');
+
+                return is_array($schema)
+                    && ($schema['type'] ?? null) === 'OBJECT'
+                    && in_array('deadline', (array) data_get($schema, 'properties.action_items.items.required', []), true);
+            });
+
+            // Only the 1 valid concrete commitment (verb + named owner + real deadline) survives
+            $this->assertCount(1, $final1->action_items_json ?? []);
+            $this->assertSame('Reply to all pending Old Airport and Al Wakrah Google reviews', $final1->action_items_json[0]['title']);
+            $this->assertSame('Laden', $final1->action_items_json[0]['owner']);
+            $this->assertSame('Tomorrow, 10:00 AM AST', $final1->action_items_json[0]['deadline']);
+
+            // Call 2: When Gemini fails, fallback returns empty action_items (NEVER scrapes "So, what would you send him..." or "Ops Team")
+            $session2 = AiEaVoiceSession::create([
+                'user_id' => $this->admin->id,
+                'interaction_id' => 'int_s5_fallback_clean',
+                'model' => 'gemini-live-1',
+                'voice_name' => 'Nika',
+                'status' => AiEaVoiceSession::STATUS_ACTIVE,
+                'started_at' => $now,
+            ]);
+
+            $final2 = $voiceSvc->finalizeSession($session2, [
+                ['source' => 'user', 'text' => 'So, what would you send him to follow up and check his status?'],
+                ['source' => 'model', 'text' => 'Let me check his live scorecard and confirm before we send anything.'],
+            ], 45);
+
+            $this->assertSame([], $final2->action_items_json);
+            $this->assertStringNotContainsString('Ops Team', json_encode($final2->action_items_json));
+
+            // =================================================================
+            // 2. EXPLICIT PRONOUNS ACROSS ROSTER & OPERATIONAL BIBLE
+            // =================================================================
+            $expectedPronouns = [
+                'Laden' => 'he/him',
+                'Ayan' => 'he/him',
+                'Shaukat' => 'he/him',
+                'Afnan' => 'he/him',
+                'Ahana' => 'she/her',
+                'Rhea' => 'she/her',
+                'Zoya' => 'she/her',
+                'Areeba' => 'she/her',
+            ];
+            foreach ($expectedPronouns as $name => $pronoun) {
+                $this->assertSame($pronoun, \App\Services\Ea\EaRosterAndKpiTelemetryService::resolvePronouns($name));
+            }
+
+            $rosterSvc = app(\App\Services\Ea\EaRosterAndKpiTelemetryService::class);
+            $rosterBlock = $rosterSvc->compactRosterPromptBlock($now);
+            $this->assertStringContainsString('Laden Coordinator — Sales Coordinator [Remote] (he/him)', $rosterBlock);
+            $this->assertStringContainsString('Shaukat Ansari — Legal Team [Remote] (he/him)', $rosterBlock);
+            $this->assertStringContainsString('Ahana Manager — Salon Manager [Old Airport] (she/her)', $rosterBlock);
+
+            $bible = app(CrmOperationalBible::class);
+            foreach ([$bible->forExecutivePrompt(), $bible->forVoicePrompt(), $bible->meetStreamSystemPrompt()] as $prompt) {
+                $this->assertStringContainsString('Afnan (he/him), Laden (he/him), Ayan (he/him), Shaukat (he/him), Ahana (she/her), Rhea (she/her), Zoya (she/her), Areeba (she/her)', $prompt);
+            }
+
+            // =================================================================
+            // 3. SHAUKAT LEGAL KPI BLIND SPOT (`unscheduled_backlog`)
+            // =================================================================
+            \App\Models\LegalTask::create([
+                'nature_of_work' => 'Al Wakrah Municipality Signage Renewal',
+                'deadline' => null,
+                'status' => \App\Models\LegalTask::STATUS_PENDING,
+                'created_by' => $shaukat->id,
+            ]);
+            \App\Models\LegalTask::create([
+                'nature_of_work' => 'Civil Defense Annual Inspection Filing',
+                'deadline' => null,
+                'status' => \App\Models\LegalTask::STATUS_UNDER_PROCESS,
+                'created_by' => $shaukat->id,
+            ]);
+
+            $hubResp = $this->actingAs($this->admin)
+                ->get(route('kpi.hub', ['month' => '2026-12']))
+                ->assertOk()
+                ->assertSee('Unscheduled Backlog');
+
+            $legalRow = collect($hubResp->viewData('scorecard')['legal_team_list'])->firstWhere('user_id', $shaukat->id);
+            $this->assertNotNull($legalRow);
+            $this->assertSame('unscheduled_backlog', $legalRow['status']);
+            $this->assertSame(2, $legalRow['pending_without_deadline_count']);
+            $this->assertFalse($legalRow['completion_is_neutral']);
+            $this->assertFalse($legalRow['completion_passing']);
+            $this->assertFalse($legalRow['is_passing_all']);
+            $this->assertLessThan(100.0, (float) $legalRow['overall_score_pct']);
+
+            $shaukatTelemetry = $rosterSvc->buildStaffKpiResponse('Shaukat', $now);
+            $this->assertCount(1, $shaukatTelemetry['staff_kpis']);
+            $this->assertSame('he/him', $shaukatTelemetry['staff_kpis'][0]['pronouns']);
+            $this->assertSame('unscheduled_backlog', $shaukatTelemetry['staff_kpis'][0]['kpi']['status']);
+            $this->assertSame(2, $shaukatTelemetry['staff_kpis'][0]['kpi']['pending_without_deadline_count']);
+            $this->assertStringContainsString('UNSCHEDULED BACKLOG', (string) ($shaukatTelemetry['staff_kpis'][0]['kpi']['ea_alert'] ?? ''));
+
+            // =================================================================
+            // 4. SINGLE HUB: `create_ea_management_thread` + `Escalations` TAB
+            // =================================================================
+            $opsCountBefore = OpsActionItem::count();
+
+            // 4a. Live Voice requires confirmation first
+            $needsConfirm = $voiceSvc->executeTool('create_ea_management_thread', [
+                'staff_name' => 'Laden',
+                'title' => 'Clear 4 pending Google review replies',
+                'deadline' => 'Tomorrow, 10:00 AM AST',
+                'confirmed_by_owner' => false,
+            ], $session1, $this->admin);
+            $this->assertFalse($needsConfirm['ok']);
+            $this->assertTrue($needsConfirm['requires_confirmation']);
+
+            // 4b. Confirmed Live Voice call opens tracked EA Management Inbox thread (ZERO Ops Tracker duplicate)
+            $voiceCreated = $voiceSvc->executeTool('create_ea_management_thread', [
+                'staff_name' => 'Laden',
+                'title' => 'Clear 4 pending Google review replies',
+                'directive' => 'Laden, reply to all 4 pending Google reviews and paste confirmation here by tomorrow 10:00 AM AST.',
+                'deadline' => 'Tomorrow, 10:00 AM AST',
+                'category' => 'ops_task',
+                'priority' => 'high',
+                'confirmed_by_owner' => true,
+            ], $session1, $this->admin);
+
+            $this->assertTrue($voiceCreated['ok']);
+            $this->assertNotEmpty($voiceCreated['thread_id']);
+            $this->assertSame('Laden Coordinator', $voiceCreated['thread']['staff_name']);
+            $this->assertSame('he/him', $voiceCreated['thread']['pronouns']);
+            $this->assertDatabaseHas('ea_management_threads', [
+                'id' => $voiceCreated['thread_id'],
+                'staff_user_id' => $laden->id,
+                'title' => 'Clear 4 pending Google review replies',
+                'status' => \App\Models\EaManagementThread::STATUS_ACTION_REQUIRED,
+                'is_test' => false,
+            ]);
+            $this->assertSame($opsCountBefore, OpsActionItem::count(), 'Must NOT duplicate into legacy Ops Tracker');
+
+            // 4c. Owner Chat (`LaleenCommandCenterService`) creates a tracked thread for Shaukat cleanly
+            $ccSvc = app(\App\Services\LaleenCommandCenterService::class);
+            $ccToolNames = array_column($ccSvc->geminiFunctionDeclarations(), 'name');
+            $this->assertContains('create_ea_management_thread', $ccToolNames);
+
+            $ccCreated = $ccSvc->executeTool('create_ea_management_thread', [
+                'staff_name' => 'Shaukat',
+                'title' => 'Set realistic deadlines on all 2 undated legal tasks',
+                'deadline' => 'Today, 6:00 PM AST',
+                'category' => 'kpi_review',
+                'priority' => 'high',
+            ]);
+            $this->assertTrue($ccCreated['ok']);
+            $this->assertSame($shaukat->id, $ccCreated['thread']['staff_user_id']);
+            $this->assertSame($opsCountBefore, OpsActionItem::count(), 'Owner Chat must NOT duplicate into legacy Ops Tracker');
+
+            // 4d. Dedicated `Escalations` tab in Owner Team Oversight shows BOTH escalated AND overdue threads in one view
+            $escalatedThread = \App\Models\EaManagementThread::create([
+                'staff_user_id' => $ahana->id,
+                'category' => \App\Models\EaManagementThread::CATEGORY_POS_AUDIT,
+                'title' => 'Old Airport POS 0 QAR Formal Escalation',
+                'status' => \App\Models\EaManagementThread::STATUS_ESCALATED,
+                'priority' => \App\Models\EaManagementThread::PRIORITY_CRITICAL,
+                'due_at' => $now->copy()->addHours(2),
+                'escalated_at' => $now->copy()->subMinutes(15),
+                'escalation_reason' => 'Repeated deferral on Blind EOD Close.',
+                'is_test' => false,
+            ]);
+            $overdueUnescalatedThread = \App\Models\EaManagementThread::create([
+                'staff_user_id' => $laden->id,
+                'category' => \App\Models\EaManagementThread::CATEGORY_SLA_BREACH,
+                'title' => 'Overdue Google Review Audit Past Deadline',
+                'status' => \App\Models\EaManagementThread::STATUS_ACTION_REQUIRED,
+                'priority' => \App\Models\EaManagementThread::PRIORITY_HIGH,
+                'due_at' => $now->copy()->subHours(2),
+                'is_test' => false,
+            ]);
+            $resolvedOverdueThread = \App\Models\EaManagementThread::create([
+                'staff_user_id' => $laden->id,
+                'category' => \App\Models\EaManagementThread::CATEGORY_OPS_TASK,
+                'title' => 'Already Resolved Past Thread Should Not Appear',
+                'status' => \App\Models\EaManagementThread::STATUS_RESOLVED,
+                'priority' => \App\Models\EaManagementThread::PRIORITY_NORMAL,
+                'due_at' => $now->copy()->subDays(2),
+                'is_test' => false,
+            ]);
+
+            $escViewResp = $this->actingAs($this->admin)
+                ->get(route('command-center.index', ['tab' => 'oversight', 'view' => 'escalations']))
+                ->assertOk()
+                ->assertSee('Escalations &amp; Overdue Hub', false)
+                ->assertSee('Old Airport POS 0 QAR Formal Escalation')
+                ->assertSee('Overdue Google Review Audit Past Deadline')
+                ->assertDontSee('Clear 4 pending Google review replies')
+                ->assertDontSee('Already Resolved Past Thread Should Not Appear');
+
+            $escThreadIds = $escViewResp->viewData('liveThreads')->pluck('id')->all();
+            $this->assertContains($escalatedThread->id, $escThreadIds);
+            $this->assertContains($overdueUnescalatedThread->id, $escThreadIds);
+            $this->assertNotContains($resolvedOverdueThread->id, $escThreadIds);
+            $this->assertSame(2, $escViewResp->viewData('liveStatusCounts')['escalations']);
+
+            // 4e. Staff `/ea-management?status=escalations` filters strictly to that staff member's own escalated/overdue threads
+            $this->actingAs($laden)
+                ->get(route('ea-management.index', ['status' => 'escalations']))
+                ->assertOk()
+                ->assertSee('Overdue Google Review Audit Past Deadline')
+                ->assertDontSee('Old Airport POS 0 QAR Formal Escalation')
+                ->assertDontSee('Clear 4 pending Google review replies');
+        } finally {
+            Carbon::setTestNow();
+        }
     }
 }
