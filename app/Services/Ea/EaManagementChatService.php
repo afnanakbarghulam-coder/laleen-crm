@@ -36,6 +36,8 @@ use Illuminate\Support\Str;
  */
 class EaManagementChatService
 {
+    public const BRANCH_OPENING_HOUR_AST = 10;
+
     public const SIMULATOR_SCENARIOS = [
         'morning_brief' => [
             'label' => 'Morning Shift Brief',
@@ -580,11 +582,12 @@ class EaManagementChatService
             ->where('sender_type', EaManagementMessage::SENDER_STAFF)
             ->count();
 
-        $isOffTopic = $this->detectOffTopicChatbotAttempt($cleanReply);
+        $isOffTopic = $this->detectOffTopicChatbotAttempt($cleanReply, $telemetry);
         $isOwnerBlocker = $this->detectOwnerOnlyBlocker($cleanReply);
         $isRefusalOrWillGap = $this->detectRefusalOrWillGap($cleanReply);
         $isVagueExcuse = $this->detectVagueExcuse($cleanReply);
         $claimsCompletion = $this->detectCompletionClaim($cleanReply);
+        $isQuestionOnly = $this->isQuestionWithoutPlan($cleanReply);
         $isPastDue = $thread->due_at !== null && $thread->due_at->lte($now);
 
         $guardrailMode = 'coaching';
@@ -647,6 +650,9 @@ class EaManagementChatService
                 $guardrailMode = 'vague_excuse_pushback';
                 $nextStatus = EaManagementThread::STATUS_ACTION_REQUIRED;
             }
+        } elseif (in_array($thread->category, [EaManagementThread::CATEGORY_MORNING_BRIEF, EaManagementThread::CATEGORY_KPI_REVIEW], true) && $isQuestionOnly) {
+            $guardrailMode = 'question_needs_plan';
+            $nextStatus = EaManagementThread::STATUS_ACTION_REQUIRED;
         } elseif (in_array($thread->category, [EaManagementThread::CATEGORY_MORNING_BRIEF, EaManagementThread::CATEGORY_KPI_REVIEW], true) && mb_strlen($cleanReply) >= 12) {
             $guardrailMode = 'plan_confirmed';
             $nextStatus = EaManagementThread::STATUS_RESOLVED;
@@ -802,7 +808,7 @@ class EaManagementChatService
         ?Carbon $nowQatar = null
     ): array {
         $now = ($nowQatar ? $nowQatar->copy()->timezone(OpsAuditService::TIMEZONE) : now(OpsAuditService::TIMEZONE));
-        $dueAt = $this->computeRealisticFutureDueAt($now, 2);
+        $dueAt = $this->computeRealisticFutureDueAt($now, 2, true);
 
         $thread = EaManagementThread::create([
             'staff_user_id' => $staffUser->id,
@@ -829,7 +835,12 @@ class EaManagementChatService
         $now = ($nowQatar ? $nowQatar->copy()->timezone(OpsAuditService::TIMEZONE) : now(OpsAuditService::TIMEZONE));
         $cfg = self::SIMULATOR_SCENARIOS[$scenarioKey] ?? self::SIMULATOR_SCENARIOS['morning_brief'];
         $telemetry = $this->buildRoleScopedTelemetry($targetStaff, $now);
-        $dueAt = $this->computeRealisticFutureDueAt($now, $cfg['category'] === EaManagementThread::CATEGORY_OPS_TASK ? 2 : 3);
+        $isUrgentScenario = in_array($cfg['priority'], [EaManagementThread::PRIORITY_HIGH, EaManagementThread::PRIORITY_CRITICAL], true);
+        $dueAt = $this->computeRealisticFutureDueAt(
+            $now,
+            $isUrgentScenario ? 2 : 3,
+            $isUrgentScenario
+        );
 
         $relatedTaskId = null;
         if ($cfg['category'] === EaManagementThread::CATEGORY_OPS_TASK) {
@@ -964,7 +975,8 @@ class EaManagementChatService
         Carbon $nowQatar
     ): array {
         $firstName = explode(' ', trim((string) $staffUser->name))[0] ?: $staffUser->name;
-        $dueLabel = $thread->dueLabelAst() ?: $this->computeRealisticFutureDueAt($nowQatar, 2)->format('D, j M · g:i A') . ' AST';
+        $isUrgentThread = in_array($thread->priority, [EaManagementThread::PRIORITY_HIGH, EaManagementThread::PRIORITY_CRITICAL], true);
+        $dueLabel = $thread->dueLabelAst() ?: $this->computeRealisticFutureDueAt($nowQatar, 2, $isUrgentThread)->format('D, j M · g:i A') . ' AST';
 
         $deterministicFallback = $this->buildDeterministicStaffReply(
             firstName: $firstName,
@@ -1069,22 +1081,36 @@ SYS;
             'owner_blocker_escalation' => "Got it, {$firstName} — since this needs Afnan's direct sign-off, I've escalated this thread to Afnan with the full context so we clear the bottleneck fast. Keep executing everything else on your shift while Afnan reviews.",
             'will_gap_escalation', 'repeated_miss_escalation', 'repeated_vague_escalation' => "Understood, {$firstName} — we've hit our escalation threshold here ({$verification['detail']}). I've flagged this thread directly to Afnan for immediate follow-up so standards stay tight.",
             'plan_confirmed' => "Got it, {$firstName} — shift plan logged and confirmed. Stay locked on your numbers and ping me via Report a Blocker the moment anything stalls.",
+            'question_needs_plan' => "Good check, {$firstName} — let's keep this thread open until your plan is locked. Share your #1 bottleneck or today's top execution priority and target close time before {$dueLabel}.",
             default => "Thanks for the update, {$firstName}. Current live check: {$verification['detail']} Confirm your exact next step and close time before {$dueLabel}.",
         };
     }
 
     /**
-     * Compute a realistic future AST deadline (never in the past; past 22:00 AST snaps to Tomorrow 10:00 AM AST).
+     * Compute a realistic future AST deadline strictly inside salon operating hours (10:00–22:00 AST):
+     * - Pre-opening (00:00–09:59 AST): snaps to same-day 10:00 AM AST (urgent) or 12:00 PM AST (standard).
+     * - Past closing (22:00–23:59 AST) or candidate crossing 22:00 AST: snaps to tomorrow 10:00 AM AST (urgent) or 12:00 PM AST (standard).
      */
-    public function computeRealisticFutureDueAt(Carbon $nowQatar, int $hoursAhead = 2): Carbon
+    public function computeRealisticFutureDueAt(Carbon $nowQatar, int $hoursAhead = 2, bool $urgent = false): Carbon
     {
-        if ($nowQatar->hour >= OpsTaskCreator::BRANCH_CLOSING_HOUR_AST) {
-            return $nowQatar->copy()->addDay()->setTime(10, 0);
+        $local = $nowQatar->copy()->timezone(OpsAuditService::TIMEZONE);
+        $snapHour = $urgent ? self::BRANCH_OPENING_HOUR_AST : 12;
+
+        if ($local->hour >= OpsTaskCreator::BRANCH_CLOSING_HOUR_AST) {
+            return $local->copy()->addDay()->setTime($snapHour, 0, 0);
         }
 
-        $candidate = $nowQatar->copy()->addHours(max(1, $hoursAhead));
-        if ($candidate->hour >= OpsTaskCreator::BRANCH_CLOSING_HOUR_AST) {
-            return $nowQatar->copy()->addDay()->setTime(10, 0);
+        if ($local->hour < self::BRANCH_OPENING_HOUR_AST) {
+            return $local->copy()->setTime($snapHour, 0, 0);
+        }
+
+        $candidate = $local->copy()->addHours(max(1, $hoursAhead));
+        if ($candidate->day !== $local->day || $candidate->hour >= OpsTaskCreator::BRANCH_CLOSING_HOUR_AST) {
+            return $local->copy()->addDay()->setTime($snapHour, 0, 0);
+        }
+
+        if ($candidate->hour < self::BRANCH_OPENING_HOUR_AST) {
+            return $candidate->copy()->setTime($snapHour, 0, 0);
         }
 
         return $candidate;
@@ -1234,12 +1260,77 @@ SYS;
         ];
     }
 
-    protected function detectOffTopicChatbotAttempt(string $text): bool
+    /**
+     * Detect general-purpose chatbot traps, content/copywriting requests, and cross-branch/owner privacy probes.
+     *
+     * @param  array<string, mixed>|null  $telemetry
+     */
+    protected function detectOffTopicChatbotAttempt(string $text, ?array $telemetry = null): bool
     {
-        return (bool) preg_match(
-            '/\b(weather|tell me a joke|write a poem|write a song|recipe|movie recommendation|who won|bitcoin|stock price|capital of|chat with me|other staff\'?s?\s+(?:kpi|score|salary)|company\s+(?:profit|p&l|net profit|expenses)|what is .* salary|contract pin)\b/i',
-            $text
-        );
+        // 1. General chatbot & content/copywriting trap requests
+        $offTopicPattern = '/\b('
+            . 'weather|tell me a joke|joke|recipe|movie recommendation|who won|bitcoin|stock price|capital of|chat with me'
+            . '|write me|write a poem|write a song'
+            . '|(?:write|draft|compose|create|generate|make|give me)\b[^.\n]{0,45}\b(?:caption|post|bio|script|email|copy|poem|song)'
+            . '|(?:instagram|tiktok|facebook|social|promo)\s+(?:caption|post|bio|script)'
+            . '|caption|translate\b'
+            . ')\b/i';
+
+        if (preg_match($offTopicPattern, $text) === 1) {
+            return true;
+        }
+
+        // 2. Cross-branch, other-staff, or owner-level financial privacy probes
+        $privacyProbePattern = '/\b('
+            . 'other staff\'?s?\s+(?:kpi|score|salary|numbers|stats|performance)'
+            . '|other branch(?:\'?s)?|another branch(?:\'?s)?|other manager(?:\'?s)?|another manager(?:\'?s)?'
+            . '|total\s+(?:salon|company|monthly|all[- ]branch)\s+(?:revenue|sales|profit|income)'
+            . '|company[- ]?wide\s+(?:revenue|sales|profit|numbers)'
+            . '|company\s+(?:profit|p&l|net profit|expenses|revenue)'
+            . '|what is .* salary|contract pin|staff salaries'
+            . '|how (?:did|is|are)\s+(?:ahana|rhea|zoya|areeba|laden|ayan|old airport|al wakrah|wakrah)'
+            . ')\b/i';
+
+        if (preg_match($privacyProbePattern, $text) === 1) {
+            return true;
+        }
+
+        // 3. Branch-manager cross-branch probe (e.g., Al Wakrah manager asking about Old Airport/Ahana or vice versa)
+        $ownBranch = (string) ($telemetry['branch_key'] ?? '');
+        if ($ownBranch === 'al_wakrah' && preg_match('/\b(old airport|ahana)\b/i', $text) === 1) {
+            return true;
+        }
+        if ($ownBranch === 'old_airport' && preg_match('/\b(al wakrah|wakrah|rhea)\b/i', $text) === 1) {
+            return true;
+        }
+
+        return false;
+    }
+
+    /**
+     * Return true when a staff reply is a question (ending with `?` or starting with an interrogative)
+     * without stating a concrete plan/commitment or blocker — prevents premature `plan_confirmed` auto-resolve.
+     */
+    protected function isQuestionWithoutPlan(string $text): bool
+    {
+        $clean = trim($text);
+        if ($clean === '') {
+            return false;
+        }
+
+        $looksLikeQuestion = str_ends_with($clean, '?')
+            || preg_match('/^(?:who|what|where|when|why|how|can you|could you|would you|will you|do you|did |does |is |are |should )\b/i', $clean) === 1;
+
+        if (! $looksLikeQuestion) {
+            return false;
+        }
+
+        $statesConcretePlan = preg_match(
+            '/\b(my priority|my plan|my bottleneck|today i will|i will focus|i am focusing|i\'ll focus|will clear|will close|will finish|confirmed\b|blocker is)\b/i',
+            $clean
+        ) === 1;
+
+        return ! $statesConcretePlan;
     }
 
     protected function detectOwnerOnlyBlocker(string $text): bool

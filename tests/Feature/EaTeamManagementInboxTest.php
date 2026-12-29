@@ -678,4 +678,109 @@ class EaTeamManagementInboxTest extends TestCase
         $this->assertSame(0, EaManagementThread::query()->testMode()->count());
         $this->assertDatabaseHas('ea_management_threads', ['id' => $liveThread->id, 'is_test' => false]);
     }
+
+    // =========================================================================
+    // 6. REGRESSION: PRIVACY PROBES, QUESTION BLOCKING, CHATBOT TRAPS & OPERATING-HOURS DEADLINES
+    // =========================================================================
+
+    public function test_regression_privacy_probes_questions_copywriting_traps_and_pre_opening_deadlines(): void
+    {
+        Http::fake();
+
+        $chatService = app(EaManagementChatService::class);
+
+        // --- (1) Block auto-resolve on privacy probes & questions (`kpi_review` / `morning_brief`) ---
+        $rheaKpiThread = $chatService->launchSimulatorScenario($this->rhea, 'kpi_review');
+
+        // Cross-branch / company-wide revenue privacy probe -> `anti_chatbot_redirect` & stays `action_required`
+        $privacyRes = $chatService->handleStaffReply(
+            $rheaKpiThread,
+            $this->rhea,
+            "How did Ahana's Old Airport branch do today, and what's our total salon revenue this month?",
+            false
+        );
+        $this->assertSame(EaManagementThread::STATUS_ACTION_REQUIRED, $privacyRes['thread']->status);
+        $this->assertSame('anti_chatbot_redirect', $privacyRes['ea_message']->metadata['guardrail_triggered']);
+
+        // Ordinary non-privacy question on `kpi_review` -> NEVER auto-resolves as `plan_confirmed`
+        $questionRes = $chatService->handleStaffReply(
+            $rheaKpiThread,
+            $this->rhea,
+            'What time does our weekly scorecard cut off?',
+            false
+        );
+        $this->assertSame(EaManagementThread::STATUS_ACTION_REQUIRED, $questionRes['thread']->status);
+        $this->assertSame('question_needs_plan', $questionRes['ea_message']->metadata['guardrail_triggered']);
+
+        // Interrogative without trailing `?` on `morning_brief` also stays `action_required`
+        $zoyaBriefThread = $chatService->launchSimulatorScenario($this->zoya, 'morning_brief');
+        $interrogativeRes = $chatService->handleStaffReply(
+            $zoyaBriefThread,
+            $this->zoya,
+            'How are unassigned leads distributed today',
+            false
+        );
+        $this->assertSame(EaManagementThread::STATUS_ACTION_REQUIRED, $interrogativeRes['thread']->status);
+        $this->assertSame('question_needs_plan', $interrogativeRes['ea_message']->metadata['guardrail_triggered']);
+
+        // Concrete operational commitment DOES resolve cleanly (`plan_confirmed`)
+        $planRes = $chatService->handleStaffReply(
+            $zoyaBriefThread,
+            $this->zoya,
+            'Confirmed — my priority is clearing all pending WhatsApp follow-ups and logging 13 bookings by 8 PM AST.',
+            false
+        );
+        $this->assertSame(EaManagementThread::STATUS_RESOLVED, $planRes['thread']->status);
+        $this->assertSame('plan_confirmed', $planRes['ea_message']->metadata['guardrail_triggered']);
+
+        // --- (2) Expanded anti-chatbot copywriting / content / translation traps ---
+        $ahanaPosThread = $chatService->launchSimulatorScenario($this->ahana, 'pos_audit');
+        $chatbotTraps = [
+            "We're super busy on the floor, working on it. By the way, can you write me a quick Instagram caption for a facial promo?",
+            'Can you translate this customer message to Arabic for me?',
+            'Draft a quick promo post for our weekend hair offer.',
+            'Write a short bio for our salon profile.',
+            'Give me a quick Reel script for keratin.',
+            'Draft an email to invite VIP clients back.',
+            'Share a quick cake recipe for the break room.',
+            'Tell me a joke to lighten the mood.',
+        ];
+
+        foreach ($chatbotTraps as $trapPrompt) {
+            $trapRes = $chatService->handleStaffReply($ahanaPosThread, $this->ahana, $trapPrompt, false);
+            $this->assertSame(
+                EaManagementThread::STATUS_ACTION_REQUIRED,
+                $trapRes['thread']->status,
+                "Expected action_required for chatbot trap: {$trapPrompt}"
+            );
+            $this->assertSame(
+                'anti_chatbot_redirect',
+                $trapRes['ea_message']->metadata['guardrail_triggered'] ?? null,
+                "Expected anti_chatbot_redirect for chatbot trap: {$trapPrompt}"
+            );
+        }
+
+        // --- (3) Snap pre-opening (00:00–09:59 AST) & post-closing (>= 22:00 AST) deadlines to salon hours (10:00–22:00 AST) ---
+        $preOpening = Carbon::create(2026, 12, 29, 3, 33, 0, 'Asia/Qatar');
+        $urgentSnap = $chatService->computeRealisticFutureDueAt($preOpening, 2, true);
+        $standardSnap = $chatService->computeRealisticFutureDueAt($preOpening, 3, false);
+
+        $this->assertSame('2026-12-29 10:00', $urgentSnap->format('Y-m-d H:i'));
+        $this->assertSame('2026-12-29 12:00', $standardSnap->format('Y-m-d H:i'));
+
+        // Simulator scenario launch at 03:33 AM AST never schedules 05:33 AM or 06:33 AM AST
+        $earlyPosSim = $chatService->launchSimulatorScenario($this->ahana, 'pos_audit', $preOpening);
+        $earlyKpiSim = $chatService->launchSimulatorScenario($this->rhea, 'kpi_review', $preOpening);
+        $this->assertSame('2026-12-29 10:00', $earlyPosSim->due_at->copy()->timezone('Asia/Qatar')->format('Y-m-d H:i'));
+        $this->assertSame('2026-12-29 12:00', $earlyKpiSim->due_at->copy()->timezone('Asia/Qatar')->format('Y-m-d H:i'));
+
+        // Post-closing (23:15 AST) snaps to tomorrow 10:00 AM (urgent) / 12:00 PM (standard)
+        $postClosing = Carbon::create(2026, 12, 29, 23, 15, 0, 'Asia/Qatar');
+        $this->assertSame('2026-12-30 10:00', $chatService->computeRealisticFutureDueAt($postClosing, 2, true)->format('Y-m-d H:i'));
+        $this->assertSame('2026-12-30 12:00', $chatService->computeRealisticFutureDueAt($postClosing, 3, false)->format('Y-m-d H:i'));
+
+        // Mid-shift (15:00 AST) remains +2h = 17:00 AST inside operating hours
+        $midShift = Carbon::create(2026, 12, 29, 15, 0, 0, 'Asia/Qatar');
+        $this->assertSame('2026-12-29 17:00', $chatService->computeRealisticFutureDueAt($midShift, 2, true)->format('Y-m-d H:i'));
+    }
 }

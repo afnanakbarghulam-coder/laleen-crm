@@ -57,7 +57,7 @@ class EaManagementTriggerService
 
             $dueAt = $now->copy()->setTime(11, 30);
             if ($dueAt->lte($now)) {
-                $dueAt = $this->chatService->computeRealisticFutureDueAt($now, 2);
+                $dueAt = $this->chatService->computeRealisticFutureDueAt($now, 2, false);
             }
 
             $telemetry = $this->chatService->buildRoleScopedTelemetry($user, $now);
@@ -163,7 +163,7 @@ class EaManagementTriggerService
 
                 $dueAt = $now->copy()->setTime(18, 0);
                 if ($dueAt->lte($now)) {
-                    $dueAt = $this->chatService->computeRealisticFutureDueAt($now, 2);
+                    $dueAt = $this->chatService->computeRealisticFutureDueAt($now, 2, true);
                 }
 
                 $bLabel = $bKey === 'al_wakrah' ? 'Al Wakrah' : 'Old Airport';
@@ -227,7 +227,7 @@ class EaManagementTriggerService
 
                 $dueAt = $now->copy()->setTime(17, 30);
                 if ($dueAt->lte($now)) {
-                    $dueAt = $this->chatService->computeRealisticFutureDueAt($now, 2);
+                    $dueAt = $this->chatService->computeRealisticFutureDueAt($now, 2, true);
                 }
 
                 $telemetry = $this->chatService->buildRoleScopedTelemetry($agentUser, $now);
@@ -282,7 +282,7 @@ class EaManagementTriggerService
                     continue;
                 }
 
-                $dueAt = $this->chatService->computeRealisticFutureDueAt($now, 2);
+                $dueAt = $this->chatService->computeRealisticFutureDueAt($now, 2, true);
                 $telemetry = $this->chatService->buildRoleScopedTelemetry($assigneeUser, $now);
                 $body = $this->chatService->composeOpeningDirective(
                     EaManagementThread::CATEGORY_OPS_TASK,
