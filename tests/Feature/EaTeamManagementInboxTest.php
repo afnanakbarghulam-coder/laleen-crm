@@ -1,0 +1,681 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Appointment;
+use App\Models\EaManagementMessage;
+use App\Models\EaManagementThread;
+use App\Models\Lead;
+use App\Models\OpsActionItem;
+use App\Models\Staff;
+use App\Models\TelegramConfig;
+use App\Models\User;
+use App\Services\Ea\EaManagementChatService;
+use App\Services\Ea\EaManagementTriggerService;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Client\Request as HttpClientRequest;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Http;
+use Tests\TestCase;
+
+class EaTeamManagementInboxTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private User $admin;
+    private User $ahana;
+    private User $rhea;
+    private User $zoya;
+    private User $areeba;
+    private User $laden;
+    private User $ayan;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        Carbon::setTestNow(Carbon::create(2026, 12, 29, 15, 0, 0, 'Asia/Qatar'));
+
+        // Keep Gemini empty by default so tests run deterministic COO replies without external calls,
+        // while keeping Telegram configured so we can assert exact Owner DM sends vs dry-runs.
+        config([
+            'services.gemini.key' => '',
+            'services.gemini.api_key' => '',
+            'services.telegram.bot_token' => '123456:TEST_TELEGRAM_BOT_TOKEN',
+            'services.telegram.api_base' => 'https://api.telegram.org',
+        ]);
+
+        $this->admin = User::factory()->create([
+            'name' => 'Afnan Akbar',
+            'email' => 'afnanakbarghulam@gmail.com',
+            'role' => 'admin',
+            'additional_roles' => ['social_media_editor'],
+            'is_active' => true,
+        ]);
+
+        $this->ahana = User::factory()->create([
+            'name' => 'Ahana',
+            'email' => 'ahana@laleen.qa',
+            'role' => 'salon_manager',
+            'is_active' => true,
+            'contract_pin' => '4921',
+        ]);
+        Staff::create([
+            'user_id' => $this->ahana->id,
+            'name' => 'Ahana',
+            'branch' => 'old_airport',
+            'status' => 'active',
+            'salary' => 7500,
+        ]);
+
+        $this->rhea = User::factory()->create([
+            'name' => 'Rhea',
+            'email' => 'rhea@laleen.qa',
+            'role' => 'salon_manager',
+            'is_active' => true,
+            'contract_pin' => '8834',
+        ]);
+        Staff::create([
+            'user_id' => $this->rhea->id,
+            'name' => 'Rhea',
+            'branch' => 'wakrah',
+            'status' => 'active',
+            'salary' => 7200,
+        ]);
+
+        $this->zoya = User::factory()->create([
+            'name' => 'Zoya',
+            'email' => 'zoya@laleen.qa',
+            'role' => 'agent',
+            'is_active' => true,
+        ]);
+
+        $this->areeba = User::factory()->create([
+            'name' => 'Areeba',
+            'email' => 'areeba@laleen.qa',
+            'role' => 'agent',
+            'is_active' => true,
+        ]);
+
+        $this->laden = User::factory()->create([
+            'name' => 'Laden',
+            'email' => 'laden@laleen.qa',
+            'role' => 'sales_coordinator',
+            'is_active' => true,
+        ]);
+
+        $this->ayan = User::factory()->create([
+            'name' => 'Ayan',
+            'email' => 'ayan@laleen.qa',
+            'role' => 'marketing_specialist',
+            'is_active' => true,
+        ]);
+
+        TelegramConfig::current()->update([
+            'owner_chat_id' => 9171548773,
+            'hq_group_id' => -100999888,
+            'bot_enabled' => true,
+        ]);
+    }
+
+    protected function tearDown(): void
+    {
+        Carbon::setTestNow();
+        parent::tearDown();
+    }
+
+    // =========================================================================
+    // 1. PROACTIVE TRIGGERS, MIDDAY SLA AUDIT, DEDUPLICATION & ARTISAN COMMAND
+    // =========================================================================
+
+    public function test_proactive_morning_briefs_and_midday_sla_audit_open_and_deduplicate_cleanly(): void
+    {
+        Http::fake();
+
+        $triggers = app(EaManagementTriggerService::class);
+
+        // 09:30 AST Morning Shift Briefs -> creates 6 production threads (excludes Admin)
+        $morningTime = Carbon::create(2026, 12, 29, 9, 30, 0, 'Asia/Qatar');
+        $m1 = $triggers->runMorningShiftBriefs($morningTime);
+
+        $this->assertSame(6, $m1['created']);
+        $this->assertSame(0, $m1['skipped_duplicate']);
+        $this->assertDatabaseMissing('ea_management_threads', [
+            'staff_user_id' => $this->admin->id,
+            'category' => EaManagementThread::CATEGORY_MORNING_BRIEF,
+        ]);
+
+        // Re-running same day deduplicates cleanly (zero spam)
+        $m2 = $triggers->runMorningShiftBriefs($morningTime->copy()->addMinutes(15));
+        $this->assertSame(0, $m2['created']);
+        $this->assertSame(6, $m2['skipped_duplicate']);
+
+        // Seed live operational breaches for 15:00 AST Midday SLA Audit:
+        // (a) Old Airport has 2 active bookings with 0 QAR paid POS
+        Appointment::create([
+            'customer_name' => 'Noor Al-Thani',
+            'phone' => '97455001122',
+            'booking_date' => '2026-12-29',
+            'appointment_datetime' => '2026-12-29 12:00:00',
+            'branch' => 'old_airport',
+            'service_name' => 'Balayage',
+            'price' => 450,
+            'status' => 'confirmed',
+            'paid_at' => null,
+        ]);
+        Appointment::create([
+            'customer_name' => 'Sara K.',
+            'phone' => '97455001123',
+            'booking_date' => '2026-12-29',
+            'appointment_datetime' => '2026-12-29 13:30:00',
+            'branch' => 'old_airport',
+            'service_name' => 'Keratin',
+            'price' => 550,
+            'status' => 'confirmed',
+            'paid_at' => null,
+        ]);
+
+        // Al Wakrah has 1 PAID booking -> should NOT trigger POS audit for Rhea
+        Appointment::create([
+            'customer_name' => 'Huda M.',
+            'phone' => '97455001199',
+            'booking_date' => '2026-12-29',
+            'appointment_datetime' => '2026-12-29 11:00:00',
+            'branch' => 'wakrah',
+            'service_name' => 'Haircut',
+            'price' => 180,
+            'status' => 'paid',
+            'paid_at' => Carbon::create(2026, 12, 29, 12, 15, 0, 'Asia/Qatar'),
+        ]);
+
+        // (b) Zoya has 2 overdue leads (yesterday follow-up, untouched Pending status)
+        Lead::create([
+            'phone' => '97450111222',
+            'assigned_agent_id' => $this->zoya->id,
+            'category' => 'follow_up',
+            'source' => 'WhatsApp',
+            'branch' => 'old_airport',
+            'service_interest' => 'Protein Treatment',
+            'needful_done' => null,
+            'next_followup_date' => '2026-12-28',
+        ]);
+        Lead::create([
+            'phone' => '97450111223',
+            'assigned_agent_id' => $this->zoya->id,
+            'category' => 'follow_up',
+            'source' => 'WhatsApp',
+            'branch' => 'old_airport',
+            'service_interest' => 'Hair Color',
+            'needful_done' => null,
+            'next_followup_date' => '2026-12-27',
+        ]);
+
+        // (c) Laden has 1 overdue Ops Tracker task
+        $overdueTask = OpsActionItem::create([
+            'title' => 'Audit weekly Google reviews response log',
+            'scope' => 'CRM & General',
+            'priority' => 'urgent',
+            'pending_with_type' => 'staff',
+            'pending_with_name' => 'Laden',
+            'assigned_user_ids' => [$this->laden->id],
+            'assigned_names' => ['Laden'],
+            'sla_hours' => 24,
+            'ball_assigned_at' => Carbon::create(2026, 12, 27, 10, 0, 0, 'Asia/Qatar'),
+            'due_at' => Carbon::create(2026, 12, 28, 12, 0, 0, 'Asia/Qatar'),
+            'is_completed' => false,
+        ]);
+
+        $middayTime = Carbon::create(2026, 12, 29, 15, 0, 0, 'Asia/Qatar');
+        $audit1 = $triggers->runMiddaySlaAudit($middayTime);
+
+        $this->assertSame(1, $audit1['pos_audit_created']);
+        $this->assertSame(1, $audit1['lead_backlog_created']);
+        $this->assertSame(1, $audit1['ops_task_created']);
+
+        // Confirm exact thread owners & zero breach for Rhea (Al Wakrah paid)
+        $this->assertDatabaseHas('ea_management_threads', [
+            'staff_user_id' => $this->ahana->id,
+            'category' => EaManagementThread::CATEGORY_POS_AUDIT,
+            'status' => EaManagementThread::STATUS_ACTION_REQUIRED,
+            'is_test' => false,
+        ]);
+        $this->assertDatabaseMissing('ea_management_threads', [
+            'staff_user_id' => $this->rhea->id,
+            'category' => EaManagementThread::CATEGORY_POS_AUDIT,
+        ]);
+        $this->assertDatabaseHas('ea_management_threads', [
+            'staff_user_id' => $this->zoya->id,
+            'category' => EaManagementThread::CATEGORY_LEAD_BACKLOG,
+            'is_test' => false,
+        ]);
+        $this->assertDatabaseHas('ea_management_threads', [
+            'staff_user_id' => $this->laden->id,
+            'category' => EaManagementThread::CATEGORY_OPS_TASK,
+            'related_task_id' => $overdueTask->id,
+            'is_test' => false,
+        ]);
+
+        // Second Midday SLA Audit run on same day creates 0 duplicates
+        $audit2 = $triggers->runMiddaySlaAudit($middayTime->copy()->addMinutes(30));
+        $this->assertSame(0, $audit2['pos_audit_created']);
+        $this->assertSame(0, $audit2['lead_backlog_created']);
+        $this->assertSame(0, $audit2['ops_task_created']);
+        $this->assertSame(3, $audit2['skipped_duplicate']);
+
+        // Artisan command executes cleanly across all 3 actions
+        $this->artisan('ea:management', ['action' => 'morning-brief'])->assertSuccessful();
+        $this->artisan('ea:management', ['action' => 'midday-sla'])->assertSuccessful();
+        $this->artisan('ea:management', ['action' => 'escalation-sweep'])->assertSuccessful();
+    }
+
+    // =========================================================================
+    // 2. STRICT ROLE-SCOPING, PRIVACY ISOLATION & `is_test` HIDING FROM STAFF
+    // =========================================================================
+
+    public function test_strict_role_scoping_and_privacy_isolation_between_staff_and_test_threads(): void
+    {
+        Http::fake();
+
+        // Seed branch-specific bookings so we verify Ahana ONLY sees Old Airport (never Al Wakrah)
+        Appointment::create([
+            'customer_name' => 'Old Airport Client',
+            'phone' => '97455110001',
+            'booking_date' => '2026-12-29',
+            'appointment_datetime' => '2026-12-29 12:00:00',
+            'branch' => 'old_airport',
+            'service_name' => 'Blowdry',
+            'price' => 250,
+            'status' => 'confirmed',
+        ]);
+        Appointment::create([
+            'customer_name' => 'Wakrah Secret Client',
+            'phone' => '97455110002',
+            'booking_date' => '2026-12-29',
+            'appointment_datetime' => '2026-12-29 12:30:00',
+            'branch' => 'wakrah',
+            'service_name' => 'Bridal Package',
+            'price' => 3900,
+            'status' => 'paid',
+            'paid_at' => now(),
+        ]);
+
+        $chatService = app(EaManagementChatService::class);
+        $ahanaTelemetry = $chatService->buildRoleScopedTelemetry($this->ahana);
+        $json = json_encode($ahanaTelemetry, JSON_UNESCAPED_SLASHES);
+
+        // Ahana gets ONLY Old Airport metrics — zero Al Wakrah numbers, zero salaries/PINs, zero other staff KPIs
+        $this->assertSame('old_airport', $ahanaTelemetry['metrics']['branch_ops']['branch']);
+        $this->assertSame(250.0, (float) $ahanaTelemetry['metrics']['branch_ops']['today_booked_qar']);
+        $this->assertStringNotContainsString('3900', $json);
+        $this->assertStringNotContainsString('Al Wakrah', $json);
+        $this->assertStringNotContainsString('7500', $json);
+        $this->assertStringNotContainsString('4921', $json);
+        $this->assertStringNotContainsString('8834', $json);
+        $this->assertArrayNotHasKey('chat_agent', $ahanaTelemetry['metrics']);
+        $this->assertArrayNotHasKey('paid_ads', $ahanaTelemetry['metrics']);
+
+        // Create 1 production thread for Ahana, 1 production thread for Zoya, and 1 SIMULATOR (`is_test = true`) thread for Zoya
+        $ahanaThread = EaManagementThread::create([
+            'staff_user_id' => $this->ahana->id,
+            'category' => EaManagementThread::CATEGORY_POS_AUDIT,
+            'title' => 'Old Airport POS Gap — Secret to Ahana',
+            'status' => EaManagementThread::STATUS_ACTION_REQUIRED,
+            'priority' => EaManagementThread::PRIORITY_HIGH,
+            'due_at' => now()->addHours(2),
+            'last_ea_message_at' => now(),
+            'is_test' => false,
+        ]);
+
+        $zoyaLiveThread = EaManagementThread::create([
+            'staff_user_id' => $this->zoya->id,
+            'category' => EaManagementThread::CATEGORY_LEAD_BACKLOG,
+            'title' => 'Zoya Live Overdue Follow-Ups',
+            'status' => EaManagementThread::STATUS_ACTION_REQUIRED,
+            'priority' => EaManagementThread::PRIORITY_HIGH,
+            'due_at' => now()->addHours(2),
+            'last_ea_message_at' => now(),
+            'is_test' => false,
+        ]);
+
+        $zoyaTestThread = $chatService->launchSimulatorScenario($this->zoya, 'lead_backlog');
+        $this->assertTrue($zoyaTestThread->is_test);
+
+        // Zoya opens her EA Management Inbox: sees ONLY her own live thread — NEVER Ahana's, NEVER her own `is_test = true` simulator thread
+        $this->actingAs($this->zoya)
+            ->get(route('ea-management.index'))
+            ->assertOk()
+            ->assertSee('Zoya Live Overdue Follow-Ups')
+            ->assertSee('Report a Blocker')
+            ->assertSee('sidebarEaActionBadge', false)
+            ->assertDontSee('Old Airport POS Gap — Secret to Ahana')
+            ->assertDontSee($zoyaTestThread->title)
+            ->assertDontSee('[SIM]');
+
+        // Direct access attempts by Zoya to Ahana's thread OR her own `is_test = true` thread -> strict 403
+        $this->actingAs($this->zoya)->get(route('ea-management.show', $ahanaThread))->assertForbidden();
+        $this->actingAs($this->zoya)->post(route('ea-management.reply', $ahanaThread), ['body' => 'Snooping'])->assertForbidden();
+
+        $this->actingAs($this->zoya)->get(route('ea-management.show', $zoyaTestThread))->assertForbidden();
+        $this->actingAs($this->zoya)->post(route('ea-management.reply', $zoyaTestThread), ['body' => 'Touching test thread'])->assertForbidden();
+
+        // Zoya can open a structured Blocker thread cleanly
+        $this->actingAs($this->zoya)
+            ->post(route('ea-management.blockers.store'), [
+                'title' => 'WhatsApp Business desktop disconnected',
+                'details' => 'WhatsApp Web session logged out on desk PC and needs QR re-scan.',
+            ])
+            ->assertRedirect();
+
+        $this->assertDatabaseHas('ea_management_threads', [
+            'staff_user_id' => $this->zoya->id,
+            'category' => EaManagementThread::CATEGORY_BLOCKER,
+            'title' => 'WhatsApp Business desktop disconnected',
+            'is_test' => false,
+        ]);
+    }
+
+    // =========================================================================
+    // 3. LIVE DB VERIFICATION & ANTI-CHATBOT GUARDRAIL
+    // =========================================================================
+
+    public function test_live_db_verification_rejects_false_done_claims_resolves_after_real_fix_and_blocks_off_topic_chat(): void
+    {
+        Http::fake();
+
+        // Create 2 overdue leads assigned to Zoya (untouched Pending status per Lead::scopeOverdue)
+        $lead1 = Lead::create([
+            'phone' => '97450999001',
+            'assigned_agent_id' => $this->zoya->id,
+            'category' => 'follow_up',
+            'source' => 'WhatsApp',
+            'branch' => 'old_airport',
+            'service_interest' => 'Hair Treatment',
+            'needful_done' => null,
+            'next_followup_date' => '2026-12-27',
+        ]);
+        $lead2 = Lead::create([
+            'phone' => '97450999002',
+            'assigned_agent_id' => $this->zoya->id,
+            'category' => 'follow_up',
+            'source' => 'WhatsApp',
+            'branch' => 'old_airport',
+            'service_interest' => 'Keratin',
+            'needful_done' => null,
+            'next_followup_date' => '2026-12-28',
+        ]);
+
+        $thread = EaManagementThread::create([
+            'staff_user_id' => $this->zoya->id,
+            'category' => EaManagementThread::CATEGORY_LEAD_BACKLOG,
+            'title' => 'Lead Backlog Alert — 2 Overdue Follow-Ups',
+            'status' => EaManagementThread::STATUS_ACTION_REQUIRED,
+            'priority' => EaManagementThread::PRIORITY_HIGH,
+            'due_at' => now()->addHours(2),
+            'last_ea_message_at' => now(),
+            'is_test' => false,
+        ]);
+
+        // (A) Anti-chatbot guardrail: off-topic question is shut down & stays `action_required`
+        $offTopicResp = $this->actingAs($this->zoya)
+            ->postJson(route('ea-management.reply', $thread), [
+                'body' => "What's the weather in Doha today? Tell me a joke too.",
+            ])
+            ->assertOk()
+            ->assertJsonPath('thread.status', EaManagementThread::STATUS_ACTION_REQUIRED);
+
+        $this->assertStringContainsString('not a general chat assistant', strtolower((string) $offTopicResp->json('ea_message.body')));
+
+        // (B) Vague excuse pushback: "Working on it" stays `action_required`
+        $this->actingAs($this->zoya)
+            ->postJson(route('ea-management.reply', $thread), [
+                'body' => 'Working on it',
+            ])
+            ->assertOk()
+            ->assertJsonPath('thread.status', EaManagementThread::STATUS_ACTION_REQUIRED);
+
+        // (C) False "Done" claim while 2 leads are STILL overdue in DB -> stays `action_required` with exact remaining count (2)
+        $falseDoneResp = $this->actingAs($this->zoya)
+            ->postJson(route('ea-management.reply', $thread), [
+                'body' => 'Done, all cleared!',
+            ])
+            ->assertOk()
+            ->assertJsonPath('thread.status', EaManagementThread::STATUS_ACTION_REQUIRED)
+            ->assertJsonPath('ea_message.db_verification.verified', false)
+            ->assertJsonPath('ea_message.db_verification.remaining_count', 2);
+
+        $this->assertStringContainsString('2 overdue lead', (string) $falseDoneResp->json('ea_message.body'));
+
+        // (D) Now Zoya actually updates BOTH leads in the live CRM DB and replies "Done, all cleared"
+        $lead1->update(['needful_done' => 'booked']);
+        $lead2->update(['needful_done' => 'booked']);
+
+        $verifiedDoneResp = $this->actingAs($this->zoya)
+            ->postJson(route('ea-management.reply', $thread), [
+                'body' => 'Done, all cleared now!',
+            ])
+            ->assertOk()
+            ->assertJsonPath('thread.status', EaManagementThread::STATUS_RESOLVED)
+            ->assertJsonPath('ea_message.db_verification.verified', true)
+            ->assertJsonPath('ea_message.db_verification.remaining_count', 0);
+
+        $this->assertStringContainsString('0 overdue leads', (string) $verifiedDoneResp->json('ea_message.body'));
+    }
+
+    // =========================================================================
+    // 4. TIER-2 ESCALATION SWEEP & SIMULATOR DRY-RUN VS REAL TELEGRAM OPT-IN
+    // =========================================================================
+
+    public function test_escalation_sweep_escalates_stale_production_threads_ignores_test_threads_and_simulator_defaults_to_dry_run(): void
+    {
+        Http::fake([
+            'api.telegram.org/*' => Http::response(['ok' => true, 'result' => ['message_id' => 701]], 200),
+        ]);
+
+        $now = Carbon::create(2026, 12, 29, 17, 0, 0, 'Asia/Qatar');
+
+        // 1. Stale production thread (>2h no staff reply) -> MUST escalate + send 3-line Telegram Owner DM
+        $staleProd = EaManagementThread::create([
+            'staff_user_id' => $this->ahana->id,
+            'category' => EaManagementThread::CATEGORY_POS_AUDIT,
+            'title' => 'Old Airport POS Checkout Gap — 0 QAR Logged',
+            'status' => EaManagementThread::STATUS_ACTION_REQUIRED,
+            'priority' => EaManagementThread::PRIORITY_HIGH,
+            'due_at' => $now->copy()->addHour(),
+            'last_ea_message_at' => $now->copy()->subHours(3),
+            'last_staff_reply_at' => null,
+            'is_test' => false,
+        ]);
+
+        // 2. Fresh production thread (only 30 min old, due in 2h) -> MUST NOT escalate
+        $freshProd = EaManagementThread::create([
+            'staff_user_id' => $this->rhea->id,
+            'category' => EaManagementThread::CATEGORY_MORNING_BRIEF,
+            'title' => 'Al Wakrah Shift Check',
+            'status' => EaManagementThread::STATUS_ACTION_REQUIRED,
+            'priority' => EaManagementThread::PRIORITY_NORMAL,
+            'due_at' => $now->copy()->addHours(2),
+            'last_ea_message_at' => $now->copy()->subMinutes(30),
+            'is_test' => false,
+        ]);
+
+        // 3. Old Simulator Test Mode thread (`is_test = true`, 5h old & past due) -> MUST BE STRICTLY IGNORED by production sweep
+        $staleTest = EaManagementThread::create([
+            'staff_user_id' => $this->zoya->id,
+            'category' => EaManagementThread::CATEGORY_LEAD_BACKLOG,
+            'title' => '[SIM] Overdue Lead Backlog — Zoya',
+            'status' => EaManagementThread::STATUS_ACTION_REQUIRED,
+            'priority' => EaManagementThread::PRIORITY_HIGH,
+            'due_at' => $now->copy()->subHours(2),
+            'last_ea_message_at' => $now->copy()->subHours(5),
+            'is_test' => true,
+        ]);
+
+        $sweep = app(EaManagementTriggerService::class)->runEscalationSweep($now);
+
+        $this->assertSame(1, $sweep['escalated']);
+        $this->assertSame(1, $sweep['telegram_sent']);
+        $this->assertSame([$staleProd->id], $sweep['escalated_thread_ids']);
+
+        $this->assertSame(EaManagementThread::STATUS_ESCALATED, $staleProd->fresh()->status);
+        $this->assertNotNull($staleProd->fresh()->escalation_reason);
+        $this->assertSame(EaManagementThread::STATUS_ACTION_REQUIRED, $freshProd->fresh()->status);
+        $this->assertSame(EaManagementThread::STATUS_ACTION_REQUIRED, $staleTest->fresh()->status);
+
+        // Verify concise 3-line Telegram Owner DM was dispatched ONLY once (for $staleProd)
+        Http::assertSentCount(1);
+        Http::assertSent(function (HttpClientRequest $req) use ($staleProd) {
+            $data = $req->data();
+            $text = (string) ($data['text'] ?? '');
+            $lines = array_values(array_filter(explode("\n", trim($text))));
+
+            return str_contains($req->url(), '/sendMessage')
+                && (int) ($data['chat_id'] ?? 0) === 9171548773
+                && count($lines) === 3
+                && str_contains($text, 'Ahana')
+                && str_contains($text, 'Thread #' . $staleProd->id);
+        });
+
+        // Now reset HTTP fake and test Simulator Escalation:
+        // (A) Default Simulator reply (`send_real_telegram` false) -> flips test thread to `escalated` + returns 3-line dry-run preview with ZERO Telegram HTTP calls
+        Http::fake([
+            'api.telegram.org/*' => Http::response(['ok' => true, 'result' => ['message_id' => 702]], 200),
+        ]);
+
+        $simDryResp = $this->actingAs($this->admin)
+            ->postJson(route('ai-ea.simulator.reply', $staleTest), [
+                'body' => 'Only Afnan can approve this refund exception for the client.',
+                'send_real_telegram' => false,
+            ])
+            ->assertOk()
+            ->assertJsonPath('thread.status', EaManagementThread::STATUS_ESCALATED)
+            ->assertJsonPath('inspector.telegram_preview.dry_run', true)
+            ->assertJsonPath('inspector.telegram_preview.sent', false);
+
+        $this->assertCount(3, (array) $simDryResp->json('inspector.telegram_preview.plain_lines'));
+        Http::assertNothingSent();
+
+        // (B) Opt-in real test ping (`send_real_telegram` = true) -> sends `[TEST SIMULATION]` 3-line alert to Owner DM
+        $simThread2 = app(EaManagementChatService::class)->launchSimulatorScenario($this->ahana, 'blocker');
+
+        $this->actingAs($this->admin)
+            ->postJson(route('ai-ea.simulator.reply', $simThread2), [
+                'body' => 'I refuse to log POS checkouts today, not my job.',
+                'send_real_telegram' => true,
+            ])
+            ->assertOk()
+            ->assertJsonPath('thread.status', EaManagementThread::STATUS_ESCALATED)
+            ->assertJsonPath('inspector.telegram_preview.dry_run', false)
+            ->assertJsonPath('inspector.telegram_preview.sent', true);
+
+        Http::assertSent(function (HttpClientRequest $req) {
+            $data = $req->data();
+
+            return str_contains($req->url(), '/sendMessage')
+                && (int) ($data['chat_id'] ?? 0) === 9171548773
+                && str_contains((string) ($data['text'] ?? ''), '[TEST SIMULATION]')
+                && str_contains((string) ($data['text'] ?? ''), 'Ahana');
+        });
+    }
+
+    // =========================================================================
+    // 5. ADMIN ROLE SIMULATOR, TEAM OVERSIGHT UI & STRICT ACCESS CONTROL
+    // =========================================================================
+
+    public function test_admin_team_oversight_and_simulator_workflows_succeed_while_non_admins_get_403(): void
+    {
+        Http::fake();
+
+        $liveThread = EaManagementThread::create([
+            'staff_user_id' => $this->ahana->id,
+            'category' => EaManagementThread::CATEGORY_POS_AUDIT,
+            'title' => 'Old Airport POS Escalated Thread',
+            'status' => EaManagementThread::STATUS_ESCALATED,
+            'priority' => EaManagementThread::PRIORITY_HIGH,
+            'due_at' => now()->addHours(1),
+            'last_ea_message_at' => now()->subHours(3),
+            'escalated_at' => now(),
+            'escalation_reason' => 'No staff reply for >2 hours.',
+            'is_test' => false,
+        ]);
+
+        // Non-admin (Ahana / Zoya) gets strict 403 on ALL oversight & simulator routes
+        $this->actingAs($this->ahana)->get(route('command-center.index', ['tab' => 'oversight']))->assertForbidden();
+        $this->actingAs($this->zoya)->post(route('ai-ea.oversight.owner-reply', $liveThread), ['body' => 'Hack'])->assertForbidden();
+        $this->actingAs($this->zoya)->post(route('ai-ea.oversight.resolve', $liveThread))->assertForbidden();
+        $this->actingAs($this->zoya)->post(route('ai-ea.oversight.run-trigger', ['action' => 'morning-brief']))->assertForbidden();
+        $this->actingAs($this->zoya)->post(route('ai-ea.simulator.launch'), [
+            'staff_user_id' => $this->ahana->id,
+            'scenario' => 'pos_audit',
+        ])->assertForbidden();
+        $this->actingAs($this->zoya)->delete(route('ai-ea.simulator.clear-all'))->assertForbidden();
+
+        // Admin views Live Team Oversight tab cleanly
+        $this->actingAs($this->admin)
+            ->get(route('command-center.index', ['tab' => 'oversight', 'view' => 'live']))
+            ->assertOk()
+            ->assertSee('Live Team Inbox')
+            ->assertSee('Simulator')
+            ->assertSee('Old Airport POS Escalated Thread')
+            ->assertSee('Reply as Owner')
+            ->assertSee('Mark Resolved');
+
+        // Admin jumps in as Owner and marks live thread resolved
+        $this->actingAs($this->admin)
+            ->post(route('ai-ea.oversight.owner-reply', $liveThread), [
+                'body' => 'Ahana, call me in 5 minutes after POS is reconciled.',
+                'resolve_after' => 1,
+            ])
+            ->assertRedirect();
+
+        $this->assertSame(EaManagementThread::STATUS_RESOLVED, $liveThread->fresh()->status);
+        $this->assertDatabaseHas('ea_management_messages', [
+            'thread_id' => $liveThread->id,
+            'sender_type' => EaManagementMessage::SENDER_OWNER,
+            'sender_user_id' => $this->admin->id,
+        ]);
+
+        // Admin opens Simulator (Test Mode) and sees active DB staff picker + all 6 scenarios
+        $this->actingAs($this->admin)
+            ->get(route('command-center.index', ['tab' => 'oversight', 'view' => 'simulator']))
+            ->assertOk()
+            ->assertSee('TEST MODE')
+            ->assertSee('Morning Shift Brief')
+            ->assertSee('POS Checkout Breach (0 QAR)')
+            ->assertSee('Overdue Lead Backlog')
+            ->assertSee('Overdue Ops Task / Missed Deadline')
+            ->assertSee('Weekly KPI Accountability Review')
+            ->assertSee('Staff Reports a Blocker')
+            ->assertSee('Ahana')
+            ->assertSee('Zoya');
+
+        // Admin launches a scenario for Ahana
+        $launchResp = $this->actingAs($this->admin)
+            ->postJson(route('ai-ea.simulator.launch'), [
+                'staff_user_id' => $this->ahana->id,
+                'scenario' => 'pos_audit',
+            ])
+            ->assertOk()
+            ->assertJsonPath('ok', true);
+
+        $simId = (int) $launchResp->json('thread_id');
+        $simThread = EaManagementThread::findOrFail($simId);
+        $this->assertTrue($simThread->is_test);
+
+        // Admin resets scenario -> replaces old test thread cleanly with a fresh one
+        $this->actingAs($this->admin)
+            ->post(route('ai-ea.simulator.reset', $simThread))
+            ->assertRedirect();
+
+        $this->assertDatabaseMissing('ea_management_threads', ['id' => $simId]);
+        $this->assertSame(1, EaManagementThread::query()->testMode()->count());
+
+        // Admin clears all test threads -> deletes ALL `is_test = true`, leaves production `$liveThread` untouched
+        $this->actingAs($this->admin)
+            ->deleteJson(route('ai-ea.simulator.clear-all'))
+            ->assertOk()
+            ->assertJsonPath('deleted_count', 1);
+
+        $this->assertSame(0, EaManagementThread::query()->testMode()->count());
+        $this->assertDatabaseHas('ea_management_threads', ['id' => $liveThread->id, 'is_test' => false]);
+    }
+}

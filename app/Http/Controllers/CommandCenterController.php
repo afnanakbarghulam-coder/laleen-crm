@@ -5,6 +5,10 @@ namespace App\Http\Controllers;
 use App\Http\Controllers\Admin\AiEaAdminController;
 use App\Models\AiEaMeeting;
 use App\Models\AiEaVoiceSession;
+use App\Models\EaManagementThread;
+use App\Models\User;
+use App\Services\Ea\EaManagementChatService;
+use App\Services\Ea\EaRosterAndKpiTelemetryService;
 use App\Services\Ea\GeminiLiveVoiceService;
 use App\Services\Ea\MeetStreamService;
 use App\Services\LaleenCommandCenterService;
@@ -34,7 +38,7 @@ class CommandCenterController extends Controller
         );
 
         $rawTab = strtolower(trim((string) $request->query('tab', 'chat')));
-        $activeTab = in_array($rawTab, ['chat', 'voice', 'meetings', 'bot'], true) ? $rawTab : 'chat';
+        $activeTab = in_array($rawTab, ['chat', 'voice', 'meetings', 'oversight', 'bot'], true) ? $rawTab : 'chat';
 
         $apiKey = trim((string) (config('services.gemini.api_key') ?: config('services.gemini.key')));
         $aiConfigured = $apiKey !== '';
@@ -54,7 +58,9 @@ class CommandCenterController extends Controller
             ? AiEaMeeting::with('creator:id,name')->orderByDesc('id')->limit(20)->get()
             : collect();
 
-        return view('command-center.index', array_merge($eaData, [
+        $oversightData = $this->buildOversightViewData($request, $activeTab === 'oversight');
+
+        return view('command-center.index', array_merge($eaData, $oversightData, [
             'activeTab' => $activeTab,
             'aiConfigured' => $aiConfigured,
             'commandModel' => $commandModel,
@@ -70,6 +76,148 @@ class CommandCenterController extends Controller
             'meetStreamBotName' => $meetStreamService->botName(),
             'meetStreamWebhookUrl' => $meetStreamService->webhookUrl(),
         ]));
+    }
+
+    /**
+     * Build live Team Oversight & Admin Role Simulator view data cleanly with zero external API calls.
+     *
+     * @return array<string, mixed>
+     */
+    protected function buildOversightViewData(Request $request, bool $isActiveTab): array
+    {
+        $hasTables = Schema::hasTable('ea_management_threads') && Schema::hasTable('ea_management_messages');
+        $escalatedCount = $hasTables
+            ? EaManagementThread::query()->production()->where('status', EaManagementThread::STATUS_ESCALATED)->count()
+            : 0;
+
+        if (! $isActiveTab || ! $hasTables) {
+            return [
+                'oversightEscalatedCount' => $escalatedCount,
+            ];
+        }
+
+        $oversightView = strtolower(trim((string) $request->query('view', 'live'))) === 'simulator' ? 'simulator' : 'live';
+        $statusFilter = strtolower(trim((string) $request->query('status', 'all')));
+        $staffFilter = (int) $request->query('staff_id', 0);
+
+        $rosterService = app(EaRosterAndKpiTelemetryService::class);
+        $chatService = app(EaManagementChatService::class);
+        $activeRoster = $rosterService->activeRoster();
+
+        // Active DB staff options for filter + Role Simulator picker (excludes pure Owner unless desired)
+        $simulatorStaffOptions = collect($activeRoster['crm_users'])
+            ->filter(fn (array $u) => ! in_array('admin', $u['roles'], true))
+            ->values()
+            ->all();
+
+        // Fallback: if only admin exists in a minimal DB, allow selecting any active CRM user
+        if (empty($simulatorStaffOptions)) {
+            $simulatorStaffOptions = $activeRoster['crm_users'];
+        }
+
+        // Live production threads
+        $allLive = EaManagementThread::query()->production()->get(['id', 'status']);
+        $liveStatusCounts = [
+            'all' => $allLive->count(),
+            'escalated' => $allLive->where('status', EaManagementThread::STATUS_ESCALATED)->count(),
+            'action_required' => $allLive->where('status', EaManagementThread::STATUS_ACTION_REQUIRED)->count(),
+            'awaiting_verification' => $allLive->where('status', EaManagementThread::STATUS_AWAITING_VERIFICATION)->count(),
+            'resolved' => $allLive->where('status', EaManagementThread::STATUS_RESOLVED)->count(),
+        ];
+
+        $liveQuery = EaManagementThread::query()
+            ->production()
+            ->with(['staffUser:id,name,role,additional_roles', 'latestMessage', 'relatedTask:id,title,is_completed'])
+            ->inboxOrdered();
+
+        if (in_array($statusFilter, [
+            EaManagementThread::STATUS_ESCALATED,
+            EaManagementThread::STATUS_ACTION_REQUIRED,
+            EaManagementThread::STATUS_AWAITING_VERIFICATION,
+            EaManagementThread::STATUS_RESOLVED,
+        ], true)) {
+            $liveQuery->where('status', $statusFilter);
+        }
+
+        if ($staffFilter > 0) {
+            $liveQuery->where('staff_user_id', $staffFilter);
+        }
+
+        $liveThreads = $liveQuery->limit(60)->get();
+        $selectedLiveId = (int) $request->query('thread', 0);
+        $activeLiveThread = $selectedLiveId > 0
+            ? EaManagementThread::query()->production()->with(['staffUser', 'messages.senderUser:id,name', 'relatedTask'])->find($selectedLiveId)
+            : ($liveThreads->isNotEmpty()
+                ? EaManagementThread::query()->production()->with(['staffUser', 'messages.senderUser:id,name', 'relatedTask'])->find($liveThreads->first()->id)
+                : null);
+
+        // Simulator Test Mode threads (`is_test = true`)
+        $testThreads = EaManagementThread::query()
+            ->testMode()
+            ->with(['staffUser:id,name,role,additional_roles', 'latestMessage'])
+            ->orderByDesc('updated_at')
+            ->orderByDesc('id')
+            ->limit(25)
+            ->get();
+
+        $selectedSimId = (int) $request->query('sim_thread', 0);
+        $activeSimThread = $selectedSimId > 0
+            ? EaManagementThread::query()->testMode()->with(['staffUser', 'messages.senderUser:id,name', 'relatedTask'])->find($selectedSimId)
+            : ($testThreads->isNotEmpty()
+                ? EaManagementThread::query()->testMode()->with(['staffUser', 'messages.senderUser:id,name', 'relatedTask'])->find($testThreads->first()->id)
+                : null);
+
+        $selectedSimStaffId = (int) $request->query('sim_staff', $activeSimThread?->staff_user_id ?? ($simulatorStaffOptions[0]['user_id'] ?? 0));
+        $simInspector = null;
+        if ($activeSimThread && $activeSimThread->staffUser) {
+            $simTelemetry = $chatService->buildRoleScopedTelemetry($activeSimThread->staffUser);
+            $simVerification = $chatService->verifyThreadCompletion($activeSimThread, $activeSimThread->staffUser);
+            $lastMeta = $activeSimThread->latestEaMetadata();
+            $tgPreview = $lastMeta['telegram_escalation_preview'] ?? null;
+            if ($tgPreview === null) {
+                $previewReason = $activeSimThread->escalation_reason ?: 'If unresolved >2h or past deadline, EA sends this 3-line pager to Afnan.';
+                $previewHtml = $chatService->formatOwnerEscalationHtml($activeSimThread, $activeSimThread->staffUser, $previewReason);
+                $tgPreview = [
+                    'html' => $previewHtml,
+                    'plain_lines' => array_values(array_filter(array_map(
+                        static fn (string $line) => trim(strip_tags(html_entity_decode($line, ENT_QUOTES, 'UTF-8'))),
+                        explode("\n", $previewHtml)
+                    ))),
+                    'sent' => false,
+                    'dry_run' => true,
+                    'triggered' => false,
+                ];
+            } else {
+                $tgPreview['triggered'] = true;
+            }
+
+            $simInspector = [
+                'staff_name' => $activeSimThread->staffUser->name,
+                'role_scope' => $simTelemetry['scope_boundary'],
+                'db_verification' => $simVerification,
+                'thread_status' => $activeSimThread->status,
+                'thread_status_label' => $activeSimThread->statusLabel(),
+                'escalation_reason' => $activeSimThread->escalation_reason,
+                'telegram_preview' => $tgPreview,
+                'last_guardrail' => $lastMeta['guardrail_triggered'] ?? null,
+            ];
+        }
+
+        return [
+            'oversightEscalatedCount' => $escalatedCount,
+            'oversightView' => $oversightView,
+            'oversightStatusFilter' => $statusFilter,
+            'oversightStaffFilter' => $staffFilter,
+            'liveStatusCounts' => $liveStatusCounts,
+            'liveThreads' => $liveThreads,
+            'activeLiveThread' => $activeLiveThread,
+            'simulatorStaffOptions' => $simulatorStaffOptions,
+            'simulatorScenarios' => EaManagementChatService::SIMULATOR_SCENARIOS,
+            'testThreads' => $testThreads,
+            'activeSimThread' => $activeSimThread,
+            'selectedSimStaffId' => $selectedSimStaffId,
+            'simInspector' => $simInspector,
+        ];
     }
 
     /**

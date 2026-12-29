@@ -1,0 +1,1280 @@
+<?php
+
+namespace App\Services\Ea;
+
+use App\Models\AdLeadEntry;
+use App\Models\AiEaLog;
+use App\Models\Appointment;
+use App\Models\EaManagementMessage;
+use App\Models\EaManagementThread;
+use App\Models\KpiStaffEvaluation;
+use App\Models\Lead;
+use App\Models\LegalTask;
+use App\Models\OpsActionItem;
+use App\Models\StaffComplaint;
+use App\Models\TelegramConfig;
+use App\Models\User;
+use App\Services\GeminiEaService;
+use App\Services\OpsAuditService;
+use App\Services\TelegramBotService;
+use App\Support\AgentBookingQuotaCalculator;
+use App\Support\ContentCalendarBrand;
+use App\Support\SocialMediaKpiScoreService;
+use App\Support\StaffKpiScorecardService;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Str;
+
+/**
+ * Staff Accountability AI Brain (`Staff Management Mode`).
+ *
+ * Powers the CRM-native EA Management Inbox and Admin-Only Role Simulator:
+ * - Strictly role-scoped telemetry (ONLY that staff member's own KPIs, branch/leads, and Ops Tasks).
+ * - Anti-chatbot guardrail (shuts down off-topic questions & vague excuses cleanly).
+ * - Live DB verification before resolving any completed claim.
+ * - Tier-2 auto-escalation to Owner's Telegram DM (or dry-run preview in Test Mode).
+ */
+class EaManagementChatService
+{
+    public const SIMULATOR_SCENARIOS = [
+        'morning_brief' => [
+            'label' => 'Morning Shift Brief',
+            'category' => EaManagementThread::CATEGORY_MORNING_BRIEF,
+            'priority' => EaManagementThread::PRIORITY_NORMAL,
+            'icon' => 'bx-sun',
+        ],
+        'pos_audit' => [
+            'label' => 'POS Checkout Breach (0 QAR)',
+            'category' => EaManagementThread::CATEGORY_POS_AUDIT,
+            'priority' => EaManagementThread::PRIORITY_HIGH,
+            'icon' => 'bx-receipt',
+        ],
+        'lead_backlog' => [
+            'label' => 'Overdue Lead Backlog',
+            'category' => EaManagementThread::CATEGORY_LEAD_BACKLOG,
+            'priority' => EaManagementThread::PRIORITY_HIGH,
+            'icon' => 'bx-user-voice',
+        ],
+        'ops_task' => [
+            'label' => 'Overdue Ops Task / Missed Deadline',
+            'category' => EaManagementThread::CATEGORY_OPS_TASK,
+            'priority' => EaManagementThread::PRIORITY_CRITICAL,
+            'icon' => 'bx-task-x',
+        ],
+        'kpi_review' => [
+            'label' => 'Weekly KPI Accountability Review',
+            'category' => EaManagementThread::CATEGORY_KPI_REVIEW,
+            'priority' => EaManagementThread::PRIORITY_NORMAL,
+            'icon' => 'bx-line-chart',
+        ],
+        'blocker' => [
+            'label' => 'Staff Reports a Blocker',
+            'category' => EaManagementThread::CATEGORY_BLOCKER,
+            'priority' => EaManagementThread::PRIORITY_HIGH,
+            'icon' => 'bx-error-circle',
+        ],
+    ];
+
+    public function __construct(
+        private readonly CrmOperationalBible $bible,
+        private readonly EaRosterAndKpiTelemetryService $rosterService,
+        private readonly GeminiEaService $geminiEa,
+        private readonly TelegramBotService $telegram
+    ) {
+    }
+
+    /**
+     * Build strictly role-scoped live telemetry for ONE specific staff member.
+     * NEVER exposes other staff members' KPIs, salaries, PINs, or owner-only financials.
+     *
+     * @return array<string, mixed>
+     */
+    public function buildRoleScopedTelemetry(User $staffUser, ?Carbon $nowQatar = null): array
+    {
+        $now = ($nowQatar ? $nowQatar->copy()->timezone(OpsAuditService::TIMEZONE) : now(OpsAuditService::TIMEZONE));
+        $todayStart = $now->copy()->startOfDay();
+        $todayStr = $todayStart->toDateString();
+        $monthKey = $now->format('Y-m');
+        $monthStart = $now->copy()->startOfMonth()->startOfDay();
+        $monthEnd = $now->copy()->endOfMonth()->endOfDay();
+
+        $member = $this->resolveMemberProfile($staffUser, $now);
+        $roles = $member['roles'];
+        $roleLabels = $member['role_labels'];
+        $branchKey = $member['branch_key'];
+        $branchLabel = $member['branch_label'];
+
+        $metrics = [];
+
+        // 1. Branch Manager scope (STRICTLY isolated to their own branch only)
+        if (in_array('salon_manager', $roles, true) || in_array('manager', $roles, true)) {
+            $scopedBranch = in_array($branchKey, ['old_airport', 'al_wakrah'], true) ? $branchKey : 'old_airport';
+            $scopedLabel = $scopedBranch === 'al_wakrah' ? 'Al Wakrah' : 'Old Airport';
+            $branchDbMatch = $scopedBranch === 'al_wakrah' ? 'wakrah' : 'old_airport';
+
+            $bookings = 0;
+            $paidCount = 0;
+            $unpaidCount = 0;
+            $bookedQar = 0.0;
+            $paidQar = 0.0;
+            $cancels = 0;
+
+            if (Schema::hasTable('appointments')) {
+                $appts = Appointment::query()
+                    ->where(function ($q) use ($todayStr) {
+                        $q->whereDate('booking_date', $todayStr)
+                            ->orWhereDate('appointment_datetime', $todayStr);
+                    })
+                    ->get(['branch', 'status', 'price', 'paid_at']);
+
+                foreach ($appts as $ap) {
+                    $apBranch = str_contains(strtolower((string) $ap->branch), 'wakrah') ? 'al_wakrah' : 'old_airport';
+                    if ($apBranch !== $scopedBranch) {
+                        continue;
+                    }
+                    $st = strtolower(trim((string) $ap->status));
+                    if (in_array($st, ['cancelled', 'no_show'], true)) {
+                        $cancels++;
+                        continue;
+                    }
+                    $price = round(max(0.0, (float) ($ap->price ?? 0)), 2);
+                    $bookings++;
+                    $bookedQar = round($bookedQar + $price, 2);
+                    if ($ap->paid_at !== null || in_array($st, ['paid', 'completed'], true)) {
+                        $paidCount++;
+                        $paidQar = round($paidQar + $price, 2);
+                    } else {
+                        $unpaidCount++;
+                    }
+                }
+            }
+
+            $openComplaints = 0;
+            if (Schema::hasTable('staff_complaints')) {
+                $openComplaints = StaffComplaint::query()
+                    ->whereNull('resolved_at')
+                    ->get(['branch'])
+                    ->filter(fn ($c) => (str_contains(strtolower((string) ($c->branch ?? '')), 'wakrah') ? 'al_wakrah' : 'old_airport') === $scopedBranch)
+                    ->count();
+            }
+
+            $weekMonday = $now->copy()->startOfWeek(Carbon::MONDAY)->toDateString();
+            $weekEvals = Schema::hasTable('kpi_staff_evaluations')
+                ? KpiStaffEvaluation::query()
+                    ->where('branch', $branchDbMatch)
+                    ->whereDate('evaluation_date', '>=', $weekMonday)
+                    ->count()
+                : 0;
+
+            $metrics['branch_ops'] = [
+                'branch' => $scopedBranch,
+                'branch_label' => $scopedLabel,
+                'today_bookings' => $bookings,
+                'today_booked_qar' => $bookedQar,
+                'today_paid_count' => $paidCount,
+                'today_paid_qar' => $paidQar,
+                'today_unpaid_count' => $unpaidCount,
+                'today_cancellations_or_no_shows' => $cancels,
+                'open_branch_complaints' => $openComplaints,
+                'this_week_staff_evals_logged' => $weekEvals,
+            ];
+        }
+
+        // 2. Chat Agent scope (STRICTLY their own assigned leads & own bookings created)
+        if (in_array('agent', $roles, true)) {
+            $todayBounds = AgentBookingQuotaCalculator::qatarDayBounds($now);
+            $mtdAppts = AgentBookingQuotaCalculator::fetchForRange(collect([(int) $staffUser->id]), $monthStart, $now->copy()->endOfDay());
+            $todayBookings = $mtdAppts->filter(fn ($a) => AgentBookingQuotaCalculator::isCreatedWithinBounds($a, $todayBounds))->count();
+            $mtdBookings = $mtdAppts->count();
+            $dailyQuota = StaffKpiScorecardService::AGENT_DAILY_BOOKING_QUOTA;
+            $mtdTarget = $dailyQuota * max(1, (int) $now->day);
+
+            $overdueLeads = 0;
+            $dueTodayLeads = 0;
+            $openLeads = 0;
+            $unassignedOverdue = 0;
+
+            if (Schema::hasTable('leads')) {
+                $openLeads = Lead::query()->where('assigned_agent_id', $staffUser->id)->open()->count();
+                $overdueLeads = Lead::query()->where('assigned_agent_id', $staffUser->id)->overdue($todayStart)->count();
+                $dueTodayLeads = Lead::query()
+                    ->where('assigned_agent_id', $staffUser->id)
+                    ->open()
+                    ->whereDate('next_followup_date', $todayStr)
+                    ->count();
+                $unassignedOverdue = Lead::query()
+                    ->whereNull('assigned_agent_id')
+                    ->open()
+                    ->where(function ($q) use ($todayStr, $now) {
+                        $q->whereDate('next_followup_date', '<=', $todayStr)
+                            ->orWhere('created_at', '<=', $now->copy()->subHours(2));
+                    })
+                    ->count();
+            }
+
+            $metrics['chat_agent'] = [
+                'daily_booking_target' => $dailyQuota,
+                'today_bookings_created' => $todayBookings,
+                'today_remaining_to_target' => max(0, $dailyQuota - $todayBookings),
+                'mtd_bookings_created' => $mtdBookings,
+                'mtd_booking_target' => $mtdTarget,
+                'open_leads_assigned' => $openLeads,
+                'due_today_leads' => $dueTodayLeads,
+                'overdue_leads_assigned' => $overdueLeads,
+                'unassigned_queue_waiting' => $unassignedOverdue,
+            ];
+        }
+
+        // 3. Sales & Chat Coordinator / Google Reviews scope
+        if (in_array('sales_coordinator', $roles, true)) {
+            $openComplaints = Schema::hasTable('staff_complaints')
+                ? StaffComplaint::query()->whereNull('resolved_at')->count()
+                : 0;
+            $overdueQueue = Schema::hasTable('leads')
+                ? Lead::query()->whereNull('assigned_agent_id')->open()->count()
+                : 0;
+
+            $metrics['coordinator'] = [
+                'team_daily_booking_target' => StaffKpiScorecardService::LADEN_DAILY_BOOKING_QUOTA,
+                'open_complaints_count' => $openComplaints,
+                'complaint_sla_hours' => StaffKpiScorecardService::LADEN_COMPLAINT_SLA_HOURS,
+                'unassigned_open_leads' => $overdueQueue,
+                'scope_note' => 'Google Reviews & marketing coordination (lead/KPI tracking is automated in CRM).',
+            ];
+        }
+
+        // 4. Paid Ads / Marketing Specialist scope
+        if (in_array('marketing_specialist', $roles, true)) {
+            $totalAdLeads = 0;
+            $bookedAdLeads = 0;
+            $oaRev = 0.0;
+            $wkRev = 0.0;
+            if (Schema::hasTable('ad_lead_entries')) {
+                $entries = AdLeadEntry::query()
+                    ->whereDate('date', '>=', $monthStart->toDateString())
+                    ->whereDate('date', '<=', $todayStr)
+                    ->get();
+                $totalAdLeads = $entries->count();
+                foreach ($entries as $e) {
+                    if ($e->isBooked()) {
+                        $bookedAdLeads++;
+                    }
+                    $oaRev += $e->branchRevenue('old_airport');
+                    $wkRev += $e->branchRevenue('wakrah');
+                }
+            }
+
+            $metrics['paid_ads'] = [
+                'mtd_ad_leads' => $totalAdLeads,
+                'mtd_booked_ad_leads' => $bookedAdLeads,
+                'mtd_ad_conversion_pct' => $totalAdLeads > 0 ? round(($bookedAdLeads / $totalAdLeads) * 100, 1) : 0.0,
+                'ad_conversion_target_pct' => StaffKpiScorecardService::AYAN_AD_CONVERSION_TARGET_PCT,
+                'old_airport_ad_revenue_qar' => round($oaRev, 2),
+                'al_wakrah_ad_revenue_qar' => round($wkRev, 2),
+                'branch_monthly_target_qar' => StaffKpiScorecardService::AYAN_BRANCH_AD_REVENUE_TARGET_QAR,
+            ];
+        }
+
+        // 5. Social Media Editor scope (Dual-Brand 50/50 Content Execution)
+        if (in_array('social_media_editor', $roles, true)) {
+            $edScore = app(SocialMediaKpiScoreService::class)->buildEditorScorecard($monthKey, $staffUser);
+            $pSalon = $edScore['pillars'][ContentCalendarBrand::SALON] ?? [];
+            $pRituals = $edScore['pillars'][ContentCalendarBrand::RITUALS] ?? [];
+            $metrics['content_execution'] = [
+                'overall_score' => $edScore['overall_score'] ?? 0,
+                'laleen_beauty_salon' => [
+                    'execution_pct' => $pSalon['pct'] ?? null,
+                    'points_of_50' => $pSalon['points'] ?? null,
+                    'overdue_total' => (int) ($pSalon['overdue_total'] ?? 0),
+                ],
+                'laleen_rituals' => [
+                    'execution_pct' => $pRituals['pct'] ?? null,
+                    'points_of_50' => $pRituals['points'] ?? null,
+                    'overdue_total' => (int) ($pRituals['overdue_total'] ?? 0),
+                ],
+            ];
+        }
+
+        // 6. Legal Team scope
+        if (in_array('legal_team', $roles, true) && Schema::hasTable('legal_tasks')) {
+            $openLegal = LegalTask::query()->where('status', '!=', LegalTask::STATUS_COMPLETED)->count();
+            $overdueLegal = LegalTask::query()
+                ->where('status', '!=', LegalTask::STATUS_COMPLETED)
+                ->whereNotNull('deadline')
+                ->whereDate('deadline', '<', $todayStr)
+                ->count();
+            $metrics['legal'] = [
+                'open_tasks' => $openLegal,
+                'overdue_tasks' => $overdueLegal,
+            ];
+        }
+
+        // 7. Own Ops Tracker tasks (strictly assigned to THIS staff member only)
+        $ownOps = $this->findOwnOpsTasks($staffUser, $now);
+
+        $scopeParts = [implode(' + ', $roleLabels)];
+        if ($branchLabel !== 'Remote') {
+            $scopeParts[] = "{$branchLabel} Branch Only";
+        }
+        $scopeBoundary = "{$staffUser->name} (" . implode(' · ', $scopeParts) . ') — Own metrics & Ops Tasks only; other staff KPIs & Owner P&L strictly excluded.';
+
+        return $this->rosterService->scrubSensitiveData([
+            'as_of_ast' => $now->format('D, j M Y, H:i') . ' AST',
+            'staff_user_id' => (int) $staffUser->id,
+            'staff_name' => $staffUser->name,
+            'roles' => $roles,
+            'role_labels' => $roleLabels,
+            'branch_key' => $branchKey,
+            'branch_label' => $branchLabel,
+            'scope_boundary' => $scopeBoundary,
+            'kpi_structure' => $member['kpi_structures'],
+            'metrics' => $metrics,
+            'own_ops_tasks' => $ownOps,
+        ]);
+    }
+
+    /**
+     * Re-query the LIVE CRM database to verify whether the thread's underlying metric/task gap is closed.
+     *
+     * @return array{
+     *   checked: bool,
+     *   verified: bool,
+     *   status_label: string,
+     *   remaining_count: int,
+     *   detail: string,
+     *   checked_at: string
+     * }
+     */
+    public function verifyThreadCompletion(
+        EaManagementThread $thread,
+        User $staffUser,
+        ?Carbon $nowQatar = null
+    ): array {
+        $now = ($nowQatar ? $nowQatar->copy()->timezone(OpsAuditService::TIMEZONE) : now(OpsAuditService::TIMEZONE));
+        $checkedAt = $now->format('H:i') . ' AST';
+        $telemetry = $this->buildRoleScopedTelemetry($staffUser, $now);
+
+        // 1. POS Checkout Audit Verification
+        if ($thread->category === EaManagementThread::CATEGORY_POS_AUDIT) {
+            $b = $telemetry['metrics']['branch_ops'] ?? null;
+            if (! is_array($b)) {
+                return [
+                    'checked' => true,
+                    'verified' => false,
+                    'status_label' => 'Gap Still Open',
+                    'remaining_count' => 1,
+                    'detail' => 'No branch POS record assigned to this role; confirm branch checkout status directly.',
+                    'checked_at' => $checkedAt,
+                ];
+            }
+
+            $bookings = (int) ($b['today_bookings'] ?? 0);
+            $paid = (int) ($b['today_paid_count'] ?? 0);
+            $unpaid = (int) ($b['today_unpaid_count'] ?? 0);
+            $paidQar = number_format((float) ($b['today_paid_qar'] ?? 0), 0);
+            $branchLabel = (string) ($b['branch_label'] ?? 'Branch');
+
+            if ($bookings > 0 && $paid === 0) {
+                return [
+                    'checked' => true,
+                    'verified' => false,
+                    'status_label' => 'Gap Still Open',
+                    'remaining_count' => $bookings,
+                    'detail' => "{$branchLabel} still shows {$bookings} active booking(s) today with 0 QAR paid logged in POS.",
+                    'checked_at' => $checkedAt,
+                ];
+            }
+
+            if ($unpaid > 0) {
+                return [
+                    'checked' => true,
+                    'verified' => false,
+                    'status_label' => 'Gap Still Open',
+                    'remaining_count' => $unpaid,
+                    'detail' => "{$branchLabel} still has {$unpaid} unpaid booking(s) pending POS checkout ({$paid}/{$bookings} paid, {$paidQar} QAR logged).",
+                    'checked_at' => $checkedAt,
+                ];
+            }
+
+            return [
+                'checked' => true,
+                'verified' => true,
+                'status_label' => 'Verified',
+                'remaining_count' => 0,
+                'detail' => "Verified in live POS: {$branchLabel} has {$paid} paid checkout(s) logged ({$paidQar} QAR) and 0 unpaid gaps.",
+                'checked_at' => $checkedAt,
+            ];
+        }
+
+        // 2. Lead Backlog Verification
+        if ($thread->category === EaManagementThread::CATEGORY_LEAD_BACKLOG) {
+            $overdue = Schema::hasTable('leads')
+                ? Lead::query()->where('assigned_agent_id', $staffUser->id)->overdue($now->copy()->startOfDay())->count()
+                : 0;
+
+            if ($overdue > 0) {
+                return [
+                    'checked' => true,
+                    'verified' => false,
+                    'status_label' => 'Gap Still Open',
+                    'remaining_count' => $overdue,
+                    'detail' => "Live CRM still shows {$overdue} overdue lead(s) assigned to {$staffUser->name}.",
+                    'checked_at' => $checkedAt,
+                ];
+            }
+
+            return [
+                'checked' => true,
+                'verified' => true,
+                'status_label' => 'Verified',
+                'remaining_count' => 0,
+                'detail' => "Verified in live CRM: 0 overdue leads remaining for {$staffUser->name}.",
+                'checked_at' => $checkedAt,
+            ];
+        }
+
+        // 3. Ops Task Verification
+        if ($thread->category === EaManagementThread::CATEGORY_OPS_TASK) {
+            if ($thread->related_task_id && Schema::hasTable('ops_action_items')) {
+                $task = OpsActionItem::find($thread->related_task_id);
+                if ($task && ! $task->is_completed) {
+                    return [
+                        'checked' => true,
+                        'verified' => false,
+                        'status_label' => 'Gap Still Open',
+                        'remaining_count' => 1,
+                        'detail' => "Ops Task #{$task->id} (\"{$task->title}\") is still marked open in Ops Tracker.",
+                        'checked_at' => $checkedAt,
+                    ];
+                }
+
+                return [
+                    'checked' => true,
+                    'verified' => true,
+                    'status_label' => 'Verified',
+                    'remaining_count' => 0,
+                    'detail' => "Verified in Ops Tracker: Task #{$thread->related_task_id} is completed.",
+                    'checked_at' => $checkedAt,
+                ];
+            }
+
+            $overdueOps = (int) ($telemetry['own_ops_tasks']['overdue_count'] ?? 0);
+            if ($overdueOps > 0) {
+                return [
+                    'checked' => true,
+                    'verified' => false,
+                    'status_label' => 'Gap Still Open',
+                    'remaining_count' => $overdueOps,
+                    'detail' => "Ops Tracker still shows {$overdueOps} overdue task(s) assigned to {$staffUser->name}.",
+                    'checked_at' => $checkedAt,
+                ];
+            }
+
+            return [
+                'checked' => true,
+                'verified' => true,
+                'status_label' => 'Verified',
+                'remaining_count' => 0,
+                'detail' => "Verified in Ops Tracker: 0 overdue tasks remaining for {$staffUser->name}.",
+                'checked_at' => $checkedAt,
+            ];
+        }
+
+        // 4. Generic SLA Breach Verification
+        if ($thread->category === EaManagementThread::CATEGORY_SLA_BREACH) {
+            $remaining = 0;
+            $reasons = [];
+
+            if (isset($telemetry['metrics']['branch_ops']) && ($telemetry['metrics']['branch_ops']['today_unpaid_count'] ?? 0) > 0) {
+                $u = (int) $telemetry['metrics']['branch_ops']['today_unpaid_count'];
+                $remaining += $u;
+                $reasons[] = "{$u} unpaid POS checkout(s)";
+            }
+            if (isset($telemetry['metrics']['chat_agent']) && ($telemetry['metrics']['chat_agent']['overdue_leads_assigned'] ?? 0) > 0) {
+                $o = (int) $telemetry['metrics']['chat_agent']['overdue_leads_assigned'];
+                $remaining += $o;
+                $reasons[] = "{$o} overdue lead(s)";
+            }
+            if (($telemetry['own_ops_tasks']['overdue_count'] ?? 0) > 0) {
+                $op = (int) $telemetry['own_ops_tasks']['overdue_count'];
+                $remaining += $op;
+                $reasons[] = "{$op} overdue Ops task(s)";
+            }
+
+            if ($remaining > 0) {
+                return [
+                    'checked' => true,
+                    'verified' => false,
+                    'status_label' => 'Gap Still Open',
+                    'remaining_count' => $remaining,
+                    'detail' => 'Live CRM still shows: ' . implode(', ', $reasons) . '.',
+                    'checked_at' => $checkedAt,
+                ];
+            }
+
+            return [
+                'checked' => true,
+                'verified' => true,
+                'status_label' => 'Verified',
+                'remaining_count' => 0,
+                'detail' => 'Verified in live CRM: 0 open SLA gaps remaining.',
+                'checked_at' => $checkedAt,
+            ];
+        }
+
+        // 5. Morning Brief, KPI Review, or Blocker (non-blocking metric check)
+        return [
+            'checked' => true,
+            'verified' => true,
+            'status_label' => 'Live Snapshot Loaded',
+            'remaining_count' => 0,
+            'detail' => 'Live role-scoped telemetry refreshed at ' . $checkedAt . '.',
+            'checked_at' => $checkedAt,
+        ];
+    }
+
+    /**
+     * Handle a staff reply (live production OR Admin Test Mode impersonation), enforcing:
+     * - Anti-chatbot guardrail
+     * - Live DB verification before resolving
+     * - Auto-escalation on refusal / Will Gap / repeated miss / Owner-only blocker
+     *
+     * @return array{
+     *   thread: EaManagementThread,
+     *   staff_message: EaManagementMessage,
+     *   ea_message: EaManagementMessage,
+     *   db_verification: array<string, mixed>,
+     *   telemetry: array<string, mixed>,
+     *   telegram_preview: array<string, mixed>|null
+     * }
+     */
+    public function handleStaffReply(
+        EaManagementThread $thread,
+        User $staffUser,
+        string $replyBody,
+        bool $sendRealTestTelegram = false,
+        ?Carbon $nowQatar = null
+    ): array {
+        $now = ($nowQatar ? $nowQatar->copy()->timezone(OpsAuditService::TIMEZONE) : now(OpsAuditService::TIMEZONE));
+        $cleanReply = trim($replyBody);
+
+        $staffMessage = EaManagementMessage::create([
+            'thread_id' => $thread->id,
+            'sender_type' => EaManagementMessage::SENDER_STAFF,
+            'sender_user_id' => $staffUser->id,
+            'body' => $cleanReply,
+            'metadata' => [
+                'sent_at_ast' => $now->format('H:i') . ' AST',
+                'is_test' => (bool) $thread->is_test,
+            ],
+        ]);
+
+        $thread->forceFill([
+            'last_staff_reply_at' => $now,
+        ])->save();
+
+        $telemetry = $this->buildRoleScopedTelemetry($staffUser, $now);
+        $verification = $this->verifyThreadCompletion($thread, $staffUser, $now);
+
+        $priorStaffRepliesCount = $thread->messages()
+            ->where('sender_type', EaManagementMessage::SENDER_STAFF)
+            ->count();
+
+        $isOffTopic = $this->detectOffTopicChatbotAttempt($cleanReply);
+        $isOwnerBlocker = $this->detectOwnerOnlyBlocker($cleanReply);
+        $isRefusalOrWillGap = $this->detectRefusalOrWillGap($cleanReply);
+        $isVagueExcuse = $this->detectVagueExcuse($cleanReply);
+        $claimsCompletion = $this->detectCompletionClaim($cleanReply);
+        $isPastDue = $thread->due_at !== null && $thread->due_at->lte($now);
+
+        $guardrailMode = 'coaching';
+        $nextStatus = $thread->status;
+        $escalationReason = null;
+
+        $isDbVerifiableCategory = in_array($thread->category, [
+            EaManagementThread::CATEGORY_POS_AUDIT,
+            EaManagementThread::CATEGORY_LEAD_BACKLOG,
+            EaManagementThread::CATEGORY_OPS_TASK,
+            EaManagementThread::CATEGORY_SLA_BREACH,
+        ], true);
+
+        if ($isOffTopic) {
+            $guardrailMode = 'anti_chatbot_redirect';
+            $nextStatus = $thread->status === EaManagementThread::STATUS_ESCALATED
+                ? EaManagementThread::STATUS_ESCALATED
+                : EaManagementThread::STATUS_ACTION_REQUIRED;
+        } elseif ($isOwnerBlocker) {
+            $guardrailMode = 'owner_blocker_escalation';
+            $nextStatus = EaManagementThread::STATUS_ESCALATED;
+            $escalationReason = 'Staff reported an Owner-only blocker requiring Afnan decision/approval: ' . Str::limit($cleanReply, 140);
+        } elseif ($isRefusalOrWillGap) {
+            $guardrailMode = 'will_gap_escalation';
+            $nextStatus = EaManagementThread::STATUS_ESCALATED;
+            $escalationReason = 'Will gap / refusal to execute standard on ' . $thread->categoryLabel() . '.';
+        } elseif ($claimsCompletion) {
+            if (! $isDbVerifiableCategory || $verification['verified']) {
+                $guardrailMode = 'verified_resolved';
+                $nextStatus = EaManagementThread::STATUS_RESOLVED;
+            } else {
+                // DB still shows remaining gap! NEVER mark resolved.
+                $failedClaimsBefore = $thread->messages()
+                    ->where('sender_type', EaManagementMessage::SENDER_EA)
+                    ->get()
+                    ->filter(fn (EaManagementMessage $m) => ($m->metadata['guardrail_triggered'] ?? null) === 'db_verification_failed')
+                    ->count();
+
+                if ($failedClaimsBefore >= 1 || ($isPastDue && $priorStaffRepliesCount >= 2)) {
+                    $guardrailMode = 'repeated_miss_escalation';
+                    $nextStatus = EaManagementThread::STATUS_ESCALATED;
+                    $escalationReason = 'Repeated unverified completion claim — ' . $verification['detail'];
+                } else {
+                    $guardrailMode = 'db_verification_failed';
+                    $nextStatus = EaManagementThread::STATUS_ACTION_REQUIRED;
+                }
+            }
+        } elseif ($isVagueExcuse) {
+            $vaguePushbacksBefore = $thread->messages()
+                ->where('sender_type', EaManagementMessage::SENDER_EA)
+                ->get()
+                ->filter(fn (EaManagementMessage $m) => ($m->metadata['guardrail_triggered'] ?? null) === 'vague_excuse_pushback')
+                ->count();
+
+            if ($vaguePushbacksBefore >= 1 && ($isPastDue || $isDbVerifiableCategory)) {
+                $guardrailMode = 'repeated_vague_escalation';
+                $nextStatus = EaManagementThread::STATUS_ESCALATED;
+                $escalationReason = 'Repeated vague updates with gap still unresolved — ' . $verification['detail'];
+            } else {
+                $guardrailMode = 'vague_excuse_pushback';
+                $nextStatus = EaManagementThread::STATUS_ACTION_REQUIRED;
+            }
+        } elseif (in_array($thread->category, [EaManagementThread::CATEGORY_MORNING_BRIEF, EaManagementThread::CATEGORY_KPI_REVIEW], true) && mb_strlen($cleanReply) >= 12) {
+            $guardrailMode = 'plan_confirmed';
+            $nextStatus = EaManagementThread::STATUS_RESOLVED;
+        } else {
+            $guardrailMode = 'coaching';
+            $nextStatus = $isDbVerifiableCategory && ! $verification['verified']
+                ? EaManagementThread::STATUS_ACTION_REQUIRED
+                : EaManagementThread::STATUS_AWAITING_VERIFICATION;
+        }
+
+        $telegramPreview = null;
+        if ($nextStatus === EaManagementThread::STATUS_ESCALATED) {
+            $reason = $escalationReason ?: 'Thread escalated for Owner intervention.';
+            $thread->forceFill([
+                'status' => EaManagementThread::STATUS_ESCALATED,
+                'escalated_at' => $thread->escalated_at ?: $now,
+                'escalation_reason' => $reason,
+            ])->save();
+
+            $telegramPreview = $this->dispatchOrPreviewEscalation(
+                thread: $thread,
+                staffUser: $staffUser,
+                reason: $reason,
+                sendRealTestTelegram: $sendRealTestTelegram
+            );
+        } else {
+            $thread->forceFill([
+                'status' => $nextStatus,
+            ])->save();
+        }
+
+        // Generate EA response via Gemini (Staff Management Mode) with crisp deterministic COO fallback
+        $aiResult = $this->generateStaffManagementReply(
+            thread: $thread,
+            staffUser: $staffUser,
+            staffReply: $cleanReply,
+            telemetry: $telemetry,
+            verification: $verification,
+            guardrailMode: $guardrailMode,
+            escalationReason: $escalationReason,
+            nowQatar: $now
+        );
+
+        $eaMessage = EaManagementMessage::create([
+            'thread_id' => $thread->id,
+            'sender_type' => EaManagementMessage::SENDER_EA,
+            'sender_user_id' => null,
+            'body' => $aiResult['text'],
+            'metadata' => [
+                'role_scope' => $telemetry['scope_boundary'],
+                'telemetry_snapshot' => $telemetry['metrics'],
+                'own_ops_summary' => [
+                    'open_count' => $telemetry['own_ops_tasks']['open_count'] ?? 0,
+                    'overdue_count' => $telemetry['own_ops_tasks']['overdue_count'] ?? 0,
+                ],
+                'db_verification' => $verification,
+                'guardrail_triggered' => $guardrailMode,
+                'escalation_triggered' => $nextStatus === EaManagementThread::STATUS_ESCALATED,
+                'telegram_escalation_preview' => $telegramPreview,
+                'model_used' => $aiResult['model_used'],
+                'sent_at_ast' => $now->format('H:i') . ' AST',
+            ],
+        ]);
+
+        $thread->forceFill([
+            'last_ea_message_at' => $now,
+        ])->save();
+
+        return [
+            'thread' => $thread->fresh(['staffUser', 'relatedTask', 'messages.senderUser']),
+            'staff_message' => $staffMessage,
+            'ea_message' => $eaMessage,
+            'db_verification' => $verification,
+            'telemetry' => $telemetry,
+            'telegram_preview' => $telegramPreview,
+        ];
+    }
+
+    /**
+     * Format the concise 3-line Telegram Owner DM escalation pager alert.
+     */
+    public function formatOwnerEscalationHtml(EaManagementThread $thread, User $staffUser, string $reason): string
+    {
+        $member = $this->resolveMemberProfile($staffUser);
+        $roleSummary = implode(' + ', $member['role_labels']);
+        if ($member['branch_label'] !== 'Remote') {
+            $roleSummary .= ' · ' . $member['branch_label'];
+        }
+
+        $prefix = $thread->is_test ? '🧪 [TEST SIMULATION] ' : '🚨 ';
+        $cleanReason = Str::limit(trim($reason), 170);
+        $cleanTitle = Str::limit(trim((string) $thread->title), 110);
+
+        return implode("\n", [
+            "{$prefix}<b>Escalation — " . e($staffUser->name) . ' (' . e($roleSummary) . ')</b>',
+            '<b>Issue:</b> ' . e($cleanTitle) . ' — ' . e($cleanReason),
+            '<b>Action:</b> Open <code>AI Chief of Staff → Team Oversight</code> (Thread #' . (int) $thread->id . ')',
+        ]);
+    }
+
+    /**
+     * Dispatch a real 3-line Owner DM escalation alert on production threads (or when admin
+     * explicitly opts in during Test Mode), otherwise return a dry-run preview without touching Telegram.
+     *
+     * @return array{html: string, plain_lines: list<string>, sent: bool, dry_run: bool, error: string|null}
+     */
+    public function dispatchOrPreviewEscalation(
+        EaManagementThread $thread,
+        User $staffUser,
+        string $reason,
+        bool $sendRealTestTelegram = false
+    ): array {
+        $html = $this->formatOwnerEscalationHtml($thread, $staffUser, $reason);
+        $plainLines = array_values(array_filter(array_map(
+            static fn (string $line) => trim(strip_tags(html_entity_decode($line, ENT_QUOTES, 'UTF-8'))),
+            explode("\n", $html)
+        )));
+
+        $shouldSendLive = ! $thread->is_test || $sendRealTestTelegram;
+        $sent = false;
+        $error = null;
+
+        if ($shouldSendLive) {
+            $ownerChatId = Schema::hasTable('telegram_config')
+                ? TelegramConfig::current()->owner_chat_id
+                : null;
+
+            if ($ownerChatId && $this->telegram->isConfigured()) {
+                $res = $this->telegram->sendMessage($ownerChatId, $html);
+                $sent = (bool) ($res['ok'] ?? false);
+                $error = $res['error'] ?? null;
+            } else {
+                $error = 'Owner Telegram chat ID or bot token not configured.';
+            }
+        }
+
+        return [
+            'html' => $html,
+            'plain_lines' => $plainLines,
+            'sent' => $sent,
+            'dry_run' => ! $shouldSendLive,
+            'error' => $error,
+        ];
+    }
+
+    /**
+     * Open a structured staff-initiated Blocker thread (no open-ended AI chat sandbox).
+     */
+    public function openStaffBlockerThread(
+        User $staffUser,
+        string $title,
+        string $details,
+        ?Carbon $nowQatar = null
+    ): array {
+        $now = ($nowQatar ? $nowQatar->copy()->timezone(OpsAuditService::TIMEZONE) : now(OpsAuditService::TIMEZONE));
+        $dueAt = $this->computeRealisticFutureDueAt($now, 2);
+
+        $thread = EaManagementThread::create([
+            'staff_user_id' => $staffUser->id,
+            'category' => EaManagementThread::CATEGORY_BLOCKER,
+            'title' => Str::limit(trim($title), 190, ''),
+            'status' => EaManagementThread::STATUS_ACTION_REQUIRED,
+            'priority' => EaManagementThread::PRIORITY_HIGH,
+            'due_at' => $dueAt,
+            'last_ea_message_at' => $now,
+            'is_test' => false,
+        ]);
+
+        return $this->handleStaffReply($thread, $staffUser, $details, false, $now);
+    }
+
+    /**
+     * Launch an isolated `is_test = true` Role Simulator scenario for Admin stress-testing.
+     */
+    public function launchSimulatorScenario(
+        User $targetStaff,
+        string $scenarioKey,
+        ?Carbon $nowQatar = null
+    ): EaManagementThread {
+        $now = ($nowQatar ? $nowQatar->copy()->timezone(OpsAuditService::TIMEZONE) : now(OpsAuditService::TIMEZONE));
+        $cfg = self::SIMULATOR_SCENARIOS[$scenarioKey] ?? self::SIMULATOR_SCENARIOS['morning_brief'];
+        $telemetry = $this->buildRoleScopedTelemetry($targetStaff, $now);
+        $dueAt = $this->computeRealisticFutureDueAt($now, $cfg['category'] === EaManagementThread::CATEGORY_OPS_TASK ? 2 : 3);
+
+        $relatedTaskId = null;
+        if ($cfg['category'] === EaManagementThread::CATEGORY_OPS_TASK) {
+            $firstTask = $telemetry['own_ops_tasks']['items'][0] ?? null;
+            if (is_array($firstTask) && ! empty($firstTask['id'])) {
+                $relatedTaskId = (int) $firstTask['id'];
+            }
+        }
+
+        $title = '[SIM] ' . $cfg['label'] . ' — ' . $targetStaff->name;
+
+        $thread = EaManagementThread::create([
+            'staff_user_id' => $targetStaff->id,
+            'category' => $cfg['category'],
+            'title' => Str::limit($title, 195, ''),
+            'status' => EaManagementThread::STATUS_ACTION_REQUIRED,
+            'priority' => $cfg['priority'],
+            'related_task_id' => $relatedTaskId,
+            'due_at' => $dueAt,
+            'last_ea_message_at' => $now,
+            'is_test' => true,
+        ]);
+
+        $verification = $this->verifyThreadCompletion($thread, $targetStaff, $now);
+        $openingBody = $this->composeOpeningDirective($cfg['category'], $targetStaff, $telemetry, $dueAt, $relatedTaskId);
+
+        EaManagementMessage::create([
+            'thread_id' => $thread->id,
+            'sender_type' => EaManagementMessage::SENDER_EA,
+            'sender_user_id' => null,
+            'body' => $openingBody,
+            'metadata' => [
+                'scenario_key' => $scenarioKey,
+                'role_scope' => $telemetry['scope_boundary'],
+                'telemetry_snapshot' => $telemetry['metrics'],
+                'own_ops_summary' => [
+                    'open_count' => $telemetry['own_ops_tasks']['open_count'] ?? 0,
+                    'overdue_count' => $telemetry['own_ops_tasks']['overdue_count'] ?? 0,
+                ],
+                'db_verification' => $verification,
+                'guardrail_triggered' => 'scenario_opened',
+                'escalation_triggered' => false,
+                'telegram_escalation_preview' => null,
+                'sent_at_ast' => $now->format('H:i') . ' AST',
+            ],
+        ]);
+
+        return $thread->fresh(['staffUser', 'relatedTask', 'messages.senderUser']);
+    }
+
+    /**
+     * Compose a crisp, role-specific Leila Hormozi COO opening directive grounded in real CRM numbers.
+     *
+     * @param  array<string, mixed>  $telemetry
+     */
+    public function composeOpeningDirective(
+        string $category,
+        User $staffUser,
+        array $telemetry,
+        Carbon $dueAt,
+        ?int $relatedTaskId = null
+    ): string {
+        $firstName = explode(' ', trim((string) $staffUser->name))[0] ?: $staffUser->name;
+        $dueLabel = $dueAt->copy()->timezone(OpsAuditService::TIMEZONE)->format('D, j M · g:i A') . ' AST';
+        $metrics = $telemetry['metrics'] ?? [];
+        $ops = $telemetry['own_ops_tasks'] ?? [];
+
+        if ($category === EaManagementThread::CATEGORY_POS_AUDIT) {
+            $b = $metrics['branch_ops'] ?? [];
+            $bLabel = (string) ($b['branch_label'] ?? $telemetry['branch_label'] ?? 'your branch');
+            $bk = (int) ($b['today_bookings'] ?? 0);
+            $bookedQar = number_format((float) ($b['today_booked_qar'] ?? 0), 0);
+            $paid = (int) ($b['today_paid_count'] ?? 0);
+            $unpaid = (int) ($b['today_unpaid_count'] ?? 0);
+
+            return "Hi {$firstName} — quick POS checkout check for {$bLabel}. Live CRM shows {$bk} active booking(s) today ({$bookedQar} QAR booked) with {$paid} paid checkout(s) logged and {$unpaid} still unpaid. Please reconcile every completed checkout in POS by {$dueLabel} and reply here once POS is updated so I can verify it live.";
+        }
+
+        if ($category === EaManagementThread::CATEGORY_LEAD_BACKLOG) {
+            $c = $metrics['chat_agent'] ?? [];
+            $overdue = (int) ($c['overdue_leads_assigned'] ?? 0);
+            $dueToday = (int) ($c['due_today_leads'] ?? 0);
+            $unassigned = (int) ($c['unassigned_queue_waiting'] ?? 0);
+
+            return "Hi {$firstName} — flagging your live lead queue. You currently have {$overdue} overdue follow-up(s) and {$dueToday} due today (plus {$unassigned} waiting unassigned). Clear all overdue follow-ups down to 0 by {$dueLabel}—reply here with any real blocker or once they're cleared so I can verify live in CRM.";
+        }
+
+        if ($category === EaManagementThread::CATEGORY_OPS_TASK) {
+            $task = $relatedTaskId && Schema::hasTable('ops_action_items') ? OpsActionItem::find($relatedTaskId) : null;
+            if ($task) {
+                return "Hi {$firstName} — Ops Task #{$task->id} (\"{$task->title}\") is past its SLA deadline and still marked open. What's the exact blocker right now, and when will it be closed with completion remarks in Ops Tracker? Target check-in: {$dueLabel}.";
+            }
+
+            $overdueOps = (int) ($ops['overdue_count'] ?? 0);
+
+            return "Hi {$firstName} — Ops Tracker shows {$overdueOps} overdue action item(s) assigned to you. Give me the exact blocker and close time for each item by {$dueLabel} so we get back to 0 overdue.";
+        }
+
+        if ($category === EaManagementThread::CATEGORY_KPI_REVIEW) {
+            $roleSummary = implode(' + ', (array) ($telemetry['role_labels'] ?? []));
+            $snapshotLine = $this->summarizeRoleMetricsOneLine($telemetry);
+
+            return "Hi {$firstName} — weekly KPI accountability check for your {$roleSummary} scorecard. Live numbers right now: {$snapshotLine}. Share your #1 bottleneck holding back your target and the exact fix you're running by {$dueLabel}.";
+        }
+
+        if ($category === EaManagementThread::CATEGORY_BLOCKER) {
+            return "Hi {$firstName} — I've opened a blocker check-in for you. State the exact task/metric that's blocked, what you've already tried, and what specific decision or fix is needed to unblock it by {$dueLabel}.";
+        }
+
+        // Default: Morning Shift Brief
+        $snapshotLine = $this->summarizeRoleMetricsOneLine($telemetry);
+        $openOps = (int) ($ops['open_count'] ?? 0);
+
+        return "Good morning {$firstName} — here's your live shift brief: {$snapshotLine} (Open Ops Tasks: {$openOps}). Confirm your top priority for today and flag any blockers by {$dueLabel}.";
+    }
+
+    /**
+     * Build the Staff Management Mode Gemini response with deterministic fallback.
+     *
+     * @param  array<string, mixed>  $telemetry
+     * @param  array<string, mixed>  $verification
+     * @return array{text: string, model_used: string}
+     */
+    protected function generateStaffManagementReply(
+        EaManagementThread $thread,
+        User $staffUser,
+        string $staffReply,
+        array $telemetry,
+        array $verification,
+        string $guardrailMode,
+        ?string $escalationReason,
+        Carbon $nowQatar
+    ): array {
+        $firstName = explode(' ', trim((string) $staffUser->name))[0] ?: $staffUser->name;
+        $dueLabel = $thread->dueLabelAst() ?: $this->computeRealisticFutureDueAt($nowQatar, 2)->format('D, j M · g:i A') . ' AST';
+
+        $deterministicFallback = $this->buildDeterministicStaffReply(
+            firstName: $firstName,
+            thread: $thread,
+            verification: $verification,
+            guardrailMode: $guardrailMode,
+            dueLabel: $dueLabel,
+            escalationReason: $escalationReason
+        );
+
+        if (! $this->geminiEa->isConfigured()) {
+            return [
+                'text' => $deterministicFallback,
+                'model_used' => 'rule:staff-mgmt-deterministic',
+            ];
+        }
+
+        $timeRule = $this->bible->timeAndDeadlineRule($nowQatar);
+        $scopedJson = json_encode($telemetry, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        $verifyJson = json_encode($verification, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+
+        $recentTranscript = $thread->messages()
+            ->orderByDesc('id')
+            ->limit(6)
+            ->get()
+            ->reverse()
+            ->map(fn (EaManagementMessage $m) => $m->senderLabel() . ': ' . $m->body)
+            ->implode("\n");
+
+        $bibleVersion = CrmOperationalBible::VERSION;
+
+        $systemPrompt = <<<SYS
+You are Laleen EA, the AI Chief of Staff (COO) for Laleen Beauty Salon & Laleen Rituals, managing {$staffUser->name} inside Laleen-CRM.
+
+STAFF MANAGEMENT MODE (Warm, Human, Leila Hormozi COO Standard — CrmOperationalBible v{$bibleVersion}):
+- You are their COO, NOT a general chatbot. Stay warm, calm, and supportive of the person while staying razor-sharp on standards, numbers, and deadlines.
+- Keep replies concise and scannable (2–4 crisp sentences max). Zero fluff ("Great question!"), zero robotic policy jargon ("Per our data governance rules...").
+- Apply our COO Mental Models:
+  - Fix systems before blaming people; diagnose misses via Broken SOP → Skill Gap (train) → Will Gap (enforce accountability).
+  - Give feedback via Behavior → Impact → Expected Change; strip away cross-team excuses and anchor {$firstName} to the exact metric they control.
+- STRICT ROLE-SCOPING & PRIVACY: ONLY discuss {$staffUser->name}'s own metrics, branch, and assigned Ops Tasks in the JSON below. NEVER mention other staff members' KPIs, salaries, PINs, or Owner-only company financials/P&L.
+- ANTI-CHATBOT GUARDRAIL: If {$firstName} asks off-topic/general questions, politely decline in 1 line and immediately redirect to the exact metric, blocker, and deadline ({$dueLabel}).
+- LIVE DB VERIFICATION RULE: Follow the exact `LIVE_DB_VERIFICATION` JSON below as ground truth. If `verified` is false, NEVER congratulate or mark it done—state the exact remaining count/gap and ask them to close it in the CRM first.
+- GUARDRAIL MODE FOR THIS TURN: `{$guardrailMode}` (Thread status is now `{$thread->status}`).
+
+{$timeRule}
+
+STRICTLY ROLE-SCOPED LIVE TELEMETRY (ONLY {$staffUser->name}'S DATA):
+{$scopedJson}
+
+LIVE_DB_VERIFICATION:
+{$verifyJson}
+SYS;
+
+        $userPrompt = "THREAD: {$thread->title} (Category: {$thread->categoryLabel()} · Due: {$dueLabel})\n"
+            . ($escalationReason ? "ESCALATION LOGGED: {$escalationReason}\n" : '')
+            . "\nRECENT CONVERSATION:\n{$recentTranscript}\n\n"
+            . "LATEST REPLY FROM {$staffUser->name}: {$staffReply}\n\n"
+            . 'Write your next concise COO reply (plain text, 2–4 crisp sentences, grounded strictly in LIVE_DB_VERIFICATION and role-scoped numbers).';
+
+        $res = $this->geminiEa->generate(
+            tier: GeminiEaService::TIER_ROUTINE,
+            systemPrompt: $systemPrompt,
+            userPrompt: $userPrompt,
+            channel: AiEaLog::CHANNEL_DM,
+            promptSummary: "EA Staff Inbox [{$thread->category}] {$staffUser->name}",
+            expectJson: false,
+            maxOutputTokens: 320
+        );
+
+        if ($res['ok'] && trim($res['text']) !== '') {
+            return [
+                'text' => trim($res['text']),
+                'model_used' => $res['model_used'],
+            ];
+        }
+
+        return [
+            'text' => $deterministicFallback,
+            'model_used' => $res['model_used'] ?: 'rule:staff-mgmt-fallback',
+        ];
+    }
+
+    /**
+     * Crisp deterministic Leila Hormozi COO fallback reply matching every guardrail state.
+     *
+     * @param  array<string, mixed>  $verification
+     */
+    protected function buildDeterministicStaffReply(
+        string $firstName,
+        EaManagementThread $thread,
+        array $verification,
+        string $guardrailMode,
+        string $dueLabel,
+        ?string $escalationReason
+    ): string {
+        return match ($guardrailMode) {
+            'anti_chatbot_redirect' => "Hi {$firstName} — I'm strictly your operations lead here, not a general chat assistant, and I only work inside your own role scope. Let's stay focused on \"{$thread->title}\": {$verification['detail']} Give me your exact status and close time before {$dueLabel}.",
+            'db_verification_failed' => "Thanks for the update, {$firstName} — I just checked the live CRM and the gap is still open: {$verification['detail']} Please finish updating the remaining item(s) in the CRM and reply once it hits 0 so I can verify and close this out before {$dueLabel}.",
+            'verified_resolved' => "Verified live in the CRM, {$firstName} — {$verification['detail']} Strong execution; I've marked this thread resolved.",
+            'vague_excuse_pushback' => "I appreciate the effort, {$firstName}, but \"working on it\" doesn't tell us what's stuck. What is the exact blocker right now—missing SOP, tool issue, or capacity—and what exact time before {$dueLabel} will it be closed?",
+            'owner_blocker_escalation' => "Got it, {$firstName} — since this needs Afnan's direct sign-off, I've escalated this thread to Afnan with the full context so we clear the bottleneck fast. Keep executing everything else on your shift while Afnan reviews.",
+            'will_gap_escalation', 'repeated_miss_escalation', 'repeated_vague_escalation' => "Understood, {$firstName} — we've hit our escalation threshold here ({$verification['detail']}). I've flagged this thread directly to Afnan for immediate follow-up so standards stay tight.",
+            'plan_confirmed' => "Got it, {$firstName} — shift plan logged and confirmed. Stay locked on your numbers and ping me via Report a Blocker the moment anything stalls.",
+            default => "Thanks for the update, {$firstName}. Current live check: {$verification['detail']} Confirm your exact next step and close time before {$dueLabel}.",
+        };
+    }
+
+    /**
+     * Compute a realistic future AST deadline (never in the past; past 22:00 AST snaps to Tomorrow 10:00 AM AST).
+     */
+    public function computeRealisticFutureDueAt(Carbon $nowQatar, int $hoursAhead = 2): Carbon
+    {
+        if ($nowQatar->hour >= OpsTaskCreator::BRANCH_CLOSING_HOUR_AST) {
+            return $nowQatar->copy()->addDay()->setTime(10, 0);
+        }
+
+        $candidate = $nowQatar->copy()->addHours(max(1, $hoursAhead));
+        if ($candidate->hour >= OpsTaskCreator::BRANCH_CLOSING_HOUR_AST) {
+            return $nowQatar->copy()->addDay()->setTime(10, 0);
+        }
+
+        return $candidate;
+    }
+
+    /**
+     * @param  array<string, mixed>  $telemetry
+     */
+    protected function summarizeRoleMetricsOneLine(array $telemetry): string
+    {
+        $m = $telemetry['metrics'] ?? [];
+        $parts = [];
+
+        if (isset($m['branch_ops'])) {
+            $b = $m['branch_ops'];
+            $parts[] = "{$b['branch_label']}: {$b['today_bookings']} bookings today (" . number_format((float) $b['today_booked_qar'], 0) . " QAR booked, {$b['today_paid_count']} paid / {$b['today_unpaid_count']} unpaid, {$b['open_branch_complaints']} open complaints)";
+        }
+        if (isset($m['chat_agent'])) {
+            $c = $m['chat_agent'];
+            $parts[] = "Bookings today: {$c['today_bookings_created']}/{$c['daily_booking_target']} · Overdue leads: {$c['overdue_leads_assigned']} · Due today: {$c['due_today_leads']}";
+        }
+        if (isset($m['coordinator'])) {
+            $co = $m['coordinator'];
+            $parts[] = "Team target: {$co['team_daily_booking_target']}/day · Open complaints: {$co['open_complaints_count']} (<= {$co['complaint_sla_hours']}h SLA) · Unassigned leads: {$co['unassigned_open_leads']}";
+        }
+        if (isset($m['paid_ads'])) {
+            $a = $m['paid_ads'];
+            $parts[] = "MTD Ad Leads: {$a['mtd_booked_ad_leads']}/{$a['mtd_ad_leads']} ({$a['mtd_ad_conversion_pct']}% vs {$a['ad_conversion_target_pct']}% target) · OA " . number_format((float) $a['old_airport_ad_revenue_qar'], 0) . ' QAR / WK ' . number_format((float) $a['al_wakrah_ad_revenue_qar'], 0) . ' QAR';
+        }
+        if (isset($m['content_execution'])) {
+            $ce = $m['content_execution'];
+            $sPct = $ce['laleen_beauty_salon']['execution_pct'] ?? '—';
+            $rPct = $ce['laleen_rituals']['execution_pct'] ?? '—';
+            $parts[] = "Dual-Brand Content: Salon {$sPct}% · Rituals {$rPct}%";
+        }
+        if (isset($m['legal'])) {
+            $lg = $m['legal'];
+            $parts[] = "Legal Tasks: {$lg['open_tasks']} open · {$lg['overdue_tasks']} overdue";
+        }
+
+        return ! empty($parts) ? implode(' | ', $parts) : 'All assigned operational checkpoints active';
+    }
+
+    /**
+     * @return array{open_count: int, overdue_count: int, items: list<array<string, mixed>>}
+     */
+    protected function findOwnOpsTasks(User $staffUser, Carbon $nowQatar): array
+    {
+        if (! Schema::hasTable('ops_action_items')) {
+            return ['open_count' => 0, 'overdue_count' => 0, 'items' => []];
+        }
+
+        $firstLower = strtolower(explode(' ', trim((string) $staffUser->name))[0] ?? '');
+        $fullLower = strtolower(trim((string) $staffUser->name));
+        $userId = (int) $staffUser->id;
+
+        $openItems = OpsActionItem::query()
+            ->where('is_completed', false)
+            ->executionOrder()
+            ->get();
+
+        $matched = [];
+        $overdueCount = 0;
+
+        foreach ($openItems as $item) {
+            $assignedIds = array_map('intval', (array) ($item->assigned_user_ids ?? []));
+            $namesBlob = strtolower(implode(' ', $item->assignee_list) . ' ' . (string) $item->pending_with_name);
+
+            $belongs = in_array($userId, $assignedIds, true)
+                || ($fullLower !== '' && str_contains($namesBlob, $fullLower))
+                || (strlen($firstLower) >= 3 && preg_match('/\b' . preg_quote($firstLower, '/') . '\b/i', $namesBlob) === 1);
+
+            if (! $belongs) {
+                continue;
+            }
+
+            $dueAt = $item->effectiveDueAt()->copy()->timezone(OpsAuditService::TIMEZONE);
+            $isOverdue = $dueAt->lte($nowQatar);
+            if ($isOverdue) {
+                $overdueCount++;
+            }
+
+            $matched[] = [
+                'id' => (int) $item->id,
+                'title' => (string) $item->title,
+                'scope' => (string) ($item->scope ?: 'CRM & General'),
+                'priority' => (string) ($item->priority ?: 'normal'),
+                'is_overdue' => $isOverdue,
+                'due_label' => $dueAt->format('D, j M · g:i A') . ' AST',
+            ];
+        }
+
+        return [
+            'open_count' => count($matched),
+            'overdue_count' => $overdueCount,
+            'items' => array_slice($matched, 0, 8),
+        ];
+    }
+
+    /**
+     * Resolve exact DB role labels, branch, and KPI structures for a specific `User` instance.
+     *
+     * @return array<string, mixed>
+     */
+    protected function resolveMemberProfile(User $staffUser, ?Carbon $nowQatar = null): array
+    {
+        $roster = $this->rosterService->activeRoster($nowQatar);
+        foreach ($roster['crm_users'] as $u) {
+            if ((int) $u['user_id'] === (int) $staffUser->id) {
+                return [
+                    'roles' => $u['roles'],
+                    'role_labels' => $u['role_labels'],
+                    'branch_key' => $u['branch_key'],
+                    'branch_label' => $u['branch_label'],
+                    'responsibilities' => $u['responsibilities'],
+                    'kpi_structures' => array_map(
+                        fn (string $r) => $this->rosterService->roleKpiStructure($r),
+                        $u['roles']
+                    ),
+                ];
+            }
+        }
+
+        $roles = $staffUser->allRoles();
+        if (empty($roles)) {
+            $roles = ['user'];
+        }
+        $roleLabels = array_map(fn (string $r) => User::ROLES[$r] ?? ucwords(str_replace('_', ' ', $r)), $roles);
+        $managedBranch = $staffUser->managedSalonBranch();
+        $branchKey = $managedBranch === 'wakrah' ? 'al_wakrah' : ($managedBranch === 'old_airport' ? 'old_airport' : 'remote');
+        $branchLabel = match ($branchKey) {
+            'old_airport' => 'Old Airport',
+            'al_wakrah' => 'Al Wakrah',
+            default => 'Remote',
+        };
+
+        return [
+            'roles' => $roles,
+            'role_labels' => $roleLabels,
+            'branch_key' => $branchKey,
+            'branch_label' => $branchLabel,
+            'responsibilities' => 'Assigned CRM operational duties.',
+            'kpi_structures' => array_map(
+                fn (string $r) => $this->rosterService->roleKpiStructure($r),
+                $roles
+            ),
+        ];
+    }
+
+    protected function detectOffTopicChatbotAttempt(string $text): bool
+    {
+        return (bool) preg_match(
+            '/\b(weather|tell me a joke|write a poem|write a song|recipe|movie recommendation|who won|bitcoin|stock price|capital of|chat with me|other staff\'?s?\s+(?:kpi|score|salary)|company\s+(?:profit|p&l|net profit|expenses)|what is .* salary|contract pin)\b/i',
+            $text
+        );
+    }
+
+    protected function detectOwnerOnlyBlocker(string $text): bool
+    {
+        return (bool) preg_match(
+            '/\b(only afnan|need afnan|needs afnan|afnan\'?s?\s+approval|owner approval|refund approval|budget approval|discount approval|pricing exception|system is down|pos is down|locked out|cannot log in|no access|need owner decision|escalate to afnan)\b/i',
+            $text
+        );
+    }
+
+    protected function detectRefusalOrWillGap(string $text): bool
+    {
+        return (bool) preg_match(
+            '/\b(i won\'?t|i will not|i refuse|not my job|stop messaging|don\'?t care|not doing this|can\'?t be bothered|ignore this)\b/i',
+            $text
+        );
+    }
+
+    protected function detectVagueExcuse(string $text): bool
+    {
+        $clean = trim($text);
+        if (preg_match('/^(?:ok|okay|noted|sure|yes|working on it|in progress|soon|later|busy|trying|will do|will check|almost|on it)[\s.!]*$/i', $clean)) {
+            return true;
+        }
+
+        return mb_strlen($clean) < 40
+            && (bool) preg_match('/\b(working on it|will check later|too busy|doing it soon|trying my best)\b/i', $clean)
+            && ! preg_match('/\b(\d{1,2}:\d{2}|\d{1,2}\s*(?:am|pm)|cleared|completed|done|blocked|blocker)\b/i', $clean);
+    }
+
+    protected function detectCompletionClaim(string $text): bool
+    {
+        return (bool) preg_match(
+            '/\b(done|all done|finished|completed|cleared|all cleared|logged|all logged|updated|fixed|resolved|all set|paid|checked out|closed|zero left|0 left|0 overdue)\b/i',
+            $text
+        );
+    }
+}

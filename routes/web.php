@@ -3,6 +3,7 @@
 use App\Http\Controllers\Admin\AiEaAdminController;
 use App\Http\Controllers\Admin\AiEaMeetingController;
 use App\Http\Controllers\Admin\AiEaVoiceController;
+use App\Http\Controllers\Admin\EaOversightController;
 use App\Http\Controllers\AiScriptController;
 use App\Http\Controllers\AppointmentController;
 use App\Http\Controllers\ComboController;
@@ -12,6 +13,7 @@ use App\Http\Controllers\CrmPresentationController;
 use App\Http\Controllers\CustomerController;
 use App\Http\Controllers\CustomerImportController;
 use App\Http\Controllers\DailyBranchCloseController;
+use App\Http\Controllers\EaManagementInboxController;
 use App\Http\Controllers\Ecommerce\EcommerceAiAgentController;
 use App\Http\Controllers\Ecommerce\EcommerceContentCalendarController;
 use App\Http\Controllers\Ecommerce\EcommerceController;
@@ -216,6 +218,24 @@ Route::middleware(['auth', 'active', 'portal-isolated'])->group(function () {
         Route::post('/ai-ea/meetings/{meeting}/send-summary', [AiEaMeetingController::class, 'sendSummary'])->whereNumber('meeting')->name('ai-ea.meetings.send-summary');
         Route::post('/ai-ea/meetings/{meeting}/create-ops-tasks', [AiEaMeetingController::class, 'createOpsTasks'])->whereNumber('meeting')->name('ai-ea.meetings.create-ops');
         Route::delete('/ai-ea/meetings/{meeting}', [AiEaMeetingController::class, 'destroy'])->whereNumber('meeting')->name('ai-ea.meetings.destroy');
+
+        // Phase 3: Owner Team Oversight & Admin-Only Role Simulator (Test Mode)
+        Route::post('/ai-ea/oversight/threads/{thread}/owner-reply', [EaOversightController::class, 'ownerReply'])->whereNumber('thread')->name('ai-ea.oversight.owner-reply');
+        Route::post('/ai-ea/oversight/threads/{thread}/resolve', [EaOversightController::class, 'markResolved'])->whereNumber('thread')->name('ai-ea.oversight.resolve');
+        Route::post('/ai-ea/oversight/triggers/{action}', [EaOversightController::class, 'runTrigger'])->name('ai-ea.oversight.run-trigger');
+
+        Route::post('/ai-ea/simulator/launch', [EaOversightController::class, 'launchSimulator'])->name('ai-ea.simulator.launch');
+        Route::post('/ai-ea/simulator/threads/{thread}/reply', [EaOversightController::class, 'simulatorReply'])->whereNumber('thread')->middleware('throttle:30,1')->name('ai-ea.simulator.reply');
+        Route::post('/ai-ea/simulator/threads/{thread}/reset', [EaOversightController::class, 'resetSimulatorThread'])->whereNumber('thread')->name('ai-ea.simulator.reset');
+        Route::delete('/ai-ea/simulator/clear-all', [EaOversightController::class, 'clearAllTestThreads'])->name('ai-ea.simulator.clear-all');
+    });
+
+    // ---- Staff-Facing EA Management Accountability Inbox (Strictly Own Production Threads Only) ----
+    Route::prefix('ea-management')->name('ea-management.')->group(function () {
+        Route::get('/', [EaManagementInboxController::class, 'index'])->name('index');
+        Route::get('/threads/{thread}', [EaManagementInboxController::class, 'show'])->whereNumber('thread')->name('show');
+        Route::post('/threads/{thread}/reply', [EaManagementInboxController::class, 'reply'])->whereNumber('thread')->middleware('throttle:30,1')->name('reply');
+        Route::post('/blockers', [EaManagementInboxController::class, 'storeBlocker'])->middleware('throttle:15,1')->name('blockers.store');
     });
     Route::post('/ai-script/{leadId?}', [AiScriptController::class, 'generate'])->middleware('throttle:20,1')->name('ai-script.generate');
 

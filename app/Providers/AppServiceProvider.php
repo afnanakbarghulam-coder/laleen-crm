@@ -2,6 +2,7 @@
 
 namespace App\Providers;
 
+use App\Models\EaManagementThread;
 use App\Models\Lead;
 use App\Models\StaffDocument;
 use App\Models\StaffLeave;
@@ -51,7 +52,26 @@ class AppServiceProvider extends ServiceProvider
                 $pendingCount = Lead::pendingFollowUpsQuery(auth()->user())->count();
             }
 
+            $eaActionRequiredCount = 0;
+            $eaEscalatedCount = 0;
+            if (auth()->check() && Schema::hasTable('ea_management_threads')) {
+                $eaActionRequiredCount = EaManagementThread::query()
+                    ->production()
+                    ->forStaff(auth()->user())
+                    ->needsStaffAttention()
+                    ->count();
+
+                if (auth()->user()->isAdmin()) {
+                    $eaEscalatedCount = EaManagementThread::query()
+                        ->production()
+                        ->where('status', EaManagementThread::STATUS_ESCALATED)
+                        ->count();
+                }
+            }
+
             $view->with('sidebarPendingFollowupsCount', $pendingCount);
+            $view->with('sidebarEaActionRequiredCount', $eaActionRequiredCount);
+            $view->with('sidebarEaEscalatedCount', $eaEscalatedCount);
         });
     }
 }

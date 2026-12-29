@@ -1030,6 +1030,16 @@
                     <i class="bx bx-video"></i>
                     <span>Meetings</span>
                 </a>
+                <a href="{{ route('command-center.index', ['tab' => 'oversight']) }}"
+                   class="cc-tab-pill {{ ($activeTab ?? 'chat') === 'oversight' ? 'active' : '' }}">
+                    <i class="bx bx-group"></i>
+                    <span>Team Oversight</span>
+                    @if (($oversightEscalatedCount ?? 0) > 0)
+                        <span class="ea-num" style="padding: 1px 6px; border-radius: 999px; font-size: 0.68rem; font-weight: 700; background: rgba(244, 63, 94, 0.24); color: {{ ($activeTab ?? 'chat') === 'oversight' ? '#191013' : '#fda4af' }};">
+                            {{ $oversightEscalatedCount }}
+                        </span>
+                    @endif
+                </a>
                 <a href="{{ route('command-center.index', ['tab' => 'bot']) }}"
                    class="cc-tab-pill {{ ($activeTab ?? 'chat') === 'bot' ? 'active' : '' }}">
                     <i class="bx bx-bot"></i>
@@ -1059,6 +1069,8 @@
         @include('admin.ai-ea._voice-panel')
     @elseif (($activeTab ?? 'chat') === 'meetings')
         @include('admin.ai-ea._meetings-panel')
+    @elseif (($activeTab ?? 'chat') === 'oversight')
+        @include('admin.ai-ea._oversight-panel')
     @else
     <div class="cc-shell">
         {{-- 1. Header --}}

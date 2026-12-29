@@ -39,3 +39,20 @@ Schedule::command('ea:run-brief evening')
 Schedule::command('ea:sync-meetstream-transcript --pending')
     ->everyMinute()
     ->withoutOverlapping();
+
+// EA-Led CRM Team Management & Accountability Inbox (Asia/Qatar)
+Schedule::command('ea:management morning-brief')
+    ->dailyAt('09:30')
+    ->timezone('Asia/Qatar')
+    ->withoutOverlapping();
+
+Schedule::command('ea:management midday-sla')
+    ->dailyAt('15:00')
+    ->timezone('Asia/Qatar')
+    ->withoutOverlapping();
+
+Schedule::command('ea:management escalation-sweep')
+    ->hourly()
+    ->between('09:00', '22:00')
+    ->timezone('Asia/Qatar')
+    ->withoutOverlapping();

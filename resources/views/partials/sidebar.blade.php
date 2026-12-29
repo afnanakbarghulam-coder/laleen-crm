@@ -262,7 +262,31 @@
                      <i class="bx bx-radar me-2"></i>
                      <div class="d-flex align-items-center justify-content-between w-100">
                          <span>AI Chief of Staff</span>
-                         <span style="font-size: 9px; font-weight: 700; letter-spacing: 0.06em; padding: 2px 6px; border-radius: 999px; background: rgba(217, 143, 131, 0.18); color: #e79a91; border: 1px solid rgba(201, 166, 107, 0.45);">AI</span>
+                         @if (($sidebarEaEscalatedCount ?? 0) > 0)
+                             <span style="font-size: 10px; font-weight: 700; line-height: 1; padding: 3px 7px; border-radius: 999px; background: rgba(244, 63, 94, 0.2); color: #fda4af; border: 1px solid rgba(244, 63, 94, 0.42);">
+                                 {{ $sidebarEaEscalatedCount }}
+                             </span>
+                         @else
+                             <span style="font-size: 9px; font-weight: 700; letter-spacing: 0.06em; padding: 2px 6px; border-radius: 999px; background: rgba(217, 143, 131, 0.18); color: #e79a91; border: 1px solid rgba(201, 166, 107, 0.45);">AI</span>
+                         @endif
+                     </div>
+                 </a>
+             </li>
+         @endif
+
+         {{-- 2B. EA Management Accountability Inbox (Staff-facing, strictly excludes test threads) --}}
+         @if (auth()->check() && ! auth()->user()->isAdmin())
+             <li class="menu-item {{ request()->routeIs('ea-management.*') ? 'active' : '' }}">
+                 <a href="{{ route('ea-management.index') }}" class="menu-link">
+                     <i class="bx bx-shield-quarter me-2"></i>
+                     <div class="d-flex align-items-center justify-content-between w-100">
+                         <span>EA Management</span>
+                         @if (($sidebarEaActionRequiredCount ?? 0) > 0)
+                             <span id="sidebarEaActionBadge"
+                                 style="font-size: 10.5px; font-weight: 700; line-height: 1; padding: 3px 7px; border-radius: 999px; background: rgba(244, 63, 94, 0.22); color: #fda4af; border: 1px solid rgba(244, 63, 94, 0.42);">
+                                 {{ $sidebarEaActionRequiredCount }}
+                             </span>
+                         @endif
                      </div>
                  </a>
              </li>
