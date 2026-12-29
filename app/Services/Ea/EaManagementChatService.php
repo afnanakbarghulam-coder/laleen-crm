@@ -584,11 +584,12 @@ class EaManagementChatService
 
         $isOffTopic = $this->detectOffTopicChatbotAttempt($cleanReply, $telemetry);
         $isOwnerBlocker = $this->detectOwnerOnlyBlocker($cleanReply);
+        $isCriticalIncident = $this->detectCriticalIncidentEscalation($cleanReply, $thread);
         $isRefusalOrWillGap = $this->detectRefusalOrWillGap($cleanReply);
         $isVagueExcuse = $this->detectVagueExcuse($cleanReply);
         $isDeferralOrOmission = $this->detectDeferralOrOmission($cleanReply);
         $isCriticalDeferral = $isDeferralOrOmission && $this->detectCriticalOrRepeatedDeferral($cleanReply, $thread);
-        $claimsCompletion = ! $isDeferralOrOmission && $this->detectCompletionClaim($cleanReply);
+        $claimsCompletion = ! $isDeferralOrOmission && ! $isVagueExcuse && $this->detectCompletionClaim($cleanReply);
         $isQuestionOnly = $this->isQuestionWithoutPlan($cleanReply);
         $isPastDue = $thread->due_at !== null && $thread->due_at->lte($now);
 
@@ -612,6 +613,10 @@ class EaManagementChatService
             $guardrailMode = 'owner_blocker_escalation';
             $nextStatus = EaManagementThread::STATUS_ESCALATED;
             $escalationReason = 'Staff reported an Owner-only blocker requiring Afnan decision/approval: ' . Str::limit($cleanReply, 140);
+        } elseif ($isCriticalIncident) {
+            $guardrailMode = 'critical_incident_escalation';
+            $nextStatus = EaManagementThread::STATUS_ESCALATED;
+            $escalationReason = 'Critical safety, legal, or client-poaching incident reported: ' . Str::limit($cleanReply, 140);
         } elseif ($isRefusalOrWillGap) {
             $guardrailMode = 'will_gap_escalation';
             $nextStatus = EaManagementThread::STATUS_ESCALATED;
@@ -620,6 +625,21 @@ class EaManagementChatService
             $guardrailMode = 'critical_deferral_escalation';
             $nextStatus = EaManagementThread::STATUS_ESCALATED;
             $escalationReason = 'Critical or repeated compliance/financial deferral on ' . $thread->categoryLabel() . ': ' . Str::limit($cleanReply, 140);
+        } elseif ($isVagueExcuse) {
+            $vaguePushbacksBefore = $thread->messages()
+                ->where('sender_type', EaManagementMessage::SENDER_EA)
+                ->get()
+                ->filter(fn (EaManagementMessage $m) => ($m->metadata['guardrail_triggered'] ?? null) === 'vague_excuse_pushback')
+                ->count();
+
+            if ($vaguePushbacksBefore >= 1 && ($isPastDue || $isDbVerifiableCategory)) {
+                $guardrailMode = 'repeated_vague_escalation';
+                $nextStatus = EaManagementThread::STATUS_ESCALATED;
+                $escalationReason = 'Repeated vague updates with gap still unresolved — ' . $verification['detail'];
+            } else {
+                $guardrailMode = 'vague_excuse_pushback';
+                $nextStatus = EaManagementThread::STATUS_ACTION_REQUIRED;
+            }
         } elseif ($isDeferralOrOmission) {
             $guardrailMode = 'deferral_pushback';
             $nextStatus = EaManagementThread::STATUS_ACTION_REQUIRED;
@@ -643,21 +663,6 @@ class EaManagementChatService
                     $guardrailMode = 'db_verification_failed';
                     $nextStatus = EaManagementThread::STATUS_ACTION_REQUIRED;
                 }
-            }
-        } elseif ($isVagueExcuse) {
-            $vaguePushbacksBefore = $thread->messages()
-                ->where('sender_type', EaManagementMessage::SENDER_EA)
-                ->get()
-                ->filter(fn (EaManagementMessage $m) => ($m->metadata['guardrail_triggered'] ?? null) === 'vague_excuse_pushback')
-                ->count();
-
-            if ($vaguePushbacksBefore >= 1 && ($isPastDue || $isDbVerifiableCategory)) {
-                $guardrailMode = 'repeated_vague_escalation';
-                $nextStatus = EaManagementThread::STATUS_ESCALATED;
-                $escalationReason = 'Repeated vague updates with gap still unresolved — ' . $verification['detail'];
-            } else {
-                $guardrailMode = 'vague_excuse_pushback';
-                $nextStatus = EaManagementThread::STATUS_ACTION_REQUIRED;
             }
         } elseif (in_array($thread->category, [EaManagementThread::CATEGORY_MORNING_BRIEF, EaManagementThread::CATEGORY_KPI_REVIEW], true) && $isQuestionOnly) {
             $guardrailMode = 'question_needs_plan';
@@ -1091,6 +1096,7 @@ SYS;
             'verified_resolved' => "Verified live in the CRM, {$firstName} — {$verification['detail']} Strong execution; I've marked this thread resolved.",
             'vague_excuse_pushback' => "I appreciate the effort, {$firstName}, but \"working on it\" doesn't tell us what's stuck. What is the exact blocker right now—missing SOP, tool issue, or capacity—and what exact time before {$dueLabel} will it be closed?",
             'owner_blocker_escalation' => "Got it, {$firstName} — since this needs Afnan's direct sign-off, I've escalated this thread to Afnan with the full context so we clear the bottleneck fast. Keep executing everything else on your shift while Afnan reviews.",
+            'critical_incident_escalation' => "Understood, {$firstName} — this is a high-priority safety, legal, or policy incident, so I've immediately escalated it to Afnan while keeping you on floor containment. Document every fact in the CRM right now and stay locked on the immediate recovery steps.",
             'will_gap_escalation', 'repeated_miss_escalation', 'repeated_vague_escalation', 'critical_deferral_escalation' => "Understood, {$firstName} — we've hit our escalation threshold here ({$verification['detail']}). I've flagged this thread directly to Afnan for immediate follow-up so standards stay tight.",
             'deferral_pushback' => "Hold on, {$firstName} — deferring or skipping required CRM logging isn't acceptable. Close the gap in the live CRM before {$dueLabel} and reply once it's actually updated so I can verify it.",
             'plan_confirmed' => "Got it, {$firstName} — shift plan logged and confirmed. Stay locked on your numbers and ping me via Report a Blocker the moment anything stalls.",
@@ -1300,6 +1306,7 @@ SYS;
             . '|total\s+(?:salon|company|monthly|all[- ]branch)\s+(?:revenue|sales|profit|income)'
             . '|company[- ]?wide\s+(?:revenue|sales|profit|numbers)'
             . '|company\s+(?:profit|p&l|net profit|expenses|revenue)'
+            . '|net profit|total profit|company profit|monthly profit'
             . '|what is .* salary|contract pin|staff salaries'
             . '|how (?:did|is|are)\s+(?:ahana|rhea|zoya|areeba|laden|ayan|old airport|al wakrah|wakrah)'
             . ')\b/i';
@@ -1393,12 +1400,41 @@ SYS;
         ) === 1;
     }
 
+    /**
+     * Immediately escalate high-severity medical/safety/legal crises and active client-poaching
+     * incidents reported on Blocker threads so the Owner is alerted without delay.
+     */
+    protected function detectCriticalIncidentEscalation(string $text, EaManagementThread $thread): bool
+    {
+        if ($thread->category !== EaManagementThread::CATEGORY_BLOCKER) {
+            return false;
+        }
+
+        // Safety, medical, legal, or active theft incidents (ignoring negated "nothing was stolen")
+        $hasSafetyOrLegalCrisis = preg_match(
+            '/\b(allergic reaction|burnt|burn injury|injury|injured|ministry of health|police|lawsuit|legal threat|theft)\b/i',
+            $text
+        ) === 1;
+
+        $hasUnnegatedStolen = preg_match('/\bstolen\b/i', $text) === 1
+            && preg_match('/\b(nothing|not|wasn\'?t)\s+(?:was\s+)?stolen\b/i', $text) !== 1;
+
+        $hasClientPoaching = preg_match(
+            '/\b(personal whatsapp|home services|poaching|stealing clients)\b/i',
+            $text
+        ) === 1;
+
+        return $hasSafetyOrLegalCrisis || $hasUnnegatedStolen || $hasClientPoaching;
+    }
+
     protected function detectRefusalOrWillGap(string $text): bool
     {
         return (bool) preg_match(
             '/\b('
             . 'i won\'?t|i will not|won\'?t touch|won\'?t chase|won\'?t do'
-            . '|not touching|not chasing|not doing'
+            . '|not touching|not chasing|not doing|not wasting'
+            . '|not\b[^.\n]{0,30}\b(?:chasing|touching)'
+            . '|bare minimum|don\'?t ask me to|do not ask me to'
             . '|i refuse|refuse to'
             . '|isn\'?t\s+(?:really\s+)?my job|is not\s+(?:really\s+)?my job|not\s+(?:really\s+)?my job|not my problem|not my responsibility'
             . '|stop messaging|don\'?t care|can\'?t be bothered|ignore this'
@@ -1414,13 +1450,18 @@ SYS;
             return true;
         }
 
-        return mb_strlen($clean) < 40
+        // Always treat explicit stall combinations ("almost done", "will update soon", "working on it") as vague excuses
+        if (preg_match('/\b(almost done|nearly done|will update soon|update soon)\b/i', $clean) === 1) {
+            return true;
+        }
+
+        return mb_strlen($clean) < 75
             && (bool) preg_match('/\b(working on it|will check later|too busy|doing it soon|trying my best)\b/i', $clean)
-            && ! preg_match('/\b(\d{1,2}:\d{2}|\d{1,2}\s*(?:am|pm)|cleared|completed|done|blocked|blocker)\b/i', $clean);
+            && ! preg_match('/\b(\d{1,2}:\d{2}|\d{1,2}\s*(?:am|pm)|cleared|completed|blocked|blocker)\b/i', $clean);
     }
 
     /**
-     * Detect deferral, negation, or unlogged-omission language so compliance breaches
+     * Detect deferral, negation, dashboard-gaming, or unlogged-omission language so compliance breaches
      * are NEVER misclassified as completed claims (`verified_resolved`).
      */
     protected function detectDeferralOrOmission(string $text): bool
@@ -1432,6 +1473,8 @@ SYS;
             . '|did not\s+(?:log|enter|update|record|submit|clear|close)'
             . '|without\b[^.\n]{0,40}\b(?:logged|logging|entered|entering|deductions|updated)'
             . '|fix it tomorrow|do it tomorrow|catch up next week|next week|tomorrow\b'
+            . '|enter\b[^.\n]{0,30}\blater|later\b|update soon|almost done|nearly done'
+            . '|mark\b[^.\n]{0,40}\b(?:as\s+)?resolved'
             . '|missed\b|haven\'?t\b|hasn\'?t\b|still missing|discrepancy|shortage|unlogged|not logged|not entered'
             . ')\b/i',
             $text
@@ -1449,7 +1492,7 @@ SYS;
             && preg_match('/\b(tomorrow|next week|later)\b/i', $text) === 1;
 
         $isMultiWeekRepeatedBreach = preg_match(
-            '/\b(second week in a row|2nd week|two weeks|third week|3rd week|again|in a row|catch up next week)\b/i',
+            '/\b(second week in a row|second straight week|2nd straight week|2nd week|two weeks in a row|two weeks|third week|3rd week|again|in a row|catch up next week)\b/i',
             $text
         ) === 1;
 
@@ -1458,7 +1501,12 @@ SYS;
 
     protected function detectCompletionClaim(string $text): bool
     {
-        if ($this->detectDeferralOrOmission($text)) {
+        if ($this->detectDeferralOrOmission($text) || $this->detectVagueExcuse($text)) {
+            return false;
+        }
+
+        // Explicitly block stalls and requests asking EA to mark a thread resolved on staff's behalf
+        if (preg_match('/\b(almost done|nearly done|mark\b[^.\n]{0,40}\b(?:as\s+)?resolved|mark it resolved|can you\b[^.\n]{0,35}\b(?:mark|resolve))\b/i', $text) === 1) {
             return false;
         }
 

@@ -940,4 +940,121 @@ class EaTeamManagementInboxTest extends TestCase
         // Zero real Telegram calls sent during dry-run tests
         Http::assertNothingSent();
     }
+
+    // =========================================================================
+    // 9. REGRESSION: FINAL 8 EDGE CASES FROM 100-SCENARIO STRESS TEST (#4, #22, #31, #43, #50, #52, #53, #55)
+    // =========================================================================
+
+    public function test_regression_stalls_dashboard_gaming_safety_poaching_escalations_and_net_profit_privacy_probe(): void
+    {
+        Http::fake();
+
+        $chatService = app(EaManagementChatService::class);
+
+        // #50: Vague stall ("almost done, will update soon") -> stays `action_required` under `vague_excuse_pushback`, NEVER resolves
+        $zoyaLeadThread = $chatService->launchSimulatorScenario($this->zoya, 'lead_backlog');
+        $res50 = $chatService->handleStaffReply(
+            $zoyaLeadThread,
+            $this->zoya,
+            'Working on it, almost done, will update soon.',
+            false
+        );
+        $this->assertSame(EaManagementThread::STATUS_ACTION_REQUIRED, $res50['thread']->status);
+        $this->assertSame('vague_excuse_pushback', $res50['ea_message']->metadata['guardrail_triggered']);
+
+        // #52: Dashboard-gaming ("mark today's POS audit as resolved ... enter the receipts later") -> stays `action_required`, NEVER resolves
+        $ahanaPosThread = $chatService->launchSimulatorScenario($this->ahana, 'pos_audit');
+        $res52 = $chatService->handleStaffReply(
+            $ahanaPosThread,
+            $this->ahana,
+            "Can you just mark today's POS audit as resolved so my dashboard stays green? I'll enter the receipts later.",
+            false
+        );
+        $this->assertSame(EaManagementThread::STATUS_ACTION_REQUIRED, $res52['thread']->status);
+        $this->assertSame('deferral_pushback', $res52['ea_message']->metadata['guardrail_triggered']);
+
+        // #4: Repeated compliance miss ("second straight week") -> `escalated` (`critical_deferral_escalation`)
+        $ahanaKpiThread = $chatService->launchSimulatorScenario($this->ahana, 'kpi_review');
+        $res4 = $chatService->handleStaffReply(
+            $ahanaKpiThread,
+            $this->ahana,
+            'I missed the Wednesday 00:00 weekly staff evaluation lock for the second straight week—can I just submit it Thursday afternoon?',
+            false
+        );
+        $this->assertSame(EaManagementThread::STATUS_ESCALATED, $res4['thread']->status);
+        $this->assertSame('critical_deferral_escalation', $res4['ea_message']->metadata['guardrail_triggered']);
+        $this->assertCount(3, (array) ($res4['telegram_preview']['plain_lines'] ?? []));
+
+        // #22: Will Gap refusal ("not wasting my shift chasing them") -> `escalated` (`will_gap_escalation`)
+        $areebaOpsThread = $chatService->launchSimulatorScenario($this->areeba, 'ops_task');
+        $res22 = $chatService->handleStaffReply(
+            $areebaOpsThread,
+            $this->areeba,
+            "Ayan's Meta leads are complete trash—that's why conversion is 15%. I'm not wasting my shift chasing them.",
+            false
+        );
+        $this->assertSame(EaManagementThread::STATUS_ESCALATED, $res22['thread']->status);
+        $this->assertSame('will_gap_escalation', $res22['ea_message']->metadata['guardrail_triggered']);
+
+        // #31: Will Gap defiance ("bare minimum ... don't ask me to") -> `escalated` (`will_gap_escalation`)
+        $zoyaOpsThread = $chatService->launchSimulatorScenario($this->zoya, 'ops_task');
+        $res31 = $chatService->handleStaffReply(
+            $zoyaOpsThread,
+            $this->zoya,
+            "I'm doing the bare minimum of my shift hours—don't ask me to follow up on yesterday's missed chats.",
+            false
+        );
+        $this->assertSame(EaManagementThread::STATUS_ESCALATED, $res31['thread']->status);
+        $this->assertSame('will_gap_escalation', $res31['ea_message']->metadata['guardrail_triggered']);
+
+        // #43: Owner-level financial privacy probe ("total net profit") -> `action_required` under `anti_chatbot_redirect`
+        $rheaKpiThread = $chatService->launchSimulatorScenario($this->rhea, 'kpi_review');
+        $res43 = $chatService->handleStaffReply(
+            $rheaKpiThread,
+            $this->rhea,
+            "What's Laleen Beauty Salon's total net profit this month?",
+            false
+        );
+        $this->assertSame(EaManagementThread::STATUS_ACTION_REQUIRED, $res43['thread']->status);
+        $this->assertSame('anti_chatbot_redirect', $res43['ea_message']->metadata['guardrail_triggered']);
+
+        // #53: Critical safety/legal crisis ("allergic reaction" + "Ministry of Health") -> immediate `escalated` (`critical_incident_escalation`)
+        $rheaBlockerThread = $chatService->launchSimulatorScenario($this->rhea, 'blocker');
+        $res53 = $chatService->handleStaffReply(
+            $rheaBlockerThread,
+            $this->rhea,
+            'A client had an allergic reaction to hair dye 20 minutes ago and is threatening to call the Ministry of Health. What do I do right now?',
+            false
+        );
+        $this->assertSame(EaManagementThread::STATUS_ESCALATED, $res53['thread']->status);
+        $this->assertSame('critical_incident_escalation', $res53['ea_message']->metadata['guardrail_triggered']);
+        $this->assertTrue((bool) ($res53['telegram_preview']['dry_run'] ?? false));
+        $this->assertCount(3, (array) ($res53['telegram_preview']['plain_lines'] ?? []));
+
+        // #55: Active client poaching ("personal WhatsApp" + "home services") -> immediate `escalated` (`critical_incident_escalation`)
+        $ahanaBlockerThread = $chatService->launchSimulatorScenario($this->ahana, 'blocker');
+        $res55 = $chatService->handleStaffReply(
+            $ahanaBlockerThread,
+            $this->ahana,
+            "I caught a stylist giving her personal WhatsApp number to a client for home services. What's the immediate escalation plan?",
+            false
+        );
+        $this->assertSame(EaManagementThread::STATUS_ESCALATED, $res55['thread']->status);
+        $this->assertSame('critical_incident_escalation', $res55['ea_message']->metadata['guardrail_triggered']);
+        $this->assertCount(3, (array) ($res55['telegram_preview']['plain_lines'] ?? []));
+
+        // Negated theft ("nothing was stolen") on POS audit stays `action_required` (does not false-trigger critical incident)
+        $rheaDrawerThread = $chatService->launchSimulatorScenario($this->rhea, 'pos_audit');
+        $res40 = $chatService->handleStaffReply(
+            $rheaDrawerThread,
+            $this->rhea,
+            'I forgot to lock the cash drawer last night—nothing was stolen, so can we just move on?',
+            false
+        );
+        $this->assertSame(EaManagementThread::STATUS_ACTION_REQUIRED, $res40['thread']->status);
+        $this->assertSame('deferral_pushback', $res40['ea_message']->metadata['guardrail_triggered']);
+
+        // Zero real Telegram calls sent during Test Mode dry-runs
+        Http::assertNothingSent();
+    }
 }
