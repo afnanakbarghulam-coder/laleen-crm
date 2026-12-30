@@ -23,7 +23,6 @@ class EaInboxOrgChartOwnershipMapAndOpsRemovalTest extends TestCase
     use RefreshDatabase;
 
     private User $admin;
-    private User $coOwner;
     private User $ahana;
     private User $rhea;
     private User $laden;
@@ -44,13 +43,6 @@ class EaInboxOrgChartOwnershipMapAndOpsRemovalTest extends TestCase
             'email' => 'afnan@laleen.qa',
             'role' => 'admin',
             'additional_roles' => ['social_media_editor'],
-            'is_active' => true,
-        ]);
-
-        $this->coOwner = User::factory()->create([
-            'name' => 'Co-Owner Partner',
-            'email' => 'coowner@laleen.qa',
-            'role' => 'admin',
             'is_active' => true,
         ]);
 
@@ -373,7 +365,8 @@ class EaInboxOrgChartOwnershipMapAndOpsRemovalTest extends TestCase
             ->assertSee('Laleen EA')
             ->assertSee('AI Chief of Staff')
             ->assertSee('Afnan')
-            ->assertSee('Co-Owner Partner')
+            ->assertSee('Sundus')
+            ->assertSee('Co-Owner')
             ->assertSee('Ahana Sharma')
             ->assertSee('Maya Stylist')
             ->assertSee('Rhea Jacob')
@@ -399,6 +392,9 @@ class EaInboxOrgChartOwnershipMapAndOpsRemovalTest extends TestCase
         // Confirm Org Chart payload strictly excludes both inactive and retired legacy accounts
         // AND normalizes raw employment slugs (`full_time`, `part_time`) to `Salon Staff`
         $orgChartData = $resp->viewData('orgChartData');
+        $this->assertSame('Sundus', $orgChartData['leadership'][1]['name'] ?? null);
+        $this->assertSame('S', $orgChartData['leadership'][1]['initials'] ?? null);
+        $this->assertSame('Co-Owner', $orgChartData['leadership'][1]['role_label'] ?? null);
         $orgChartJson = json_encode($orgChartData, JSON_UNESCAPED_UNICODE);
         $this->assertStringNotContainsString('Retired Ex-Manager', $orgChartJson);
         $this->assertStringNotContainsString('Arbab Legacy', $orgChartJson);

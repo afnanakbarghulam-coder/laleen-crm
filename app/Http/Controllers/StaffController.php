@@ -775,7 +775,16 @@ class StaffController extends Controller
                 $leadership[] = $makeUserNode($co, 'Co-Owner');
             }
         } else {
-            $leadership[] = ['name' => 'Co-Owner', 'initials' => 'CO', 'role_label' => 'Executive Co-Owner', 'ea_unread' => 0, 'profile_url' => null];
+            $sundusUser = Schema::hasTable('users')
+                ? User::query()->where('is_active', true)->whereRaw('LOWER(name) LIKE ?', ['%sundus%'])->first(['id'])
+                : null;
+            $leadership[] = [
+                'name' => 'Sundus',
+                'initials' => 'S',
+                'role_label' => 'Co-Owner',
+                'ea_unread' => $sundusUser ? (int) ($eaUnreadByUserId[(int) $sundusUser->id] ?? 0) : 0,
+                'profile_url' => $sundusUser ? $profileUrlFor((int) $sundusUser->id, null) : null,
+            ];
         }
 
         $eaNode = [
