@@ -1485,26 +1485,71 @@ class EaLiveCrmReadService
 
         arsort($expensesByCategory);
 
-        $spoken = sprintf(
-            'Finance & Blind EOD (%s): %s QAR net sales today, %s QAR MTD net sales vs %s QAR MTD expenses (%s QAR net profit). Blind EOD last 7d: %d shortage, %d overage%s.',
-            $targetDate->format('d M Y'),
-            number_format($totals['today_net_sales_qar'], 0),
-            number_format($totals['mtd_net_sales_qar'], 0),
-            number_format($totals['mtd_expenses_qar'], 0),
-            number_format($totals['mtd_net_profit_qar'], 0),
-            $eodShortageCount7d,
-            $eodOverageCount7d,
-            ! empty($eodMissingYesterday) ? '; missing yesterday EOD for ' . implode(' & ', $eodMissingYesterday) : ''
-        );
+        $opHours = OpsAuditService::operatingHoursContext($now);
+        $isPreOpeningToday = $opHours['is_pre_opening'] && $targetDateStr === $now->toDateString();
+        $yesterdayBookings = app(OpsAuditService::class)->summarizeBranchBookingsForDate($yesterdayStr);
+        $yesterdayPosGapByBranch = [];
+        $yesterdayUnpaidTotalCount = 0;
+        $yesterdayUnpaidTotalQar = 0.0;
+        foreach ($targetBranches as $bKey) {
+            $yb = $yesterdayBookings[$bKey] ?? [];
+            $uCnt = (int) ($yb['unpaid_count'] ?? 0);
+            $uQar = round((float) ($yb['unpaid_revenue_qar'] ?? 0), 2);
+            $yesterdayUnpaidTotalCount += $uCnt;
+            $yesterdayUnpaidTotalQar = round($yesterdayUnpaidTotalQar + $uQar, 2);
+            $yesterdayPosGapByBranch[$bKey] = [
+                'branch_label' => $bKey === 'wakrah' ? 'Al Wakrah' : 'Old Airport',
+                'date' => $yesterdayStr,
+                'total_bookings' => (int) ($yb['total_bookings'] ?? 0),
+                'paid_count' => (int) ($yb['paid_count'] ?? 0),
+                'unpaid_count' => $uCnt,
+                'unpaid_revenue_qar' => $uQar,
+            ];
+        }
+
+        if ($isPreOpeningToday) {
+            $spoken = sprintf(
+                'Pre-opening (%s — salons open 10:00 AM AST, so 0 QAR today is expected): pivoting to yesterday (%s) EOD/POS — %s, %d unpaid booking(s) yesterday (%s QAR). MTD net sales: %s QAR vs %s QAR expenses (%s QAR net profit).',
+                $opHours['current_time_ast'],
+                $yesterdayStr,
+                ! empty($eodMissingYesterday)
+                    ? 'missing yesterday Blind EOD for ' . implode(' & ', $eodMissingYesterday)
+                    : 'yesterday Blind EOD submitted for all branches',
+                $yesterdayUnpaidTotalCount,
+                number_format($yesterdayUnpaidTotalQar, 0),
+                number_format($totals['mtd_net_sales_qar'], 0),
+                number_format($totals['mtd_expenses_qar'], 0),
+                number_format($totals['mtd_net_profit_qar'], 0)
+            );
+        } else {
+            $spoken = sprintf(
+                'Finance & Blind EOD (%s): %s QAR net sales today, %s QAR MTD net sales vs %s QAR MTD expenses (%s QAR net profit). Blind EOD last 7d: %d shortage, %d overage%s.',
+                $targetDate->format('d M Y'),
+                number_format($totals['today_net_sales_qar'], 0),
+                number_format($totals['mtd_net_sales_qar'], 0),
+                number_format($totals['mtd_expenses_qar'], 0),
+                number_format($totals['mtd_net_profit_qar'], 0),
+                $eodShortageCount7d,
+                $eodOverageCount7d,
+                ! empty($eodMissingYesterday) ? '; missing yesterday EOD for ' . implode(' & ', $eodMissingYesterday) : ''
+            );
+        }
 
         return [
             'ok' => true,
             'as_of' => $now->format('D, j M Y · g:i A') . ' AST',
             'date' => $targetDateStr,
             'branch_filter' => $branchFilter,
+            'operating_hours' => $opHours,
             'totals' => $totals,
             'branches' => $financeByBranch,
             'expenses_by_category' => array_slice($expensesByCategory, 0, 10, true),
+            'yesterday_pos_gap' => [
+                'date' => $yesterdayStr,
+                'unpaid_count' => $yesterdayUnpaidTotalCount,
+                'unpaid_revenue_qar' => $yesterdayUnpaidTotalQar,
+                'by_branch' => $yesterdayPosGapByBranch,
+            ],
             'blind_eod' => [
                 'shortage_count_7d' => $eodShortageCount7d,
                 'overage_count_7d' => $eodOverageCount7d,
@@ -1887,27 +1932,44 @@ class EaLiveCrmReadService
         }
 
         $remoteAgentShifts = $shifts['remote_agent_shift_logs'] ?? $this->readRemoteAgentShiftLogs($dateStr, $now);
+        $opHours = OpsAuditService::operatingHoursContext($now);
+        $isPreOpeningToday = $opHours['is_pre_opening'] && $dateStr === $now->toDateString();
 
-        $spoken = sprintf(
-            'Attendance (%s): %d on time, %d late, %d absent%s. Remote chat agents: %d/%d shifts logged (%d full, %d short). MTD stylist upsells target: %s QAR prorated; %d staff notices logged MTD.',
-            $targetDate->format('D, j M'),
-            $attTotals['present_on_time_count'],
-            $attTotals['late_count'],
-            $attTotals['absent_count'],
-            $attTotals['not_checked_in_yet_count'] > 0 ? ", {$attTotals['not_checked_in_yet_count']} scheduled not checked in yet" : '',
-            $remoteAgentShifts['logged_count'],
-            $remoteAgentShifts['expected_agents_count'],
-            $remoteAgentShifts['full_shift_count'],
-            $remoteAgentShifts['short_shift_count'],
-            number_format($upsellsData['prorated_target_qar'], 0),
-            $mtdNoticesCount
-        );
+        $spoken = $isPreOpeningToday
+            ? sprintf(
+                'Pre-opening (%s — salons open 10:00 AM AST, so 0 floor check-ins today is expected and NOT a failure): %d floor staff scheduled today. Remote chat agents: %d/%d shifts logged. MTD stylist upsells prorated target: %s QAR; %d staff notices logged MTD.',
+                $opHours['current_time_ast'],
+                $attTotals['not_checked_in_yet_count'] + $attTotals['present_on_time_count'] + $attTotals['late_count'],
+                $remoteAgentShifts['logged_count'],
+                $remoteAgentShifts['expected_agents_count'],
+                number_format($upsellsData['prorated_target_qar'], 0),
+                $mtdNoticesCount
+            )
+            : sprintf(
+                'Attendance (%s): %d on time, %d late, %d absent%s. Remote chat agents: %d/%d shifts logged (%d full, %d short). MTD stylist upsells target: %s QAR prorated; %d staff notices logged MTD.',
+                $targetDate->format('D, j M'),
+                $attTotals['present_on_time_count'],
+                $attTotals['late_count'],
+                $attTotals['absent_count'],
+                $attTotals['not_checked_in_yet_count'] > 0 ? ", {$attTotals['not_checked_in_yet_count']} scheduled not checked in yet" : '',
+                $remoteAgentShifts['logged_count'],
+                $remoteAgentShifts['expected_agents_count'],
+                $remoteAgentShifts['full_shift_count'],
+                $remoteAgentShifts['short_shift_count'],
+                number_format($upsellsData['prorated_target_qar'], 0),
+                $mtdNoticesCount
+            );
 
         return [
             'ok' => true,
             'as_of' => $now->format('D, j M Y · g:i A') . ' AST',
             'date' => $dateStr,
             'branch_filter' => $branchFilter,
+            'operating_hours' => $opHours,
+            'pre_opening_checkins_normal' => $isPreOpeningToday,
+            'pre_opening_note' => $isPreOpeningToday
+                ? 'Salons are closed until 10:00 AM AST — missing floor check-ins today is expected and must NOT be flagged as a front-desk failure.'
+                : null,
             'attendance_totals' => $attTotals,
             'attendance_by_branch' => $attendanceByBranch,
             'remote_agent_shift_logs' => $remoteAgentShifts,
@@ -3671,7 +3733,17 @@ class EaLiveCrmReadService
         $financeEod = $this->readFinanceAndEod('all', 'today', $now);
         $attendance = $this->readDailyAttendanceAndUpsells('today', 'all', $now);
 
+        $opHours = OpsAuditService::operatingHoursContext($now);
+
         return [
+            'operating_hours' => [
+                'current_time_ast' => $opHours['current_time_ast'],
+                'operating_hours' => $opHours['operating_hours'],
+                'window_state' => $opHours['window_state'],
+                'is_pre_opening' => $opHours['is_pre_opening'],
+                'eod_pos_focus_label' => $opHours['eod_pos_focus_label'],
+                'eod_pos_focus_date' => $opHours['eod_pos_focus_date'],
+            ],
             'social_leads_mtd' => [
                 'logged_today' => $social['periods']['today']['logged_count'] ?? 0,
                 'logged_this_week' => $social['periods']['this_week']['logged_count'] ?? 0,
@@ -3694,8 +3766,11 @@ class EaLiveCrmReadService
                 'mtd_net_profit_qar' => $financeEod['totals']['mtd_net_profit_qar'] ?? 0.0,
                 'eod_shortages_7d' => $financeEod['blind_eod']['shortage_count_7d'] ?? 0,
                 'eod_missing_yesterday' => $financeEod['blind_eod']['missing_yesterday_branches'] ?? [],
+                'yesterday_unpaid_pos_count' => $financeEod['yesterday_pos_gap']['unpaid_count'] ?? 0,
+                'yesterday_unpaid_pos_qar' => $financeEod['yesterday_pos_gap']['unpaid_revenue_qar'] ?? 0.0,
             ],
             'attendance_today' => [
+                'pre_opening_checkins_normal' => $opHours['is_pre_opening'],
                 'present_on_time' => $attendance['attendance_totals']['present_on_time_count'] ?? 0,
                 'late' => $attendance['attendance_totals']['late_count'] ?? 0,
                 'absent' => $attendance['attendance_totals']['absent_count'] ?? 0,

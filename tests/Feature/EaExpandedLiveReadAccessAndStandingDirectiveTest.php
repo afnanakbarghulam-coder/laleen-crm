@@ -12,6 +12,7 @@ use App\Models\Combo;
 use App\Models\Customer;
 use App\Models\DailyBranchClose;
 use App\Models\EaExecutiveMemory;
+use App\Models\EaManagementThread;
 use App\Models\EcommerceAbandonedCheckout;
 use App\Models\EcommerceProduct;
 use App\Models\EcommerceSale;
@@ -1628,5 +1629,289 @@ class EaExpandedLiveReadAccessAndStandingDirectiveTest extends TestCase
         $this->assertSame(1, $ladenScope['metrics']['coordinator']['remote_agent_shift_logs_today']['short_shift_count']);
         $this->assertArrayHasKey('Asked for booking directly?', $ladenScope['metrics']['coordinator']['chat_qa_top_fail_reasons']);
         $this->assertSame(2, $ladenScope['metrics']['coordinator']['lost_reasons_7d']['Too expensive']);
+    }
+
+    public function test_pre_opening_time_of_day_guard_pivots_to_yesterday_eod_and_pos_without_flagging_today_zero(): void
+    {
+        // 08:15 AM AST — salons are CLOSED (operating hours: 10:00 AM – 10:00 PM AST)
+        $preOpen = Carbon::create(2026, 12, 30, 8, 15, 0, 'Asia/Qatar');
+        Carbon::setTestNow($preOpen);
+        $todayStr = $preOpen->toDateString();
+        $yesterdayStr = $preOpen->copy()->subDay()->toDateString();
+
+        // Today: 2 upcoming unpaid appointments (0 QAR POS today) + 1 scheduled stylist not yet checked in
+        Appointment::create([
+            'customer_name' => 'Morning Booking One',
+            'phone' => '+97450112201',
+            'branch' => 'old_airport',
+            'booking_date' => $todayStr,
+            'start_time' => '11:00:00',
+            'appointment_datetime' => Carbon::parse("{$todayStr} 11:00:00", 'Asia/Qatar'),
+            'service_name' => 'Blowout',
+            'price' => 150,
+            'status' => 'confirmed',
+        ]);
+        Appointment::create([
+            'customer_name' => 'Morning Booking Two',
+            'phone' => '+97450112202',
+            'branch' => 'old_airport',
+            'booking_date' => $todayStr,
+            'start_time' => '13:00:00',
+            'appointment_datetime' => Carbon::parse("{$todayStr} 13:00:00", 'Asia/Qatar'),
+            'service_name' => 'Keratin',
+            'price' => 500,
+            'status' => 'confirmed',
+        ]);
+
+        $st = Staff::create(['name' => 'Salma Opening Stylist', 'branch' => 'old_airport', 'is_remote' => false, 'bookable' => true]);
+        $pat = ShiftPattern::create(['staff_id' => $st->id, 'start_date' => '2026-12-01']);
+        ShiftBlock::create(['shift_pattern_id' => $pat->id, 'day_of_week' => 3, 'start_time' => '10:00:00', 'end_time' => '20:00:00']);
+
+        // Yesterday: 1 unpaid appointment (450 QAR) at Old Airport + Old Airport submitted EOD, Al Wakrah MISSING EOD
+        Appointment::create([
+            'customer_name' => 'Yesterday Unpaid Client',
+            'phone' => '+97450112299',
+            'branch' => 'old_airport',
+            'booking_date' => $yesterdayStr,
+            'start_time' => '18:00:00',
+            'appointment_datetime' => Carbon::parse("{$yesterdayStr} 18:00:00", 'Asia/Qatar'),
+            'service_name' => 'Protein Hair Treatment',
+            'price' => 450,
+            'status' => 'confirmed',
+        ]);
+        DailyBranchClose::create([
+            'branch' => 'old_airport',
+            'close_date' => $yesterdayStr,
+            'entered_cash_qar' => 400,
+            'entered_card_qar' => 600,
+            'entered_transfer_qar' => 0,
+            'expected_cash_qar' => 400,
+            'expected_card_qar' => 600,
+            'expected_transfer_qar' => 0,
+            'cash_variance_qar' => 0,
+            'card_variance_qar' => 0,
+            'transfer_variance_qar' => 0,
+            'total_variance_qar' => 0,
+            'status' => DailyBranchClose::STATUS_BALANCED,
+            'submitted_by' => $this->ahana->id,
+            'submitted_at' => $preOpen->copy()->subHours(10),
+        ]);
+
+        // 1. Operating hours helper + Bible time rule
+        $op = OpsAuditService::operatingHoursContext($preOpen);
+        $this->assertTrue($op['is_pre_opening']);
+        $this->assertSame('pre_opening', $op['window_state']);
+        $this->assertSame('10:00 AM – 10:00 PM AST', $op['operating_hours']);
+        $this->assertSame('yesterday', $op['eod_pos_focus_label']);
+        $this->assertSame($yesterdayStr, $op['eod_pos_focus_date']);
+
+        $timeRule = app(CrmOperationalBible::class)->timeAndDeadlineRule($preOpen);
+        $this->assertStringContainsString('10:00 AM – 10:00 PM AST', $timeRule);
+        $this->assertStringContainsString('PRE-OPENING RULE (BEFORE 10:00 AM AST', $timeRule);
+        $this->assertStringContainsString('NEVER flag "0 POS revenue today"', $timeRule);
+
+        // 2. Live Voice `get_branch_pulse` MUST pivot to yesterday's EOD/POS and NEVER flag today's 0 paid as a front-desk miss
+        $voice = app(GeminiLiveVoiceService::class);
+        $pulse = $voice->executeTool('get_branch_pulse', ['branch' => 'all', 'range' => 'today']);
+        $this->assertTrue($pulse['ok']);
+        $this->assertTrue($pulse['operating_hours']['is_pre_opening']);
+        $diagText = implode(' ', (array) ($pulse['diagnostics'] ?? []));
+        $this->assertStringNotContainsString('likely front desk missed POS checkout logging', $diagText);
+        $this->assertStringContainsString('Pre-opening', $diagText);
+        $this->assertStringContainsString('Al Wakrah is missing yesterday\'s', $diagText);
+        $this->assertStringContainsString('450 QAR', $diagText);
+
+        // 3. `read_finance_and_eod` & `read_daily_attendance_and_upsells` reflect pre-opening cleanly
+        $fin = $voice->executeTool('read_finance_and_eod', ['branch' => 'all', 'date' => 'today']);
+        $this->assertTrue($fin['operating_hours']['is_pre_opening']);
+        $this->assertSame(1, $fin['yesterday_pos_gap']['unpaid_count']);
+        $this->assertSame(450.0, $fin['yesterday_pos_gap']['unpaid_revenue_qar']);
+        $this->assertStringContainsString('Pre-opening', $fin['spoken_summary']);
+
+        $att = $voice->executeTool('read_daily_attendance_and_upsells', ['date' => 'today', 'branch' => 'old_airport']);
+        $this->assertTrue($att['pre_opening_checkins_normal']);
+        $this->assertStringContainsString('salons open 10:00 AM AST', $att['spoken_summary']);
+    }
+
+    public function test_team_oversight_closed_loop_done_verification_rejects_false_claims_and_resolves_only_when_db_clear(): void
+    {
+        // Force deterministic mode (no live Gemini HTTP calls needed for closed-loop DB verification assertions)
+        config(['services.gemini.api_key' => '', 'services.gemini.key' => '']);
+
+        $chatSvc = app(EaManagementChatService::class);
+        $now = Carbon::create(2026, 12, 30, 14, 0, 0, 'Asia/Qatar');
+        Carbon::setTestNow($now);
+
+        // -----------------------------------------------------------------
+        // A. Lead Backlog (Laden) — false "Done, all cleared" rejected while 2 overdue CRM leads remain
+        // -----------------------------------------------------------------
+        $l1 = Lead::create([
+            'phone' => '+97450880001',
+            'assigned_agent_id' => $this->zoya->id,
+            'category' => 'follow_up',
+            'source' => 'WhatsApp',
+            'needful_done' => null,
+            'next_followup_date' => $now->copy()->subDays(2)->toDateString(),
+        ]);
+        $l2 = Lead::create([
+            'phone' => '+97450880002',
+            'assigned_agent_id' => $this->areeba->id,
+            'category' => 'follow_up',
+            'source' => 'WhatsApp',
+            'needful_done' => null,
+            'next_followup_date' => $now->copy()->subDay()->toDateString(),
+        ]);
+
+        $leadThread = EaManagementThread::create([
+            'staff_user_id' => $this->laden->id,
+            'category' => EaManagementThread::CATEGORY_LEAD_BACKLOG,
+            'title' => 'Clear Chat Team Overdue Lead Backlog',
+            'status' => EaManagementThread::STATUS_ACTION_REQUIRED,
+            'priority' => EaManagementThread::PRIORITY_HIGH,
+            'due_at' => $now->copy()->addHours(2),
+            'is_test' => true,
+        ]);
+
+        $bluffRes = $chatSvc->handleStaffReply($leadThread, $this->laden, 'Done, all cleared!', false, $now);
+        $this->assertFalse($bluffRes['db_verification']['verified']);
+        $this->assertSame(2, $bluffRes['db_verification']['remaining_count']);
+        $this->assertSame(EaManagementThread::STATUS_ACTION_REQUIRED, $bluffRes['thread']->status);
+        $this->assertSame('db_verification_failed', $bluffRes['ea_message']->metadata['guardrail_triggered']);
+        $this->assertStringNotContainsString('Thanks', $bluffRes['ea_message']->body);
+        $this->assertStringContainsString('2', $bluffRes['ea_message']->body);
+        $this->assertStringContainsString('holding the', $bluffRes['ea_message']->body);
+
+        // Now actually clear both leads in the DB and reply again -> resolves cleanly!
+        $l1->update(['needful_done' => 'booked']);
+        $l2->update(['needful_done' => 'booked']);
+        $resolvedLead = $chatSvc->handleStaffReply($leadThread->fresh(), $this->laden, 'All cleared now', false, $now);
+        $this->assertTrue($resolvedLead['db_verification']['verified']);
+        $this->assertSame(0, $resolvedLead['db_verification']['remaining_count']);
+        $this->assertSame(EaManagementThread::STATUS_RESOLVED, $resolvedLead['thread']->status);
+
+        // -----------------------------------------------------------------
+        // B. Monthly Offers Readiness (Laden) — false "Uploaded" rejected while offer flyer is still `to_design`
+        // -----------------------------------------------------------------
+        $offer = MonthlyOffer::create([
+            'title' => 'January Keratin Launch Promo',
+            'offer_type' => MonthlyOffer::TYPE_STANDALONE,
+            'category' => MonthlyOffer::CATEGORY_HAIR,
+            'promo_price_qar' => 230,
+            'valid_from' => '2026-12-01',
+            'valid_until' => '2026-12-31',
+            'branch_scope' => 'all',
+            'channels' => [MonthlyOffer::CHANNEL_PAID_ADS],
+            'terms_and_conditions' => 'Valid at Old Airport and Al Wakrah.',
+            'flyer_status' => MonthlyOffer::FLYER_TO_DESIGN,
+            'workflow_status' => MonthlyOffer::WORKFLOW_TO_SETUP,
+            'is_active' => true,
+        ]);
+
+        $offerThread = EaManagementThread::create([
+            'staff_user_id' => $this->laden->id,
+            'category' => EaManagementThread::CATEGORY_OPS_TASK,
+            'title' => 'Complete Offer Readiness (Graphic Post & Workflow)',
+            'status' => EaManagementThread::STATUS_ACTION_REQUIRED,
+            'priority' => EaManagementThread::PRIORITY_HIGH,
+            'due_at' => $now->copy()->addHours(2),
+            'is_test' => true,
+        ]);
+
+        $offerBluff = $chatSvc->handleStaffReply($offerThread, $this->laden, 'Uploaded and done.', false, $now);
+        $this->assertFalse($offerBluff['db_verification']['verified']);
+        $this->assertSame(1, $offerBluff['db_verification']['remaining_count']);
+        $this->assertSame(EaManagementThread::STATUS_ACTION_REQUIRED, $offerBluff['thread']->status);
+        $this->assertStringNotContainsString('Thanks', $offerBluff['ea_message']->body);
+        $this->assertStringContainsString('January Keratin Launch Promo', $offerBluff['ea_message']->body);
+
+        // Mark offer ready in DB -> resolves on next completion reply!
+        $offer->update([
+            'flyer_status' => MonthlyOffer::FLYER_READY,
+            'workflow_status' => MonthlyOffer::WORKFLOW_LIVE,
+        ]);
+        $offerDone = $chatSvc->handleStaffReply($offerThread->fresh(), $this->laden, 'Uploaded now', false, $now);
+        $this->assertTrue($offerDone['db_verification']['verified']);
+        $this->assertSame(EaManagementThread::STATUS_RESOLVED, $offerDone['thread']->status);
+
+        // -----------------------------------------------------------------
+        // C. Blind EOD Close Pre-Opening (Ahana at 08:30 AST) — verifies yesterday's `daily_branch_closes`
+        // -----------------------------------------------------------------
+        $preOpen = Carbon::create(2026, 12, 30, 8, 30, 0, 'Asia/Qatar');
+        Carbon::setTestNow($preOpen);
+        $yesterdayStr = $preOpen->copy()->subDay()->toDateString();
+
+        $eodThread = EaManagementThread::create([
+            'staff_user_id' => $this->ahana->id,
+            'category' => EaManagementThread::CATEGORY_POS_AUDIT,
+            'title' => 'Submit Missing Blind EOD Close — Old Airport',
+            'status' => EaManagementThread::STATUS_ACTION_REQUIRED,
+            'priority' => EaManagementThread::PRIORITY_CRITICAL,
+            'due_at' => $preOpen->copy()->setTime(10, 0, 0),
+            'is_test' => true,
+        ]);
+
+        $eodBluff = $chatSvc->handleStaffReply($eodThread, $this->ahana, 'Fixed, Blind EOD is closed.', false, $preOpen);
+        $this->assertFalse($eodBluff['db_verification']['verified']);
+        $this->assertSame(1, $eodBluff['db_verification']['remaining_count']);
+        $this->assertSame(EaManagementThread::STATUS_ACTION_REQUIRED, $eodBluff['thread']->status);
+        $this->assertStringContainsString('Blind EOD Close is still not submitted', $eodBluff['ea_message']->body);
+
+        // Submit yesterday's Blind EOD Close -> resolves cleanly even with 0 QAR revenue today before 10:00 AM AST!
+        DailyBranchClose::create([
+            'branch' => 'old_airport',
+            'close_date' => $yesterdayStr,
+            'entered_cash_qar' => 500,
+            'entered_card_qar' => 500,
+            'entered_transfer_qar' => 0,
+            'expected_cash_qar' => 500,
+            'expected_card_qar' => 500,
+            'expected_transfer_qar' => 0,
+            'cash_variance_qar' => 0,
+            'card_variance_qar' => 0,
+            'transfer_variance_qar' => 0,
+            'total_variance_qar' => 0,
+            'status' => DailyBranchClose::STATUS_BALANCED,
+            'submitted_by' => $this->ahana->id,
+            'submitted_at' => $preOpen,
+        ]);
+
+        $eodResolved = $chatSvc->handleStaffReply($eodThread->fresh(), $this->ahana, 'Submitted', false, $preOpen);
+        $this->assertTrue($eodResolved['db_verification']['verified']);
+        $this->assertSame(EaManagementThread::STATUS_RESOLVED, $eodResolved['thread']->status);
+    }
+
+    public function test_bluf_opening_and_anti_repetition_rules_enforced_in_bible_live_voice_and_assistant_chat(): void
+    {
+        $now = Carbon::create(2026, 12, 30, 8, 30, 0, 'Asia/Qatar');
+        Carbon::setTestNow($now);
+
+        $bible = app(CrmOperationalBible::class);
+        $voicePersona = $bible->inCrmVoicePersonaPrompt();
+        $this->assertLessThan(3600, mb_strlen($voicePersona));
+        $this->assertStringContainsString('BLUF', $voicePersona);
+        $this->assertStringContainsString('3–5 word cue', $voicePersona);
+        $this->assertStringContainsString('never contradict yourself', $voicePersona);
+
+        $audit = app(OpsAuditService::class)->runFullAudit($now);
+        $this->assertTrue($audit['meta']['operating_hours']['is_pre_opening']);
+
+        $voiceSys = app(GeminiLiveVoiceService::class)->buildVoiceSystemInstruction($audit, $this->afnan);
+        $this->assertStringContainsString('ANTI-REPETITION & TOOL-CALL DISCIPLINE', $voiceSys);
+        $this->assertStringContainsString('3-to-5-word cue', $voiceSys);
+        $this->assertStringContainsString('Checking live numbers...', $voiceSys);
+        $this->assertStringContainsString('NEVER repeat the same metrics', $voiceSys);
+        $this->assertStringContainsString('ZERO SELF-CONTRADICTION ON ACTIONS', $voiceSys);
+        $this->assertStringContainsString('PROACTIVE BLUF OPENING', $voiceSys);
+        $this->assertStringContainsString('top 1–2 active operational leaks/risks', $voiceSys);
+        $this->assertStringContainsString('NEVER open with passive prompts like "What would you like to tackle first?"', $voiceSys);
+        $this->assertStringNotContainsString('or asking what Afnan would like to tackle first', $voiceSys);
+        $this->assertStringContainsString('"operating_hours":', $voiceSys);
+        $this->assertStringContainsString('10:00 AM – 10:00 PM AST', $voiceSys);
+
+        $cc = app(LaleenCommandCenterService::class);
+        $ccSys = $cc->buildSystemInstruction($cc->buildLiveTelemetrySnapshot(), [], 'fast', $now, $this->afnan);
+        $this->assertStringContainsString('proactive BLUF opening first', $ccSys);
+        $this->assertStringContainsString('PRE-OPENING RULE (BEFORE 10:00 AM AST)', $ccSys);
+        $this->assertStringContainsString('ZERO SELF-CONTRADICTION ON ACTIONS', $ccSys);
     }
 }

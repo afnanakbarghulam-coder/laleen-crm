@@ -6,6 +6,7 @@ use App\Models\AdLeadEntry;
 use App\Models\AiEaNudge;
 use App\Models\Appointment;
 use App\Models\BranchEvaluation;
+use App\Models\DailyBranchClose;
 use App\Models\EaManagementThread;
 use App\Models\KpiStaffEvaluation;
 use App\Models\Lead;
@@ -31,6 +32,53 @@ class OpsAuditService
 {
     public const TIMEZONE = 'Asia/Qatar';
 
+    public const SALON_OPEN_HOUR_AST = 10;
+
+    public const SALON_CLOSE_HOUR_AST = 22;
+
+    /**
+     * Authoritative Qatar operating-hours state (`10:00 AM – 10:00 PM AST`).
+     * Before 10:00 AM AST (`pre_opening`), salons are closed so today's 0 QAR POS / 0 check-ins
+     * must NEVER be flagged as a front-desk failure; POS/EOD scrutiny pivots to yesterday.
+     *
+     * @return array<string, mixed>
+     */
+    public static function operatingHoursContext(?Carbon $asOfQatar = null): array
+    {
+        $now = ($asOfQatar ? $asOfQatar->copy()->timezone(self::TIMEZONE) : now(self::TIMEZONE));
+        $todayStr = $now->toDateString();
+        $yesterdayStr = $now->copy()->subDay()->toDateString();
+
+        $isPreOpening = $now->hour < self::SALON_OPEN_HOUR_AST;
+        $isAfterHours = $now->hour >= self::SALON_CLOSE_HOUR_AST;
+        $isOpen = ! $isPreOpening && ! $isAfterHours;
+        $windowState = $isPreOpening ? 'pre_opening' : ($isAfterHours ? 'after_hours' : 'open');
+
+        $guidance = match ($windowState) {
+            'pre_opening' => 'Salons are currently CLOSED (open 10:00 AM – 10:00 PM AST). NEVER flag 0 QAR POS revenue today, 0 paid checkouts today, or missing staff check-ins today as a front-desk failure. Pivot POS/EOD scrutiny to YESTERDAY\'S unclosed Blind EOD, YESTERDAY\'S unpaid POS gap, and overnight lead/offer/legal backlogs.',
+            'after_hours' => 'Salons are PAST closing time (10:00 PM AST). Verify tonight\'s same-night Blind EOD Close and zero unpaid POS checkouts before setting any new urgent deadlines to tomorrow morning (10:00 AM AST).',
+            default => 'Salons are OPEN (10:00 AM – 10:00 PM AST). Monitor live today bookings, POS paid checkout discipline, staff check-ins, and active lead queues.',
+        };
+
+        return [
+            'timezone' => self::TIMEZONE,
+            'current_time_ast' => $now->format('g:i A') . ' AST',
+            'current_time_24h' => $now->format('H:i') . ' AST',
+            'date' => $todayStr,
+            'yesterday_date' => $yesterdayStr,
+            'operating_hours' => '10:00 AM – 10:00 PM AST',
+            'open_hour_ast' => self::SALON_OPEN_HOUR_AST,
+            'close_hour_ast' => self::SALON_CLOSE_HOUR_AST,
+            'window_state' => $windowState,
+            'is_pre_opening' => $isPreOpening,
+            'is_open' => $isOpen,
+            'is_after_hours' => $isAfterHours,
+            'eod_pos_focus_date' => $isPreOpening ? $yesterdayStr : $todayStr,
+            'eod_pos_focus_label' => $isPreOpening ? 'yesterday' : 'today',
+            'guidance' => $guidance,
+        ];
+    }
+
     /**
      * Execute a full real-time CRM audit across all 4 remote-operations pillars.
      *
@@ -40,6 +88,7 @@ class OpsAuditService
     {
         $now = ($asOfQatar ? $asOfQatar->copy()->timezone(self::TIMEZONE) : now(self::TIMEZONE));
         $today = $now->copy()->startOfDay();
+        $opHours = self::operatingHoursContext($now);
 
         return [
             'meta' => [
@@ -48,6 +97,7 @@ class OpsAuditService
                 'date_label' => $today->format('D, j M Y'),
                 'time_label' => $now->format('g:i A') . ' AST',
                 'timezone' => self::TIMEZONE,
+                'operating_hours' => $opHours,
             ],
             'team_roster' => app(EaRosterAndKpiTelemetryService::class)->compactRosterSnapshot($now),
             'ops_tracker' => $this->auditOpsTracker($now),
@@ -703,61 +753,36 @@ class OpsAuditService
     public function auditBranchAndKpiPipeline(Carbon $nowQatar): array
     {
         $todayStr = $nowQatar->toDateString();
+        $yesterdayStr = $nowQatar->copy()->subDay()->toDateString();
         $windowStartStr = $nowQatar->copy()->subDays(13)->toDateString();
 
-        $todayBookings = [
-            'old_airport' => [
-                'branch_label' => 'Old Airport',
-                'total_bookings' => 0,
-                'paid_count' => 0,
-                'unpaid_count' => 0,
-                'cancelled_or_no_show' => 0,
-                'booked_revenue_qar' => 0.0,
-                'paid_revenue_qar' => 0.0,
-                'unpaid_revenue_qar' => 0.0,
-            ],
-            'wakrah' => [
-                'branch_label' => 'Al Wakrah',
-                'total_bookings' => 0,
-                'paid_count' => 0,
-                'unpaid_count' => 0,
-                'cancelled_or_no_show' => 0,
-                'booked_revenue_qar' => 0.0,
-                'paid_revenue_qar' => 0.0,
-                'unpaid_revenue_qar' => 0.0,
-            ],
+        $todayBookings = $this->summarizeBranchBookingsForDate($todayStr);
+        $yesterdayBookings = $this->summarizeBranchBookingsForDate($yesterdayStr);
+
+        $yesterdayBlindEod = [
+            'date' => $yesterdayStr,
+            'missing_branches' => [],
+            'by_branch' => [],
         ];
 
-        if (Schema::hasTable('appointments')) {
-            $todayAppts = Appointment::query()
-                ->where(function ($q) use ($todayStr) {
-                    $q->whereDate('booking_date', $todayStr)
-                        ->orWhereDate('appointment_datetime', $todayStr);
-                })
-                ->get(['id', 'branch', 'status', 'price', 'paid_at']);
+        foreach (['old_airport' => 'Old Airport', 'al_wakrah' => 'Al Wakrah'] as $eodKey => $bLabel) {
+            $close = Schema::hasTable('daily_branch_closes')
+                ? DailyBranchClose::query()
+                    ->where('branch', $eodKey)
+                    ->whereDate('close_date', $yesterdayStr)
+                    ->first()
+                : null;
 
-            foreach ($todayAppts as $ap) {
-                $rawBranch = strtolower(trim((string) ($ap->branch ?? '')));
-                $key = str_contains($rawBranch, 'wakrah') ? 'wakrah' : 'old_airport';
-                $status = strtolower(trim((string) ($ap->status ?? '')));
-                $price = round(max(0.0, (float) ($ap->price ?? 0)), 2);
-
-                if (in_array($status, ['cancelled', 'no_show'], true)) {
-                    $todayBookings[$key]['cancelled_or_no_show']++;
-                    continue;
-                }
-
-                $todayBookings[$key]['total_bookings']++;
-                $todayBookings[$key]['booked_revenue_qar'] = round($todayBookings[$key]['booked_revenue_qar'] + $price, 2);
-
-                if ($ap->paid_at !== null || in_array($status, ['paid', 'completed'], true)) {
-                    $todayBookings[$key]['paid_count']++;
-                    $todayBookings[$key]['paid_revenue_qar'] = round($todayBookings[$key]['paid_revenue_qar'] + $price, 2);
-                } else {
-                    $todayBookings[$key]['unpaid_count']++;
-                    $todayBookings[$key]['unpaid_revenue_qar'] = round($todayBookings[$key]['unpaid_revenue_qar'] + $price, 2);
-                }
+            $normKey = $eodKey === 'al_wakrah' ? 'wakrah' : 'old_airport';
+            if (! $close) {
+                $yesterdayBlindEod['missing_branches'][] = $bLabel;
             }
+            $yesterdayBlindEod['by_branch'][$normKey] = [
+                'branch_label' => $bLabel,
+                'submitted' => $close !== null,
+                'status' => $close ? (string) ($close->status ?: DailyBranchClose::STATUS_BALANCED) : 'missing',
+                'total_variance_qar' => $close ? round((float) ($close->total_variance_qar ?? 0), 2) : null,
+            ];
         }
 
         $adAttribution = [
@@ -827,10 +852,79 @@ class OpsAuditService
 
         return [
             'today_bookings' => $todayBookings,
+            'yesterday_bookings' => $yesterdayBookings,
+            'yesterday_blind_eod' => $yesterdayBlindEod,
             'ad_attribution_today' => $adToday,
             'ad_attribution_14d' => $adAttribution,
             'evaluations_recent_7d' => $evalSummary,
         ];
+    }
+
+    /**
+     * Summarize booked vs paid appointments per branch for a specific YYYY-MM-DD date.
+     *
+     * @return array<string, array<string, mixed>>
+     */
+    public function summarizeBranchBookingsForDate(string $dateStr): array
+    {
+        $summary = [
+            'old_airport' => [
+                'branch_label' => 'Old Airport',
+                'total_bookings' => 0,
+                'paid_count' => 0,
+                'unpaid_count' => 0,
+                'cancelled_or_no_show' => 0,
+                'booked_revenue_qar' => 0.0,
+                'paid_revenue_qar' => 0.0,
+                'unpaid_revenue_qar' => 0.0,
+            ],
+            'wakrah' => [
+                'branch_label' => 'Al Wakrah',
+                'total_bookings' => 0,
+                'paid_count' => 0,
+                'unpaid_count' => 0,
+                'cancelled_or_no_show' => 0,
+                'booked_revenue_qar' => 0.0,
+                'paid_revenue_qar' => 0.0,
+                'unpaid_revenue_qar' => 0.0,
+            ],
+        ];
+
+        if (! Schema::hasTable('appointments')) {
+            return $summary;
+        }
+
+        $appts = Appointment::query()
+            ->where(function ($q) use ($dateStr) {
+                $q->whereDate('booking_date', $dateStr)
+                    ->orWhereDate('appointment_datetime', $dateStr);
+            })
+            ->get(['id', 'branch', 'status', 'price', 'paid_at']);
+
+        foreach ($appts as $ap) {
+            $rawBranch = strtolower(trim((string) ($ap->branch ?? '')));
+            $key = str_contains($rawBranch, 'wakrah') ? 'wakrah' : 'old_airport';
+            $status = strtolower(trim((string) ($ap->status ?? '')));
+            $price = round(max(0.0, (float) ($ap->price ?? 0)), 2);
+
+            if (in_array($status, ['cancelled', 'no_show'], true)) {
+                $summary[$key]['cancelled_or_no_show']++;
+                continue;
+            }
+
+            $summary[$key]['total_bookings']++;
+            $summary[$key]['booked_revenue_qar'] = round($summary[$key]['booked_revenue_qar'] + $price, 2);
+
+            if ($ap->paid_at !== null || in_array($status, ['paid', 'completed'], true)) {
+                $summary[$key]['paid_count']++;
+                $summary[$key]['paid_revenue_qar'] = round($summary[$key]['paid_revenue_qar'] + $price, 2);
+            } else {
+                $summary[$key]['unpaid_count']++;
+                $summary[$key]['unpaid_revenue_qar'] = round($summary[$key]['unpaid_revenue_qar'] + $price, 2);
+            }
+        }
+
+        return $summary;
     }
 
     /**

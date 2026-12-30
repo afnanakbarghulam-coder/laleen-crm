@@ -751,6 +751,7 @@ class EaManagementChatService
 
         return $this->rosterService->scrubSensitiveData([
             'as_of_ast' => $now->format('D, j M Y, H:i') . ' AST',
+            'operating_hours' => OpsAuditService::operatingHoursContext($now),
             'staff_user_id' => (int) $staffUser->id,
             'staff_name' => $staffUser->name,
             'roles' => $roles,
@@ -797,9 +798,25 @@ class EaManagementChatService
         }
 
         $telemetry = $this->buildRoleScopedTelemetry($staffUser, $now);
+        $scenarioKey = (string) ($thread->messages()->orderBy('id')->first()?->metadata['scenario_key'] ?? '');
+        $titleLower = strtolower(trim((string) $thread->title));
+        $opHours = OpsAuditService::operatingHoursContext($now);
 
-        // 1. POS Checkout Audit Verification
-        if ($thread->category === EaManagementThread::CATEGORY_POS_AUDIT) {
+        $isPosOrEodThread = $thread->category === EaManagementThread::CATEGORY_POS_AUDIT
+            || (bool) preg_match('/\b(blind\s*eod|eod\s*close|pos\s*(?:audit|checkout|gap|unpaid)|unpaid\s+booking)\b/i', $titleLower);
+
+        $isLeadThread = $thread->category === EaManagementThread::CATEGORY_LEAD_BACKLOG
+            || in_array($scenarioKey, ['lead_backlog'], true)
+            || (bool) preg_match('/\b(lead\s*(?:backlog|queue|follow[\s-]*up)|overdue\s+leads?|unassigned\s+leads?|meta\s+ads\s+leads?)\b/i', $titleLower);
+
+        $isOfferReadinessThread = in_array($scenarioKey, ['laden_offer_readiness', 'ayan_offer_ad_readiness'], true)
+            || (bool) preg_match('/\b(offer\s*readiness|monthly\s*offer|offer\s*(?:flyer|graphic|workflow)|promo\s*(?:flyer|graphic|workflow)|ad\s*readiness)\b/i', $titleLower);
+
+        $isComplaintThread = in_array($scenarioKey, ['laden_complaint_what_happened', 'branch_complaint_resolution'], true)
+            || (bool) preg_match('/\b(complaint|what\s+happened|corrective\s+action)\b/i', $titleLower);
+
+        // 1. POS Checkout & Blind EOD Audit Verification (respects pre-opening 10:00 AM AST pivot to yesterday!)
+        if ($isPosOrEodThread) {
             $b = $telemetry['metrics']['branch_ops'] ?? null;
             if (! is_array($b)) {
                 return [
@@ -812,11 +829,59 @@ class EaManagementChatService
                 ];
             }
 
+            $branchLabel = (string) ($b['branch_label'] ?? 'Branch');
+            $branchSlug = (string) ($b['branch'] ?? 'old_airport');
+            $apptBranchKey = str_contains(strtolower($branchSlug), 'wakrah') ? 'wakrah' : 'old_airport';
+            $eodMentions = (bool) preg_match('/\b(eod|blind\s*eod|yesterday|close)\b/i', $titleLower);
+
+            // Pre-opening (< 10:00 AM AST) OR explicit Blind EOD / yesterday thread:
+            // verify YESTERDAY'S Blind EOD Close + YESTERDAY'S unpaid POS gap (never fail on today's 0 QAR pre-opening!)
+            if ($opHours['is_pre_opening'] || $eodMentions) {
+                $yesterdayStr = (string) $opHours['yesterday_date'];
+                $yesterdaySubmitted = (bool) ($b['blind_eod']['yesterday_submitted'] ?? false);
+                $yesterdaySummary = app(OpsAuditService::class)->summarizeBranchBookingsForDate($yesterdayStr);
+                $yBranch = $yesterdaySummary[$apptBranchKey] ?? [];
+                $yUnpaid = (int) ($yBranch['unpaid_count'] ?? 0);
+                $yUnpaidQar = number_format((float) ($yBranch['unpaid_revenue_qar'] ?? 0), 0);
+
+                if (! $yesterdaySubmitted || $yUnpaid > 0) {
+                    $issues = [];
+                    $remaining = 0;
+                    if (! $yesterdaySubmitted) {
+                        $remaining += 1;
+                        $issues[] = "yesterday's ({$yesterdayStr}) Blind EOD Close is still not submitted";
+                    }
+                    if ($yUnpaid > 0) {
+                        $remaining += $yUnpaid;
+                        $issues[] = self::pluralize($yUnpaid, 'unpaid booking') . " ({$yUnpaidQar} QAR) still unclosed from yesterday ({$yesterdayStr})";
+                    }
+
+                    return [
+                        'checked' => true,
+                        'verified' => false,
+                        'status_label' => 'Gap Still Open',
+                        'remaining_count' => $remaining,
+                        'detail' => "{$branchLabel} still shows: " . implode(' and ', $issues) . '.',
+                        'checked_at' => $checkedAt,
+                    ];
+                }
+
+                if ($opHours['is_pre_opening']) {
+                    return [
+                        'checked' => true,
+                        'verified' => true,
+                        'status_label' => 'Verified',
+                        'remaining_count' => 0,
+                        'detail' => "Verified in live CRM (pre-opening): {$branchLabel} submitted yesterday's ({$yesterdayStr}) Blind EOD Close with 0 unpaid bookings remaining.",
+                        'checked_at' => $checkedAt,
+                    ];
+                }
+            }
+
             $bookings = (int) ($b['today_bookings'] ?? 0);
             $paid = (int) ($b['today_paid_count'] ?? 0);
             $unpaid = (int) ($b['today_unpaid_count'] ?? 0);
             $paidQar = number_format((float) ($b['today_paid_qar'] ?? 0), 0);
-            $branchLabel = (string) ($b['branch_label'] ?? 'Branch');
 
             if ($bookings > 0 && $paid === 0) {
                 $bkPhrase = self::pluralize($bookings, 'active booking');
@@ -858,7 +923,7 @@ class EaManagementChatService
 
         // 2. Lead Backlog Verification (Chain of Command: Sales Coordinator / Laden verifies entire chat team;
         //    individual agent threads in Simulator verify that agent's assigned queue)
-        if ($thread->category === EaManagementThread::CATEGORY_LEAD_BACKLOG) {
+        if ($isLeadThread) {
             if (! Schema::hasTable('leads')) {
                 return [
                     'checked' => true,
@@ -928,21 +993,117 @@ class EaManagementChatService
             ];
         }
 
-        // 3. EA Management Deliverable / Directive Verification (strictly on `ea_management_threads`)
-        if ($thread->category === EaManagementThread::CATEGORY_OPS_TASK) {
+        // 2b. Monthly Offers Readiness Verification (`monthly_offers` — flyer/graphic post & CRM workflow)
+        if ($isOfferReadinessThread && Schema::hasTable('monthly_offers')) {
+            $missingOffers = MonthlyOffer::query()
+                ->where('is_active', true)
+                ->where(function ($q) {
+                    $q->whereIn('flyer_status', [MonthlyOffer::FLYER_TO_DESIGN, MonthlyOffer::FLYER_FIX_NEEDED])
+                        ->orWhere('workflow_status', MonthlyOffer::WORKFLOW_TO_SETUP);
+                })
+                ->orderBy('id')
+                ->get(['id', 'title', 'flyer_status', 'workflow_status']);
+
+            $missingCount = $missingOffers->count();
+            if ($missingCount > 0) {
+                $titles = $missingOffers->take(3)->pluck('title')->implode(', ');
+                $offerPhrase = self::pluralize($missingCount, 'active offer');
+
+                return [
+                    'checked' => true,
+                    'verified' => false,
+                    'status_label' => 'Gap Still Open',
+                    'remaining_count' => $missingCount,
+                    'detail' => "Monthly Offers in the CRM still shows {$offerPhrase} missing graphic post or CRM workflow readiness ({$titles}).",
+                    'checked_at' => $checkedAt,
+                ];
+            }
+
             return [
                 'checked' => true,
                 'verified' => true,
                 'status_label' => 'Verified',
                 'remaining_count' => 0,
-                'detail' => "Deliverable #{$thread->id} logged as completed in CRM EA Management Inbox.",
+                'detail' => 'Verified in Monthly Offers: all active offers have their graphic post and CRM workflow marked ready.',
                 'checked_at' => $checkedAt,
             ];
         }
 
-        // 4. Legal Tasks SLA Verification (Shaukat Ansari)
-        $scenarioKey = (string) ($thread->messages()->orderBy('id')->first()?->metadata['scenario_key'] ?? '');
-        if ($scenarioKey === 'shaukat_legal_sla' && Schema::hasTable('legal_tasks')) {
+        // 2c. Customer Complaints Verification (`staff_complaints` — What Happened for Laden; Corrective Action / Resolution for Branch Managers)
+        if ($isComplaintThread && Schema::hasTable('staff_complaints')) {
+            $roles = $staffUser->allRoles();
+            if (in_array('sales_coordinator', $roles, true)) {
+                $missingWh = StaffComplaint::query()
+                    ->whereNull('is_staff_mistake')
+                    ->whereDoesntHave('notices')
+                    ->whereRaw("TRIM(COALESCE(what_happened, '')) = ''")
+                    ->count();
+
+                if ($missingWh > 0) {
+                    $cPhrase = self::pluralize($missingWh, 'open complaint');
+
+                    return [
+                        'checked' => true,
+                        'verified' => false,
+                        'status_label' => 'Gap Still Open',
+                        'remaining_count' => $missingWh,
+                        'detail' => "Complaints in the CRM still shows {$cPhrase} missing the \"What Happened\" incident summary.",
+                        'checked_at' => $checkedAt,
+                    ];
+                }
+
+                return [
+                    'checked' => true,
+                    'verified' => true,
+                    'status_label' => 'Verified',
+                    'remaining_count' => 0,
+                    'detail' => 'Verified in Complaints: all open tickets have their What Happened summary filled in.',
+                    'checked_at' => $checkedAt,
+                ];
+            }
+
+            if (isset($telemetry['metrics']['branch_ops'])) {
+                $scopedBranch = (string) ($telemetry['metrics']['branch_ops']['branch'] ?? 'old_airport');
+                $branchLabel = (string) ($telemetry['metrics']['branch_ops']['branch_label'] ?? 'Branch');
+                $openMissing = StaffComplaint::query()
+                    ->whereNull('resolved_at')
+                    ->whereNull('is_staff_mistake')
+                    ->whereDoesntHave('notices')
+                    ->get(['id', 'branch', 'corrective_action', 'manager_feedback'])
+                    ->filter(function (StaffComplaint $c) use ($scopedBranch): bool {
+                        $cb = str_contains(strtolower((string) ($c->branch ?? '')), 'wakrah') ? 'al_wakrah' : 'old_airport';
+
+                        return $cb === $scopedBranch
+                            && (trim((string) ($c->corrective_action ?? '')) === '' || trim((string) ($c->manager_feedback ?? '')) === '');
+                    })
+                    ->count();
+
+                if ($openMissing > 0) {
+                    $cPhrase = self::pluralize($openMissing, 'open branch complaint');
+
+                    return [
+                        'checked' => true,
+                        'verified' => false,
+                        'status_label' => 'Gap Still Open',
+                        'remaining_count' => $openMissing,
+                        'detail' => "{$branchLabel} still has {$cPhrase} missing Corrective Action or Manager's Feedback in the CRM.",
+                        'checked_at' => $checkedAt,
+                    ];
+                }
+
+                return [
+                    'checked' => true,
+                    'verified' => true,
+                    'status_label' => 'Verified',
+                    'remaining_count' => 0,
+                    'detail' => "Verified in Complaints: {$branchLabel} has 0 open complaints missing Corrective Action or Manager's Feedback.",
+                    'checked_at' => $checkedAt,
+                ];
+            }
+        }
+
+        // 3. Legal Tasks SLA Verification (Shaukat Ansari)
+        if (($scenarioKey === 'shaukat_legal_sla' || preg_match('/\b(legal\s*task|undated\s*legal|legal\s*deadline)\b/i', $titleLower)) && Schema::hasTable('legal_tasks')) {
             $lg = $telemetry['metrics']['legal'] ?? [];
             $overdueL = (int) ($lg['overdue_tasks'] ?? 0);
             $undatedL = (int) ($lg['pending_without_deadline_count'] ?? 0);
@@ -954,7 +1115,7 @@ class EaManagementChatService
                     'verified' => false,
                     'status_label' => 'Gap Still Open',
                     'remaining_count' => $openIssues,
-                    'detail' => "I just checked the CRM and Legal Tasks still has {$overdueL} overdue task(s) and {$undatedL} open task(s) missing a deadline.",
+                    'detail' => "I just checked Legal Tasks in the CRM and {$overdueL} overdue task(s) and {$undatedL} undated open task(s) are still pending.",
                     'checked_at' => $checkedAt,
                 ];
             }
@@ -964,7 +1125,19 @@ class EaManagementChatService
                 'verified' => true,
                 'status_label' => 'Verified',
                 'remaining_count' => 0,
-                'detail' => 'I just checked the CRM — 0 overdue or undated legal tasks remain.',
+                'detail' => 'I just checked Legal Tasks in the CRM — 0 overdue or undated legal tasks remain.',
+                'checked_at' => $checkedAt,
+            ];
+        }
+
+        // 4. EA Management Deliverable / Directive Verification (generic non-metric ops_task)
+        if ($thread->category === EaManagementThread::CATEGORY_OPS_TASK) {
+            return [
+                'checked' => true,
+                'verified' => true,
+                'status_label' => 'Verified',
+                'remaining_count' => 0,
+                'detail' => "Deliverable #{$thread->id} logged as completed in CRM EA Management Inbox.",
                 'checked_at' => $checkedAt,
             ];
         }
@@ -1096,7 +1269,9 @@ class EaManagementChatService
             EaManagementThread::CATEGORY_LEAD_BACKLOG,
             EaManagementThread::CATEGORY_OPS_TASK,
             EaManagementThread::CATEGORY_SLA_BREACH,
-        ], true) || (is_string($thread->idempotency_key) && str_starts_with($thread->idempotency_key, 'auto:'));
+        ], true)
+            || (is_string($thread->idempotency_key) && str_starts_with($thread->idempotency_key, 'auto:'))
+            || (! empty($verification['checked']) && ! ($verification['verified'] ?? true));
 
         if ($isOffTopic) {
             $guardrailMode = 'anti_chatbot_redirect';
@@ -2479,8 +2654,8 @@ STAFF MANAGEMENT MODE (Warm, Human, Leila Hormozi COO Standard — CrmOperationa
   - Give feedback via Behavior → Impact → Expected Change; strip away cross-team excuses and anchor {$firstName} to the metric they own.
 - STRICT ROLE-SCOPING & PRIVACY: ONLY discuss {$staffUser->name}'s own scope in the JSON below. NEVER mention other departments' KPIs, salaries, PINs, or Owner-only financials/P&L.
 - ANTI-CHATBOT GUARDRAIL: If {$firstName} asks off-topic/general questions, politely decline in 1 line and redirect to the task and deadline ({$dueLabel}).
-- LIVE DB VERIFICATION RULE (CRITICAL):
-  - ONLY run the strict "I just checked the CRM and X are still open — not cleared yet" pushback when `GUARDRAIL MODE` is `db_verification_failed` (meaning {$firstName} explicitly claimed completion).
+- CLOSED-LOOP LIVE DB VERIFICATION RULE (CRITICAL):
+  - When `GUARDRAIL MODE` is `db_verification_failed` (meaning {$firstName} claimed completion like "Done", "All cleared", "Fixed", or "Uploaded" BUT `LIVE_DB_VERIFICATION.verified` is `false` and `remaining_count > 0`): calmly REJECT the completion claim using the exact remaining count and detail in `LIVE_DB_VERIFICATION`, hold the {$dueLabel} deadline, and NEVER thank them for completing it or mark the thread resolved.
   - If {$firstName} did NOT claim completion (e.g., asking a question, acknowledging, or giving a status update), NEVER lecture them or repeat the open-count stats they already saw—respond naturally and help move the work forward toward {$dueLabel}.
 - STRICT LEAD QUEUE LABELING RULE: Always keep CRM Lead Management buckets (`crm_overdue`, `crm_due_today`, `crm_unassigned`) strictly separate from Meta Ads (`recent_meta_ads_uncontacted`, last 48 hours). NEVER combine Meta Ads or unassigned leads into CRM overdue. If `crm_overdue` is `0`, NEVER say "overdue leads".
 - STANDING OWNER DIRECTIVE — NEVER ASK STAFF TO SELF-REPORT KPIS: NEVER ask {$firstName} to self-report their own CRM KPIs, lead counts, or booking conversions (e.g., never ask Minal how many social leads she logged or converted). Always read CRM metrics directly from the live scoped JSON below; only ask about genuinely external items (such as external Meta Ads Manager spend or external Google Business Profile review replies).
@@ -2566,9 +2741,12 @@ SYS;
             return "Got it, {$firstName} — I'll {$checkTarget} at {$shortDue}. Ping me here if you hit any blocker.";
         }
 
+        $remainingCount = (int) ($verification['remaining_count'] ?? 0);
+        $remainingSuffix = $remainingCount > 0 ? " ({$remainingCount} still open)" : '';
+
         return match ($guardrailMode) {
             'anti_chatbot_redirect' => "Hi {$firstName} — I'm strictly your operations lead here, not a general chat assistant, and I only work inside your own role scope. Let's stay focused on \"{$thread->title}\" — ping me with your update or blocker before {$dueLabel}.",
-            'db_verification_failed' => "Thanks for the update, {$firstName} — {$verification['detail']} Please finish clearing the remaining items in the CRM and reply once it hits 0 so I can close this out before {$dueLabel}.",
+            'db_verification_failed' => "Hold on, {$firstName} — I just checked the live CRM and {$verification['detail']}{$remainingSuffix} I'm holding the {$dueLabel} deadline; finish clearing the remaining items in the CRM and reply once it actually hits 0.",
             'verified_resolved' => "Verified live in the CRM, {$firstName} — {$verification['detail']} Strong execution; I've marked this thread resolved.",
             'vague_excuse_pushback' => "I appreciate the effort, {$firstName}, but let's avoid keeping this open-ended. What is the exact blocker right now—missing SOP, tool issue, or capacity—and what exact time before {$dueLabel} will it be closed?",
             'owner_blocker_escalation' => "Got it, {$firstName} — since this needs Afnan's direct sign-off, I've escalated this thread to Afnan with the full context so we clear the bottleneck fast. Keep executing everything else on your shift while Afnan reviews.",
@@ -3063,7 +3241,7 @@ SYS;
         }
 
         return (bool) preg_match(
-            '/\b(done|all done|finished|completed|cleared|all cleared|logged|all logged|updated|fixed|resolved|all set|paid|checked out|closed|zero left|0 left|0 overdue)\b/i',
+            '/\b(done|all done|finished|completed|cleared|all cleared|logged|all logged|updated|fixed|resolved|all set|paid|checked out|closed|uploaded|submitted|published|reconciled|entered|zero left|0 left|0 overdue)\b/i',
             $text
         );
     }

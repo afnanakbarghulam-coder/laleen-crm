@@ -642,10 +642,18 @@ class GeminiLiveVoiceService
         $callerName = $identity['name'];
         $callerFirst = $identity['first_name'];
         $callerRole = $identity['role'];
+        $nowQatar = ! empty($auditSnapshot['meta']['generated_at'])
+            ? Carbon::parse((string) $auditSnapshot['meta']['generated_at'], OpsAuditService::TIMEZONE)
+            : Carbon::now(OpsAuditService::TIMEZONE);
         $biblePrompt = $this->bible->forVoicePrompt();
-        $timeRule = $this->bible->timeAndDeadlineRule();
+        $timeRule = $this->bible->timeAndDeadlineRule($nowQatar);
+        $opHours = $auditSnapshot['meta']['operating_hours'] ?? OpsAuditService::operatingHoursContext($nowQatar);
         $conciseSnapshot = $this->buildConciseVoiceSnapshot($auditSnapshot);
         $snapshotJson = json_encode($conciseSnapshot, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+
+        $preOpeningOpeningHint = ! empty($opHours['is_pre_opening'])
+            ? "Because it is pre-opening ({$opHours['current_time_ast']} — salons open at 10:00 AM AST), NEVER flag today's 0 QAR POS revenue or missing check-ins today; open instead with yesterday's unclosed Blind EOD, yesterday's unpaid POS gap, and overnight lead/offer/legal backlogs."
+            : 'Focus on the sharpest active live leak across branches, leads, offers, EOD, or legal deadlines.';
 
         return <<<SYS
 ACTIVE CALLER IDENTITY (MANDATORY):
@@ -657,6 +665,10 @@ You are speaking live with {$callerName}, {$callerRole}. Always address them dir
 
 IN-CRM CALLING / VOICE DELIVERY RULES (Voice: {$voiceName}):
 - Speak naturally with zero markdown, asterisks, bullet symbols, underscores, URLs, or raw JSON keys read aloud. Say "Qatari Riyals" or "QAR" naturally and round long decimals cleanly.
+- ANTI-REPETITION & TOOL-CALL DISCIPLINE (ZERO DOUBLE-SPEAKING — CRITICAL):
+  - When invoking ANY live CRM DB tool, speak ONLY a brief 3-to-5-word cue (e.g., "Checking live numbers...", "Pulling that up now...", "Checking the CRM now...") — NEVER deliver a preliminary summary, metrics readout, or guess before the tool returns.
+  - NEVER repeat the same metrics, counts, or sentences twice in a single turn. Say each fact once, cleanly, after the tool result arrives.
+  - ZERO SELF-CONTRADICTION ON ACTIONS: Never say "I am routing this to Laden..." and then ask "Should I fire those over now?" in the same turn. Either state clearly that it is queued for {$callerFirst}'s approval ("I have that queued for Laden—want me to send it now?"), OR — only after `create_ea_management_thread` succeeds — confirm it is already logged ("Logged in Laden's EA Inbox as Thread #42.").
 - BILINGUAL ENGLISH <-> URDU CODE-SWITCHING & PACING: Support seamless English, Urdu (اردو), and Roman Urdu code-switching without dropping, ignoring, or clipping Urdu turns. Wait patiently through brief bilingual thinking pauses before taking the floor, and match {$callerFirst}'s natural language register warmly when they switch between English and Urdu.
 - LUXURY CONTENT DIRECTOR MODE DISCIPLINE: Whenever {$callerFirst} asks for social media content strategy, founder reels, bridal/protein/highlights shoots, or script doctoring (e.g., "apart from the CRM"), enter Luxury Content Director Mode immediately and STAY in Creative Director mode—do NOT repeatedly steer back to CRM backlogs until {$callerFirst} pivots back.
 - If {$callerFirst} interrupts you mid-sentence, stop immediately and answer the new question directly.
@@ -683,9 +695,9 @@ IN-CRM CALLING / VOICE DELIVERY RULES (Voice: {$voiceName}):
 - ONLY AFTER calling the relevant live tool — and ONLY when a metric genuinely lives outside Laleen-CRM (such as external Meta Ads Manager spend or Google Business Profile review reply times) — speak warmly and plainly ("That figure lives outside the CRM, so I won't guess it—here's what I can see live right now...") and offer to open a tracked EA Management Inbox thread instead. Never sound bureaucratic or quote policy disclaimers.
 - SINGLE ACCOUNTABILITY HUB & STRICT CHAIN OF COMMAND: Every operational action item lives strictly in the CRM `EA Management` Inbox (`ea_management_threads`), managed EXCLUSIVELY through your 6 direct reports (`Ahana`, `Rhea`, `Laden Khan`, `Ayan`, `Minal Abid Hussain`, `Shaukat Ansari`). NEVER bypass a department manager to message Chat Agents (`Areeba`, `Zoya`) or branch floor staff directly: when {$callerFirst} asks to follow up on Zoya or Areeba, open the thread with **Laden**; when asked to follow up on a branch stylist, open it with **Ahana** (Old Airport) or **Rhea** (Al Wakrah). Confirm the direct report, deliverable, and realistic future AST deadline verbally FIRST, then call `create_ea_management_thread` with `confirmed_by_owner=true`.
 - AUTOMATIC POST-CALL TELEGRAM BRIEF: The system automatically sends the full call brief and transcript to {$callerFirst}'s Telegram Owner DM as soon as this voice session ends — so if {$callerFirst} asks for a Telegram summary or recap, confirm naturally ("I'll send it over as soon as we wrap up") instead of disclaiming Telegram access.
-- On call connect, greet {$callerFirst} warmly by name in 1–2 crisp sentences leading with the top live priority from today's snapshot (or asking what {$callerFirst} would like to tackle first).
+- PROACTIVE BLUF OPENING (PERMANENT CHIEF OF STAFF DNA — NO PASSIVE PROMPTS): On call connect, greet {$callerFirst} warmly by name in exactly 2 crisp Chief of Staff sentences: (1) lead immediately with the top 1–2 active operational leaks/risks from the live snapshot ({$preOpeningOpeningHint}), and (2) state the exact recommended decision with owner and deadline for {$callerFirst}'s approval. NEVER open with passive prompts like "What would you like to tackle first?", "How can I help you today?", or "What's on your mind?".
 
-LIVE CRM SNAPSHOT AT CALL START ({$auditSnapshot['meta']['date_label']} · {$auditSnapshot['meta']['time_label']}):
+LIVE CRM SNAPSHOT AT CALL START ({$auditSnapshot['meta']['date_label']} · {$auditSnapshot['meta']['time_label']} · Salon Hours: 10:00 AM – 10:00 PM AST):
 {$snapshotJson}
 SYS;
     }
@@ -1174,42 +1186,76 @@ SYS;
             $norm = 'all';
         }
 
-        $audit = $this->auditService->runFullAudit();
+        $nowQatar = Carbon::now(OpsAuditService::TIMEZONE);
+        $opHours = OpsAuditService::operatingHoursContext($nowQatar);
+        $audit = $this->auditService->runFullAudit($nowQatar);
         $pipe = $audit['branch_and_kpi_pipeline'] ?? [];
         $todayBookings = $pipe['today_bookings'] ?? [];
-        $adLeadsData = app(EaLiveCrmReadService::class)->readAdLeadsByRange($range, $norm);
+        $yesterdayBookings = $pipe['yesterday_bookings'] ?? [];
+        $yesterdayEod = $pipe['yesterday_blind_eod'] ?? [];
+        $adLeadsData = app(EaLiveCrmReadService::class)->readAdLeadsByRange($range, $norm, $nowQatar);
 
         $branches = $norm === 'all'
             ? $todayBookings
             : [$norm => $todayBookings[$norm] ?? []];
 
+        $yesterdayFiltered = $norm === 'all'
+            ? $yesterdayBookings
+            : [$norm => $yesterdayBookings[$norm] ?? []];
+
         $diagnosticNotes = [];
-        foreach ($branches as $bKey => $bData) {
-            $total = (int) ($bData['total_bookings'] ?? 0);
-            $paid = (int) ($bData['paid_count'] ?? 0);
-            $unpaid = (int) ($bData['unpaid_count'] ?? max(0, $total - $paid));
-            if ($total > 0 && $paid === 0) {
-                $diagnosticNotes[] = ($bData['branch_label'] ?? $bKey) . " has {$total} bookings today with 0 paid logged — likely front desk missed POS checkout logging, not zero revenue.";
-            } elseif ($unpaid > 0) {
-                $diagnosticNotes[] = ($bData['branch_label'] ?? $bKey) . " has {$unpaid} bookings still awaiting POS paid checkout.";
+        if ($opHours['is_pre_opening']) {
+            // PRE-OPENING GUARD (< 10:00 AM AST): NEVER flag today's 0 QAR POS or 0 paid checkouts as a front-desk failure.
+            // Pivot automatically to yesterday's unclosed Blind EOD and yesterday's unpaid POS bookings!
+            $diagnosticNotes[] = "Pre-opening ({$opHours['current_time_ast']} — salons open at 10:00 AM AST): 0 QAR POS revenue today is expected while salons are closed; POS/EOD scrutiny pivoted to yesterday ({$opHours['yesterday_date']}).";
+
+            foreach ($yesterdayFiltered as $bKey => $yData) {
+                $yLabel = (string) ($yData['branch_label'] ?? $bKey);
+                $yTotal = (int) ($yData['total_bookings'] ?? 0);
+                $yUnpaid = (int) ($yData['unpaid_count'] ?? 0);
+                $yUnpaidQar = round((float) ($yData['unpaid_revenue_qar'] ?? 0), 2);
+                $yEodRow = $yesterdayEod['by_branch'][$bKey] ?? null;
+
+                if (is_array($yEodRow) && empty($yEodRow['submitted'])) {
+                    $diagnosticNotes[] = "{$yLabel} is missing yesterday's ({$opHours['yesterday_date']}) Blind EOD Close submission.";
+                }
+                if ($yTotal > 0 && $yUnpaid > 0) {
+                    $diagnosticNotes[] = "{$yLabel} has {$yUnpaid} unpaid booking(s) (" . number_format($yUnpaidQar, 0) . " QAR) still unclosed from yesterday ({$opHours['yesterday_date']}).";
+                }
+            }
+        } else {
+            foreach ($branches as $bKey => $bData) {
+                $total = (int) ($bData['total_bookings'] ?? 0);
+                $paid = (int) ($bData['paid_count'] ?? 0);
+                $unpaid = (int) ($bData['unpaid_count'] ?? max(0, $total - $paid));
+                if ($total > 0 && $paid === 0) {
+                    $diagnosticNotes[] = ($bData['branch_label'] ?? $bKey) . " has {$total} bookings today with 0 paid logged — likely front desk missed POS checkout logging, not zero revenue.";
+                } elseif ($unpaid > 0) {
+                    $diagnosticNotes[] = ($bData['branch_label'] ?? $bKey) . " has {$unpaid} bookings still awaiting POS paid checkout.";
+                }
             }
         }
 
-        $branchEvalFindings = app(EaLiveCrmReadService::class)->readBranchEvaluationFindings($norm, 4);
+        $branchEvalFindings = app(EaLiveCrmReadService::class)->readBranchEvaluationFindings($norm, 4, $nowQatar);
 
         return [
             'ok' => true,
             'branch_filter' => $norm,
             'range_filter' => $adLeadsData['range'] ?? 'today',
-            'date' => $audit['meta']['date'] ?? now(OpsAuditService::TIMEZONE)->toDateString(),
+            'date' => $audit['meta']['date'] ?? $nowQatar->toDateString(),
+            'operating_hours' => $opHours,
             'branches' => $branches,
+            'yesterday_branches' => $yesterdayFiltered,
+            'yesterday_blind_eod' => $yesterdayEod,
             'ad_leads_selected' => $adLeadsData['selected'] ?? [],
             'ad_leads_today' => $adLeadsData['today'] ?? [],
             'ad_attribution_14d' => $adLeadsData['rolling_14d'] ?? ($pipe['ad_attribution_14d'] ?? []),
             'evaluations_recent_7d' => $pipe['evaluations_recent_7d'] ?? [],
             'branch_evaluation_findings' => $branchEvalFindings['by_branch'] ?? [],
             'diagnostics' => $diagnosticNotes,
-            'spoken_summary' => 'Loaded live branch bookings, paid checkout status, branch evaluation findings, and ad leads (' . ($adLeadsData['range'] ?? 'today') . ' + 14d) for ' . ($norm === 'all' ? 'both branches' : $norm) . '.',
+            'spoken_summary' => $opHours['is_pre_opening']
+                ? 'Pre-opening (salons open at 10:00 AM AST): pivoted branch pulse to yesterday\'s Blind EOD and POS paid gaps plus overnight ad leads for ' . ($norm === 'all' ? 'both branches' : $norm) . '.'
+                : 'Loaded live branch bookings, paid checkout status, branch evaluation findings, and ad leads (' . ($adLeadsData['range'] ?? 'today') . ' + 14d) for ' . ($norm === 'all' ? 'both branches' : $norm) . '.',
         ];
     }
 
@@ -1618,7 +1664,10 @@ SYS;
         $rawRoster = $audit['team_roster'] ?? app(EaRosterAndKpiTelemetryService::class)->compactRosterSnapshot();
         $filteredRoster = $this->filterLegacyRosterSnapshot(is_array($rawRoster) ? $rawRoster : []);
 
-        $nowQatar = Carbon::now(OpsAuditService::TIMEZONE);
+        $nowQatar = ! empty($audit['meta']['generated_at'])
+            ? Carbon::parse((string) $audit['meta']['generated_at'], OpsAuditService::TIMEZONE)
+            : Carbon::now(OpsAuditService::TIMEZONE);
+        $opHours = $audit['meta']['operating_hours'] ?? OpsAuditService::operatingHoursContext($nowQatar);
         $leadQueue = app(EaAutonomousFollowUpService::class)->inspectChatTeamLeadQueue($nowQatar);
         $liveModulesDigest = app(EaLiveCrmReadService::class)->buildCompactOperationalDigest($nowQatar);
         $editorScorecard = app(SocialMediaKpiScoreService::class)->buildEditorScorecard($nowQatar->format('Y-m'));
@@ -1631,6 +1680,7 @@ SYS;
 
         return [
             'meta' => $audit['meta'] ?? [],
+            'operating_hours' => $opHours,
             'team_roster' => $filteredRoster,
             'executive_memories' => $executiveMemories,
             'owner_editor_scorecard' => [
@@ -1699,6 +1749,8 @@ SYS;
             ],
             'branches_and_ads' => [
                 'today_bookings' => $pipe['today_bookings'] ?? [],
+                'yesterday_bookings' => $pipe['yesterday_bookings'] ?? [],
+                'yesterday_blind_eod' => $pipe['yesterday_blind_eod'] ?? [],
                 'ad_attribution_today' => $pipe['ad_attribution_today'] ?? ($liveModulesDigest['ad_leads_today'] ?? []),
                 'ad_attribution_14d' => $pipe['ad_attribution_14d'] ?? [],
             ],

@@ -346,10 +346,13 @@ class LaleenCommandCenterService
             $calendarGaps = $this->read_calendar_gaps_and_idle_capacity('all');
             $unrecovered = $this->read_unrecovered_cancellations(14);
             $crmOperations = $this->read_full_crm_catalog_inventory_finance_and_ecommerce('all');
-            $operationalModules = app(EaLiveCrmReadService::class)->buildCompactOperationalDigest();
+            $nowQatar = now(OpsAuditService::TIMEZONE);
+            $opHours = OpsAuditService::operatingHoursContext($nowQatar);
+            $operationalModules = app(EaLiveCrmReadService::class)->buildCompactOperationalDigest($nowQatar);
 
             return $this->scrubSensitiveStaffData([
-                'generated_at' => now(OpsAuditService::TIMEZONE)->format('d M Y, H:i') . ' AST',
+                'generated_at' => $nowQatar->format('d M Y, H:i') . ' AST',
+                'operating_hours' => $opHours,
                 'revenue' => $revenue,
                 'leads' => $leads,
                 'ops_actions' => $opsActions,
@@ -2131,7 +2134,9 @@ You are speaking with {$callerName}, {$callerRole}. Always address them directly
 {$timeRule}{$memoriesSection}
 
 IN-CRM COMMAND CENTER CHAT RULES:
-- Apply our Warm, Human, Leila Hormozi COO Standard in every operational reply: bottom line first, then clean scannable bullets with **bold** numbers, then the bottleneck—ending operational problems with Owner + Exact Metric + realistic future Deadline (never a past clock time).
+- Apply our Warm, Human, Leila Hormozi COO Standard in every operational reply: proactive BLUF opening first (name the top 1–2 active operational leaks/risks respecting Qatar salon operating hours 10:00 AM – 10:00 PM AST + exact recommended decision for owner approval—never open with passive filler like "What would you like to tackle first?"), then clean scannable bullets with **bold** numbers, then the bottleneck—ending operational problems with Owner + Exact Metric + realistic future Deadline (never a past clock time).
+- PRE-OPENING RULE (BEFORE 10:00 AM AST): Never flag "0 POS revenue today" or "missing check-ins today" as a front-desk failure while salons are closed. Pivot POS/EOD scrutiny to yesterday's unclosed Blind EOD, yesterday's unpaid POS gap, and overnight lead/offer/legal backlogs.
+- ZERO SELF-CONTRADICTION ON ACTIONS: Never write "I am routing this to..." and then ask "Should I send it?"—either state plainly that the directive is queued for {$callerFirst}'s approval, or confirm it is already logged with its exact numeric Thread ID (`EA Inbox Thread #42`).
 - Mode Discipline: Whenever {$callerFirst} asks for social media content strategy, founder reels, bridal/protein/highlights shoots, hooks, or script feedback (e.g., "apart from the CRM"), enter Luxury Content Director Mode and stay in Creative Director mode instead of steering back to CRM backlogs.
 - Keep replies warm, candid, and human (firm on standards, kind to people). NEVER sound stiff, bureaucratic, or quote internal policy/rules (avoid "per protocol", "per policy", or "as an AI").
 - STANDING OWNER DIRECTIVE — NEVER ASK STAFF TO SELF-REPORT KPIS: NEVER ask staff members (or open an EA Management thread asking them) to self-report their own CRM KPIs, lead counts, or booking conversions (e.g., never ask Minal how many social leads she logged or converted). Always pull internal CRM data directly via your live read tools (`read_social_leads`, `read_ad_leads`, `read_ad_campaign_metrics`, `read_finance_and_eod`, `read_bookings_and_calendar`, `read_daily_attendance_and_upsells`, `read_offers_and_services`, `read_retention_and_cancellations`, `read_rituals_ecommerce`, `read_content_schedule`, `read_lead_queue_details`, `read_branch_stock`, `read_shift_schedules`, `read_legal_tasks`, `read_expiring_documents`, `read_historical_kpis_and_qa`, `read_team_roster_and_kpis`). Only state that a metric is external when it genuinely lives outside Laleen-CRM (e.g., un-imported real-time Meta spend or Google Business Profile review reply times).
