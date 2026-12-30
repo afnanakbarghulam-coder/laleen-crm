@@ -463,7 +463,7 @@ class EaTeamManagementInboxTest extends TestCase
             ->assertJsonPath('ea_message.db_verification.verified', false)
             ->assertJsonPath('ea_message.db_verification.remaining_count', 2);
 
-        $this->assertStringContainsString('2 overdue lead', (string) $falseDoneResp->json('ea_message.body'));
+        $this->assertStringContainsString('2 overdue CRM leads', (string) $falseDoneResp->json('ea_message.body'));
 
         // (D) Now Zoya actually updates BOTH leads in the live CRM DB and replies "Done, all cleared"
         $lead1->update(['needful_done' => 'booked']);
@@ -478,7 +478,9 @@ class EaTeamManagementInboxTest extends TestCase
             ->assertJsonPath('ea_message.db_verification.verified', true)
             ->assertJsonPath('ea_message.db_verification.remaining_count', 0);
 
-        $this->assertStringContainsString('0 overdue leads', (string) $verifiedDoneResp->json('ea_message.body'));
+        $verifiedBody = (string) $verifiedDoneResp->json('ea_message.body');
+        $this->assertStringContainsString('caught up', strtolower($verifiedBody));
+        $this->assertStringNotContainsString('overdue leads', strtolower($verifiedBody));
     }
 
     // =========================================================================

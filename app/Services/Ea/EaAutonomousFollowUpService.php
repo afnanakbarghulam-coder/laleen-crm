@@ -70,10 +70,14 @@ class EaAutonomousFollowUpService
     public const UNCONTACTED_SLA_HOURS = 2;
 
     /**
-     * Rolling active pipeline window (in days) for autonomous overdue/unassigned lead checks.
-     * Prevents dredging up months-old historical CRM or Meta Ads records during live shift alerts.
+     * Legacy rolling active pipeline window (in days) retained for backwards compatibility.
      */
     public const ACTIVE_LEAD_WINDOW_DAYS = 7;
+
+    /**
+     * Strict 48-hour window for urgent uncontacted Meta Ads alerts (excludes older historical ad entries).
+     */
+    public const META_ADS_RECENT_WINDOW_HOURS = 48;
 
     /**
      * Backlog volume threshold above which EA shifts from "clear to 0" to realistic triage
@@ -424,7 +428,7 @@ class EaAutonomousFollowUpService
 
         // Target already met or queue already clear -> warm executive win acknowledgment (NO pressure, NO hard deadline!)
         $cleanFallback = (string) ($eval['target_met_fallback'] ?? match ($scenarioKey) {
-            'lead_backlog' => "Clean work on the lead queue today, {$firstName} — your chat team has zero overdue or unassigned leads from the last 7 days. Keep response times sharp through the rest of the shift and let me know if volume spikes.",
+            'lead_backlog' => "Clean Lead Management queue today, {$firstName} — your chat team is completely caught up with 0 unassigned leads in today's queue and 0 uncontacted Meta Ads leads from the last " . self::META_ADS_RECENT_WINDOW_HOURS . ' hours. Keep response times sharp through the rest of the shift and let me know if volume spikes.',
             'laden_complaint_what_happened' => "Nice job keeping complaints clean, {$firstName} — every open ticket already has its What Happened summary filled in. Keep staying on top of new cases as they come in.",
             'laden_offer_readiness' => "All active offers are launch-ready right now, {$firstName} — both the Graphic Posts and CRM Offer Workflows are in place. Let me know when the next promo starts moving into prep.",
             'branch_complaint_resolution' => "Great follow-through at {$branchLabel}, {$firstName} — zero open complaints are missing Corrective Action or Manager's Feedback right now. Keep the desk tight and flag me if anything escalates on the floor.",
@@ -900,188 +904,101 @@ class EaAutonomousFollowUpService
     }
 
     /**
-     * Single source of truth for the live Chain-of-Command Chat Team Lead Queue
-     * (Areeba & Zoya assigned overdue/uncontacted CRM, Organic Social, and Meta Ads leads
-     * plus unassigned leads past SLA) — STRICTLY SCOPED to the active rolling 7-day pipeline
-     * (`ACTIVE_LEAD_WINDOW_DAYS`) so historical months-old Meta Ads entries are never dumped.
+     * Inspect the Chat Team's live lead queue using the EXACT same query scope as Lead Management
+     * (`/leads` — `LeadController::index()`), while keeping Meta Ads (`ad_lead_entries`) strictly
+     * separated and scoped to the last 48 hours:
      *
-     * Shared identically by:
-     *   - `EaAutonomousFollowUpService::evaluateChatTeamLeadsSlaForLaden()`
-     *   - `EaManagementTriggerService::runMiddaySlaAudit()`
-     *   - `EaManagementChatService::composeOpeningDirectiveWithMeta()` (Simulator & triggers)
-     *   - `EaManagementChatService::verifyThreadCompletion()` (Live DB verification)
+     *  - `crm_overdue`: Exact match to `/leads` Overdue tab (`Lead::query()->overdue($today)`).
+     *  - `crm_due_today`: Exact match to `/leads` Due Today tab (`next_followup_date = today` & `open()`).
+     *  - `unassigned_today`: Leads in today's active `Due Today` queue with `assigned_agent_id IS NULL`.
+     *  - `crm_unassigned`: All unassigned CRM leads across `Due Today` + `Overdue`.
+     *  - `recent_meta_ads_uncontacted`: Unbooked, uncontacted Meta Ads entries from the last 48 hours ONLY
+     *    (NEVER added into `crm_overdue`; historical Meta Ads leads > 48h are excluded from urgent alerts).
      *
-     * @return array{
-     *   total_breaching: int,
-     *   today_new_breaching: int,
-     *   window_days: int,
-     *   is_large_backlog: bool,
-     *   recommended_batch_target: int,
-     *   agent_summaries: list<string>,
-     *   short_tags: list<string>,
-     *   unassigned_total: int,
-     *   unassigned_crm: int,
-     *   unassigned_social: int,
-     *   unassigned_meta: int,
-     *   breakdown_text: string,
-     *   team_names: string
-     * }
+     * @return array<string, mixed>
      */
     public function inspectChatTeamLeadQueue(?Carbon $nowQatar = null): array
     {
         $now = ($nowQatar ? $nowQatar->copy()->timezone(OpsAuditService::TIMEZONE) : now(OpsAuditService::TIMEZONE));
         $todayStart = $now->copy()->startOfDay();
         $todayStr = $todayStart->toDateString();
-        $slaCutoff = $now->copy()->subHours(self::UNCONTACTED_SLA_HOURS);
-        $activeWindowStart = $now->copy()->subDays(self::ACTIVE_LEAD_WINDOW_DAYS)->startOfDay();
-        $activeWindowStr = $activeWindowStart->toDateString();
-        $organicSources = array_keys(Lead::ORGANIC_SOCIAL_SOURCES);
+        $metaCutoff = $now->copy()->subHours(self::META_ADS_RECENT_WINDOW_HOURS);
+        $metaCutoffDateStr = $metaCutoff->toDateString();
 
         $chatAgents = $this->chainOfCommand->activeChatAgents($now);
         $hasLeads = Schema::hasTable('leads');
         $hasAds = Schema::hasTable('ad_lead_entries');
 
-        $agentSummaries = [];
-        $shortAgentTags = [];
-        $totalBreaching = 0;
-        $todayNewBreaching = 0;
-
-        $applyActiveLeadSlaWindow = static function ($query) use ($todayStr, $slaCutoff, $activeWindowStart, $activeWindowStr): void {
-            $query->where(function ($q) use ($todayStr, $slaCutoff, $activeWindowStart, $activeWindowStr) {
-                $q->where(function ($sub) use ($todayStr, $activeWindowStr) {
-                    $sub->whereNotNull('next_followup_date')
-                        ->whereDate('next_followup_date', '>=', $activeWindowStr)
-                        ->whereDate('next_followup_date', '<', $todayStr);
-                })->orWhere(function ($sub) use ($slaCutoff, $activeWindowStart) {
-                    $sub->where('created_at', '>=', $activeWindowStart)
-                        ->where('created_at', '<=', $slaCutoff);
-                });
-            });
-        };
-
-        $applyActiveAdSlaWindow = static function ($query) use ($todayStr, $slaCutoff, $activeWindowStart, $activeWindowStr): void {
-            $query->where(function ($q) use ($todayStr, $slaCutoff, $activeWindowStart, $activeWindowStr) {
-                $q->where(function ($sub) use ($todayStr, $activeWindowStr) {
-                    $sub->whereNotNull('follow_up_date')
-                        ->whereDate('follow_up_date', '>=', $activeWindowStr)
-                        ->whereDate('follow_up_date', '<', $todayStr);
-                })->orWhere(function ($sub) use ($todayStr, $activeWindowStr) {
-                    $sub->whereNotNull('date')
-                        ->whereDate('date', '>=', $activeWindowStr)
-                        ->whereDate('date', '<', $todayStr);
-                })->orWhere(function ($sub) use ($todayStr, $slaCutoff, $activeWindowStart) {
-                    $sub->where(function ($d) use ($todayStr) {
-                        $d->whereNull('date')->orWhereDate('date', '>=', $todayStr);
-                    })
-                        ->where('created_at', '>=', $activeWindowStart)
-                        ->where('created_at', '<=', $slaCutoff);
-                });
-            });
-        };
-
-        foreach ($chatAgents as $agent) {
-            $crmCount = 0;
-            $socialCount = 0;
-            $metaCount = 0;
-
-            if ($hasLeads) {
-                $crmBase = Lead::query()
-                    ->where('assigned_agent_id', $agent->id)
-                    ->where(function ($q) use ($organicSources) {
-                        $q->whereNull('source')->orWhereNotIn('source', $organicSources);
-                    })
-                    ->pendingStatus();
-                $applyActiveLeadSlaWindow($crmBase);
-                $crmCount = (clone $crmBase)->count();
-                $todayNewBreaching += (clone $crmBase)->where('created_at', '>=', $todayStart)->count();
-
-                $socialBase = Lead::query()
-                    ->organicSocial()
-                    ->where('assigned_agent_id', $agent->id)
-                    ->pendingStatus();
-                $applyActiveLeadSlaWindow($socialBase);
-                $socialCount = (clone $socialBase)->count();
-                $todayNewBreaching += (clone $socialBase)->where('created_at', '>=', $todayStart)->count();
-            }
-
-            if ($hasAds) {
-                $adQuery = AdLeadEntry::query()
-                    ->with('lead:id,needful_done,next_followup_date')
-                    ->where('assigned_agent_id', $agent->id)
-                    ->where(function ($q) {
-                        $q->whereNull('branch')
-                            ->orWhereNotIn('branch', array_keys(AdLeadEntry::BRANCHES));
-                    })
-                    ->where(function ($q) {
-                        $q->whereNull('status')
-                            ->orWhereIn('status', ['pending', 'follow_up', 'will_let_you_know']);
-                    });
-                $applyActiveAdSlaWindow($adQuery);
-
-                $activeAds = $adQuery->get()->filter(function (AdLeadEntry $entry): bool {
-                    return ! in_array($entry->effectiveStatusKey(), ['booked', 'lost', 'contacted'], true);
-                });
-                $metaCount = $activeAds->count();
-                $todayNewBreaching += $activeAds->filter(function (AdLeadEntry $entry) use ($todayStr, $todayStart): bool {
-                    return ($entry->date && $entry->date->toDateString() === $todayStr)
-                        || ($entry->created_at && $entry->created_at->gte($todayStart));
-                })->count();
-            }
-
-            $agentTotal = $crmCount + $socialCount + $metaCount;
-            if ($agentTotal > 0) {
-                $totalBreaching += $agentTotal;
-                $agentFirst = $this->firstName($agent);
-                $subParts = [];
-                if ($crmCount > 0) {
-                    $subParts[] = "{$crmCount} CRM";
-                }
-                if ($socialCount > 0) {
-                    $subParts[] = "{$socialCount} Social";
-                }
-                if ($metaCount > 0) {
-                    $subParts[] = "{$metaCount} Meta Ads";
-                }
-
-                if (count($subParts) === 1) {
-                    $singleChannel = $crmCount > 0 ? 'CRM' : ($socialCount > 0 ? 'Social' : 'Meta Ads');
-                    $agentSummaries[] = "{$agentFirst} has " . EaManagementChatService::pluralize($agentTotal, "overdue {$singleChannel} lead");
-                } else {
-                    $agentSummaries[] = "{$agentFirst} has " . EaManagementChatService::pluralize($agentTotal, 'overdue lead') . ' — ' . implode(' and ', $subParts);
-                }
-                $shortAgentTags[] = "{$agentFirst}: {$agentTotal}";
-            }
-        }
-
-        // Unassigned active CRM, Social, and Meta Ads leads within the rolling 7-day window
-        $unassignedCrm = 0;
+        $crmOverdue = 0;
+        $crmOverdueAssigned = 0;
+        $crmOverdueUnassigned = 0;
+        $crmDueToday = 0;
+        $unassignedToday = 0;
         $unassignedSocial = 0;
-        $unassignedMeta = 0;
+        $agentOverdueParts = [];
+        $agentSummaries = [];
+        $shortTags = [];
 
         if ($hasLeads) {
-            $unassignedCrmBase = Lead::query()
-                ->whereNull('assigned_agent_id')
-                ->where(function ($q) use ($organicSources) {
-                    $q->whereNull('source')->orWhereNotIn('source', $organicSources);
-                })
-                ->pendingStatus();
-            $applyActiveLeadSlaWindow($unassignedCrmBase);
-            $unassignedCrm = (clone $unassignedCrmBase)->count();
-            $todayNewBreaching += (clone $unassignedCrmBase)->where('created_at', '>=', $todayStart)->count();
+            // 1. EXACT same query as `/leads` Overdue tab (`LeadController::overdueLeadsQuery()`)
+            $crmOverdue = Lead::query()->overdue($todayStart)->count();
+            $crmOverdueUnassigned = Lead::query()->overdue($todayStart)->whereNull('assigned_agent_id')->count();
+            $crmOverdueAssigned = max(0, $crmOverdue - $crmOverdueUnassigned);
 
-            $unassignedSocialBase = Lead::query()
+            // 2. EXACT same query as `/leads` Due Today tab (`LeadController::index()`)
+            $crmDueToday = Lead::query()
+                ->whereNotNull('next_followup_date')
+                ->whereDate('next_followup_date', $todayStr)
+                ->open()
+                ->count();
+
+            // 3. Unassigned leads in today's active `Due Today` queue
+            $unassignedToday = Lead::query()
+                ->whereNotNull('next_followup_date')
+                ->whereDate('next_followup_date', $todayStr)
+                ->open()
+                ->whereNull('assigned_agent_id')
+                ->count();
+
+            // Track unassigned organic social leads inside today's active + overdue queue for transparency
+            $unassignedSocial = Lead::query()
                 ->organicSocial()
                 ->whereNull('assigned_agent_id')
-                ->pendingStatus();
-            $applyActiveLeadSlaWindow($unassignedSocialBase);
-            $unassignedSocial = (clone $unassignedSocialBase)->count();
-            $todayNewBreaching += (clone $unassignedSocialBase)->where('created_at', '>=', $todayStart)->count();
+                ->where(function ($q) use ($todayStart, $todayStr) {
+                    $q->where(function ($due) use ($todayStr) {
+                        $due->whereNotNull('next_followup_date')
+                            ->whereDate('next_followup_date', $todayStr)
+                            ->open();
+                    })->orWhere(function ($ov) use ($todayStart) {
+                        $ov->overdue($todayStart);
+                    });
+                })
+                ->count();
+
+            foreach ($chatAgents as $agent) {
+                $agentOverdue = Lead::query()
+                    ->where('assigned_agent_id', $agent->id)
+                    ->overdue($todayStart)
+                    ->count();
+
+                if ($agentOverdue > 0) {
+                    $agentFirst = $this->firstName($agent);
+                    $agentOverdueParts[] = "{$agentFirst}: {$agentOverdue}";
+                    $agentSummaries[] = "{$agentFirst} has " . EaManagementChatService::pluralize($agentOverdue, 'overdue CRM lead');
+                }
+            }
         }
 
+        $crmUnassigned = $unassignedToday + $crmOverdueUnassigned;
+
+        // 4. Separate Meta Ads leads strictly within the last 48 hours (NEVER rolled into crm_overdue!)
+        $recentMetaAdsUncontacted = 0;
+        $unassignedMeta = 0;
+        $todayNewMeta = 0;
+
         if ($hasAds) {
-            $unassignedAdQuery = AdLeadEntry::query()
+            $recentAdQuery = AdLeadEntry::query()
                 ->with('lead:id,needful_done,next_followup_date')
-                ->whereNull('assigned_agent_id')
                 ->where(function ($q) {
                     $q->whereNull('branch')
                         ->orWhereNotIn('branch', array_keys(AdLeadEntry::BRANCHES));
@@ -1089,47 +1006,64 @@ class EaAutonomousFollowUpService
                 ->where(function ($q) {
                     $q->whereNull('status')
                         ->orWhereIn('status', ['pending', 'follow_up', 'will_let_you_know']);
+                })
+                ->where(function ($q) use ($metaCutoff, $metaCutoffDateStr) {
+                    $q->where('created_at', '>=', $metaCutoff)
+                        ->orWhere(function ($sub) use ($metaCutoffDateStr) {
+                            $sub->whereNull('created_at')
+                                ->whereNotNull('date')
+                                ->whereDate('date', '>=', $metaCutoffDateStr);
+                        });
                 });
-            $applyActiveAdSlaWindow($unassignedAdQuery);
 
-            $activeUnassignedAds = $unassignedAdQuery->get()->filter(function (AdLeadEntry $entry): bool {
+            $activeRecentAds = $recentAdQuery->get()->filter(function (AdLeadEntry $entry): bool {
                 return ! in_array($entry->effectiveStatusKey(), ['booked', 'lost', 'contacted'], true);
             });
-            $unassignedMeta = $activeUnassignedAds->count();
-            $todayNewBreaching += $activeUnassignedAds->filter(function (AdLeadEntry $entry) use ($todayStr, $todayStart): bool {
+
+            $recentMetaAdsUncontacted = $activeRecentAds->count();
+            $unassignedMeta = $activeRecentAds->filter(fn (AdLeadEntry $entry) => $entry->assigned_agent_id === null)->count();
+            $todayNewMeta = $activeRecentAds->filter(function (AdLeadEntry $entry) use ($todayStr, $todayStart): bool {
                 return ($entry->date && $entry->date->toDateString() === $todayStr)
                     || ($entry->created_at && $entry->created_at->gte($todayStart));
             })->count();
         }
 
-        $unassignedTotal = $unassignedCrm + $unassignedSocial + $unassignedMeta;
-        $totalBreaching += $unassignedTotal;
+        // Actionable urgent items = CRM overdue + unassigned in today's active queue + uncontacted Meta Ads (last 48h)
+        // (Zero double-counting: crm_overdue already includes crm_overdue_unassigned; unassigned_today is strictly today's queue.)
+        $totalBreaching = $crmOverdue + $unassignedToday + $recentMetaAdsUncontacted;
+        $todayNewBreaching = $unassignedToday + $todayNewMeta;
 
-        $unassignedClause = '';
-        if ($unassignedTotal > 0) {
-            $uParts = [];
-            if ($unassignedCrm > 0) {
-                $uParts[] = "{$unassignedCrm} CRM";
-            }
-            if ($unassignedSocial > 0) {
-                $uParts[] = "{$unassignedSocial} Social";
-            }
-            if ($unassignedMeta > 0) {
-                $uParts[] = "{$unassignedMeta} Meta Ads";
-            }
+        // Build exact, non-misleading human breakdown text.
+        // STRICT RULE: If crm_overdue === 0, NEVER emit the words "overdue leads"!
+        $breakdownParts = [];
 
-            if (count($uParts) === 1) {
-                $singleChannel = $unassignedCrm > 0 ? 'CRM' : ($unassignedSocial > 0 ? 'Social' : 'Meta Ads');
-                $unassignedClause = EaManagementChatService::pluralize($unassignedTotal, "unassigned {$singleChannel} lead") . ' waiting';
-            } else {
-                $unassignedClause = EaManagementChatService::pluralize($unassignedTotal, 'unassigned lead') . ' waiting — ' . implode(' and ', $uParts);
+        if ($crmOverdue > 0) {
+            $ovDetail = $agentOverdueParts;
+            if ($crmOverdueUnassigned > 0) {
+                $ovDetail[] = "Unassigned: {$crmOverdueUnassigned}";
             }
-            $shortAgentTags[] = "Unassigned: {$unassignedTotal}";
+            $ovSuffix = ! empty($ovDetail) ? ' (' . implode(', ', $ovDetail) . ')' : '';
+            $breakdownParts[] = EaManagementChatService::pluralize($crmOverdue, 'overdue CRM lead') . $ovSuffix;
+            $shortTags[] = "Overdue CRM: {$crmOverdue}";
         }
 
-        $breakdownText = ! empty($agentSummaries)
-            ? implode(' and ', $agentSummaries) . ($unassignedClause !== '' ? ", plus {$unassignedClause}" : '')
-            : ($unassignedClause !== '' ? $unassignedClause : '0 overdue or unassigned leads');
+        if ($crmDueToday > 0) {
+            $duePart = "{$crmDueToday} due today" . ($unassignedToday > 0 ? " ({$unassignedToday} unassigned)" : '');
+            $breakdownParts[] = $duePart;
+            if ($unassignedToday > 0) {
+                $shortTags[] = "Unassigned Today: {$unassignedToday}";
+            }
+        }
+
+        if ($recentMetaAdsUncontacted > 0) {
+            $metaPhrase = EaManagementChatService::pluralize($recentMetaAdsUncontacted, 'uncontacted Meta Ads lead') . ' from the last ' . self::META_ADS_RECENT_WINDOW_HOURS . ' hours';
+            $breakdownParts[] = ! empty($breakdownParts) ? "plus {$metaPhrase}" : $metaPhrase;
+            $shortTags[] = "Meta Ads 48h: {$recentMetaAdsUncontacted}";
+        }
+
+        $breakdownText = ! empty($breakdownParts)
+            ? implode(', ', $breakdownParts)
+            : 'all CRM follow-ups caught up and 0 uncontacted Meta Ads leads from the last ' . self::META_ADS_RECENT_WINDOW_HOURS . ' hours';
 
         $teamNames = $this->formatTeamNamesNaturally($chatAgents);
         $isLargeBacklog = $totalBreaching >= self::LARGE_BACKLOG_TRIAGE_THRESHOLD;
@@ -1138,15 +1072,23 @@ class EaAutonomousFollowUpService
             : $totalBreaching;
 
         return [
+            'crm_overdue' => $crmOverdue,
+            'crm_overdue_assigned' => $crmOverdueAssigned,
+            'crm_overdue_unassigned' => $crmOverdueUnassigned,
+            'crm_due_today' => $crmDueToday,
+            'unassigned_today' => $unassignedToday,
+            'crm_unassigned' => $crmUnassigned,
+            'recent_meta_ads_uncontacted' => $recentMetaAdsUncontacted,
+            'recent_meta_ads_window_hours' => self::META_ADS_RECENT_WINDOW_HOURS,
             'total_breaching' => $totalBreaching,
             'today_new_breaching' => $todayNewBreaching,
             'window_days' => self::ACTIVE_LEAD_WINDOW_DAYS,
             'is_large_backlog' => $isLargeBacklog,
             'recommended_batch_target' => $recommendedBatchTarget,
             'agent_summaries' => $agentSummaries,
-            'short_tags' => $shortAgentTags,
-            'unassigned_total' => $unassignedTotal,
-            'unassigned_crm' => $unassignedCrm,
+            'short_tags' => $shortTags,
+            'unassigned_total' => $crmUnassigned + $unassignedMeta,
+            'unassigned_crm' => $crmUnassigned,
             'unassigned_social' => $unassignedSocial,
             'unassigned_meta' => $unassignedMeta,
             'breakdown_text' => $breakdownText,
@@ -1156,9 +1098,7 @@ class EaAutonomousFollowUpService
 
     /**
      * STRICT CHAIN OF COMMAND — Consolidated Chat Team Lead Queue check routed strictly to Laden Khan
-     * (`sales_coordinator`), scoped to the active 7-day pipeline. When the backlog is large (50+ leads),
-     * directs Laden to triage today's newest leads first and set a realistic shift batch target rather
-     * than demanding clearing everything to 0 in 2 hours.
+     * (`sales_coordinator`), matching Lead Management (`/leads`) 1:1 with Meta Ads (last 48h) clearly separated.
      *
      * @return array<string, mixed>
      */
@@ -1166,32 +1106,63 @@ class EaAutonomousFollowUpService
     {
         $checkKey = self::KEY_SALES_TEAM_LEADS_SLA;
         $queue = $this->inspectChatTeamLeadQueue($now);
-        $totalBreaching = $queue['total_breaching'];
-        $teamNames = $queue['team_names'];
+        $totalBreaching = (int) $queue['total_breaching'];
+        $crmOverdue = (int) $queue['crm_overdue'];
+        $crmDueToday = (int) $queue['crm_due_today'];
+        $crmUnassigned = (int) $queue['crm_unassigned'];
+        $unassignedToday = (int) $queue['unassigned_today'];
+        $recentMetaAds = (int) $queue['recent_meta_ads_uncontacted'];
+        $teamNames = (string) $queue['team_names'];
 
         if ($totalBreaching === 0) {
-            return $this->satisfiedResult(
-                $checkKey,
-                "Verified live in CRM: 0 overdue or unassigned CRM, Social, or Meta Ads leads from the last " . self::ACTIVE_LEAD_WINDOW_DAYS . " days remain across {$teamNames}. Marking this thread Resolved automatically."
+            $ladenFirst = $this->firstName($laden);
+            $dueTodayNote = $crmDueToday > 0 ? " ({$crmDueToday} due today, all assigned)" : '';
+            $metDuePhrase = $crmDueToday > 0
+                ? "{$crmDueToday} CRM leads due today (all assigned) and 0 uncontacted Meta Ads leads from the last " . self::META_ADS_RECENT_WINDOW_HOURS . ' hours'
+                : "0 unassigned leads in today's queue and 0 uncontacted Meta Ads leads from the last " . self::META_ADS_RECENT_WINDOW_HOURS . ' hours';
+
+            return array_merge(
+                $this->satisfiedResult(
+                    $checkKey,
+                    "Verified live in Lead Management: the CRM queue is caught up{$dueTodayNote} with 0 unassigned leads in today's queue and 0 uncontacted Meta Ads leads from the last " . self::META_ADS_RECENT_WINDOW_HOURS . " hours across {$teamNames}. Marking this thread Resolved automatically."
+                ),
+                [
+                    'target_met_fallback' => "Clean Lead Management queue today, {$ladenFirst} — {$teamNames} are completely caught up with {$metDuePhrase}. Keep response times sharp through the rest of the shift and let me know if volume spikes.",
+                    'opening_facts' => [
+                        'metric' => 'Chat Team Lead Management Queue',
+                        'chat_team' => $teamNames,
+                        'crm_overdue' => 0,
+                        'crm_due_today' => $crmDueToday,
+                        'crm_unassigned' => 0,
+                        'unassigned_today' => 0,
+                        'recent_meta_ads_uncontacted' => 0,
+                        'meta_ads_window_hours' => self::META_ADS_RECENT_WINDOW_HOURS,
+                        'active_leads_waiting' => 0,
+                    ],
+                ]
             );
         }
 
-        $breakdownText = $queue['breakdown_text'];
+        $breakdownText = (string) $queue['breakdown_text'];
         $ladenFirst = $this->firstName($laden);
         $dueAt = $this->chatService->computeRealisticFutureDueAt($now, 2, true);
         $dueLabel = $dueAt->format('D, j M · g:i A') . ' AST';
-        $titleBreakdown = implode(', ', $queue['short_tags']);
-        $isLarge = $queue['is_large_backlog'];
-        $batchTarget = $queue['recommended_batch_target'];
+        $titleBreakdown = implode(', ', (array) $queue['short_tags']);
+        $isLarge = (bool) $queue['is_large_backlog'];
+        $batchTarget = (int) $queue['recommended_batch_target'];
         $leadPhrase = EaManagementChatService::pluralize($totalBreaching, 'active lead');
 
-        $openingBody = $isLarge
-            ? "Hi {$ladenFirst} — looking at the last " . self::ACTIVE_LEAD_WINDOW_DAYS . " days, your chat team has {$leadPhrase} waiting: {$breakdownText}. Don't try to clear the whole stack at once — have {$teamNames} triage today's newest incoming leads first and commit to a realistic first batch of {$batchTarget} leads by {$dueLabel}."
-            : "Hi {$ladenFirst} — flagging your chat team's active lead queue from the last " . self::ACTIVE_LEAD_WINDOW_DAYS . " days: {$breakdownText}. Please have {$teamNames} follow up and clear these by {$dueLabel}, and reply here once updated so I can verify in the CRM.";
-
-        $nudgeBody = $isLarge
-            ? "Hi {$ladenFirst} — quick follow-up past our check-in time: the 7-day active queue still has {$leadPhrase} waiting ({$breakdownText}). Share where today's newest leads stand and how many your team has triaged so far."
-            : "Hi {$ladenFirst} — quick follow-up past deadline: your chat team still has {$leadPhrase} open ({$breakdownText}). Please align with {$teamNames} to finish clearing these or tell me what's blocking them.";
+        if ($isLarge) {
+            $openingBody = "Hi {$ladenFirst} — looking at Lead Management right now, your chat team has {$leadPhrase} needing attention: {$breakdownText}. Don't try to clear the whole stack at once — have {$teamNames} triage today's newest incoming leads first and commit to a realistic first batch of {$batchTarget} leads by {$dueLabel}.";
+            $nudgeBody = "Hi {$ladenFirst} — quick follow-up past our check-in time: the queue still has {$leadPhrase} waiting ({$breakdownText}). Share where today's newest leads stand and how many your team has triaged so far.";
+        } elseif ($crmOverdue > 0) {
+            $openingBody = "Hi {$ladenFirst} — flagging your chat team's live Lead Management queue: {$breakdownText}. Please have {$teamNames} follow up and clear these by {$dueLabel}, and reply here once updated so I can verify in the CRM.";
+            $nudgeBody = "Hi {$ladenFirst} — quick follow-up past deadline: your chat team still has {$breakdownText}. Please align with {$teamNames} to finish clearing these or tell me what's blocking them.";
+        } else {
+            // crm_overdue === 0: NEVER say "overdue leads"!
+            $openingBody = "Hi {$ladenFirst} — quick check on your chat team's live queue: {$breakdownText}. Please have {$teamNames} assign and contact these by {$dueLabel}, and reply here once updated so I can verify in the CRM.";
+            $nudgeBody = "Hi {$ladenFirst} — quick follow-up past our check-in time: the queue still shows {$breakdownText}. Let me know once {$teamNames} have picked these up or if anything is blocking them.";
+        }
 
         return [
             'check_key' => $checkKey,
@@ -1203,18 +1174,23 @@ class EaAutonomousFollowUpService
             'due_at' => $dueAt,
             'opening_context' => 'chat_team_lead_backlog',
             'opening_facts' => [
-                'metric' => 'Chat Team Active Lead Queue (Last ' . self::ACTIVE_LEAD_WINDOW_DAYS . ' Days)',
+                'metric' => 'Chat Team Lead Management Queue',
                 'chat_team' => $teamNames,
-                'window_days' => self::ACTIVE_LEAD_WINDOW_DAYS,
+                'crm_overdue' => $crmOverdue,
+                'crm_due_today' => $crmDueToday,
+                'crm_unassigned' => $crmUnassigned,
+                'unassigned_today' => $unassignedToday,
+                'recent_meta_ads_uncontacted' => $recentMetaAds,
+                'meta_ads_window_hours' => self::META_ADS_RECENT_WINDOW_HOURS,
                 'active_leads_waiting' => $totalBreaching,
-                'today_new_waiting' => $queue['today_new_breaching'],
+                'today_new_waiting' => (int) $queue['today_new_breaching'],
                 'breakdown' => $breakdownText,
                 'large_backlog_triage' => $isLarge,
                 'recommended_batch_target' => $batchTarget,
             ],
             'opening_body' => $openingBody,
             'nudge_body' => $nudgeBody,
-            'remaining_summary' => "I just checked the CRM and {$totalBreaching} chat-team " . ($totalBreaching === 1 ? 'lead is' : 'leads are') . " still open from the last " . self::ACTIVE_LEAD_WINDOW_DAYS . " days: {$breakdownText}.",
+            'remaining_summary' => "I just checked Lead Management in the CRM and the chat team still has {$breakdownText}.",
         ];
     }
 
@@ -1228,8 +1204,8 @@ class EaAutonomousFollowUpService
     {
         $checkKey = self::KEY_CHAT_AGENT_LEADS_PREFIX . $agent->id;
         $todayStart = $now->copy()->startOfDay();
-        $todayStr = $todayStart->toDateString();
-        $slaCutoff = $now->copy()->subHours(self::UNCONTACTED_SLA_HOURS);
+        $metaCutoff = $now->copy()->subHours(self::META_ADS_RECENT_WINDOW_HOURS);
+        $metaCutoffDateStr = $metaCutoff->toDateString();
 
         $firstName = $this->firstName($agent);
         $isZoya = str_contains(strtolower($agent->name), 'zoya');
@@ -1243,40 +1219,27 @@ class EaAutonomousFollowUpService
         if (Schema::hasTable('leads')) {
             $organicSources = array_keys(Lead::ORGANIC_SOCIAL_SOURCES);
 
-            // 1. Standard CRM Leads (non-organic): overdue assigned OR uncontacted assigned past 2h SLA
+            // 1. Standard CRM Leads (non-organic): exact same Overdue scope as `/leads`
             $crmOverdueOrUncontacted = Lead::query()
                 ->where('assigned_agent_id', $agent->id)
                 ->where(function ($q) use ($organicSources) {
                     $q->whereNull('source')->orWhereNotIn('source', $organicSources);
                 })
-                ->pendingStatus()
-                ->where(function ($q) use ($todayStr, $slaCutoff) {
-                    $q->where(function ($sub) use ($todayStr) {
-                        $sub->whereNotNull('next_followup_date')
-                            ->whereDate('next_followup_date', '<', $todayStr);
-                    })->orWhere('created_at', '<=', $slaCutoff);
-                })
+                ->overdue($todayStart)
                 ->count();
 
-            // 2. Organic Social Leads (IG / TikTok / FB): assigned to this agent OR unassigned, uncontacted past SLA
+            // 2. Organic Social Leads (IG / TikTok / FB): exact same Overdue scope as `/leads`
             $socialUncontacted = Lead::query()
                 ->organicSocial()
-                ->pendingStatus()
                 ->where(function ($q) use ($agent) {
                     $q->where('assigned_agent_id', $agent->id)
                         ->orWhereNull('assigned_agent_id');
                 })
-                ->where(function ($q) use ($todayStr, $slaCutoff) {
-                    $q->where(function ($sub) use ($todayStr) {
-                        $sub->whereNotNull('next_followup_date')
-                            ->whereDate('next_followup_date', '<', $todayStr);
-                    })->orWhere('created_at', '<=', $slaCutoff);
-                })
+                ->overdue($todayStart)
                 ->count();
         }
 
-        // 3. Meta Ads Leads (`ad_lead_entries`): unbooked, uncontacted/pending past SLA
-        //    Assigned to this agent, PLUS unassigned Meta Ads leads for Zoya (Evening Shift Meta Ads owner)
+        // 3. Separate Meta Ads Leads (`ad_lead_entries`): strictly within the last 48 hours
         if (Schema::hasTable('ad_lead_entries')) {
             $adCandidates = AdLeadEntry::query()
                 ->with('lead:id,needful_done,next_followup_date')
@@ -1294,14 +1257,13 @@ class EaAutonomousFollowUpService
                     $q->whereNull('status')
                         ->orWhereIn('status', ['pending', 'follow_up', 'will_let_you_know']);
                 })
-                ->where(function ($q) use ($todayStr, $slaCutoff) {
-                    $q->where(function ($sub) use ($todayStr) {
-                        $sub->whereNotNull('follow_up_date')
-                            ->whereDate('follow_up_date', '<', $todayStr);
-                    })->orWhere(function ($sub) use ($todayStr, $slaCutoff) {
-                        $sub->whereDate('date', '<', $todayStr)
-                            ->orWhere('created_at', '<=', $slaCutoff);
-                    });
+                ->where(function ($q) use ($metaCutoff, $metaCutoffDateStr) {
+                    $q->where('created_at', '>=', $metaCutoff)
+                        ->orWhere(function ($sub) use ($metaCutoffDateStr) {
+                            $sub->whereNull('created_at')
+                                ->whereNotNull('date')
+                                ->whereDate('date', '>=', $metaCutoffDateStr);
+                        });
                 })
                 ->get();
 

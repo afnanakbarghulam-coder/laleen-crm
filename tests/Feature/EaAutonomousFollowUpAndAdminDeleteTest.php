@@ -823,8 +823,8 @@ class EaAutonomousFollowUpAndAdminDeleteTest extends TestCase
         $now = Carbon::create(2026, 12, 30, 14, 0, 0, 'Asia/Qatar');
         Carbon::setTestNow($now);
 
-        // Seed 5 unassigned leads created 4 hours ago with NULL next_followup_date (previously missed by opening message!)
-        // plus 2 overdue leads assigned to Zoya = 7 total live chat-team breaching leads!
+        // Seed 5 unassigned leads in today's active `Due Today` queue
+        // plus 2 overdue CRM leads assigned to Zoya = 7 total live chat-team items matching `/leads` 1:1!
         for ($i = 1; $i <= 5; $i++) {
             $unassigned = Lead::create([
                 'phone' => sprintf('+9745512%04d', $i),
@@ -832,7 +832,7 @@ class EaAutonomousFollowUpAndAdminDeleteTest extends TestCase
                 'category' => 'inquiry',
                 'source' => 'WhatsApp',
                 'needful_done' => null,
-                'next_followup_date' => null,
+                'next_followup_date' => $now->toDateString(),
             ]);
             Lead::where('id', $unassigned->id)->update(['created_at' => $now->copy()->subHours(4)]);
         }
@@ -881,9 +881,9 @@ class EaAutonomousFollowUpAndAdminDeleteTest extends TestCase
         $simThread = EaManagementThread::with('messages')->findOrFail($simThreadId);
         $openingBody = (string) $simThread->messages->first()?->body;
 
-        // Opening message MUST reflect exact live chat-team + unassigned counts (NEVER "0 overdue / 0 unassigned"!)
-        $this->assertStringContainsString('Zoya has 2', $openingBody);
-        $this->assertStringContainsString('5 unassigned', $openingBody);
+        // Opening message MUST reflect exact `/leads`-aligned chat-team + unassigned counts (NEVER "0 unassigned"!)
+        $this->assertStringContainsString('2 overdue CRM leads (Zoya: 2)', $openingBody);
+        $this->assertStringContainsString('5 due today (5 unassigned)', $openingBody);
         $this->assertStringNotContainsString('0 unassigned', $openingBody);
 
         // Inspector Role & Scope reflects Chain of Command ownership (Sales & CS + Areeba & Zoya)
@@ -895,7 +895,7 @@ class EaAutonomousFollowUpAndAdminDeleteTest extends TestCase
         $inspector = $activeSimResp->viewData('simInspector');
         $this->assertStringContainsString('Areeba & Zoya', (string) ($inspector['role_scope'] ?? ''));
         $this->assertSame(7, (int) ($inspector['db_verification']['remaining_count'] ?? -1));
-        $this->assertStringContainsString('I just checked the CRM', (string) ($inspector['db_verification']['detail'] ?? ''));
+        $this->assertStringContainsString('I just checked Lead Management in the CRM', (string) ($inspector['db_verification']['detail'] ?? ''));
 
         // 3. Simple acknowledgments ("Okay", "I just said okay", "Got it", "Working on it")
         //    -> concise natural 1-line confirmation, ZERO nagging, ZERO completion pushback, ZERO robotic "telemetry still shows"
@@ -929,8 +929,9 @@ class EaAutonomousFollowUpAndAdminDeleteTest extends TestCase
             ->assertJsonPath('inspector.db_verification.remaining_count', 7);
 
         $doneBody = (string) $doneResp->json('ea_message.body');
-        $this->assertStringContainsString('I just checked the CRM', $doneBody);
-        $this->assertStringContainsString('7 chat-team lead', $doneBody);
+        $this->assertStringContainsString('I just checked Lead Management in the CRM', $doneBody);
+        $this->assertStringContainsString('2 overdue CRM leads (Zoya: 2)', $doneBody);
+        $this->assertStringContainsString('5 due today (5 unassigned)', $doneBody);
         $this->assertStringNotContainsString('telemetry still shows', strtolower($doneBody));
     }
 
@@ -1163,10 +1164,11 @@ class EaAutonomousFollowUpAndAdminDeleteTest extends TestCase
         config(['services.gemini.key' => '']);
 
         // ---------------------------------------------------------------------
-        // 3. Realistic Active Lead Scoping (Last 7 Days ONLY — Ignore Historical Meta Ads):
-        //    Seed 60 historical unassigned Meta Ads entries from 45 days ago + 20 old CRM leads
-        //    from 30 days ago + 4 recent active leads from the last 2 days.
-        //    Active queue MUST count ONLY 4 — NEVER 84!
+        // 3. Realistic Active Lead Scoping (Exact `/leads` CRM + Last 48h Meta Ads ONLY):
+        //    Seed 60 historical unassigned Meta Ads entries from 45 days ago + 20 already-contacted
+        //    CRM leads (`needful_done = 'yes'`) from 30 days ago + 2 genuine overdue CRM leads (Zoya)
+        //    + 2 recent uncontacted Meta Ads leads within the last 48 hours.
+        //    Active queue MUST count ONLY 4 (2 CRM overdue + 2 Meta Ads 48h) — NEVER 84!
         // ---------------------------------------------------------------------
         $oldDate = $now->copy()->subDays(45);
         for ($i = 1; $i <= 60; $i++) {
@@ -1193,7 +1195,7 @@ class EaAutonomousFollowUpAndAdminDeleteTest extends TestCase
                 'source' => 'WhatsApp',
                 'branch' => 'old_airport',
                 'service_interest' => 'Facial',
-                'needful_done' => null,
+                'needful_done' => 'yes',
                 'next_followup_date' => $oldLeadDate->toDateString(),
             ]);
             $oldLead->forceFill([
@@ -1202,7 +1204,7 @@ class EaAutonomousFollowUpAndAdminDeleteTest extends TestCase
             ])->saveQuietly();
         }
 
-        // Seed 4 genuinely recent active leads (within last 7 days)
+        // Seed 2 genuine pending overdue CRM leads + 2 recent Meta Ads leads (within last 48 hours)
         for ($i = 1; $i <= 2; $i++) {
             Lead::create([
                 'phone' => sprintf('+9745540%04d', $i),
@@ -1228,7 +1230,9 @@ class EaAutonomousFollowUpAndAdminDeleteTest extends TestCase
         }
 
         $queue = $autoService->inspectChatTeamLeadQueue($now);
-        $this->assertSame(4, $queue['total_breaching'], 'Historical leads older than 7 days must be excluded from live alerts.');
+        $this->assertSame(2, $queue['crm_overdue'], 'CRM overdue must match /leads Overdue tab 1:1.');
+        $this->assertSame(2, $queue['recent_meta_ads_uncontacted'], 'Only Meta Ads leads within the last 48 hours should be counted.');
+        $this->assertSame(4, $queue['total_breaching'], 'Historical Meta Ads older than 48h and already-contacted leads must be excluded.');
         $this->assertSame(2, $queue['unassigned_meta']);
         $this->assertFalse($queue['is_large_backlog']);
         $this->assertStringNotContainsString('lead(s)', $queue['breakdown_text']);
@@ -1237,8 +1241,8 @@ class EaAutonomousFollowUpAndAdminDeleteTest extends TestCase
 
         $recentSim = $chatService->launchSimulatorScenario($this->laden, 'lead_backlog', $now);
         $recentBody = (string) $recentSim->messages->first()?->body;
-        $this->assertStringContainsString('Zoya has 2', $recentBody);
-        $this->assertStringContainsString('2 unassigned Meta Ads leads', $recentBody);
+        $this->assertStringContainsString('2 overdue CRM leads (Zoya: 2)', $recentBody);
+        $this->assertStringContainsString('2 uncontacted Meta Ads leads from the last 48 hours', $recentBody);
         $this->assertStringNotContainsString('lead(s)', $recentBody);
         $this->assertStringNotContainsString('((', $recentBody);
         $this->assertStringNotContainsString('60', $recentBody);
@@ -1250,7 +1254,7 @@ class EaAutonomousFollowUpAndAdminDeleteTest extends TestCase
         // ---------------------------------------------------------------------
         for ($i = 1; $i <= 55; $i++) {
             $recentSpikeAd = AdLeadEntry::create([
-                'date' => $now->copy()->subDays($i % 3)->toDateString(),
+                'date' => $now->copy()->subDays($i % 2)->toDateString(),
                 'customer_name' => "Recent Spike Meta {$i}",
                 'phone' => sprintf('+9745560%04d', $i),
                 'category' => 'Ramadan Deal',
@@ -1274,5 +1278,236 @@ class EaAutonomousFollowUpAndAdminDeleteTest extends TestCase
         $this->assertStringNotContainsString('cleared to 0', strtolower($largeBody));
         $this->assertStringNotContainsString('lead(s)', $largeBody);
         $this->assertStringNotContainsString('((', $largeBody);
+    }
+
+    public function test_ea_lead_counts_match_lead_management_1_to_1_and_never_say_overdue_when_zero(): void
+    {
+        $now = Carbon::create(2026, 12, 30, 14, 15, 0, 'Asia/Qatar');
+        Carbon::setTestNow($now);
+        config(['services.gemini.key' => '']);
+
+        $todayStr = $now->toDateString();
+
+        // 1. Seed 29 CRM leads in `/leads` Due Today queue (26 assigned + 3 unassigned)
+        for ($i = 1; $i <= 26; $i++) {
+            Lead::create([
+                'phone' => sprintf('+9745570%04d', $i),
+                'assigned_agent_id' => $i % 2 === 0 ? $this->zoya->id : $this->areeba->id,
+                'category' => 'follow_up',
+                'source' => 'WhatsApp',
+                'needful_done' => $i % 3 === 0 ? 'yes' : null,
+                'next_followup_date' => $todayStr,
+            ]);
+        }
+        for ($i = 1; $i <= 3; $i++) {
+            Lead::create([
+                'phone' => sprintf('+9745571%04d', $i),
+                'assigned_agent_id' => null,
+                'category' => 'inquiry',
+                'source' => 'WhatsApp',
+                'needful_done' => null,
+                'next_followup_date' => $todayStr,
+            ]);
+        }
+
+        // 2. Seed noise that MUST NOT count as `/leads` Overdue or Due Today:
+        //    - 5 past-date leads already Contacted (`needful_done = 'yes'`)
+        //    - 3 past-date leads already Booked (`needful_done = 'booked'`)
+        //    - 4 future leads (`tomorrow`)
+        //    - 6 leads with `next_followup_date = null`
+        for ($i = 1; $i <= 5; $i++) {
+            Lead::create([
+                'phone' => sprintf('+9745572%04d', $i),
+                'assigned_agent_id' => $this->zoya->id,
+                'category' => 'follow_up',
+                'source' => 'WhatsApp',
+                'needful_done' => 'yes',
+                'next_followup_date' => $now->copy()->subDays(2)->toDateString(),
+            ]);
+        }
+        for ($i = 1; $i <= 3; $i++) {
+            Lead::create([
+                'phone' => sprintf('+9745573%04d', $i),
+                'assigned_agent_id' => $this->areeba->id,
+                'category' => 'inquiry',
+                'source' => 'WhatsApp',
+                'needful_done' => 'booked',
+                'next_followup_date' => $now->copy()->subDays(3)->toDateString(),
+            ]);
+        }
+        for ($i = 1; $i <= 4; $i++) {
+            Lead::create([
+                'phone' => sprintf('+9745574%04d', $i),
+                'assigned_agent_id' => $this->zoya->id,
+                'category' => 'follow_up',
+                'source' => 'WhatsApp',
+                'needful_done' => null,
+                'next_followup_date' => $now->copy()->addDay()->toDateString(),
+            ]);
+        }
+        for ($i = 1; $i <= 6; $i++) {
+            $unscheduled = Lead::create([
+                'phone' => sprintf('+9745575%04d', $i),
+                'assigned_agent_id' => null,
+                'category' => 'inquiry',
+                'source' => 'WhatsApp',
+                'needful_done' => null,
+                'next_followup_date' => null,
+            ]);
+            Lead::where('id', $unscheduled->id)->update(['created_at' => $now->copy()->subHours(5)]);
+        }
+
+        // 3. Seed Meta Ads leads:
+        //    - 12 older than 48 hours (50h and 14 days ago) -> MUST be excluded from urgent alerts!
+        //    - 4 uncontacted within the last 48 hours (6h ago) -> reported SEPARATELY as `recent_meta_ads_uncontacted`!
+        for ($i = 1; $i <= 12; $i++) {
+            $oldTs = $i <= 6 ? $now->copy()->subHours(50) : $now->copy()->subDays(14);
+            $oldMeta = AdLeadEntry::create([
+                'date' => $oldTs->toDateString(),
+                'customer_name' => "Old Meta {$i}",
+                'phone' => sprintf('+9745576%04d', $i),
+                'category' => 'Facial',
+                'status' => 'pending',
+                'assigned_agent_id' => null,
+            ]);
+            $oldMeta->forceFill(['created_at' => $oldTs, 'updated_at' => $oldTs])->saveQuietly();
+        }
+        for ($i = 1; $i <= 4; $i++) {
+            $recentTs = $now->copy()->subHours(6);
+            $recentMeta = AdLeadEntry::create([
+                'date' => $recentTs->toDateString(),
+                'customer_name' => "Recent 48h Meta {$i}",
+                'phone' => sprintf('+9745577%04d', $i),
+                'category' => 'Hair Treatment',
+                'status' => 'pending',
+                'assigned_agent_id' => null,
+            ]);
+            $recentMeta->forceFill(['created_at' => $recentTs, 'updated_at' => $recentTs])->saveQuietly();
+        }
+
+        // 4. Verify 1:1 parity against the live `/leads` (`LeadController::index()`) viewData counts
+        $leadsPageResp = $this->actingAs($this->afnan)
+            ->get(route('leads.index'))
+            ->assertOk();
+
+        $leadsPageOverdue = (int) $leadsPageResp->viewData('overdueCount');
+        $leadsPageDueToday = (int) $leadsPageResp->viewData('dueTodayCount');
+        $this->assertSame(0, $leadsPageOverdue);
+        $this->assertSame(29, $leadsPageDueToday);
+
+        /** @var EaAutonomousFollowUpService $autoService */
+        $autoService = app(EaAutonomousFollowUpService::class);
+        $queue = $autoService->inspectChatTeamLeadQueue($now);
+
+        $this->assertSame($leadsPageOverdue, $queue['crm_overdue'], 'EA crm_overdue must match /leads overdueCount 1:1.');
+        $this->assertSame($leadsPageDueToday, $queue['crm_due_today'], 'EA crm_due_today must match /leads dueTodayCount 1:1.');
+        $this->assertSame(3, $queue['unassigned_today']);
+        $this->assertSame(3, $queue['crm_unassigned']);
+        $this->assertSame(4, $queue['recent_meta_ads_uncontacted'], 'Only Meta Ads leads within last 48h should be counted.');
+        $this->assertSame(7, $queue['total_breaching']);
+        $this->assertStringContainsString('29 due today (3 unassigned)', $queue['breakdown_text']);
+        $this->assertStringContainsString('4 uncontacted Meta Ads leads from the last 48 hours', $queue['breakdown_text']);
+        $this->assertStringNotContainsString('overdue', strtolower($queue['breakdown_text']));
+
+        // 5. Verify Simulator, Autonomous Follow-Up, and Midday SLA Audit NEVER say "overdue leads" when crm_overdue === 0
+        /** @var EaManagementChatService $chatService */
+        $chatService = app(EaManagementChatService::class);
+        $simThread = $chatService->launchSimulatorScenario($this->laden, 'lead_backlog', $now);
+        $simBody = (string) $simThread->messages->first()?->body;
+        $this->assertStringContainsString('29 due today (3 unassigned)', $simBody);
+        $this->assertStringContainsString('4 uncontacted Meta Ads leads from the last 48 hours', $simBody);
+        $this->assertStringNotContainsString('overdue', strtolower($simBody));
+
+        $autoService->run($now, 'midday', false);
+        $autoLeadThread = EaManagementThread::query()
+            ->production()
+            ->where('staff_user_id', $this->laden->id)
+            ->where('idempotency_key', EaAutonomousFollowUpService::KEY_SALES_TEAM_LEADS_SLA)
+            ->with('messages')
+            ->firstOrFail();
+        $autoBody = (string) $autoLeadThread->messages->first()?->body;
+        $this->assertStringContainsString('29 due today (3 unassigned)', $autoBody);
+        $this->assertStringContainsString('4 uncontacted Meta Ads leads from the last 48 hours', $autoBody);
+        $this->assertStringNotContainsString('overdue', strtolower($autoBody));
+
+        // Remove the auto thread so Midday SLA trigger creates a fresh one cleanly
+        $autoLeadThread->delete();
+        /** @var \App\Services\Ea\EaManagementTriggerService $triggerService */
+        $triggerService = app(\App\Services\Ea\EaManagementTriggerService::class);
+        $triggerService->runMiddaySlaAudit($now);
+        $middayThread = EaManagementThread::query()
+            ->production()
+            ->where('staff_user_id', $this->laden->id)
+            ->where('category', EaManagementThread::CATEGORY_LEAD_BACKLOG)
+            ->with('messages')
+            ->latest('id')
+            ->firstOrFail();
+        $middayBody = (string) $middayThread->messages->first()?->body;
+        $this->assertStringContainsString('29 due today (3 unassigned)', $middayBody);
+        $this->assertStringContainsString('4 uncontacted Meta Ads leads from the last 48 hours', $middayBody);
+        $this->assertStringNotContainsString('overdue', strtolower($middayBody));
+
+        // 6. Verify exact separated counts are passed to Gemini AND runtime zero-overdue guardrail blocks
+        //    any hallucinated "overdue leads" output in both openings AND staff replies!
+        config(['services.gemini.key' => 'test-zero-overdue-guard-key']);
+        $capturedPrompts = [];
+        \Illuminate\Support\Facades\Http::fake(function (\Illuminate\Http\Client\Request $request) use (&$capturedPrompts) {
+            $data = $request->data();
+            $capturedPrompts[] = (string) ($data['contents'][0]['parts'][0]['text'] ?? json_encode($data));
+
+            return \Illuminate\Support\Facades\Http::response([
+                'candidates' => [[
+                    'content' => [
+                        'parts' => [[
+                            'text' => 'Hi Laden — you have 7 overdue leads waiting right now, please clear them.',
+                        ]],
+                    ],
+                ]],
+            ], 200);
+        });
+
+        $guardedSim = $chatService->launchSimulatorScenario($this->laden, 'lead_backlog', $now);
+        $guardedBody = (string) $guardedSim->messages->first()?->body;
+        $this->assertNotEmpty($capturedPrompts);
+        $this->assertStringContainsString('"crm_overdue":0', $capturedPrompts[0]);
+        $this->assertStringContainsString('"crm_due_today":29', $capturedPrompts[0]);
+        $this->assertStringContainsString('"crm_unassigned":3', $capturedPrompts[0]);
+        $this->assertStringContainsString('"recent_meta_ads_uncontacted":4', $capturedPrompts[0]);
+        $this->assertStringNotContainsString('overdue leads', strtolower($guardedBody), 'Zero-overdue guardrail must reject hallucinated "overdue leads" openings.');
+        $this->assertStringContainsString('29 due today (3 unassigned)', $guardedBody);
+
+        // Staff reply when Gemini hallucinates "overdue leads" while crm_overdue === 0 -> guardrail falls back cleanly
+        $replyResult = $chatService->handleStaffReply($guardedSim, $this->laden, 'What is still open in the queue right now?', false, $now);
+        $guardedReplyBody = (string) ($replyResult['ea_message']->body ?? '');
+        $this->assertStringNotContainsString('overdue leads', strtolower($guardedReplyBody), 'Zero-overdue guardrail must reject hallucinated "overdue leads" replies.');
+
+        // 7. Add 2 genuine pending overdue CRM leads -> BOTH `/leads` and EA jump to 2 identically!
+        Lead::create([
+            'phone' => '+97455780001',
+            'assigned_agent_id' => $this->zoya->id,
+            'category' => 'follow_up',
+            'source' => 'WhatsApp',
+            'needful_done' => null,
+            'next_followup_date' => $now->copy()->subDay()->toDateString(),
+        ]);
+        Lead::create([
+            'phone' => '+97455780002',
+            'assigned_agent_id' => null,
+            'category' => 'inquiry',
+            'source' => 'WhatsApp',
+            'needful_done' => null,
+            'next_followup_date' => $now->copy()->subDays(2)->toDateString(),
+        ]);
+
+        $leadsPageResp2 = $this->actingAs($this->afnan)
+            ->get(route('leads.index'))
+            ->assertOk();
+        $queue2 = $autoService->inspectChatTeamLeadQueue($now);
+
+        $this->assertSame(2, (int) $leadsPageResp2->viewData('overdueCount'));
+        $this->assertSame((int) $leadsPageResp2->viewData('overdueCount'), $queue2['crm_overdue']);
+        $this->assertSame((int) $leadsPageResp2->viewData('dueTodayCount'), $queue2['crm_due_today']);
+        $this->assertSame(4, $queue2['crm_unassigned'], '3 unassigned today + 1 unassigned overdue = 4 crm_unassigned.');
+        $this->assertSame(9, $queue2['total_breaching'], '2 overdue CRM + 3 unassigned today + 4 Meta Ads 48h = 9 (zero double-counting).');
     }
 }

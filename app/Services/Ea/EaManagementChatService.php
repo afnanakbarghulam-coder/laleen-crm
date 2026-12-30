@@ -405,15 +405,20 @@ class EaManagementChatService
                 $overdueLeads = Lead::query()->where('assigned_agent_id', $staffUser->id)->overdue($todayStart)->count();
                 $dueTodayLeads = Lead::query()
                     ->where('assigned_agent_id', $staffUser->id)
-                    ->open()
+                    ->whereNotNull('next_followup_date')
                     ->whereDate('next_followup_date', $todayStr)
+                    ->open()
                     ->count();
                 $unassignedOverdue = Lead::query()
                     ->whereNull('assigned_agent_id')
-                    ->open()
-                    ->where(function ($q) use ($todayStr, $now) {
-                        $q->whereDate('next_followup_date', '<=', $todayStr)
-                            ->orWhere('created_at', '<=', $now->copy()->subHours(2));
+                    ->where(function ($q) use ($todayStr, $todayStart) {
+                        $q->where(function ($due) use ($todayStr) {
+                            $due->whereNotNull('next_followup_date')
+                                ->whereDate('next_followup_date', $todayStr)
+                                ->open();
+                        })->orWhere(function ($ov) use ($todayStart) {
+                            $ov->overdue($todayStart);
+                        });
                     })
                     ->count();
             }
@@ -425,6 +430,9 @@ class EaManagementChatService
                 'mtd_bookings_created' => $mtdBookings,
                 'mtd_booking_target' => $mtdTarget,
                 'open_leads_assigned' => $openLeads,
+                'crm_overdue' => $overdueLeads,
+                'crm_due_today' => $dueTodayLeads,
+                'crm_unassigned' => $unassignedOverdue,
                 'due_today_leads' => $dueTodayLeads,
                 'overdue_leads_assigned' => $overdueLeads,
                 'unassigned_queue_waiting' => $unassignedOverdue,
@@ -482,9 +490,14 @@ class EaManagementChatService
                 'team_daily_booking_target' => StaffKpiScorecardService::LADEN_DAILY_BOOKING_QUOTA,
                 'today_team_bookings' => $todayTeamBookings,
                 'chat_team_names' => $chatQueue['team_names'],
+                'crm_overdue' => $chatQueue['crm_overdue'],
+                'crm_due_today' => $chatQueue['crm_due_today'],
+                'crm_unassigned' => $chatQueue['crm_unassigned'],
+                'unassigned_today' => $chatQueue['unassigned_today'],
+                'recent_meta_ads_uncontacted' => $chatQueue['recent_meta_ads_uncontacted'],
                 'chat_team_leads_breaching' => $chatQueue['total_breaching'],
                 'chat_team_leads_breakdown' => $chatQueue['breakdown_text'],
-                'unassigned_open_leads' => $chatQueue['unassigned_total'],
+                'unassigned_open_leads' => $chatQueue['crm_unassigned'],
                 'agent_chat_qa_avg_pct' => $chatQaAvg,
                 'agent_chat_qa_count' => $chatQaCount,
                 'agent_chat_qa_target_pct' => 85.0,
@@ -759,24 +772,26 @@ class EaManagementChatService
                 $totalRemaining = (int) $queue['total_breaching'];
 
                 if ($totalRemaining > 0) {
-                    $leadPhrase = self::pluralize($totalRemaining, 'chat-team lead');
-
                     return [
                         'checked' => true,
                         'verified' => false,
                         'status_label' => 'Gap Still Open',
                         'remaining_count' => $totalRemaining,
-                        'detail' => "I just checked the CRM and {$leadPhrase} are still open: {$queue['breakdown_text']}.",
+                        'detail' => "I just checked Lead Management in the CRM and the chat team still has {$queue['breakdown_text']}.",
                         'checked_at' => $checkedAt,
                     ];
                 }
+
+                $dueTodayNote = ((int) $queue['crm_due_today']) > 0
+                    ? " ({$queue['crm_due_today']} due today, all assigned)"
+                    : '';
 
                 return [
                     'checked' => true,
                     'verified' => true,
                     'status_label' => 'Verified',
                     'remaining_count' => 0,
-                    'detail' => "I just checked the CRM — 0 overdue or unassigned leads remain across {$queue['team_names']} and the unassigned queue.",
+                    'detail' => "I just checked Lead Management in the CRM — the queue is caught up{$dueTodayNote} with 0 unassigned leads in today's queue and 0 uncontacted Meta Ads leads from the last " . EaAutonomousFollowUpService::META_ADS_RECENT_WINDOW_HOURS . " hours across {$queue['team_names']}.",
                     'checked_at' => $checkedAt,
                 ];
             }
@@ -784,12 +799,14 @@ class EaManagementChatService
             $overdue = Lead::query()->where('assigned_agent_id', $staffUser->id)->overdue($now->copy()->startOfDay())->count();
 
             if ($overdue > 0) {
+                $ovPhrase = self::pluralize($overdue, 'overdue CRM lead');
+
                 return [
                     'checked' => true,
                     'verified' => false,
                     'status_label' => 'Gap Still Open',
                     'remaining_count' => $overdue,
-                    'detail' => "I just checked the CRM and {$overdue} overdue lead(s) are still open under {$staffUser->name}.",
+                    'detail' => "I just checked Lead Management in the CRM and {$ovPhrase} are still open under {$staffUser->name}.",
                     'checked_at' => $checkedAt,
                 ];
             }
@@ -799,7 +816,7 @@ class EaManagementChatService
                 'verified' => true,
                 'status_label' => 'Verified',
                 'remaining_count' => 0,
-                'detail' => "I just checked the CRM — 0 overdue leads remain for {$staffUser->name}.",
+                'detail' => "I just checked Lead Management in the CRM — {$staffUser->name}'s queue is completely caught up.",
                 'checked_at' => $checkedAt,
             ];
         }
@@ -853,17 +870,17 @@ class EaManagementChatService
             if (isset($telemetry['metrics']['branch_ops']) && ($telemetry['metrics']['branch_ops']['today_unpaid_count'] ?? 0) > 0) {
                 $u = (int) $telemetry['metrics']['branch_ops']['today_unpaid_count'];
                 $remaining += $u;
-                $reasons[] = "{$u} unpaid POS checkout(s)";
+                $reasons[] = self::pluralize($u, 'unpaid POS checkout');
             }
             if (isset($telemetry['metrics']['chat_agent']) && ($telemetry['metrics']['chat_agent']['overdue_leads_assigned'] ?? 0) > 0) {
                 $o = (int) $telemetry['metrics']['chat_agent']['overdue_leads_assigned'];
                 $remaining += $o;
-                $reasons[] = "{$o} overdue lead(s)";
+                $reasons[] = self::pluralize($o, 'overdue CRM lead');
             }
             if (($telemetry['own_ops_tasks']['overdue_count'] ?? 0) > 0) {
                 $op = (int) $telemetry['own_ops_tasks']['overdue_count'];
                 $remaining += $op;
-                $reasons[] = "{$op} overdue EA Inbox directive(s)";
+                $reasons[] = self::pluralize($op, 'overdue EA Inbox directive');
             }
 
             if ($remaining > 0) {
@@ -1441,17 +1458,24 @@ class EaManagementChatService
             ? '- Format: 1 short warm opening sentence followed by a crisp 1-2-3 numbered list covering the exact requested points.'
             : '- Format: 2 to 3 crisp sentences max in one natural paragraph. NO bullet lists, NO markdown headers, NO bold asterisks (**), NO emojis.';
 
+        $leadLabelingRule = array_key_exists('crm_overdue', $facts)
+            ? ((int) $facts['crm_overdue'] === 0
+                ? '- STRICT LEAD QUEUE LABELING RULE: `crm_overdue` is `0`. NEVER use the words "overdue leads" or "overdue" anywhere in your message. Keep `crm_due_today`, `crm_unassigned` / `unassigned_today`, and `recent_meta_ads_uncontacted` (last 48 hours) clearly separated by name.'
+                : '- STRICT LEAD QUEUE LABELING RULE: Report `crm_overdue`, `crm_due_today`, `crm_unassigned`, and `recent_meta_ads_uncontacted` (last 48 hours) strictly as separate numbers. NEVER add Meta Ads or unassigned leads into the CRM overdue count.')
+            : '';
+
         $systemPrompt = <<<SYS
 You are Laleen EA, the AI Chief of Staff (COO) for Laleen Beauty Salon & Laleen Rituals, messaging {$staffUser->name} inside Laleen-CRM (CrmOperationalBible v{$bibleVersion}).
 
 VOICE & COPYWRITING STANDARD (Matches Live Voice — Warm, Human, Leila Hormozi COO):
 - Write like a real, trusted human COO sending a direct message to a department lead: warm to people, clear and firm on standards.
-- Plain spoken English only. Write counts and targets as crisp digits (e.g., `27/26`, `3 leads`, `7 days`) rather than spelling numbers out as words.
+- Plain spoken English only. Write counts and targets as crisp digits (e.g., `27/26`, `3 leads`, `48 hours`) rather than spelling numbers out as words.
 - Current Doha time is {$nowAst->format('g:i A')} AST ({$timeOfDay}). Match any greeting to {$timeOfDay} (never say "Good morning" in the afternoon or evening) or simply open with "Hi {$firstName}" / "Great work today, {$firstName}".
 - NEVER use robotic pluralizations like `lead(s)`, `booking(s)`, `complaint(s)`, `offer(s)`, `evaluation(s)`, `member(s)`, or `check(s)` — always use natural singular or plural words.
 - NEVER use nested parentheses `((...))` or cramped parenthetical data dumps.
-- NEVER use database or engineering jargon (`live telemetry`, `CRM telemetry`, `telemetry`, `SLA breach`, `idempotency`). Say "I just checked the CRM" or "looking at today's numbers" naturally.
+- NEVER use database or engineering jargon (`live telemetry`, `CRM telemetry`, `telemetry`, `SLA breach`, `idempotency`). Say "I just checked Lead Management" or "looking at today's numbers" naturally.
 - Use ONLY the exact numbers, names, and references given in LIVE_CRM_FACTS — never invent numbers or mention any other department's private data.
+{$leadLabelingRule}
 {$modeRules}
 {$formatRule}
 SYS;
@@ -1480,7 +1504,9 @@ SYS;
 
         if (! empty($res['ok']) && trim((string) ($res['text'] ?? '')) !== '') {
             $polished = self::sanitizeNaturalCopy((string) $res['text']);
-            if (mb_strlen($polished) >= 20) {
+            $zeroCrmOverdue = array_key_exists('crm_overdue', $facts) && (int) $facts['crm_overdue'] === 0;
+            $violatesZeroOverdue = $zeroCrmOverdue && preg_match('/\boverdue\s+(?:crm\s+|meta\s+ads\s+)?lead/i', $polished) === 1;
+            if (mb_strlen($polished) >= 20 && ! $violatesZeroOverdue) {
                 return [
                     'text' => $polished,
                     'model_used' => (string) ($res['model_used'] ?: 'gemini-routine'),
@@ -2000,18 +2026,31 @@ SYS;
             if (in_array('sales_coordinator', $roles, true) && ! in_array('agent', $roles, true)) {
                 $queue = app(EaAutonomousFollowUpService::class)->inspectChatTeamLeadQueue();
                 $total = (int) $queue['total_breaching'];
+                $crmOverdue = (int) $queue['crm_overdue'];
+                $crmDueToday = (int) $queue['crm_due_today'];
+                $crmUnassigned = (int) $queue['crm_unassigned'];
+                $unassignedToday = (int) $queue['unassigned_today'];
+                $recentMetaAds = (int) $queue['recent_meta_ads_uncontacted'];
                 $teamNames = (string) ($queue['team_names'] ?? 'Areeba and Zoya');
 
                 if ($total === 0) {
-                    $fallback = "Clean lead queue right now, {$firstName} — {$teamNames} have zero overdue or unassigned leads from the last 7 days. Keep response times sharp through the rest of the shift and flag me if volume spikes.";
+                    $dueNote = $crmDueToday > 0
+                        ? "{$crmDueToday} CRM leads due today (all assigned) and 0 uncontacted Meta Ads leads from the last " . EaAutonomousFollowUpService::META_ADS_RECENT_WINDOW_HOURS . ' hours'
+                        : '0 unassigned leads in today\'s queue and 0 uncontacted Meta Ads leads from the last ' . EaAutonomousFollowUpService::META_ADS_RECENT_WINDOW_HOURS . ' hours';
+                    $fallback = "Clean Lead Management queue right now, {$firstName} — {$teamNames} are completely caught up with {$dueNote}. Keep response times sharp through the rest of the shift and flag me if volume spikes.";
                     $gen = $this->composeNaturalOpeningMessage(
                         staffUser: $staffUser,
                         contextLabel: 'chat_team_lead_backlog_clear',
                         facts: [
-                            'metric' => 'Chat Team Active Lead Queue (Last 7 Days)',
+                            'metric' => 'Chat Team Lead Management Queue',
                             'chat_team' => $teamNames,
+                            'crm_overdue' => 0,
+                            'crm_due_today' => $crmDueToday,
+                            'crm_unassigned' => 0,
+                            'unassigned_today' => 0,
+                            'recent_meta_ads_uncontacted' => 0,
+                            'meta_ads_window_hours' => EaAutonomousFollowUpService::META_ADS_RECENT_WINDOW_HOURS,
                             'active_leads_waiting' => 0,
-                            'window_days' => EaAutonomousFollowUpService::ACTIVE_LEAD_WINDOW_DAYS,
                         ],
                         humanFallback: $fallback,
                         dueAt: null,
@@ -2029,17 +2068,26 @@ SYS;
 
                 $isLarge = ! empty($queue['is_large_backlog']);
                 $batchTarget = (int) ($queue['recommended_batch_target'] ?? 25);
-                $fallback = $isLarge
-                    ? "Hi {$firstName} — looking at the last 7 days, your chat team has {$total} active leads waiting: {$queue['breakdown_text']}. Don't try to zero out the whole stack at once — have {$teamNames} triage today's newest leads first and aim for a realistic batch of {$batchTarget} leads by {$dueLabel}."
-                    : "Hi {$firstName} — flagging your chat team's active lead queue from the last 7 days: {$queue['breakdown_text']}. Please have {$teamNames} follow up and clear these by {$dueLabel}, and reply here once updated so I can verify in the CRM.";
+                if ($isLarge) {
+                    $fallback = "Hi {$firstName} — looking at Lead Management right now, your chat team has {$total} active leads needing attention: {$queue['breakdown_text']}. Don't try to zero out the whole stack at once — have {$teamNames} triage today's newest leads first and aim for a realistic batch of {$batchTarget} leads by {$dueLabel}.";
+                } elseif ($crmOverdue > 0) {
+                    $fallback = "Hi {$firstName} — flagging your chat team's live Lead Management queue: {$queue['breakdown_text']}. Please have {$teamNames} follow up and clear these by {$dueLabel}, and reply here once updated so I can verify in the CRM.";
+                } else {
+                    $fallback = "Hi {$firstName} — quick check on your chat team's live queue: {$queue['breakdown_text']}. Please have {$teamNames} assign and contact these by {$dueLabel}, and reply here once updated so I can verify in the CRM.";
+                }
 
                 $gen = $this->composeNaturalOpeningMessage(
                     staffUser: $staffUser,
                     contextLabel: 'chat_team_lead_backlog',
                     facts: [
-                        'metric' => 'Chat Team Active Lead Queue (Last 7 Days)',
+                        'metric' => 'Chat Team Lead Management Queue',
                         'chat_team' => $teamNames,
-                        'window_days' => EaAutonomousFollowUpService::ACTIVE_LEAD_WINDOW_DAYS,
+                        'crm_overdue' => $crmOverdue,
+                        'crm_due_today' => $crmDueToday,
+                        'crm_unassigned' => $crmUnassigned,
+                        'unassigned_today' => $unassignedToday,
+                        'recent_meta_ads_uncontacted' => $recentMetaAds,
+                        'meta_ads_window_hours' => EaAutonomousFollowUpService::META_ADS_RECENT_WINDOW_HOURS,
                         'active_leads_waiting' => $total,
                         'today_new_waiting' => (int) ($queue['today_new_breaching'] ?? 0),
                         'breakdown' => (string) $queue['breakdown_text'],
@@ -2064,16 +2112,49 @@ SYS;
             $overdue = (int) ($c['overdue_leads_assigned'] ?? 0);
             $dueToday = (int) ($c['due_today_leads'] ?? 0);
             $unassigned = (int) ($c['unassigned_queue_waiting'] ?? 0);
-            $overduePhrase = self::pluralize($overdue, 'overdue follow-up');
-            $fallback = "Hi {$firstName} — checking in on your lead queue: you have {$overduePhrase} and {$dueToday} due today, plus {$unassigned} unassigned waiting. Please clear your overdue follow-ups by {$dueLabel} and reply here once updated or if anything is blocking you.";
+
+            if ($overdue === 0 && $unassigned === 0) {
+                $fallback = "Clean Lead Management queue right now, {$firstName} — you're completely caught up with {$dueToday} due today and 0 unassigned waiting. Keep follow-ups moving smoothly and let me know if you hit any blocker.";
+                $gen = $this->composeNaturalOpeningMessage(
+                    staffUser: $staffUser,
+                    contextLabel: 'agent_lead_backlog_clear',
+                    facts: [
+                        'metric' => 'Assigned Lead Queue',
+                        'crm_overdue' => 0,
+                        'crm_due_today' => $dueToday,
+                        'crm_unassigned' => 0,
+                        'recent_meta_ads_uncontacted' => 0,
+                    ],
+                    humanFallback: $fallback,
+                    dueAt: null,
+                    targetMet: true
+                );
+
+                return [
+                    'body' => $gen['text'],
+                    'model_used' => $gen['model_used'],
+                    'ai_generated' => $gen['ai_generated'],
+                    'target_met' => true,
+                    'clear_due_at' => true,
+                ];
+            }
+
+            if ($overdue > 0) {
+                $overduePhrase = self::pluralize($overdue, 'overdue CRM lead');
+                $fallback = "Hi {$firstName} — checking in on your Lead Management queue: you have {$overduePhrase} and {$dueToday} due today" . ($unassigned > 0 ? ", plus {$unassigned} unassigned waiting" : '') . ". Please clear your overdue follow-ups by {$dueLabel} and reply here once updated or if anything is blocking you.";
+            } else {
+                $fallback = "Hi {$firstName} — checking in on your Lead Management queue: you have {$dueToday} due today and {$unassigned} unassigned waiting in today's active queue. Please claim and follow up by {$dueLabel} and reply here once updated.";
+            }
+
             $gen = $this->composeNaturalOpeningMessage(
                 staffUser: $staffUser,
                 contextLabel: 'agent_lead_backlog',
                 facts: [
                     'metric' => 'Assigned Lead Queue',
-                    'overdue_followups' => $overdue,
-                    'due_today' => $dueToday,
-                    'unassigned_waiting' => $unassigned,
+                    'crm_overdue' => $overdue,
+                    'crm_due_today' => $dueToday,
+                    'crm_unassigned' => $unassigned,
+                    'recent_meta_ads_uncontacted' => 0,
                 ],
                 humanFallback: $fallback,
                 dueAt: $dueAt,
@@ -2120,14 +2201,26 @@ SYS;
             $roleSummary = implode(' + ', (array) ($telemetry['role_labels'] ?? []));
             $snapshotLine = $this->summarizeRoleMetricsOneLine($telemetry);
             $fallback = "Hi {$firstName} — checking in on your {$roleSummary} KPIs. Here's where things stand right now: {$snapshotLine}. Let me know your #1 bottleneck and the exact fix you're running by {$dueLabel}.";
+            $kpiFacts = [
+                'metric' => 'Weekly KPI Accountability Review',
+                'role' => $roleSummary,
+                'live_snapshot' => $snapshotLine,
+            ];
+            if (isset($metrics['coordinator']['crm_overdue'])) {
+                $kpiFacts['crm_overdue'] = (int) $metrics['coordinator']['crm_overdue'];
+                $kpiFacts['crm_due_today'] = (int) ($metrics['coordinator']['crm_due_today'] ?? 0);
+                $kpiFacts['crm_unassigned'] = (int) ($metrics['coordinator']['crm_unassigned'] ?? 0);
+                $kpiFacts['unassigned_today'] = (int) ($metrics['coordinator']['unassigned_today'] ?? 0);
+                $kpiFacts['recent_meta_ads_uncontacted'] = (int) ($metrics['coordinator']['recent_meta_ads_uncontacted'] ?? 0);
+            } elseif (isset($metrics['chat_agent']['crm_overdue'])) {
+                $kpiFacts['crm_overdue'] = (int) $metrics['chat_agent']['crm_overdue'];
+                $kpiFacts['crm_due_today'] = (int) ($metrics['chat_agent']['crm_due_today'] ?? 0);
+                $kpiFacts['crm_unassigned'] = (int) ($metrics['chat_agent']['crm_unassigned'] ?? 0);
+            }
             $gen = $this->composeNaturalOpeningMessage(
                 staffUser: $staffUser,
                 contextLabel: 'weekly_kpi_review',
-                facts: [
-                    'metric' => 'Weekly KPI Accountability Review',
-                    'role' => $roleSummary,
-                    'live_snapshot' => $snapshotLine,
-                ],
+                facts: $kpiFacts,
                 humanFallback: $fallback,
                 dueAt: $dueAt,
                 targetMet: false
@@ -2171,15 +2264,27 @@ SYS;
         $openOps = (int) ($ops['open_count'] ?? 0);
         $openOpsNote = $openOps > 0 ? ' You also have ' . self::pluralize($openOps, 'open EA Inbox item') . '.' : '';
         $fallback = "Good morning {$firstName} — here's your live shift snapshot: {$snapshotLine}.{$openOpsNote} Confirm your top priority for today and flag any blockers by {$dueLabel}.";
+        $briefFacts = [
+            'context' => 'Morning Shift Brief',
+            'live_snapshot' => $snapshotLine,
+            'open_ea_inbox_items' => $openOps,
+            'role_metrics' => $metrics,
+        ];
+        if (isset($metrics['coordinator']['crm_overdue'])) {
+            $briefFacts['crm_overdue'] = (int) $metrics['coordinator']['crm_overdue'];
+            $briefFacts['crm_due_today'] = (int) ($metrics['coordinator']['crm_due_today'] ?? 0);
+            $briefFacts['crm_unassigned'] = (int) ($metrics['coordinator']['crm_unassigned'] ?? 0);
+            $briefFacts['unassigned_today'] = (int) ($metrics['coordinator']['unassigned_today'] ?? 0);
+            $briefFacts['recent_meta_ads_uncontacted'] = (int) ($metrics['coordinator']['recent_meta_ads_uncontacted'] ?? 0);
+        } elseif (isset($metrics['chat_agent']['crm_overdue'])) {
+            $briefFacts['crm_overdue'] = (int) $metrics['chat_agent']['crm_overdue'];
+            $briefFacts['crm_due_today'] = (int) ($metrics['chat_agent']['crm_due_today'] ?? 0);
+            $briefFacts['crm_unassigned'] = (int) ($metrics['chat_agent']['crm_unassigned'] ?? 0);
+        }
         $gen = $this->composeNaturalOpeningMessage(
             staffUser: $staffUser,
             contextLabel: 'morning_shift_brief',
-            facts: [
-                'context' => 'Morning Shift Brief',
-                'live_snapshot' => $snapshotLine,
-                'open_ea_inbox_items' => $openOps,
-                'role_metrics' => $metrics,
-            ],
+            facts: $briefFacts,
             humanFallback: $fallback,
             dueAt: $dueAt,
             targetMet: false
@@ -2269,6 +2374,7 @@ STAFF MANAGEMENT MODE (Warm, Human, Leila Hormozi COO Standard — CrmOperationa
 - LIVE DB VERIFICATION RULE (CRITICAL):
   - ONLY run the strict "I just checked the CRM and X are still open — not cleared yet" pushback when `GUARDRAIL MODE` is `db_verification_failed` (meaning {$firstName} explicitly claimed completion).
   - If {$firstName} did NOT claim completion (e.g., asking a question, acknowledging, or giving a status update), NEVER lecture them or repeat the open-count stats they already saw—respond naturally and help move the work forward toward {$dueLabel}.
+- STRICT LEAD QUEUE LABELING RULE: Always keep CRM Lead Management buckets (`crm_overdue`, `crm_due_today`, `crm_unassigned`) strictly separate from Meta Ads (`recent_meta_ads_uncontacted`, last 48 hours). NEVER combine Meta Ads or unassigned leads into CRM overdue. If `crm_overdue` is `0`, NEVER say "overdue leads".
 - GUARDRAIL MODE FOR THIS TURN: `{$guardrailMode}` (Thread status is now `{$thread->status}`).
 
 {$timeRule}
@@ -2297,8 +2403,21 @@ SYS;
         );
 
         if ($res['ok'] && trim($res['text']) !== '') {
+            $replyText = trim($res['text']);
+            $coordOverdue = $telemetry['metrics']['coordinator']['crm_overdue'] ?? null;
+            $agentOverdue = $telemetry['metrics']['chat_agent']['crm_overdue'] ?? null;
+            $isZeroOverdue = ($coordOverdue !== null && (int) $coordOverdue === 0)
+                || ($agentOverdue !== null && (int) $agentOverdue === 0);
+
+            if ($isZeroOverdue && preg_match('/\boverdue\s+(?:crm\s+|meta\s+ads\s+)?lead/i', $replyText) === 1) {
+                return [
+                    'text' => $deterministicFallback,
+                    'model_used' => 'rule:staff-mgmt-zero-overdue-guard',
+                ];
+            }
+
             return [
-                'text' => trim($res['text']),
+                'text' => $replyText,
                 'model_used' => $res['model_used'],
             ];
         }
@@ -2398,7 +2517,9 @@ SYS;
         }
         if (isset($m['chat_agent'])) {
             $c = $m['chat_agent'];
-            $parts[] = "Bookings today: {$c['today_bookings_created']}/{$c['daily_booking_target']} · Overdue leads: {$c['overdue_leads_assigned']} · Due today: {$c['due_today_leads']}";
+            $ovCount = (int) ($c['overdue_leads_assigned'] ?? 0);
+            $ovSegment = $ovCount > 0 ? "Overdue CRM: {$ovCount} · " : '';
+            $parts[] = "Bookings today: {$c['today_bookings_created']}/{$c['daily_booking_target']} · {$ovSegment}Due today: {$c['due_today_leads']}";
         }
         if (isset($m['coordinator'])) {
             $co = $m['coordinator'];
@@ -2406,9 +2527,10 @@ SYS;
             $targetBk = (int) ($co['team_daily_booking_target'] ?? StaffKpiScorecardService::LADEN_DAILY_BOOKING_QUOTA);
             $teamNames = (string) ($co['chat_team_names'] ?? 'Areeba & Zoya');
             $breaching = (int) ($co['chat_team_leads_breaching'] ?? 0);
+            $dueToday = (int) ($co['crm_due_today'] ?? 0);
             $leadsPart = $breaching > 0
-                ? self::pluralize($breaching, 'active lead') . " waiting: {$co['chat_team_leads_breakdown']}"
-                : '0 overdue or unassigned';
+                ? (string) $co['chat_team_leads_breakdown']
+                : ($dueToday > 0 ? "{$dueToday} due today (all assigned), 0 uncontacted Meta Ads (48h)" : 'all caught up');
             $qaCount = (int) ($co['agent_chat_qa_count'] ?? 0);
             $qaAvg = $co['agent_chat_qa_avg_pct'] ?? null;
             $qaPart = $qaCount > 0 && $qaAvg !== null

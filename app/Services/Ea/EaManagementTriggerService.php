@@ -194,12 +194,17 @@ class EaManagementTriggerService
         // ---------------------------------------------------------------------
         // 2. STRICT CHAIN OF COMMAND — Chat Team Lead Backlog routed to Laden Khan
         //    Delegates to `EaAutonomousFollowUpService::inspectChatTeamLeadQueue()`
-        //    so Midday SLA Audit shares the exact 7-day active pipeline scope,
-        //    realistic large-backlog triage (50+ leads), and Gemini natural openings.
+        //    so Midday SLA Audit matches Lead Management (`/leads`) 1:1 with
+        //    Meta Ads (last 48h) cleanly separated.
         // ---------------------------------------------------------------------
         if (Schema::hasTable('leads')) {
             $queue = app(EaAutonomousFollowUpService::class)->inspectChatTeamLeadQueue($now);
             $totalTeamBreaching = (int) ($queue['total_breaching'] ?? 0);
+            $crmOverdue = (int) ($queue['crm_overdue'] ?? 0);
+            $crmDueToday = (int) ($queue['crm_due_today'] ?? 0);
+            $crmUnassigned = (int) ($queue['crm_unassigned'] ?? 0);
+            $unassignedToday = (int) ($queue['unassigned_today'] ?? 0);
+            $recentMetaAds = (int) ($queue['recent_meta_ads_uncontacted'] ?? 0);
             $ladenUser = $this->chainOfCommand->resolveSalesCoordinator($now);
 
             if ($totalTeamBreaching > 0 && $ladenUser) {
@@ -217,17 +222,26 @@ class EaManagementTriggerService
                     $batchTarget = (int) ($queue['recommended_batch_target'] ?? 25);
                     $leadPhrase = EaManagementChatService::pluralize($totalTeamBreaching, 'active lead');
 
-                    $humanFallback = $isLarge
-                        ? "Hi {$ladenFirst} — looking at the last " . EaAutonomousFollowUpService::ACTIVE_LEAD_WINDOW_DAYS . " days, your chat team has {$leadPhrase} waiting: {$queue['breakdown_text']}. Don't try to zero everything out at once — have {$teamNames} triage today's newest incoming leads first and commit to a realistic first batch of {$batchTarget} leads by {$dueLabel}."
-                        : "Hi {$ladenFirst} — flagging your chat team's active lead queue from the last " . EaAutonomousFollowUpService::ACTIVE_LEAD_WINDOW_DAYS . " days: {$queue['breakdown_text']}. Please have {$teamNames} follow up and clear these by {$dueLabel}, and reply here once updated so I can verify in the CRM.";
+                    if ($isLarge) {
+                        $humanFallback = "Hi {$ladenFirst} — looking at Lead Management right now, your chat team has {$leadPhrase} needing attention: {$queue['breakdown_text']}. Don't try to zero everything out at once — have {$teamNames} triage today's newest incoming leads first and commit to a realistic first batch of {$batchTarget} leads by {$dueLabel}.";
+                    } elseif ($crmOverdue > 0) {
+                        $humanFallback = "Hi {$ladenFirst} — flagging your chat team's live Lead Management queue: {$queue['breakdown_text']}. Please have {$teamNames} follow up and clear these by {$dueLabel}, and reply here once updated so I can verify in the CRM.";
+                    } else {
+                        $humanFallback = "Hi {$ladenFirst} — quick check on your chat team's live queue: {$queue['breakdown_text']}. Please have {$teamNames} assign and contact these by {$dueLabel}, and reply here once updated so I can verify in the CRM.";
+                    }
 
                     $composed = $this->chatService->composeNaturalOpeningMessage(
                         staffUser: $ladenUser,
                         contextLabel: 'midday_chat_team_lead_backlog',
                         facts: [
-                            'metric' => 'Chat Team Active Lead Queue (Last ' . EaAutonomousFollowUpService::ACTIVE_LEAD_WINDOW_DAYS . ' Days)',
+                            'metric' => 'Chat Team Lead Management Queue',
                             'chat_team' => $teamNames,
-                            'window_days' => EaAutonomousFollowUpService::ACTIVE_LEAD_WINDOW_DAYS,
+                            'crm_overdue' => $crmOverdue,
+                            'crm_due_today' => $crmDueToday,
+                            'crm_unassigned' => $crmUnassigned,
+                            'unassigned_today' => $unassignedToday,
+                            'recent_meta_ads_uncontacted' => $recentMetaAds,
+                            'meta_ads_window_hours' => EaAutonomousFollowUpService::META_ADS_RECENT_WINDOW_HOURS,
                             'active_leads_waiting' => $totalTeamBreaching,
                             'today_new_waiting' => (int) ($queue['today_new_breaching'] ?? 0),
                             'breakdown' => (string) $queue['breakdown_text'],
@@ -240,7 +254,7 @@ class EaManagementTriggerService
                     );
 
                     $telemetry = $this->chatService->buildRoleScopedTelemetry($ladenUser, $now);
-                    $title = "Chat Team Lead Backlog — {$totalTeamBreaching} Active (" . implode(', ', (array) $queue['short_tags']) . ')';
+                    $title = "Chat Team Lead Queue — {$totalTeamBreaching} Active (" . implode(', ', (array) $queue['short_tags']) . ')';
 
                     $thread = $this->createProactiveThread(
                         staffUser: $ladenUser,
