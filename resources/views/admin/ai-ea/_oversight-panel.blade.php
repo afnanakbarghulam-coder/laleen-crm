@@ -1074,11 +1074,13 @@
         }
         .ov-split.is-mobile-detail .ov-detail {
             display: flex;
+            flex-direction: column;
             width: 100%;
-            min-height: calc(100dvh - 196px);
-            max-height: calc(100dvh - 148px);
+            height: auto !important;
+            min-height: 0 !important;
+            max-height: none !important;
             border-radius: 14px;
-            overflow: hidden;
+            overflow: visible !important;
         }
         .ov-rail-pills {
             width: 100%;
@@ -1150,73 +1152,85 @@
             gap: 8px;
         }
         .ov-messages {
-            flex: 1 1 auto;
-            min-height: 240px;
-            padding: 14px 12px;
+            flex: 0 1 auto;
+            min-height: 300px;
+            max-height: 55dvh;
+            overflow-y: auto !important;
+            overflow-x: hidden !important;
+            -webkit-overflow-scrolling: touch;
+            touch-action: pan-y;
+            overscroll-behavior-y: contain;
+            padding: 14px 12px 18px;
         }
         .ov-composer {
-            position: sticky;
-            bottom: 0;
-            padding: 10px 12px calc(12px + env(safe-area-inset-bottom, 0px));
+            position: relative;
+            bottom: auto;
+            padding: 10px 12px calc(1.5rem + env(safe-area-inset-bottom, 0px)) !important;
+            border-radius: 0 0 14px 14px;
         }
         .ov-composer .d-flex {
             flex-direction: column !important;
             align-items: stretch !important;
-            gap: 8px !important;
+            gap: 7px !important;
         }
         .ov-composer textarea.ea-p2-input {
             width: 100% !important;
-            min-height: 60px !important;
-            padding: 10px 12px !important;
+            min-height: 48px !important;
+            padding: 9px 12px !important;
             font-size: 16px !important;
-            line-height: 1.4 !important;
+            line-height: 1.38 !important;
         }
         .ov-composer .ea-p2-btn-primary {
             width: 100%;
             justify-content: center;
-            min-height: 44px;
+            min-height: 42px;
         }
         .ov-msg {
             max-width: 88%;
         }
 
-        /* Simulator (Test Mode) Mobile Stack */
+        /* Simulator (Test Mode) Compact Mobile Controls & Unblocked Scrollable Chat */
         .ov-sim-bar {
             flex-direction: column;
             align-items: stretch;
-            gap: 8px;
-            padding: 10px 12px;
+            gap: 6px;
+            padding: 8px 10px;
+            margin-bottom: 8px;
         }
         .ov-sim-bar-left {
             width: 100%;
             flex-direction: column;
             align-items: stretch;
-            gap: 8px;
+            gap: 6px;
+        }
+        .ov-sim-tag {
+            align-self: flex-start;
         }
         .ov-sim-launch-form {
             width: 100%;
             flex-direction: column;
             align-items: stretch;
-            gap: 8px;
+            gap: 6px;
         }
         .ov-sim-select.is-staff,
         .ov-sim-select.is-scenario {
             width: 100% !important;
             max-width: 100% !important;
-            height: 42px !important;
-            line-height: 40px !important;
+            height: 38px !important;
+            line-height: 36px !important;
             font-size: 16px !important;
         }
         .ov-sim-launch-btn {
             width: 100%;
             justify-content: center;
-            height: 42px;
-            font-size: 0.84rem;
+            height: 38px;
+            font-size: 0.82rem;
         }
         .ov-sim-bar-right {
             width: 100%;
             display: flex;
-            gap: 8px;
+            align-items: center;
+            gap: 6px;
         }
         .ov-sim-bar-right form {
             flex: 1 1 0%;
@@ -1224,20 +1238,40 @@
         .ov-sim-bar-right button {
             width: 100%;
             justify-content: center;
-            height: 40px !important;
+            height: 36px !important;
+            min-height: 36px !important;
+            padding: 0 10px !important;
+            font-size: 0.74rem;
         }
         .ov-sim-shell {
-            height: calc(100dvh - 220px);
-            min-height: 460px;
-            max-height: 700px;
+            height: auto !important;
+            min-height: 0 !important;
+            max-height: none !important;
+            overflow: visible !important;
         }
-        .ov-sim-shell .ov-messages {
-            padding: 14px 12px;
+        .ov-sim-shell > .ov-detail {
+            height: auto !important;
+            min-height: 0 !important;
+            overflow: visible !important;
+            border-radius: 14px;
+        }
+        .ov-sim-shell .ov-messages,
+        #ovSimMessages {
+            flex: 0 1 auto;
+            min-height: 360px !important;
+            max-height: 58dvh !important;
+            overflow-y: auto !important;
+            overflow-x: hidden !important;
+            -webkit-overflow-scrolling: touch;
+            touch-action: pan-y;
+            overscroll-behavior-y: contain;
+            padding: 14px 12px 18px;
         }
         .ov-sim-head {
             flex-wrap: wrap;
-            padding: 10px 12px;
-            gap: 8px;
+            padding: 9px 12px;
+            gap: 6px;
+            border-radius: 14px 14px 0 0;
         }
         .ov-sim-head-right {
             width: 100%;
@@ -1246,8 +1280,8 @@
             gap: 6px;
         }
         .ov-sim-copy-btn {
-            min-height: 36px;
-            padding: 5px 12px;
+            min-height: 34px;
+            padding: 4px 11px;
             font-size: 0.74rem;
         }
         .ov-quick-chips {
@@ -1261,21 +1295,17 @@
             touch-action: pan-x;
             scrollbar-width: none;
             padding: 0 1rem 4px 0;
+            margin-bottom: 6px;
         }
         .ov-quick-chips::-webkit-scrollbar {
             display: none;
         }
-        .ov-quick-chips .ov-qchip {
+        .ov-quick-chips .ov-qchip,
+        .ov-qchip {
             flex: 0 0 auto;
             white-space: nowrap;
-        }
-            display: none;
-        }
-        .ov-qchip {
-            flex-shrink: 0;
-            white-space: nowrap;
-            min-height: 36px;
-            padding: 5px 12px;
+            min-height: 34px;
+            padding: 4px 11px;
         }
     }
 </style>
@@ -1936,9 +1966,16 @@
         });
     }
 
+    const scrollChatToBottom = (el) => {
+        if (!el) return;
+        el.scrollTop = el.scrollHeight;
+        window.requestAnimationFrame(() => {
+            el.scrollTop = el.scrollHeight;
+        });
+    };
+
     ['ovLiveMessages', 'ovSimMessages'].forEach((id) => {
-        const el = document.getElementById(id);
-        if (el) el.scrollTop = el.scrollHeight;
+        scrollChatToBottom(document.getElementById(id));
     });
 
     const simInput = document.getElementById('ovSimReplyInput');
@@ -2055,7 +2092,7 @@
             wrap.appendChild(bubble);
             wrap.appendChild(meta);
             (simMsgsInner || simMsgs).appendChild(wrap);
-            simMsgs.scrollTop = simMsgs.scrollHeight;
+            scrollChatToBottom(simMsgs);
             syncSimCopyState();
         };
 

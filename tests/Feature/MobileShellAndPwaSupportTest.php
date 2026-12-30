@@ -390,5 +390,23 @@ class MobileShellAndPwaSupportTest extends TestCase
             ->assertOk()
             ->assertSee('stk-tabs', false)
             ->assertSee('touch-action: pan-x;', false);
+
+        // 6. AI Chief of Staff — Simulator, Oversight, and Assistant mobile vertical chat scrolling
+        $this->actingAs($admin)
+            ->get(route('command-center.index', ['tab' => 'oversight', 'view' => 'simulator']))
+            ->assertOk()
+            ->assertSee('min-height: 360px !important;', false)
+            ->assertSee('max-height: 58dvh !important;', false)
+            ->assertSee('touch-action: pan-y;', false)
+            ->assertSee('overscroll-behavior-y: contain;', false)
+            ->assertSee('calc(1.5rem + env(safe-area-inset-bottom, 0px))', false)
+            ->assertSee('scrollChatToBottom', false);
+
+        $this->actingAs($admin)
+            ->get(route('command-center.index', ['tab' => 'chat']))
+            ->assertOk()
+            ->assertSee('id="ccMessageThread"', false)
+            ->assertSee('touch-action: pan-y;', false)
+            ->assertSee('overscroll-behavior-y: contain;', false);
     }
 }

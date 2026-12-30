@@ -1031,6 +1031,13 @@
             white-space: nowrap;
             flex: 0 0 auto;
         }
+        .cc-thread {
+            min-height: 0;
+            overflow-y: auto;
+            -webkit-overflow-scrolling: touch;
+            touch-action: pan-y;
+            overscroll-behavior-y: contain;
+        }
     }
 
     @media (max-width: 767.98px) {
@@ -1038,8 +1045,10 @@
             padding: 0 0 18px;
         }
         .cc-shell {
+            height: auto;
             min-height: calc(100dvh - 196px);
-            max-height: calc(100dvh - 150px);
+            max-height: none;
+            overflow: visible;
             border-radius: 14px;
         }
         .cc-header {
@@ -1065,16 +1074,25 @@
             white-space: nowrap;
         }
         .cc-thread {
-            padding: 14px 12px;
+            flex: 1 1 auto;
+            min-height: 300px;
+            max-height: 58dvh;
+            overflow-y: auto !important;
+            overflow-x: hidden !important;
+            -webkit-overflow-scrolling: touch;
+            touch-action: pan-y;
+            overscroll-behavior-y: contain;
+            padding: 14px 12px 18px;
             gap: 12px;
         }
         .cc-msg-row {
             max-width: 88%;
         }
         .cc-composer {
-            position: sticky;
-            bottom: 0;
-            padding: 10px 12px calc(12px + env(safe-area-inset-bottom, 0px));
+            position: relative;
+            bottom: auto;
+            padding: 10px 12px calc(1.25rem + env(safe-area-inset-bottom, 0px));
+            border-radius: 0 0 14px 14px;
         }
         .cc-textarea {
             font-size: 16px !important;
@@ -1517,7 +1535,11 @@
     }
 
     function scrollToBottom() {
+        if (!threadEl) return;
         threadEl.scrollTop = threadEl.scrollHeight;
+        window.requestAnimationFrame(() => {
+            threadEl.scrollTop = threadEl.scrollHeight;
+        });
     }
 
     function appendMessage(role, content, whatsappAction) {
