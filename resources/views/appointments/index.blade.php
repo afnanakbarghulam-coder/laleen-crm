@@ -1,6 +1,6 @@
 @extends('layouts.app')
 
-@section('title', 'Bookings Analytics')
+@section('title', ($activeTab ?? 'bookings') === 'analytics' ? 'Booking Analytics' : 'Bookings')
 
 <style>
     :root {
@@ -34,8 +34,48 @@
         font-size: 13.5px;
     }
 
+    /* ---------------- TAB NAVIGATION ---------------- */
+    .bk-tab-bar {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 4px;
+        border-radius: 999px;
+        background: rgba(21, 14, 18, 0.85);
+        border: 1px solid var(--bk-border);
+        margin-bottom: 18px;
+    }
+
+    .bk-tab-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        padding: 7px 16px;
+        border-radius: 999px;
+        font-size: 13px;
+        font-weight: 600;
+        color: var(--bk-muted);
+        text-decoration: none;
+        border: 1px solid transparent;
+        transition: all .16s ease;
+    }
+
+    .bk-tab-pill:hover {
+        color: #f8efe6;
+        background: rgba(229, 184, 168, 0.08);
+    }
+
+    .bk-tab-pill.is-active {
+        color: #f8efe6;
+        background: rgba(217, 143, 131, 0.18);
+        border-color: rgba(229, 184, 168, 0.36);
+        font-weight: 700;
+    }
+
     /* ---------------- FILTER BAR ---------------- */
     .bk-filter-card {
+        position: relative;
+        z-index: 25;
         background: rgba(36, 30, 28, 0.6);
         backdrop-filter: blur(16px);
         -webkit-backdrop-filter: blur(16px);
@@ -44,6 +84,165 @@
         padding: 14px 18px;
         margin-bottom: 20px;
         box-shadow: 0 1px 2px rgba(16, 24, 40, .04);
+    }
+
+    /* ---------------- SEARCHABLE SERVICE COMBOBOX ---------------- */
+    .bk-svc-combobox {
+        position: relative;
+        min-width: 210px;
+        max-width: 270px;
+        flex: 0 1 240px;
+    }
+
+    .bk-svc-trigger {
+        width: 100%;
+        height: 36px;
+        border: 1px solid var(--bk-border-strong);
+        border-radius: 9px;
+        padding: 0 32px 0 11px;
+        font-size: 13px;
+        font-weight: 600;
+        color: var(--bk-ink);
+        background-color: #241e1c;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        cursor: pointer;
+        text-align: left;
+        overflow: hidden;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+        transition: border-color .15s ease, box-shadow .15s ease;
+    }
+
+    .bk-svc-trigger:focus,
+    .bk-svc-combobox.is-open .bk-svc-trigger {
+        outline: none;
+        border-color: var(--bk-primary);
+        box-shadow: 0 0 0 3px rgba(217, 143, 131, .15);
+    }
+
+    .bk-svc-trigger-label {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        flex: 1 1 auto;
+    }
+
+    .bk-svc-clear-btn {
+        position: absolute;
+        right: 26px;
+        top: 50%;
+        transform: translateY(-50%);
+        border: none;
+        background: transparent;
+        color: var(--bk-muted);
+        font-size: 15px;
+        line-height: 1;
+        padding: 2px 4px;
+        cursor: pointer;
+        z-index: 2;
+    }
+
+    .bk-svc-clear-btn:hover {
+        color: #f8efe6;
+    }
+
+    .bk-svc-chevron {
+        position: absolute;
+        right: 9px;
+        top: 50%;
+        transform: translateY(-50%);
+        color: var(--bk-muted);
+        font-size: 16px;
+        pointer-events: none;
+    }
+
+    .bk-svc-menu {
+        position: absolute;
+        top: calc(100% + 6px);
+        left: 0;
+        min-width: 260px;
+        width: 100%;
+        background: #1c1518;
+        border: 1px solid rgba(229, 184, 168, 0.28);
+        border-radius: 12px;
+        box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55);
+        padding: 8px;
+        z-index: 40;
+        display: none;
+    }
+
+    .bk-svc-combobox.is-open .bk-svc-menu {
+        display: block;
+    }
+
+    .bk-svc-search-input {
+        width: 100%;
+        height: 32px;
+        border: 1px solid rgba(229, 184, 168, 0.22);
+        border-radius: 8px;
+        background: rgba(255, 255, 255, 0.04);
+        color: #f8efe6;
+        font-size: 12.5px;
+        padding: 0 10px;
+        margin-bottom: 6px;
+        outline: none;
+    }
+
+    .bk-svc-search-input:focus {
+        border-color: var(--bk-primary);
+    }
+
+    .bk-svc-options {
+        max-height: 240px;
+        overflow-y: auto;
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+    }
+
+    .bk-svc-option {
+        width: 100%;
+        border: none;
+        background: transparent;
+        color: #f4ebe6;
+        font-size: 12.5px;
+        font-weight: 500;
+        padding: 7px 9px;
+        border-radius: 8px;
+        text-align: left;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        cursor: pointer;
+    }
+
+    .bk-svc-option:hover,
+    .bk-svc-option.is-highlighted {
+        background: rgba(229, 184, 168, 0.14);
+        color: #ffffff;
+    }
+
+    .bk-svc-option.is-selected {
+        background: rgba(217, 143, 131, 0.2);
+        color: #f8efe6;
+        font-weight: 700;
+    }
+
+    .bk-svc-option-cat {
+        font-size: 11px;
+        color: var(--bk-muted);
+        white-space: nowrap;
+        flex-shrink: 0;
+    }
+
+    .bk-svc-empty {
+        padding: 10px 8px;
+        text-align: center;
+        font-size: 12px;
+        color: var(--bk-muted);
     }
 
     .bk-filter-row {
@@ -659,17 +858,65 @@
 </style>
 
 @section('content')
+    @php
+        $activeTab = $activeTab ?? 'bookings';
+        $serviceId = $serviceId ?? null;
+        $selectedService = $selectedService ?? null;
+        $sharedTabParams = array_filter([
+            'period' => $period !== 'this_month' ? $period : null,
+            'from' => $period === 'custom' ? $from->format('Y-m-d') : null,
+            'to' => $period === 'custom' ? $to->format('Y-m-d') : null,
+            'branch' => $branch ?: null,
+        ], fn ($v) => $v !== null && $v !== '');
+        $bookingsTabUrl = route('appointments.index', $sharedTabParams);
+        $analyticsTabUrl = route('appointments.index', array_merge($sharedTabParams, ['tab' => 'analytics']));
+        $resetUrl = $activeTab === 'analytics'
+            ? route('appointments.index', ['tab' => 'analytics'])
+            : route('appointments.index');
+        $hasActiveFilters = $period !== 'this_month'
+            || (bool) $branch
+            || ($activeTab === 'bookings' && ($search !== '' || $serviceId !== null));
+    @endphp
 
     <div class="bk-header">
         <div>
-            <h4>Bookings Analytics</h4>
-            <p>Volume, revenue and status trends across every appointment. Search, edit or reschedule a booking below - creating new bookings and checking out still happen on the Enhanced Calendar page.</p>
+            <h4>Bookings</h4>
+            <p>
+                @if ($activeTab === 'analytics')
+                    Volume, pipeline, status, and branch performance across appointments.
+                @else
+                    Search, filter, view, edit, or reschedule salon appointments. Creating new bookings and checking out happen on the Enhanced Calendar.
+                @endif
+            </p>
         </div>
     </div>
 
-    <!-- FILTER BAR (period + branch dropdowns; "Custom Range" reveals date pickers) -->
+    <!-- 2-TAB NAVIGATION: Bookings (Default) | Booking Analytics -->
+    <div class="bk-tab-bar" role="tablist" aria-label="Bookings views">
+        <a href="{{ $bookingsTabUrl }}"
+           id="bkTabBookings"
+           role="tab"
+           aria-selected="{{ $activeTab === 'bookings' ? 'true' : 'false' }}"
+           class="bk-tab-pill {{ $activeTab === 'bookings' ? 'is-active' : '' }}">
+            <i class="bx bx-list-ul"></i>
+            <span>Bookings</span>
+        </a>
+        <a href="{{ $analyticsTabUrl }}"
+           id="bkTabAnalytics"
+           role="tab"
+           aria-selected="{{ $activeTab === 'analytics' ? 'true' : 'false' }}"
+           class="bk-tab-pill {{ $activeTab === 'analytics' ? 'is-active' : '' }}">
+            <i class="bx bx-bar-chart-alt-2"></i>
+            <span>Booking Analytics</span>
+        </a>
+    </div>
+
+    <!-- FILTER BAR -->
     <div class="bk-filter-card">
         <form method="GET" action="{{ route('appointments.index') }}" id="bkFilterForm">
+            @if ($activeTab === 'analytics')
+                <input type="hidden" name="tab" value="analytics">
+            @endif
             <div class="bk-filter-row">
                 <select name="period" id="bkPeriod" class="bk-date-input" onchange="bkOnPeriodChange(this)">
                     @foreach (\App\Http\Controllers\AppointmentController::PERIOD_LABELS as $key => $label)
@@ -686,13 +933,64 @@
                     @endforeach
                 </select>
 
-                <div class="bk-filter-divider"></div>
+                @if ($activeTab === 'bookings')
+                    <div class="bk-filter-divider"></div>
 
-                <div class="bk-search-wrap">
-                    <i class="bx bx-search"></i>
-                    <input type="text" name="search" id="bkSearch" class="bk-date-input bk-search-input"
-                        placeholder="Search by customer name or phone" value="{{ $search }}" autocomplete="off">
-                </div>
+                    <div class="bk-svc-combobox" id="bkServiceCombobox">
+                        <input type="hidden" name="service_id" id="bkServiceIdInput" value="{{ $serviceId ?? '' }}">
+                        <button type="button"
+                                class="bk-svc-trigger"
+                                id="bkServiceTrigger"
+                                aria-haspopup="listbox"
+                                aria-expanded="false"
+                                aria-label="Filter by service">
+                            <span class="bk-svc-trigger-label" id="bkServiceTriggerLabel">{{ $selectedService ? $selectedService->name : 'All Services' }}</span>
+                        </button>
+                        @if ($selectedService)
+                            <button type="button" class="bk-svc-clear-btn" id="bkServiceClearBtn" title="Clear service filter" aria-label="Clear service filter">&times;</button>
+                        @endif
+                        <i class="bx bx-chevron-down bk-svc-chevron"></i>
+
+                        <div class="bk-svc-menu" id="bkServiceMenu" role="listbox" aria-label="Services">
+                            <input type="text"
+                                   class="bk-svc-search-input"
+                                   id="bkServiceSearchInput"
+                                   placeholder="Search services..."
+                                   autocomplete="off">
+                            <div class="bk-svc-options" id="bkServiceOptions">
+                                <button type="button"
+                                        class="bk-svc-option {{ $serviceId === null ? 'is-selected' : '' }}"
+                                        data-service-id=""
+                                        data-service-name="All Services"
+                                        data-search-text="all services">
+                                    <span>All Services</span>
+                                </button>
+                                @foreach ($services as $svc)
+                                    @php $svcCat = $svc->category?->name ?? ''; @endphp
+                                    <button type="button"
+                                            class="bk-svc-option {{ $serviceId === (int) $svc->id ? 'is-selected' : '' }}"
+                                            data-service-id="{{ $svc->id }}"
+                                            data-service-name="{{ $svc->name }}"
+                                            data-search-text="{{ mb_strtolower($svc->name . ' ' . $svcCat) }}">
+                                        <span class="text-truncate">{{ $svc->name }}</span>
+                                        @if ($svcCat !== '')
+                                            <span class="bk-svc-option-cat">{{ $svcCat }}</span>
+                                        @endif
+                                    </button>
+                                @endforeach
+                            </div>
+                            <div class="bk-svc-empty d-none" id="bkServiceEmpty">No matching services</div>
+                        </div>
+                    </div>
+
+                    <div class="bk-filter-divider"></div>
+
+                    <div class="bk-search-wrap">
+                        <i class="bx bx-search"></i>
+                        <input type="text" name="search" id="bkSearch" class="bk-date-input bk-search-input"
+                            placeholder="Search by customer name or phone" value="{{ $search }}" autocomplete="off">
+                    </div>
+                @endif
 
                 <div id="bkCustomDates" style="align-items: center; gap: 8px; {{ $period === 'custom' ? 'display:flex;' : 'display:none;' }}">
                     <div class="bk-filter-divider"></div>
@@ -704,13 +1002,14 @@
 
                 <span class="text-muted small ms-1" id="bkRangeLabel" style="{{ $period === 'custom' ? 'display:none;' : '' }}">{{ $from->format('d M Y') }} &ndash; {{ $to->format('d M Y') }}</span>
 
-                @if ($period !== 'this_month' || $branch || $search)
-                    <a href="{{ route('appointments.index') }}" class="btn btn-outline-secondary bk-apply-btn ms-auto">Reset</a>
+                @if ($hasActiveFilters)
+                    <a href="{{ $resetUrl }}" class="btn btn-outline-secondary bk-apply-btn ms-auto">Reset</a>
                 @endif
             </div>
         </form>
     </div>
 
+    @if ($activeTab === 'analytics')
     <!-- KPI CARDS -->
     <div class="row g-3 mb-3">
         <div class="col-md-6 col-xl-3">
@@ -830,6 +1129,7 @@
         </div>
     </div>
 
+    @else
     <!-- BOOKINGS LIST -->
     <div class="bk-section-card">
         <div class="bk-section-head">
@@ -1209,6 +1509,7 @@
             </div>
         </div>
     </div>
+    @endif
 @endsection
 
 @section('scripts')
@@ -1349,17 +1650,129 @@
         /* ---------------- SEARCH (customer name or phone) ---------------- */
         let bkSearchTimer = null;
         const bkSearchInput = document.getElementById('bkSearch');
-        bkSearchInput.addEventListener('input', function() {
-            clearTimeout(bkSearchTimer);
-            bkSearchTimer = setTimeout(() => document.getElementById('bkFilterForm').submit(), 500);
-        });
-        bkSearchInput.addEventListener('keydown', function(e) {
-            if (e.key === 'Enter') {
-                e.preventDefault();
+        if (bkSearchInput) {
+            bkSearchInput.addEventListener('input', function() {
                 clearTimeout(bkSearchTimer);
-                document.getElementById('bkFilterForm').submit();
+                bkSearchTimer = setTimeout(() => document.getElementById('bkFilterForm').submit(), 500);
+            });
+            bkSearchInput.addEventListener('keydown', function(e) {
+                if (e.key === 'Enter') {
+                    e.preventDefault();
+                    clearTimeout(bkSearchTimer);
+                    document.getElementById('bkFilterForm').submit();
+                }
+            });
+        }
+
+        /* ---------------- SEARCHABLE SERVICE FILTER COMBOBOX ---------------- */
+        (function initBkServiceCombobox() {
+            const box = document.getElementById('bkServiceCombobox');
+            const trigger = document.getElementById('bkServiceTrigger');
+            const clearBtn = document.getElementById('bkServiceClearBtn');
+            const hiddenInput = document.getElementById('bkServiceIdInput');
+            const searchInput = document.getElementById('bkServiceSearchInput');
+            const optionsWrap = document.getElementById('bkServiceOptions');
+            const emptyState = document.getElementById('bkServiceEmpty');
+            const form = document.getElementById('bkFilterForm');
+            if (!box || !trigger || !hiddenInput || !searchInput || !optionsWrap || !form) return;
+
+            const allOptions = Array.from(optionsWrap.querySelectorAll('.bk-svc-option'));
+            let highlightedIdx = -1;
+
+            function visibleOptions() {
+                return allOptions.filter(opt => !opt.classList.contains('d-none'));
             }
-        });
+
+            function setHighlight(idx) {
+                const vis = visibleOptions();
+                allOptions.forEach(o => o.classList.remove('is-highlighted'));
+                if (!vis.length) {
+                    highlightedIdx = -1;
+                    return;
+                }
+                highlightedIdx = Math.max(0, Math.min(idx, vis.length - 1));
+                vis[highlightedIdx].classList.add('is-highlighted');
+                vis[highlightedIdx].scrollIntoView({ block: 'nearest' });
+            }
+
+            function filterOptions(q) {
+                const needle = (q || '').trim().toLowerCase();
+                let count = 0;
+                allOptions.forEach(opt => {
+                    const hay = opt.dataset.searchText || '';
+                    const match = needle === '' || hay.includes(needle);
+                    opt.classList.toggle('d-none', !match);
+                    if (match) count++;
+                });
+                if (emptyState) emptyState.classList.toggle('d-none', count > 0);
+                setHighlight(count > 0 ? 0 : -1);
+            }
+
+            function openMenu() {
+                box.classList.add('is-open');
+                trigger.setAttribute('aria-expanded', 'true');
+                searchInput.value = '';
+                filterOptions('');
+                setTimeout(() => searchInput.focus(), 10);
+            }
+
+            function closeMenu() {
+                box.classList.remove('is-open');
+                trigger.setAttribute('aria-expanded', 'false');
+            }
+
+            function selectService(val) {
+                hiddenInput.value = val;
+                closeMenu();
+                form.submit();
+            }
+
+            trigger.addEventListener('click', () => {
+                if (box.classList.contains('is-open')) {
+                    closeMenu();
+                } else {
+                    openMenu();
+                }
+            });
+
+            if (clearBtn) {
+                clearBtn.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    selectService('');
+                });
+            }
+
+            searchInput.addEventListener('input', () => filterOptions(searchInput.value));
+            searchInput.addEventListener('keydown', (e) => {
+                const vis = visibleOptions();
+                if (e.key === 'ArrowDown') {
+                    e.preventDefault();
+                    setHighlight(highlightedIdx + 1);
+                } else if (e.key === 'ArrowUp') {
+                    e.preventDefault();
+                    setHighlight(highlightedIdx - 1);
+                } else if (e.key === 'Enter') {
+                    e.preventDefault();
+                    if (highlightedIdx >= 0 && vis[highlightedIdx]) {
+                        selectService(vis[highlightedIdx].dataset.serviceId || '');
+                    }
+                } else if (e.key === 'Escape') {
+                    e.preventDefault();
+                    closeMenu();
+                    trigger.focus();
+                }
+            });
+
+            allOptions.forEach(opt => {
+                opt.addEventListener('click', () => selectService(opt.dataset.serviceId || ''));
+            });
+
+            document.addEventListener('click', (e) => {
+                if (!box.contains(e.target)) {
+                    closeMenu();
+                }
+            });
+        })();
 
         /* ---------------- EDIT / RESCHEDULE BOOKING MODAL ---------------- */
         let editCurrentApptId = null;
@@ -2125,7 +2538,7 @@
             });
         });
 
-        document.getElementById('editServiceSearch').addEventListener('input', function() {
+        document.getElementById('editServiceSearch')?.addEventListener('input', function() {
             const needle = this.value.trim().toLowerCase();
             let anyVisible = false;
 
@@ -2280,25 +2693,25 @@
                 });
         }
 
-        document.getElementById('editBranch').addEventListener('change', () => {
+        document.getElementById('editBranch')?.addEventListener('change', () => {
             hideEditModalError();
             loadEditAvailableStaff();
         });
-        document.getElementById('editDate').addEventListener('change', () => {
+        document.getElementById('editDate')?.addEventListener('change', () => {
             hideEditModalError();
             loadEditAvailableStaff();
         });
-        document.getElementById('editTime').addEventListener('change', () => {
+        document.getElementById('editTime')?.addEventListener('change', () => {
             hideEditModalError();
             loadEditAvailableStaff();
         });
-        document.getElementById('editStaffSelect').addEventListener('change', () => {
+        document.getElementById('editStaffSelect')?.addEventListener('change', () => {
             hideEditModalError();
             syncEditStaffWarningsAndOverride();
         });
-        document.getElementById('editStatus').addEventListener('change', hideEditModalError);
+        document.getElementById('editStatus')?.addEventListener('change', hideEditModalError);
 
-        document.getElementById('bookingEditForm').addEventListener('submit', async function(e) {
+        document.getElementById('bookingEditForm')?.addEventListener('submit', async function(e) {
             e.preventDefault();
             const form = this;
             const saveBtn = document.getElementById('editSaveBtn');
@@ -2356,63 +2769,71 @@
             }
         });
 
+        @if ($activeTab === 'analytics')
         // Bookings trend
-        new ApexCharts(document.querySelector('#bkTrendChart'), {
-            chart: { type: 'area', height: 320, toolbar: { show: false }, fontFamily: 'inherit' },
-            series: [{ name: 'Bookings', data: @json($dailyTrend->values()) }],
-            xaxis: { categories: @json($dailyTrend->keys()), labels: { rotate: -45, style: { fontSize: '11px' } } },
-            yaxis: { labels: { formatter: (v) => v.toFixed(0) } },
-            colors: ['#d98f83'],
-            fill: { type: 'gradient', gradient: { opacityFrom: .35, opacityTo: .05 } },
-            stroke: { curve: 'smooth', width: 2.5 },
-            dataLabels: { enabled: false },
-            tooltip: { y: { formatter: (v) => v.toFixed(0) + ' bookings' } },
-            grid: { borderColor: 'rgba(217, 143, 131,0.16)' },
-        }).render();
+        if (document.querySelector('#bkTrendChart')) {
+            new ApexCharts(document.querySelector('#bkTrendChart'), {
+                chart: { type: 'area', height: 320, toolbar: { show: false }, fontFamily: 'inherit' },
+                series: [{ name: 'Bookings', data: @json($dailyTrend->values()) }],
+                xaxis: { categories: @json($dailyTrend->keys()), labels: { rotate: -45, style: { fontSize: '11px' } } },
+                yaxis: { labels: { formatter: (v) => v.toFixed(0) } },
+                colors: ['#d98f83'],
+                fill: { type: 'gradient', gradient: { opacityFrom: .35, opacityTo: .05 } },
+                stroke: { curve: 'smooth', width: 2.5 },
+                dataLabels: { enabled: false },
+                tooltip: { y: { formatter: (v) => v.toFixed(0) + ' bookings' } },
+                grid: { borderColor: 'rgba(217, 143, 131,0.16)' },
+            }).render();
+        }
 
         // Status breakdown donut
-        new ApexCharts(document.querySelector('#bkStatusChart'), {
-            chart: { type: 'donut', height: 320, fontFamily: 'inherit' },
-            series: @json($statusCounts->values()),
-            labels: @json($statusLabels),
-            colors: ['#c9a66b', '#b98ea3', '#c97b4a', '#8ea88a', '#8a7d76', '#a8524a'],
-            dataLabels: { enabled: true, formatter: (val) => val.toFixed(1) + '%' },
-            legend: { position: 'bottom' },
-            tooltip: { y: { formatter: (v) => v + ' bookings' } },
-            plotOptions: {
-                pie: {
-                    donut: {
-                        labels: {
-                            show: true,
-                            total: { show: true, label: 'Total', formatter: () => '{{ $totalBookings }}' }
+        if (document.querySelector('#bkStatusChart')) {
+            new ApexCharts(document.querySelector('#bkStatusChart'), {
+                chart: { type: 'donut', height: 320, fontFamily: 'inherit' },
+                series: @json($statusCounts->values()),
+                labels: @json($statusLabels),
+                colors: ['#c9a66b', '#b98ea3', '#c97b4a', '#8ea88a', '#8a7d76', '#a8524a'],
+                dataLabels: { enabled: true, formatter: (val) => val.toFixed(1) + '%' },
+                legend: { position: 'bottom' },
+                tooltip: { y: { formatter: (v) => v + ' bookings' } },
+                plotOptions: {
+                    pie: {
+                        donut: {
+                            labels: {
+                                show: true,
+                                total: { show: true, label: 'Total', formatter: () => '{{ $totalBookings }}' }
+                            }
                         }
                     }
-                }
-            },
-        }).render();
+                },
+            }).render();
+        }
 
         // Branch comparison
-        new ApexCharts(document.querySelector('#bkBranchChart'), {
-            chart: { type: 'bar', height: 260, toolbar: { show: false }, fontFamily: 'inherit' },
-            series: [
-                { name: 'Bookings', data: @json($branchStats->pluck('count')) },
-                { name: 'Revenue (QAR)', data: @json($branchStats->pluck('revenue')) },
-            ],
-            xaxis: { categories: @json($branchStats->pluck('label')) },
-            yaxis: [
-                { min: 0, title: { text: 'Bookings' }, labels: { formatter: (v) => v.toFixed(0) } },
-                { min: 0, opposite: true, title: { text: 'Revenue (QAR)' }, labels: { formatter: (v) => v.toFixed(0) } },
-            ],
-            colors: ['#d98f83', '#8aa6ab'],
-            plotOptions: { bar: { columnWidth: '45%', borderRadius: 6 } },
-            dataLabels: { enabled: false },
-            legend: { position: 'top', horizontalAlign: 'left' },
-            grid: { borderColor: 'rgba(217, 143, 131,0.16)' },
-        }).render();
+        if (document.querySelector('#bkBranchChart')) {
+            new ApexCharts(document.querySelector('#bkBranchChart'), {
+                chart: { type: 'bar', height: 260, toolbar: { show: false }, fontFamily: 'inherit' },
+                series: [
+                    { name: 'Bookings', data: @json($branchStats->pluck('count')) },
+                    { name: 'Revenue (QAR)', data: @json($branchStats->pluck('revenue')) },
+                ],
+                xaxis: { categories: @json($branchStats->pluck('label')) },
+                yaxis: [
+                    { min: 0, title: { text: 'Bookings' }, labels: { formatter: (v) => v.toFixed(0) } },
+                    { min: 0, opposite: true, title: { text: 'Revenue (QAR)' }, labels: { formatter: (v) => v.toFixed(0) } },
+                ],
+                colors: ['#d98f83', '#8aa6ab'],
+                plotOptions: { bar: { columnWidth: '45%', borderRadius: 6 } },
+                dataLabels: { enabled: false },
+                legend: { position: 'top', horizontalAlign: 'left' },
+                grid: { borderColor: 'rgba(217, 143, 131,0.16)' },
+            }).render();
+        }
+        @endif
     </script>
     @include('appointments._date-picker')
     <script>
-        if (window.LaleenDatePicker) {
+        if (window.LaleenDatePicker && document.getElementById('editDate')) {
             window.LaleenDatePicker.attach('editDate');
         }
     </script>

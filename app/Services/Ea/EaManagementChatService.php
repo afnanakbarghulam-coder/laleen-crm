@@ -331,21 +331,32 @@ class EaManagementChatService
         $scopeBoundary = "{$staffUser->name} (" . implode(' · ', $scopeParts) . ') — Own metrics & Ops Tasks only; other staff KPIs & Owner P&L strictly excluded.';
 
         $scopedKpiStructures = $member['kpi_structures'];
-        if (in_array($branchKey, ['old_airport', 'wakrah'], true)) {
-            foreach ($scopedKpiStructures as &$kpiStruct) {
-                if (!empty($kpiStruct['non_kpi_ownership']) && is_array($kpiStruct['non_kpi_ownership'])) {
-                    $kpiStruct['non_kpi_ownership'] = array_map(
-                        static fn (string $item): string => str_replace(
-                            'Old Airport and Al Wakrah salon staff only',
-                            "{$branchLabel} salon staff only",
-                            $item
-                        ),
-                        $kpiStruct['non_kpi_ownership']
-                    );
+        $lowerStaffName = mb_strtolower(trim((string) $staffUser->name));
+        foreach ($scopedKpiStructures as &$kpiStruct) {
+            if (in_array($branchKey, ['old_airport', 'wakrah'], true)
+                && !empty($kpiStruct['non_kpi_ownership'])
+                && is_array($kpiStruct['non_kpi_ownership'])) {
+                $kpiStruct['non_kpi_ownership'] = array_map(
+                    static fn (string $item): string => str_replace(
+                        'Old Airport and Al Wakrah salon staff only',
+                        "{$branchLabel} salon staff only",
+                        $item
+                    ),
+                    $kpiStruct['non_kpi_ownership']
+                );
+            }
+
+            if (($kpiStruct['role'] ?? '') === 'agent') {
+                if (str_contains($lowerStaffName, 'areeba')) {
+                    $kpiStruct['responsibilities'] = 'WhatsApp & CRM lead follow-ups, Enhanced Calendar bookings, zero overdue/stalled leads, clean client profiles, plus Morning Shift operational duties.';
+                    $kpiStruct['non_kpi_ownership'] = EaRosterAndKpiTelemetryService::morningChatAgentNonKpiOwnership();
+                } elseif (str_contains($lowerStaffName, 'zoya')) {
+                    $kpiStruct['responsibilities'] = 'WhatsApp & CRM lead follow-ups, Enhanced Calendar bookings, zero overdue/stalled leads, clean client profiles, plus Evening Shift operational duties.';
+                    $kpiStruct['non_kpi_ownership'] = EaRosterAndKpiTelemetryService::eveningChatAgentNonKpiOwnership();
                 }
             }
-            unset($kpiStruct);
         }
+        unset($kpiStruct);
 
         return $this->rosterService->scrubSensitiveData([
             'as_of_ast' => $now->format('D, j M Y, H:i') . ' AST',

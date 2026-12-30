@@ -395,6 +395,34 @@ class EaRosterAndKpiTelemetryService
         ];
     }
 
+    /**
+     * Canonical ongoing Non-KPI operational ownership items for Areeba (Chat Agent — Morning Shift).
+     *
+     * @return list<string>
+     */
+    public static function morningChatAgentNonKpiOwnership(): array
+    {
+        return [
+            'Collect customer feedback after services.',
+            'Follow up with customers through the CRM Leads Module.',
+            'Message Social Leads in the CRM.',
+        ];
+    }
+
+    /**
+     * Canonical ongoing Non-KPI operational ownership items for Zoya (Chat Agent — Evening Shift).
+     *
+     * @return list<string>
+     */
+    public static function eveningChatAgentNonKpiOwnership(): array
+    {
+        return [
+            'Send appointment reminders to customers.',
+            'Follow up with customers who inquire through Meta (Facebook/Instagram) Ads.',
+            'Message Social Leads in the CRM.',
+        ];
+    }
+
     public function nonKpiOperationalOwnershipMap(?Carbon $asOfQatar = null): array
     {
         $managers = $this->activeBranchManagers($asOfQatar);
@@ -428,6 +456,22 @@ class EaRosterAndKpiTelemetryService
                 'responsibilities' => self::salonManagerNonKpiOwnership(),
                 'monthly_prep_cadence' => 'Supports the 24th-of-month prep cycle with branch floor capacity, POS discipline, complaint trends, and service-demand inputs.',
             ],
+            'chat_agent_morning' => [
+                'role' => 'agent',
+                'role_label' => 'Chat Agent — Morning Shift',
+                'owners' => ['Areeba'],
+                'routing_channel' => 'ea_management_inbox',
+                'responsibilities' => self::morningChatAgentNonKpiOwnership(),
+                'monthly_prep_cadence' => '',
+            ],
+            'chat_agent_evening' => [
+                'role' => 'agent',
+                'role_label' => 'Chat Agent — Evening Shift',
+                'owners' => ['Zoya'],
+                'routing_channel' => 'ea_management_inbox',
+                'responsibilities' => self::eveningChatAgentNonKpiOwnership(),
+                'monthly_prep_cadence' => '',
+            ],
         ];
     }
 
@@ -442,7 +486,10 @@ class EaRosterAndKpiTelemetryService
         foreach ($map as $roleSlug => $entry) {
             $ownersStr = implode(' & ', $entry['owners']);
             $itemsStr = implode('; ', $entry['responsibilities']);
-            $lines[] = "- {$ownersStr} (`{$roleSlug}`): {$itemsStr}.";
+            $roleTag = ($entry['role'] ?? $roleSlug) !== $roleSlug
+                ? "{$entry['role_label']}, `{$entry['role']}`"
+                : "`{$roleSlug}`";
+            $lines[] = "- {$ownersStr} ({$roleTag}): {$itemsStr}";
         }
 
         return implode("\n", $lines);
@@ -835,7 +882,11 @@ class EaRosterAndKpiTelemetryService
             'agent' => [
                 'role' => 'agent',
                 'label' => 'Chat Agent',
-                'responsibilities' => 'WhatsApp & CRM lead follow-ups, Enhanced Calendar bookings, zero overdue/stalled leads, clean client profiles.',
+                'responsibilities' => 'WhatsApp & CRM lead follow-ups, Enhanced Calendar bookings, zero overdue/stalled leads, clean client profiles, plus shift-specific Non-KPI duties (Areeba Morning Shift: post-service feedback, CRM Leads follow-ups, Social Leads; Zoya Evening Shift: appointment reminders, Meta Ads inquiry follow-ups, Social Leads).',
+                'non_kpi_ownership' => [
+                    'Morning Shift (Areeba): ' . implode(' ', self::morningChatAgentNonKpiOwnership()),
+                    'Evening Shift (Zoya): ' . implode(' ', self::eveningChatAgentNonKpiOwnership()),
+                ],
                 'scoring_formula' => "min(100%, mtd_bookings / ({$agentDaily} x days_elapsed) x 100).",
                 'pass_rule' => "mtd_bookings >= {$agentDaily} x days_elapsed (12 AM–12 AM AST creation date, max 1 booking/client/day).",
                 'metrics' => [

@@ -140,6 +140,24 @@ class EaOwnershipMonthlyPrepMemoryAndInboxRedesignTest extends TestCase
         $this->assertArrayHasKey('sales_coordinator', $map);
         $this->assertArrayHasKey('marketing_specialist', $map);
         $this->assertArrayHasKey('salon_manager', $map);
+        $this->assertArrayHasKey('chat_agent_morning', $map);
+        $this->assertArrayHasKey('chat_agent_evening', $map);
+
+        $this->assertSame(['Areeba'], $map['chat_agent_morning']['owners']);
+        $this->assertSame('Chat Agent — Morning Shift', $map['chat_agent_morning']['role_label']);
+        $this->assertSame([
+            'Collect customer feedback after services.',
+            'Follow up with customers through the CRM Leads Module.',
+            'Message Social Leads in the CRM.',
+        ], $map['chat_agent_morning']['responsibilities']);
+
+        $this->assertSame(['Zoya'], $map['chat_agent_evening']['owners']);
+        $this->assertSame('Chat Agent — Evening Shift', $map['chat_agent_evening']['role_label']);
+        $this->assertSame([
+            'Send appointment reminders to customers.',
+            'Follow up with customers who inquire through Meta (Facebook/Instagram) Ads.',
+            'Message Social Leads in the CRM.',
+        ], $map['chat_agent_evening']['responsibilities']);
 
         $expectedLadenItems = [
             'Offer Readiness: Make sure every active offer has its graphic post and Offer Workflow ready in the CRM before ads go live.',
@@ -180,6 +198,11 @@ class EaOwnershipMonthlyPrepMemoryAndInboxRedesignTest extends TestCase
             $this->assertStringContainsString('What Happened', $prompt);
             $this->assertStringContainsString('Corrective Action to Be Taken', $prompt);
             $this->assertStringContainsString('Salon Staff Scheduling & Leave Management', $prompt);
+            $this->assertStringContainsString('Chat Agent — Morning Shift', $prompt);
+            $this->assertStringContainsString('Chat Agent — Evening Shift', $prompt);
+            $this->assertStringContainsString('customer feedback after services', $prompt);
+            $this->assertStringContainsString('appointment reminders to customers', $prompt);
+            $this->assertStringContainsString('Meta (Facebook/Instagram) Ads', $prompt);
             $this->assertStringContainsString('EXECUTIVE MEMORY', $prompt);
         }
 

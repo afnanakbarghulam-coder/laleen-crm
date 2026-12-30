@@ -502,7 +502,7 @@ class BookingsCalendarFinanceWave1Test extends TestCase
             'status' => 'no_show',
         ]);
 
-        $response = $this->actingAs($user)->get(route('appointments.index', ['period' => 'today']));
+        $response = $this->actingAs($user)->get(route('appointments.index', ['tab' => 'analytics', 'period' => 'today']));
 
         // Active pipeline = 1700 + 300 = 2000 QAR (excludes 600 cancelled and 450 no_show)
         // Collected revenue = 300 QAR

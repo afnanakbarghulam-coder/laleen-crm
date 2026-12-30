@@ -280,6 +280,11 @@ class AppointmentController extends Controller
      */
     public function index(Request $request)
     {
+        $activeTab = strtolower(trim((string) $request->query('tab', 'bookings')));
+        if (!in_array($activeTab, ['bookings', 'analytics'], true)) {
+            $activeTab = 'bookings';
+        }
+
         $period = $request->filled('period') && array_key_exists($request->period, self::PERIOD_LABELS)
             ? $request->period
             : 'this_month';
@@ -299,6 +304,12 @@ class AppointmentController extends Controller
             ? $normalizedFilterBranch
             : null;
 
+        $rawServiceId = $request->input('service_id');
+        $selectedService = (is_numeric($rawServiceId) && (int) $rawServiceId > 0)
+            ? Service::query()->find((int) $rawServiceId, ['id', 'name'])
+            : null;
+        $serviceId = $selectedService ? (int) $selectedService->id : null;
+
         $query = Appointment::query()->with([
             'agent',
             'staff',
@@ -316,6 +327,39 @@ class AppointmentController extends Controller
 
         if ($branch) {
             $query->whereIn('branch', Customer::branchMatchValues($branch));
+        }
+
+        if ($selectedService) {
+            $svcId = (int) $selectedService->id;
+            $svcNameLower = mb_strtolower(trim((string) $selectedService->name));
+
+            $query->where(function ($q) use ($svcId, $svcNameLower) {
+                // 1. Relational line items (handles single, multi-service, duplicate, combo, and freebie bookings)
+                $q->whereHas('appointmentServices', function ($sq) use ($svcId, $svcNameLower) {
+                    $sq->where('service_id', $svcId);
+                    if ($svcNameLower !== '') {
+                        $sq->orWhereRaw('LOWER(TRIM(name)) = ?', [$svcNameLower]);
+                    }
+                });
+
+                // 2. Client package services (redeemed / held combo services)
+                $q->orWhereHas('clientPackages.services', function ($pq) use ($svcId, $svcNameLower) {
+                    $pq->where('service_id', $svcId);
+                    if ($svcNameLower !== '') {
+                        $pq->orWhereRaw('LOWER(TRIM(service_name)) = ?', [$svcNameLower]);
+                    }
+                });
+
+                // 3. Legacy comma-separated `appointments.service_name` fallback (exact token matching)
+                if ($svcNameLower !== '') {
+                    $q->orWhereRaw('LOWER(TRIM(service_name)) = ?', [$svcNameLower])
+                      ->orWhereRaw('LOWER(service_name) LIKE ?', [$svcNameLower . ',%'])
+                      ->orWhereRaw('LOWER(service_name) LIKE ?', ['%, ' . $svcNameLower . ',%'])
+                      ->orWhereRaw('LOWER(service_name) LIKE ?', ['%,' . $svcNameLower . ',%'])
+                      ->orWhereRaw('LOWER(service_name) LIKE ?', ['%, ' . $svcNameLower])
+                      ->orWhereRaw('LOWER(service_name) LIKE ?', ['%,' . $svcNameLower]);
+                }
+            });
         }
 
         $search = trim((string) $request->get('search', ''));
@@ -389,13 +433,16 @@ class AppointmentController extends Controller
 
         $appointments = $query->orderBy('appointment_datetime', 'desc')->paginate(25)->withQueryString();
 
-        $services = Service::orderBy('name')->get(['id', 'name', 'price', 'duration']);
+        $services = Service::with('category:id,name')->orderBy('name')->get(['id', 'name', 'category_id', 'price', 'duration']);
         $activeStaffs = Staff::active()->orderBy('name')->get(['id', 'name', 'branch']);
 
         return view('appointments.index', compact(
             'appointments',
+            'activeTab',
             'period',
             'branch',
+            'serviceId',
+            'selectedService',
             'search',
             'services',
             'activeStaffs',
