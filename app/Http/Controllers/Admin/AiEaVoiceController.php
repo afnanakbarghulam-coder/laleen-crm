@@ -79,17 +79,17 @@ class AiEaVoiceController extends Controller
     }
 
     /**
-     * Auto-save transcript, generate executive call summary + action items on hang-up.
+     * Auto-save full bilingual transcript, generate executive call summary + action items on hang-up.
      */
     public function completeSession(Request $request, AiEaVoiceSession $voiceSession): JsonResponse
     {
         $this->ensureAdmin($request);
 
         $validated = $request->validate([
-            'transcript' => ['nullable', 'array', 'max:500'],
+            'transcript' => ['nullable', 'array', 'max:5000'],
             'transcript.*.source' => ['nullable', 'string', 'max:32'],
-            'transcript.*.speaker' => ['nullable', 'string', 'max:64'],
-            'transcript.*.text' => ['nullable', 'string', 'max:4000'],
+            'transcript.*.speaker' => ['nullable', 'string', 'max:120'],
+            'transcript.*.text' => ['nullable', 'string', 'max:16000'],
             'transcript.*.ts' => ['nullable', 'string', 'max:32'],
             'duration_seconds' => ['nullable', 'integer', 'min:0', 'max:86400'],
             'status' => ['nullable', 'string', 'in:completed,cancelled,failed'],
@@ -100,7 +100,8 @@ class AiEaVoiceController extends Controller
             session: $voiceSession,
             transcript: is_array($validated['transcript'] ?? null) ? $validated['transcript'] : [],
             durationSeconds: (int) ($validated['duration_seconds'] ?? 0),
-            status: (string) ($validated['status'] ?? AiEaVoiceSession::STATUS_COMPLETED)
+            status: (string) ($validated['status'] ?? AiEaVoiceSession::STATUS_COMPLETED),
+            actor: $request->user()
         );
 
         $savedTranscript = is_array($updated->transcript_json) ? $updated->transcript_json : [];
@@ -116,13 +117,19 @@ class AiEaVoiceController extends Controller
             $updated = $updated->fresh();
         }
 
+        $callerIdentity = GeminiLiveVoiceService::resolveCallerIdentity($request->user() ?? $updated->user);
+
         return response()->json([
             'ok' => true,
             'session' => [
                 'id' => $updated->id,
                 'status' => $updated->status,
                 'duration' => $updated->formattedDuration(),
+                'caller_name' => $callerIdentity['name'],
+                'caller_role' => $callerIdentity['role'],
+                'caller_speaker_label' => $callerIdentity['speaker_label'],
                 'transcript_turns' => count($savedTranscript),
+                'transcript' => $savedTranscript,
                 'summary' => $updated->summary,
                 'action_items' => $updated->action_items_json ?? [],
                 'dm_sent' => $dmSent,

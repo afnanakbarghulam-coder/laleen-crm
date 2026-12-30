@@ -1,10 +1,17 @@
+@php
+    $voiceCallerIdentity = \App\Services\Ea\GeminiLiveVoiceService::resolveCallerIdentity(auth()->user());
+@endphp
+
 {{-- Phase 2A: Talk to Laleen EA (Live Voice — `gemini-live-1` + `Nika`) --}}
 <div class="ea-voice-wrap"
      id="eaVoiceStudio"
      data-session-url="{{ route('ai-ea.voice.session') }}"
      data-tool-url="{{ route('ai-ea.voice.tool') }}"
      data-csrf="{{ csrf_token() }}"
-     data-voice-name="{{ $liveVoiceName }}">
+     data-voice-name="{{ $liveVoiceName }}"
+     data-caller-name="{{ $voiceCallerIdentity['name'] }}"
+     data-caller-role="{{ $voiceCallerIdentity['role'] }}"
+     data-caller-speaker="{{ $voiceCallerIdentity['speaker_label'] }}">
 
     @if (session('success'))
         <div class="ea-flash is-success mb-3">{{ session('success') }}</div>
@@ -105,7 +112,11 @@
                 </div>
             </div>
             <p id="eaVoicePostCallSummary" class="ea-p2-summary-copy mb-2"></p>
-            <ul id="eaVoicePostCallActions" class="ea-p2-action-list mb-0"></ul>
+            <ul id="eaVoicePostCallActions" class="ea-p2-action-list mb-2"></ul>
+            <details id="eaVoicePostCallTranscriptDetails" class="ea-p2-details d-none mt-2">
+                <summary id="eaVoicePostCallTranscriptSummary">View Full Transcript (0 turns)</summary>
+                <div id="eaVoicePostCallTranscriptDump" class="ea-p2-transcript-dump"></div>
+            </details>
             <div id="eaVoicePostCallFeedback" class="ea-p2-inline-ok d-none mt-2"></div>
         </div>
     </section>
@@ -124,12 +135,16 @@
             @php
                 $vsActions = is_array($vs->action_items_json) ? $vs->action_items_json : [];
                 $vsTranscript = is_array($vs->transcript_json) ? $vs->transcript_json : [];
+                $vsCaller = \App\Services\Ea\GeminiLiveVoiceService::resolveCallerIdentity($vs->user);
             @endphp
             <div class="ea-p2-list-row">
                 <div class="d-flex align-items-start justify-content-between gap-3 flex-wrap">
                     <div style="min-width: 0; flex: 1;">
                         <div class="d-flex align-items-center gap-2 flex-wrap mb-1">
                             <span class="ea-p2-row-title">Call #{{ $vs->id }} &middot; {{ $vs->voice_name ?: 'Nika' }}</span>
+                            @if ($vs->user)
+                                <span class="ea-badge-soft">{{ $vsCaller['speaker_label'] }}</span>
+                            @endif
                             <span class="ea-p2-status is-{{ $vs->status }}">{{ ucfirst($vs->status) }}</span>
                             <span class="ea-p2-meta ea-num">{{ $vs->formattedDuration() }}</span>
                             <span class="ea-p2-meta">{{ optional($vs->started_at ?? $vs->created_at)->timezone('Asia/Qatar')->format('d M Y, g:i A') }} AST</span>
@@ -147,8 +162,11 @@
                                 @foreach ($vsActions as $act)
                                     <li>
                                         <strong>{{ $act['title'] ?? 'Task' }}</strong>
-                                        — {{ $act['owner'] ?? 'Ops Team' }}
+                                        — {{ $act['owner'] ?? 'Assigned Owner' }}
                                         <span class="ea-badge-soft">{{ $act['scope'] ?? 'CRM & General' }}</span>
+                                        @if (! empty($act['deadline']))
+                                            <span class="ea-badge-soft">Due {{ $act['deadline'] }}</span>
+                                        @endif
                                         @if (! empty($act['ea_thread_id']))
                                             <span class="ea-badge-ops">EA #{{ (int) $act['ea_thread_id'] }}</span>
                                         @elseif (! empty($act['ops_task_id']))
@@ -161,11 +179,19 @@
 
                         @if (! empty($vsTranscript))
                             <details class="ea-p2-details">
-                                <summary>Transcript ({{ count($vsTranscript) }} turns)</summary>
+                                <summary>View Full Transcript ({{ count($vsTranscript) }} {{ count($vsTranscript) === 1 ? 'turn' : 'turns' }})</summary>
                                 <div class="ea-p2-transcript-dump">
                                     @foreach ($vsTranscript as $turn)
-                                        <div class="ea-p2-dump-line">
-                                            <strong>{{ ($turn['source'] ?? '') === 'model' ? ($vs->voice_name ?: 'Nika') : 'Owner' }}:</strong>
+                                        @php
+                                            $turnSpeaker = trim((string) ($turn['speaker'] ?? ''));
+                                            if ($turnSpeaker === '' || $turnSpeaker === 'user' || $turnSpeaker === 'model') {
+                                                $turnSpeaker = ($turn['source'] ?? '') === 'model'
+                                                    ? (($vs->voice_name ?: 'Nika') . ' (Laleen EA)')
+                                                    : $vsCaller['speaker_label'];
+                                            }
+                                        @endphp
+                                        <div class="ea-p2-dump-line" dir="auto">
+                                            <strong>{{ $turnSpeaker }}:</strong>
                                             {{ $turn['text'] ?? '' }}
                                         </div>
                                     @endforeach

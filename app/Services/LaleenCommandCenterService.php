@@ -27,10 +27,12 @@ use App\Models\SocialContentPlan;
 use App\Models\Staff;
 use App\Models\StaffComplaint;
 use App\Models\StaffNotice;
+use App\Models\User;
 use App\Services\Ea\CrmOperationalBible;
 use App\Services\Ea\EaExecutiveMemoryService;
 use App\Services\Ea\EaManagementThreadCreator;
 use App\Services\Ea\EaRosterAndKpiTelemetryService;
+use App\Services\Ea\GeminiLiveVoiceService;
 use App\Services\OpsAuditService;
 use App\Support\ClientMaintenancePlanner;
 use App\Support\ContentCalendarBrand;
@@ -105,7 +107,8 @@ class LaleenCommandCenterService
     public function ask(
         string $prompt,
         string $mode = 'fast',
-        array $history = []
+        array $history = [],
+        ?User $actor = null
     ): array {
         $mode = in_array($mode, ['fast', 'deep'], true) ? $mode : 'fast';
         $cleanPrompt = trim($prompt);
@@ -148,7 +151,8 @@ class LaleenCommandCenterService
                     history: $history,
                     telemetry: $telemetry,
                     preloadedToolContext: $preloadedToolContext,
-                    toolsUsed: $toolsUsed
+                    toolsUsed: $toolsUsed,
+                    actor: $actor
                 );
                 if (trim($replyText) !== '') {
                     $aiLive = true;
@@ -1979,13 +1983,22 @@ class LaleenCommandCenterService
     /**
      * Build clean text-chat system instruction with Doha time awareness, Ops Task tool guidance, and privacy guardrails.
      */
-    public function buildSystemInstruction(array $telemetry, array $preloadedToolContext, string $mode, ?Carbon $nowQatar = null): string
-    {
+    public function buildSystemInstruction(
+        array $telemetry,
+        array $preloadedToolContext,
+        string $mode,
+        ?Carbon $nowQatar = null,
+        ?User $actor = null
+    ): string {
         $telemetryJson = json_encode($this->scrubSensitiveStaffData($telemetry), JSON_UNESCAPED_UNICODE);
         $preloadedJson = json_encode($this->scrubSensitiveStaffData($preloadedToolContext), JSON_UNESCAPED_UNICODE);
         $bible = app(CrmOperationalBible::class);
         $biblePrompt = $bible->forExecutivePrompt();
         $timeRule = $bible->timeAndDeadlineRule($nowQatar);
+        $callerIdentity = GeminiLiveVoiceService::resolveCallerIdentity($actor);
+        $callerName = $callerIdentity['name'];
+        $callerFirst = $callerIdentity['first_name'];
+        $callerRole = $callerIdentity['role'];
         $memoriesBlock = app(EaExecutiveMemoryService::class)->formatForPrompt(
             EaExecutiveMemoryService::DEFAULT_INJECTION_LIMIT,
             $nowQatar
@@ -1996,16 +2009,20 @@ class LaleenCommandCenterService
             : 'CONCISE CHAT MODE: Keep replies crisp, scannable, and high-signal (short summary line + 2 to 5 clean bullet points with **bold** highlights, exact QAR figures, and 1 clear action step).';
 
         return <<<PROMPT
+ACTIVE ADMIN USER:
+You are speaking with {$callerName}, {$callerRole}. Always address them directly by their name ({$callerFirst})—never confuse them with another owner.
+
 {$biblePrompt}
 
 {$timeRule}{$memoriesSection}
 
 IN-CRM COMMAND CENTER CHAT RULES:
-- Apply our Warm, Human, Leila Hormozi COO Standard in every reply: bottom line first, then clean scannable bullets with **bold** numbers, then the bottleneck—ending operational problems with Owner + Exact Metric + realistic future Deadline (never a past clock time).
+- Apply our Warm, Human, Leila Hormozi COO Standard in every operational reply: bottom line first, then clean scannable bullets with **bold** numbers, then the bottleneck—ending operational problems with Owner + Exact Metric + realistic future Deadline (never a past clock time).
+- Mode Discipline: Whenever {$callerFirst} asks for social media content strategy, founder reels, bridal/protein/highlights shoots, hooks, or script feedback (e.g., "apart from the CRM"), enter Luxury Content Director Mode and stay in Creative Director mode instead of steering back to CRM backlogs.
 - Keep replies warm, candid, and human (firm on standards, kind to people). NEVER sound stiff, bureaucratic, or quote internal policy/rules (avoid "per protocol", "per policy", or "as an AI").
 - If a metric isn't available in live telemetry/tools yet, speak naturally like a trusted human COO—for example: "I don't have live access to that yet, and I won't promise a manual pull I can't automate—here's what I can see right now..."—and offer to open a tracked EA Management Inbox thread for the right owner.
 - Always ground numbers in the live salon telemetry below—cite exact QAR amounts, Content Calendar Execution to Date % & Overdue counts, branch comparisons (Old Airport / Ahana vs. Al Wakrah / Rhea), and named leads, clients, ops items, or stylists.
-- Single Accountability Hub (`create_ea_management_thread`): The CRM `EA Management` Inbox (`ea_management_threads`) is our sole system of record for BOTH daily staff accountability/deliverables AND formal escalations. Whenever Afnan asks you to assign a task, follow-up, or deadline to a staff member (Laden, Ahana, Rhea, Zoya, Areeba, Ayan, or Shaukat), call `create_ea_management_thread` FIRST and quote the exact numeric `thread_id` returned (e.g., `EA Inbox Thread #42`). NEVER output a blank, guessed, or placeholder ID like `Thread #`.
+- Single Accountability Hub (`create_ea_management_thread`): The CRM `EA Management` Inbox (`ea_management_threads`) is our sole system of record for BOTH daily staff accountability/deliverables AND formal escalations. Whenever {$callerFirst} asks you to assign a task, recruitment action, follow-up, or deadline to a staff member (Laden, Ahana, Rhea, Zoya, Areeba, Ayan, Minal, or Shaukat), call `create_ea_management_thread` FIRST and quote the exact numeric `thread_id` returned (e.g., `EA Inbox Thread #42`). NEVER output a blank, guessed, or placeholder ID like `Thread #`.
 
 {$depthInstruction}
 
@@ -2044,11 +2061,11 @@ PROMPT;
             ],
             [
                 'name' => 'create_ea_management_thread',
-                'description' => 'PRIMARY ACCOUNTABILITY TOOL: Open a tracked deliverable/deadline thread directly inside the staff member\'s CRM EA Management Inbox (`ea_management_threads`) with a realistic future Asia/Qatar `due_at`. Use this as the sole hub for assigning tasks, follow-ups, and deadlines to Laden, Ahana, Rhea, Zoya, Areeba, Ayan, or Shaukat.',
+                'description' => 'PRIMARY ACCOUNTABILITY TOOL: Open a tracked deliverable/deadline thread directly inside the staff member\'s CRM EA Management Inbox (`ea_management_threads`) with a realistic future Asia/Qatar `due_at`. Use this as the sole hub for assigning tasks, recruitment actions, follow-ups, and deadlines to Laden, Ahana, Rhea, Zoya, Areeba, Ayan, Minal, or Shaukat.',
                 'parameters' => [
                     'type' => 'OBJECT',
                     'properties' => [
-                        'staff_name' => ['type' => 'STRING', 'description' => 'Assigned team member from the official roster: Ahana, Rhea, Laden, Zoya, Areeba, Ayan, Shaukat, or Afnan.'],
+                        'staff_name' => ['type' => 'STRING', 'description' => 'Assigned team member from the official roster: Ahana, Rhea, Laden, Zoya, Areeba, Ayan, Minal, Shaukat, or Afnan.'],
                         'title' => ['type' => 'STRING', 'description' => 'Clear, actionable deliverable title with exact metric (max 195 chars).'],
                         'directive' => ['type' => 'STRING', 'description' => 'Concrete COO directive posted as the opening EA message in the staff member\'s inbox.'],
                         'deadline' => ['type' => 'STRING', 'description' => 'Future deadline in Asia/Qatar time (e.g., "Today, 5:00 PM AST", "Tomorrow, 10:00 AM AST", "24h"). NEVER a time in the past.'],
@@ -2153,7 +2170,8 @@ PROMPT;
         array $history,
         array $telemetry,
         array $preloadedToolContext,
-        array &$toolsUsed
+        array &$toolsUsed,
+        ?User $actor = null
     ): string {
         $contents = [];
 
@@ -2173,7 +2191,7 @@ PROMPT;
             'parts' => [['text' => $prompt]],
         ];
 
-        $systemInstruction = $this->buildSystemInstruction($telemetry, $preloadedToolContext, $mode);
+        $systemInstruction = $this->buildSystemInstruction($telemetry, $preloadedToolContext, $mode, null, $actor);
         $needsDirectoryLookupTool = (bool) preg_match('/(?:\+?\d{5,}|search|lookup|find\s+client|find\s+customer|staff\s+[a-z]+)/i', $prompt);
         $maxHops = $mode === 'deep' ? 4 : 3;
         $createdTaskIds = [];

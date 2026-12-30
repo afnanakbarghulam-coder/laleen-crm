@@ -49,6 +49,7 @@ class EaRosterAndKpiTelemetryService
      */
     public const STAFF_PRONOUNS = [
         'afnan' => 'he/him',
+        'sundus' => 'she/her',
         'laden' => 'he/him',
         'ayan' => 'he/him',
         'shaukat' => 'he/him',
@@ -56,6 +57,7 @@ class EaRosterAndKpiTelemetryService
         'rhea' => 'she/her',
         'zoya' => 'she/her',
         'areeba' => 'she/her',
+        'minal' => 'she/her',
     ];
 
     public static function resolvePronouns(string $name): ?string

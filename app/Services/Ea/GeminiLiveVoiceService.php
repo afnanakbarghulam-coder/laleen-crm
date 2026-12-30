@@ -111,6 +111,57 @@ class GeminiLiveVoiceService
         return in_array($raw, ['minimal', 'low', 'medium', 'high'], true) ? $raw : 'low';
     }
 
+    public function liveSilenceDurationMs(): int
+    {
+        $ms = (int) config('services.gemini.live_silence_duration_ms', 900);
+
+        return max(300, min(2500, $ms));
+    }
+
+    /**
+     * Resolve the currently authenticated admin/owner's identity for Live Voice prompts,
+     * transcript speaker labels, and post-call summary attribution.
+     *
+     * @return array{name: string, first_name: string, role: string, speaker_label: string}
+     */
+    public static function resolveCallerIdentity(?User $user = null): array
+    {
+        if (! $user) {
+            return [
+                'name' => 'Afnan',
+                'first_name' => 'Afnan',
+                'role' => 'Owner',
+                'speaker_label' => 'Owner (Afnan)',
+            ];
+        }
+
+        $name = trim((string) $user->name);
+        if ($name === '') {
+            $name = 'Owner';
+        }
+
+        $parts = preg_split('/\s+/', $name) ?: [$name];
+        $firstName = trim((string) ($parts[0] ?? $name)) ?: $name;
+        $lower = strtolower($name);
+
+        if (str_contains($lower, 'sundus') || str_contains($lower, 'sundas')) {
+            $role = 'Co-Owner';
+        } elseif (str_contains($lower, 'afnan')) {
+            $role = 'Owner';
+        } elseif (method_exists($user, 'isAdmin') && $user->isAdmin()) {
+            $role = 'Co-Owner';
+        } else {
+            $role = ucwords(str_replace('_', ' ', (string) ($user->role ?: 'Admin')));
+        }
+
+        return [
+            'name' => $name,
+            'first_name' => $firstName,
+            'role' => $role,
+            'speaker_label' => "{$role} ({$name})",
+        ];
+    }
+
     protected function apiKey(): string
     {
         return trim((string) (config('services.gemini.key') ?: config('services.gemini.api_key', '')));
@@ -171,7 +222,7 @@ class GeminiLiveVoiceService
                     'properties' => [
                         'staff_name' => [
                             'type' => 'string',
-                            'description' => 'Optional staff member name to filter inbox threads (e.g. Ahana, Rhea, Zoya, Areeba, Laden, Ayan, Shaukat).',
+                            'description' => 'Optional staff member name to filter inbox threads (e.g. Ahana, Rhea, Zoya, Areeba, Laden, Ayan, Minal, Shaukat).',
                         ],
                         'status' => [
                             'type' => 'string',
@@ -199,13 +250,13 @@ class GeminiLiveVoiceService
             [
                 'type' => 'function',
                 'name' => 'create_ea_management_thread',
-                'description' => 'SOLE ACCOUNTABILITY ACTION TOOL: Open a tracked deliverable/deadline thread directly inside the staff member\'s CRM EA Management Inbox (`ea_management_threads`) with a realistic future Asia/Qatar `due_at`. Use this whenever Afnan approves assigning a task, follow-up, or deadline to Laden, Ahana, Rhea, Zoya, Areeba, Ayan, or Shaukat. Always verbally confirm the staff member, deliverable, and deadline with Afnan FIRST, then set confirmed_by_owner=true.',
+                'description' => 'SOLE ACCOUNTABILITY ACTION TOOL: Open a tracked deliverable/deadline thread directly inside the staff member\'s CRM EA Management Inbox (`ea_management_threads`) with a realistic future Asia/Qatar `due_at`. Use this whenever the Owner/Co-Owner approves assigning a task, recruitment action, follow-up, or deadline to Laden, Ahana, Rhea, Zoya, Areeba, Ayan, Minal, or Shaukat. Always verbally confirm the staff member, deliverable, and deadline with the caller FIRST, then set confirmed_by_owner=true.',
                 'parameters' => [
                     'type' => 'object',
                     'properties' => [
                         'staff_name' => [
                             'type' => 'string',
-                            'description' => 'Target staff member name (e.g. Laden, Ahana, Rhea, Zoya, Areeba, Ayan, Shaukat).',
+                            'description' => 'Target staff member name (e.g. Laden, Ahana, Rhea, Zoya, Areeba, Ayan, Minal, Shaukat).',
                         ],
                         'title' => [
                             'type' => 'string',
@@ -242,35 +293,45 @@ class GeminiLiveVoiceService
 
     /**
      * Build the voice-optimized system instruction grounding Nika in `CrmOperationalBible`
-     * plus a concise real-time snapshot from `OpsAuditService::runFullAudit()`.
+     * plus the authenticated caller's live identity and a concise real-time snapshot from
+     * `OpsAuditService::runFullAudit()`.
      *
      * @param  array<string, mixed>  $auditSnapshot
      */
-    public function buildVoiceSystemInstruction(array $auditSnapshot): string
+    public function buildVoiceSystemInstruction(array $auditSnapshot, ?User $caller = null): string
     {
         $voiceName = $this->liveVoice();
+        $identity = self::resolveCallerIdentity($caller);
+        $callerName = $identity['name'];
+        $callerFirst = $identity['first_name'];
+        $callerRole = $identity['role'];
         $biblePrompt = $this->bible->forVoicePrompt();
         $timeRule = $this->bible->timeAndDeadlineRule();
         $conciseSnapshot = $this->buildConciseVoiceSnapshot($auditSnapshot);
         $snapshotJson = json_encode($conciseSnapshot, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
 
         return <<<SYS
+ACTIVE CALLER IDENTITY (MANDATORY):
+You are speaking live with {$callerName}, {$callerRole}. Always address them directly by their name ({$callerFirst}) throughout this call—never address them as another owner.
+
 {$biblePrompt}
 
 {$timeRule}
 
 IN-CRM CALLING / VOICE DELIVERY RULES (Voice: {$voiceName}):
 - Speak naturally with zero markdown, asterisks, bullet symbols, underscores, URLs, or raw JSON keys read aloud. Say "Qatari Riyals" or "QAR" naturally and round long decimals cleanly.
-- If Afnan interrupts you mid-sentence, stop immediately and answer the new question directly.
+- BILINGUAL ENGLISH <-> URDU CODE-SWITCHING & PACING: Support seamless English, Urdu (اردو), and Roman Urdu code-switching without dropping, ignoring, or clipping Urdu turns. Wait patiently through brief bilingual thinking pauses before taking the floor, and match {$callerFirst}'s natural language register warmly when they switch between English and Urdu.
+- LUXURY CONTENT DIRECTOR MODE DISCIPLINE: Whenever {$callerFirst} asks for social media content strategy, founder reels, bridal/protein/highlights shoots, or script doctoring (e.g., "apart from the CRM"), enter Luxury Content Director Mode immediately and STAY in Creative Director mode—do NOT repeatedly steer back to CRM backlogs until {$callerFirst} pivots back.
+- If {$callerFirst} interrupts you mid-sentence, stop immediately and answer the new question directly.
 - MANDATORY TOOL-FIRST RULE: NEVER say "I don't have live access to that yet" BEFORE checking your snapshot and calling your live CRM tools! Always invoke the matching live tool FIRST and read its response before answering:
-  - What a team member (e.g. Laden, Ahana, Rhea, Zoya, Areeba, Ayan, Shaukat) is working on right now, active deliverables, awaiting-verification items, or escalations -> call `read_ea_management_threads`.
+  - What a team member (e.g. Laden, Ahana, Rhea, Zoya, Areeba, Ayan, Minal, Shaukat) is working on right now, active deliverables, awaiting-verification items, or escalations -> call `read_ea_management_threads`.
   - Open branch complaints, ticket ages, or weekly Mon–Tue staff evaluations -> call `read_branch_complaints_and_evals`.
-  - Staff KPI scorecards & active/overdue EA Inbox counts -> call `get_staff_kpi_status` (Afnan's own 50/50 Dual-Brand Social Media Editor scorecard is already pre-loaded in `owner_editor_scorecard` below).
+  - Staff KPI scorecards & active/overdue EA Inbox counts -> call `get_staff_kpi_status` (Afnan's 50/50 Dual-Brand Social Media Editor scorecard is already pre-loaded in `owner_editor_scorecard` below).
   - Live bookings, POS paid gaps, or 14d ad attribution -> call `get_branch_pulse` or `get_live_ops_audit`.
 - ONLY AFTER calling the relevant live tool (or if a metric truly does not exist in Laleen-CRM, such as external ad platform spend or star-rating counts outside CRM) speak warmly and plainly ("I don't have live access to that yet, and I won't promise a manual pull I can't automate—here's what I can see right now...") and offer to open a tracked EA Management Inbox thread instead. Never sound bureaucratic or quote policy disclaimers.
-- SINGLE ACCOUNTABILITY HUB: Every operational action item lives strictly in the CRM `EA Management` Inbox (`ea_management_threads`). When Afnan approves assigning a task, follow-up, or deadline to any staff member (Laden, Ahana, Rhea, Zoya, Areeba, Ayan, or Shaukat), confirm the staff member, deliverable, and realistic future AST deadline verbally FIRST, then call `create_ea_management_thread` with `confirmed_by_owner=true`.
-- AUTOMATIC POST-CALL TELEGRAM BRIEF: The system automatically sends the full call brief and transcript to Afnan's Telegram Owner DM as soon as this voice session ends — so if Afnan asks for a Telegram summary or recap, confirm naturally ("I'll send it over as soon as we wrap up") instead of disclaiming Telegram access.
-- On call connect, greet Afnan warmly by name in 1–2 crisp sentences leading with the top live priority from today's snapshot.
+- SINGLE ACCOUNTABILITY HUB: Every operational action item lives strictly in the CRM `EA Management` Inbox (`ea_management_threads`). When {$callerFirst} approves assigning a task, recruitment/HR action, follow-up, or deadline to any staff member (Laden, Ahana, Rhea, Zoya, Areeba, Ayan, Minal, or Shaukat), confirm the staff member, deliverable, and realistic future AST deadline verbally FIRST, then call `create_ea_management_thread` with `confirmed_by_owner=true`.
+- AUTOMATIC POST-CALL TELEGRAM BRIEF: The system automatically sends the full call brief and transcript to {$callerFirst}'s Telegram Owner DM as soon as this voice session ends — so if {$callerFirst} asks for a Telegram summary or recap, confirm naturally ("I'll send it over as soon as we wrap up") instead of disclaiming Telegram access.
+- On call connect, greet {$callerFirst} warmly by name in 1–2 crisp sentences leading with the top live priority from today's snapshot (or asking what {$callerFirst} would like to tackle first).
 
 LIVE CRM SNAPSHOT AT CALL START ({$auditSnapshot['meta']['date_label']} · {$auditSnapshot['meta']['time_label']}):
 {$snapshotJson}
@@ -299,7 +360,9 @@ SYS;
         $voice = $this->liveVoice();
         $language = $this->liveLanguage();
         $thinkingLevel = $this->liveThinkingLevel();
-        $systemInstruction = $this->buildVoiceSystemInstruction($audit);
+        $silenceDurationMs = $this->liveSilenceDurationMs();
+        $callerIdentity = self::resolveCallerIdentity($user);
+        $systemInstruction = $this->buildVoiceSystemInstruction($audit, $user);
         $tools = $this->toolDeclarations();
         $verifySsl = (bool) config('services.gemini.verify_ssl', true);
 
@@ -310,9 +373,18 @@ SYS;
             'tools' => $tools,
             'generation_config' => [
                 'thinking_level' => $thinkingLevel,
-                // Live Interactions v1beta schema: presence of `transcription_config` enables
-                // real-time ASR transcription (`output.transcript.*` for user & model speech).
-                'transcription_config' => (object) [],
+                // Live Interactions v1beta schema: bilingual English + Urdu hints keep
+                // real-time ASR (`output.transcript.*`) accurate during code-switching.
+                'transcription_config' => [
+                    'language_codes' => ['en-US', 'ur-PK'],
+                ],
+                // Relaxed auto VAD sensitivity reduces mid-sentence cutoffs during natural bilingual pauses.
+                'audio_config' => [
+                    'vad_mode' => 'auto',
+                    'start_of_speech_sensitivity' => 'low',
+                    'end_of_speech_sensitivity' => 'low',
+                    'silence_duration_ms' => $silenceDurationMs,
+                ],
                 'speech_config' => [
                     [
                         'voice' => $voice,
@@ -395,6 +467,9 @@ SYS;
                 'voice_name' => $voice,
                 'language' => $language,
                 'thinking_level' => $thinkingLevel,
+                'caller_name' => $callerIdentity['name'],
+                'caller_role' => $callerIdentity['role'],
+                'caller_speaker_label' => $callerIdentity['speaker_label'],
                 'webrtc_url' => self::LIVE_INTERACTIONS_BASE . "/interactions/{$interactionId}:webrtc",
                 'tool_endpoint' => route('ai-ea.voice.tool'),
                 'complete_endpoint' => route('ai-ea.voice.complete', $voiceSession),
@@ -460,7 +535,8 @@ SYS;
     }
 
     /**
-     * Save final transcript, generate executive call summary + action items, and mark session completed.
+     * Save final transcript without truncation, generate executive call summary + action items
+     * attributed to the actual logged-in admin, and mark session completed.
      *
      * @param  list<array<string, mixed>>  $transcript
      */
@@ -468,15 +544,21 @@ SYS;
         AiEaVoiceSession $session,
         array $transcript,
         int $durationSeconds = 0,
-        string $status = AiEaVoiceSession::STATUS_COMPLETED
+        string $status = AiEaVoiceSession::STATUS_COMPLETED,
+        ?User $actor = null
     ): AiEaVoiceSession {
+        $session->loadMissing('user');
+        $callerIdentity = self::resolveCallerIdentity($actor ?? $session->user);
+        $callerSpeakerLabel = $callerIdentity['speaker_label'];
+        $modelSpeakerLabel = ($session->voice_name ?: 'Nika') . ' (Laleen EA)';
+
         $cleanTranscript = [];
         foreach ($transcript as $item) {
             if (! is_array($item)) {
                 continue;
             }
             $rawText = $item['text'] ?? $item['transcript'] ?? '';
-            $text = is_scalar($rawText) ? trim(preg_replace('/\s+/', ' ', (string) $rawText) ?? '') : '';
+            $text = is_scalar($rawText) ? trim(preg_replace('/\s+/u', ' ', (string) $rawText) ?? '') : '';
             if ($text === '') {
                 continue;
             }
@@ -491,7 +573,7 @@ SYS;
             } else {
                 $cleanTranscript[] = [
                     'source' => $source,
-                    'speaker' => $source === 'model' ? ($session->voice_name ?: 'Nika') . ' (Laleen EA)' : 'Owner (Afnan)',
+                    'speaker' => $source === 'model' ? $modelSpeakerLabel : $callerSpeakerLabel,
                     'text' => $text,
                     'ts' => $ts,
                 ];
@@ -506,9 +588,11 @@ SYS;
 
         $summaryResult = $this->geminiEa->generateCallOrMeetingSummary(
             kind: 'voice call',
-            title: 'Live Voice Call with ' . ($session->voice_name ?: 'Nika') . ' (' . now(OpsAuditService::TIMEZONE)->format('j M, g:i A') . ')',
+            title: 'Live Voice Call with ' . ($session->voice_name ?: 'Nika') . ' & ' . $callerIdentity['name'] . ' (' . now(OpsAuditService::TIMEZONE)->format('j M, g:i A') . ')',
             transcript: $cleanTranscript,
-            channel: AiEaLog::CHANNEL_DM
+            channel: AiEaLog::CHANNEL_DM,
+            callerName: $callerIdentity['name'],
+            callerRole: $callerIdentity['role']
         );
 
         $sanitizedActions = GeminiEaService::sanitizeExtractedActionItems((array) ($summaryResult['action_items'] ?? []));

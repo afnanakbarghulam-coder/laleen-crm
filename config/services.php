@@ -46,6 +46,7 @@ return [
         'live_voice' => env('GEMINI_LIVE_VOICE', 'Nika'),
         'live_language' => env('GEMINI_LIVE_LANGUAGE', 'en-US'),
         'live_thinking_level' => env('GEMINI_LIVE_THINKING_LEVEL', 'low'),
+        'live_silence_duration_ms' => (int) env('GEMINI_LIVE_SILENCE_DURATION_MS', 900),
         'command_model' => env('GEMINI_COMMAND_MODEL', 'gemini-2.5-flash'),
         'thinking_model' => env('GEMINI_THINKING_MODEL', 'gemini-3.5-flash'),
         'vision_model' => env('GEMINI_VISION_MODEL', 'gemini-2.5-flash'),

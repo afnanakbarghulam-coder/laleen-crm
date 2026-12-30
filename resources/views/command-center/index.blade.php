@@ -956,17 +956,18 @@
     }
     .ea-p2-transcript-dump {
         margin-top: 8px;
-        padding: 10px 12px;
+        padding: 12px 14px;
         border-radius: 10px;
         background: rgba(10, 6, 8, 0.45);
         border: 1px solid rgba(255, 255, 255, 0.06);
-        max-height: 220px;
+        max-height: 460px;
         overflow-y: auto;
-        font-size: 0.77rem;
+        font-size: 0.79rem;
+        line-height: 1.5;
         color: #cbb8b0;
         display: flex;
         flex-direction: column;
-        gap: 6px;
+        gap: 7px;
     }
     .ea-p2-inline-ok { font-size: 0.78rem; font-weight: 600; color: #6ee7b7; }
     .ea-p2-empty { padding: 34px 22px; text-align: center; font-size: 0.83rem; color: #9b857e; }

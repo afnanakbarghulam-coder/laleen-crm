@@ -505,8 +505,16 @@ SYS;
         string $kind,
         string $title,
         array $transcript,
-        string $channel = AiEaLog::CHANNEL_DM
+        string $channel = AiEaLog::CHANNEL_DM,
+        ?string $callerName = null,
+        ?string $callerRole = null
     ): array {
+        $resolvedCallerName = trim((string) ($callerName ?? ''));
+        $resolvedCallerRole = trim((string) ($callerRole ?? ''));
+        $fallbackUserSpeaker = $resolvedCallerName !== ''
+            ? ($resolvedCallerRole !== '' ? "{$resolvedCallerRole} ({$resolvedCallerName})" : $resolvedCallerName)
+            : 'Owner';
+
         $lines = [];
         foreach ($transcript as $turn) {
             if (! is_array($turn)) {
@@ -517,7 +525,7 @@ SYS;
             if ($speaker === 'model') {
                 $speaker = 'Nika (Laleen EA)';
             } elseif ($speaker === 'user') {
-                $speaker = 'Owner (Afnan)';
+                $speaker = $fallbackUserSpeaker;
             }
             $rawText = $turn['text'] ?? '';
             $text = is_scalar($rawText) ? trim((string) $rawText) : '';
@@ -539,24 +547,28 @@ SYS;
             ];
         }
 
-        $joinedTranscript = Str::limit(implode("\n", $lines), 24000);
+        // Preserve complete long bilingual (English + Urdu) transcripts without silently truncating half the call.
+        $joinedTranscript = Str::limit(implode("\n", $lines), 180000);
         $bible = $this->operationalBible()->forExecutivePrompt();
         $timeRule = $this->operationalBible()->timeAndDeadlineRule();
+        $callerAttributionBlock = $resolvedCallerName !== ''
+            ? "ACTIVE CALLER / HOST ATTRIBUTION:\n- The logged-in admin on this {$kind} is {$resolvedCallerName}" . ($resolvedCallerRole !== '' ? " ({$resolvedCallerRole})" : '') . ".\n- Attribute all executive decisions, approvals, and directives made by this caller to {$resolvedCallerName}—NEVER attribute them to another owner.\n\n"
+            : '';
 
         $system = <<<SYS
 {$bible}
 
 {$timeRule}
 
-MEETING / CALL BRIEF EXTRACTION RULES:
-Analyze the {$kind} transcript below under the Leila Hormozi COO Standard and return STRICT JSON matching the response schema:
+{$callerAttributionBlock}MEETING / CALL BRIEF EXTRACTION RULES:
+Analyze the complete {$kind} transcript below (which may contain English, Urdu/اردو, and Roman Urdu code-switching—interpret all bilingual turns accurately and output clean English) under the Leila Hormozi COO Standard and return STRICT JSON matching the response schema:
 {
-  "summary": "Bottom line first in 2-4 short, crisp sentences: exact outcomes, numbers mentioned, and bottlenecks (plain text, zero corporate fluff, no markdown).",
+  "summary": "Bottom line first in 2-4 short, crisp sentences: exact outcomes, decisions attributed to the exact speaker, numbers mentioned, and bottlenecks (plain text, zero corporate fluff, no markdown).",
   "decisions": ["Key decision 1", "Key decision 2"],
   "action_items": [
     {
-      "title": "Imperative verb + concrete deliverable & exact metric (e.g., 'Follow up with Laden on 48h Google Reviews SLA')",
-      "owner": "Exact team member name from the official roster (Afnan, Ahana, Rhea, Laden, Zoya, Areeba, Ayan, Shaukat)",
+      "title": "Imperative verb + concrete deliverable & exact metric (e.g., 'Post stylist job ad and schedule branch trial runs for Old Airport replacement')",
+      "owner": "Exact team member name from the official roster (Afnan, Sundus, Ahana, Rhea, Laden, Zoya, Areeba, Ayan, Minal, Shaukat)",
       "deadline": "Realistic future deadline in Asia/Qatar time (e.g., 'Today, 5:00 PM AST' or 'Tomorrow, 10:00 AM AST')",
       "scope": "Old Airport|Al Wakrah|Marketing & Ads|Laleen Rituals|CRM & General",
       "priority": "normal|urgent"
@@ -572,11 +584,12 @@ Analyze the {$kind} transcript below under the Leila Hormozi COO Standard and re
   ]
 }
 STRICT ACTION ITEM RULES:
-- ONLY extract explicitly agreed, concrete operational commitments with an imperative action verb, a specific named owner from the roster, AND a realistic future deadline (never in the past).
-- NEVER extract questions, interrogative sentences, brainstorming, or conversational prompts (e.g., "So, what would you send him...", "Should we...", "Can you check...").
+- Capture EVERY concrete verbal operational, HR, or recruitment commitment agreed upon during the call (for example: tasking Laden to post a job opening, filter CVs, and set up stylist trial runs when a branch stylist resigns; tasking Ahana/Rhea on branch coverage or complaint follow-ups; tasking Ayan on ad scripts; tasking Minal on DM/inbound follow-ups) with exact assignee, branch/department (`scope`), realistic future deadline (`deadline`), and priority.
+- Every action item MUST have an imperative action verb, a specific named owner from the roster, AND a realistic future deadline (never in the past; if the caller agreed to an urgent operational/hiring action without naming an exact hour, assign the next realistic salon-hours deadline per the Doha Time Rule, e.g., 'Tomorrow, 10:00 AM AST').
+- NEVER extract questions, interrogative sentences, casual brainstorming, or conversational prompts (e.g., "So, what would you send him...", "Should we...", "Can you check...").
 - NEVER use generic placeholder owners like "Ops Team", "Team", or "Staff".
-- If no concrete commitments with an owner and deadline were agreed on the call, return "action_items": [].
-- Keep action_items focused (0 to 8 items). Never fabricate numbers or mention salaries/PINs.
+- If no concrete commitments with an owner were agreed on the call, return "action_items": [].
+- Keep action_items thorough and focused (0 to 10 items). Never fabricate numbers or mention salaries/PINs.
 STRICT EXECUTIVE MEMORY RULES:
 - Extract 0 to 2 HIGH-SIGNAL durable executive context facts ONLY (e.g., onboarding exceptions, standing chain-of-command directives, temporary overrides, or concrete strategic decisions). Return "executive_memories": [] when nothing durable was decided.
 SYS;
@@ -638,7 +651,7 @@ SYS;
             channel: $channel,
             promptSummary: ucfirst($kind) . ' summary: ' . Str::limit($title, 120),
             expectJson: true,
-            maxOutputTokens: 2048,
+            maxOutputTokens: 3072,
             responseSchema: $responseSchema
         );
 
@@ -741,7 +754,7 @@ SYS;
 
         $interrogativePrefixPattern = '/^(?:(?:so|well|wait|hey|ok|okay|um|uh|now|actually|right|btw|by\s+the\s+way|and|but)[,\s]+)*(?:what|why|how|when|where|who|which|whose|should|would|could|can|do|does|did|is|are|was|were|have|has|will\s+you|won\'t\s+you|tell\s+me|let\s+me\s+know\s+(?:what|how|if|when)|i\s+was\s+wondering|wondering\s+if|maybe\s+we)\b/i';
 
-        $actionVerbPattern = '/\b(?:send|follow[\s-]?up|call|contact|message|email|schedule|assign|clear|close|log|update|audit|review|resolve|fix|complete|submit|upload|publish|create|open|draft|prepare|verify|confirm|escalate|rebook|refund|collect|set|add|remove|clean|train|coach|deliver|check|reconcile|renew|file|finalize|approve|launch|pause|stop|notify|remind|share|compile|track|issue|request|respond|reply|chase|recover|redistribute|coordinate|prioritize|enforce|book|post|finish|edit|film|shoot|ping|hold|pull|build|run)\b/i';
+        $actionVerbPattern = '/\b(?:send|follow[\s-]?up|call|contact|message|email|schedule|assign|clear|close|log|update|audit|review|resolve|fix|complete|submit|upload|publish|create|open|draft|prepare|verify|confirm|escalate|rebook|refund|collect|set|add|remove|clean|train|coach|deliver|check|reconcile|renew|file|finalize|approve|launch|pause|stop|notify|remind|share|compile|track|issue|request|respond|reply|chase|recover|redistribute|coordinate|prioritize|enforce|book|post|finish|edit|film|shoot|ping|hold|pull|build|run|hire|recruit|shortlist|interview|trial|replace|onboard|arrange|source|advertise|filter)\b/i';
 
         $allowedScopes = ['Old Airport', 'Al Wakrah', 'Marketing & Ads', 'Laleen Rituals', 'CRM & General'];
 
@@ -809,7 +822,7 @@ SYS;
 
             $clean[] = $entry;
 
-            if (count($clean) >= 8) {
+            if (count($clean) >= 10) {
                 break;
             }
         }
@@ -848,7 +861,7 @@ SYS;
         if (! empty($actionItems)) {
             $lines[] = '';
             $lines[] = '<b>Action Items (' . count($actionItems) . ')</b>';
-            foreach (array_slice($actionItems, 0, 8) as $item) {
+            foreach (array_slice($actionItems, 0, 10) as $item) {
                 $t = e((string) ($item['title'] ?? 'Task'));
                 $owner = e((string) ($item['owner'] ?? 'Assigned Owner'));
                 $scope = e((string) ($item['scope'] ?? 'CRM & General'));
@@ -875,7 +888,7 @@ SYS;
             if ($speaker === 'model') {
                 $speaker = 'Laleen EA';
             } elseif ($speaker === 'user') {
-                $speaker = 'Afnan';
+                $speaker = 'Owner';
             } elseif ($speaker === '') {
                 $speaker = 'Participant';
             }

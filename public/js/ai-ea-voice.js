@@ -17,6 +17,7 @@
     const defaultToolEndpoint = root.getAttribute('data-tool-url') || '';
     const csrfToken = root.getAttribute('data-csrf') || '';
     const voiceLabel = root.getAttribute('data-voice-name') || 'Nika';
+    let callerSpeakerLabel = root.getAttribute('data-caller-speaker') || root.getAttribute('data-caller-name') || 'Owner';
 
     const startBtn = document.getElementById('eaVoiceStartBtn');
     const muteBtn = document.getElementById('eaVoiceMuteBtn');
@@ -36,6 +37,9 @@
     const postCallCard = document.getElementById('eaVoicePostCallCard');
     const postCallSummary = document.getElementById('eaVoicePostCallSummary');
     const postCallActionsList = document.getElementById('eaVoicePostCallActions');
+    const postCallTranscriptDetails = document.getElementById('eaVoicePostCallTranscriptDetails');
+    const postCallTranscriptSummary = document.getElementById('eaVoicePostCallTranscriptSummary');
+    const postCallTranscriptDump = document.getElementById('eaVoicePostCallTranscriptDump');
     const postCallSendDmBtn = document.getElementById('eaVoicePostCallSendDmBtn');
     const postCallCreateOpsBtn = document.getElementById('eaVoicePostCallCreateOpsBtn');
     const postCallFeedback = document.getElementById('eaVoicePostCallFeedback');
@@ -205,10 +209,11 @@
 
             const who = document.createElement('div');
             who.className = 'ea-vt-who';
-            who.textContent = normSource === 'model' ? (voiceLabel + ' · Laleen EA') : 'You (Owner)';
+            who.textContent = normSource === 'model' ? (voiceLabel + ' · Laleen EA') : callerSpeakerLabel;
 
             const body = document.createElement('div');
             body.className = 'ea-vt-text';
+            body.setAttribute('dir', 'auto');
 
             row.appendChild(who);
             row.appendChild(body);
@@ -235,7 +240,7 @@
                 entry.row.className = 'ea-vt-row is-' + explicitSource + (entry.row.classList.contains('is-final') ? ' is-final' : '');
                 const whoEl = entry.row.querySelector('.ea-vt-who');
                 if (whoEl) {
-                    whoEl.textContent = explicitSource === 'model' ? (voiceLabel + ' · Laleen EA') : 'You (Owner)';
+                    whoEl.textContent = explicitSource === 'model' ? (voiceLabel + ' · Laleen EA') : callerSpeakerLabel;
                 }
             }
         }
@@ -708,6 +713,9 @@
             }
 
             activeSession = cfg;
+            if (cfg.caller_speaker_label) {
+                callerSpeakerLabel = cfg.caller_speaker_label;
+            }
             setStatus('connecting', 'Connecting WebRTC to ' + voiceLabel + '...');
 
             await connectWebRtc(cfg);
@@ -781,7 +789,7 @@
             if (txt !== '') {
                 finalTranscriptPayload.push({
                     source: entry.source,
-                    speaker: entry.source === 'model' ? (voiceLabel + ' (Laleen EA)') : 'Owner (Afnan)',
+                    speaker: entry.source === 'model' ? (voiceLabel + ' (Laleen EA)') : callerSpeakerLabel,
                     text: txt,
                     ts: entry.ts,
                 });
@@ -855,11 +863,35 @@
             } else {
                 items.forEach((item) => {
                     const li = document.createElement('li');
+                    const dueHtml = item.deadline
+                        ? ' <span class="ea-badge-soft">Due ' + escapeHtml(item.deadline) + '</span>'
+                        : '';
                     li.innerHTML = '<strong>' + escapeHtml(item.title) + '</strong> — '
-                        + escapeHtml(item.owner || 'Ops Team')
-                        + ' <span class="ea-badge-soft">' + escapeHtml(item.scope || 'CRM & General') + '</span>';
+                        + escapeHtml(item.owner || 'Assigned Owner')
+                        + ' <span class="ea-badge-soft">' + escapeHtml(item.scope || 'CRM & General') + '</span>'
+                        + dueHtml;
                     postCallActionsList.appendChild(li);
                 });
+            }
+        }
+
+        if (postCallTranscriptDetails && postCallTranscriptSummary && postCallTranscriptDump) {
+            const turns = Array.isArray(session.transcript) ? session.transcript : [];
+            if (turns.length > 0) {
+                const turnWord = turns.length === 1 ? 'turn' : 'turns';
+                postCallTranscriptSummary.textContent = 'View Full Transcript (' + turns.length + ' ' + turnWord + ')';
+                postCallTranscriptDump.innerHTML = '';
+                turns.forEach((t) => {
+                    const line = document.createElement('div');
+                    line.className = 'ea-p2-dump-line';
+                    line.setAttribute('dir', 'auto');
+                    const sp = t.speaker || (t.source === 'model' ? (voiceLabel + ' (Laleen EA)') : callerSpeakerLabel);
+                    line.innerHTML = '<strong>' + escapeHtml(sp) + ':</strong> ' + escapeHtml(t.text || '');
+                    postCallTranscriptDump.appendChild(line);
+                });
+                postCallTranscriptDetails.classList.remove('d-none');
+            } else {
+                postCallTranscriptDetails.classList.add('d-none');
             }
         }
 

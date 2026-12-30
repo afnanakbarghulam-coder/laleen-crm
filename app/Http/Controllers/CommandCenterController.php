@@ -282,7 +282,8 @@ class CommandCenterController extends Controller
             $result = $service->ask(
                 prompt: $prompt,
                 mode: (string) ($validated['mode'] ?? 'fast'),
-                history: is_array($validated['history'] ?? null) ? $validated['history'] : []
+                history: is_array($validated['history'] ?? null) ? $validated['history'] : [],
+                actor: $request->user()
             );
 
             return response()->json($result);
