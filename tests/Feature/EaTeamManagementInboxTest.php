@@ -684,11 +684,15 @@ class EaTeamManagementInboxTest extends TestCase
         $simThread = EaManagementThread::findOrFail($simId);
         $this->assertTrue($simThread->is_test);
 
-        // Full-width Simulator view omits both the active test thread switcher dropdown and the right-hand Diagnostics rail
+        // Full-width Simulator view omits both the active test thread switcher dropdown and the right-hand Diagnostics rail,
+        // while rendering the header Copy Chat button with the `[SIM] Staff — Scenario` transcript header
         $this->actingAs($this->admin)
             ->get(route('command-center.index', ['tab' => 'oversight', 'view' => 'simulator', 'sim_thread' => $simId]))
             ->assertOk()
             ->assertSee('id="ovSimShell"', false)
+            ->assertSee('id="ovSimCopyBtn"', false)
+            ->assertSee('Copy Chat')
+            ->assertSee('data-sim-header="[SIM] Ahana — POS Checkout Gap"', false)
             ->assertDontSee('id="ovSimThreadSwitcher"', false)
             ->assertDontSee('id="ovSimInspector"', false)
             ->assertDontSee('id="ovSimToggleInspector"', false)

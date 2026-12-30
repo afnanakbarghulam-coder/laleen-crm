@@ -972,6 +972,37 @@
         font-size: 0.72rem;
         color: #b8a29a;
     }
+    .ov-sim-copy-btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        padding: 3px 10px;
+        border-radius: 999px;
+        border: 1px solid rgba(255, 255, 255, 0.10);
+        background: rgba(255, 255, 255, 0.03);
+        color: #cbb8b0;
+        font-size: 0.70rem;
+        font-weight: 600;
+        line-height: 1.3;
+        white-space: nowrap;
+        cursor: pointer;
+        transition: border-color 0.14s ease, color 0.14s ease, background 0.14s ease;
+    }
+    .ov-sim-copy-btn:hover:not(:disabled) {
+        border-color: rgba(221, 162, 158, 0.42);
+        background: rgba(221, 162, 158, 0.10);
+        color: #f8efe6;
+    }
+    .ov-sim-copy-btn.is-copied,
+    .ov-sim-copy-btn.is-copied:hover {
+        border-color: rgba(110, 231, 183, 0.44);
+        background: rgba(16, 185, 129, 0.14);
+        color: #6ee7b7;
+    }
+    .ov-sim-copy-btn:disabled {
+        opacity: 0.42;
+        cursor: not-allowed;
+    }
 
     @media (max-width: 1100px) {
         .ov-sim-bar { flex-wrap: wrap; }
@@ -1400,6 +1431,15 @@
                                 <i class="bx bx-check-circle"></i> Target Met
                             </span>
                         @endif
+                        <button type="button"
+                                id="ovSimCopyBtn"
+                                class="ov-sim-copy-btn"
+                                data-sim-header="[SIM] {{ $ovInspector['staff_name'] }} — {{ $cleanSimTitle }}"
+                                {{ $ovActiveSim->messages->isEmpty() ? 'disabled' : '' }}
+                                title="Copy full simulated conversation">
+                            <i class="bx bx-copy"></i>
+                            <span>Copy Chat</span>
+                        </button>
                     </div>
                 </div>
 
@@ -1655,7 +1695,89 @@
     const simBtn = document.getElementById('ovSimReplyBtn');
     const simMsgs = document.getElementById('ovSimMessages');
     const simMsgsInner = document.getElementById('ovSimMessagesInner');
+    const simCopyBtn = document.getElementById('ovSimCopyBtn');
     const realTgBox = document.getElementById('ovSimRealTelegram');
+
+    const syncSimCopyState = () => {
+        if (!simCopyBtn) return;
+        const container = simMsgsInner || simMsgs;
+        const count = container ? container.querySelectorAll('.ov-msg').length : 0;
+        simCopyBtn.disabled = count === 0;
+    };
+
+    const buildSimTranscriptText = () => {
+        const container = simMsgsInner || simMsgs;
+        if (!container) return '';
+        const nodes = Array.from(container.querySelectorAll('.ov-msg'));
+        if (nodes.length === 0) return '';
+
+        const header = (simCopyBtn && simCopyBtn.getAttribute('data-sim-header')) || '[SIM] Simulator Chat';
+        const blocks = [header];
+
+        nodes.forEach((node) => {
+            const speaker = (node.querySelector('.ov-msg-sender')?.textContent || 'Laleen EA').trim();
+            const ts = (node.querySelector('.ov-msg-meta')?.textContent || '').trim();
+            const body = (node.querySelector('.ov-bubble')?.textContent || '').trim();
+            const heading = ts ? `${speaker} (${ts}):` : `${speaker}:`;
+            blocks.push(`${heading}\n${body}`);
+        });
+
+        return blocks.join('\n\n');
+    };
+
+    const fallbackCopyText = (text) => {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.top = '-9999px';
+        ta.style.left = '-9999px';
+        document.body.appendChild(ta);
+        ta.select();
+        let ok = false;
+        try {
+            ok = document.execCommand('copy');
+        } catch (err) {
+            ok = false;
+        }
+        document.body.removeChild(ta);
+        return ok;
+    };
+
+    if (simCopyBtn) {
+        let copyTimer = null;
+        const defaultCopyHtml = '<i class="bx bx-copy"></i><span>Copy Chat</span>';
+        const copiedHtml = '<span>Copied! \u2713</span>';
+
+        syncSimCopyState();
+
+        simCopyBtn.addEventListener('click', async () => {
+            const transcript = buildSimTranscriptText();
+            if (!transcript) return;
+
+            let copied = false;
+            if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+                try {
+                    await navigator.clipboard.writeText(transcript);
+                    copied = true;
+                } catch (err) {
+                    copied = fallbackCopyText(transcript);
+                }
+            } else {
+                copied = fallbackCopyText(transcript);
+            }
+
+            if (copied) {
+                simCopyBtn.classList.add('is-copied');
+                simCopyBtn.innerHTML = copiedHtml;
+                if (copyTimer) window.clearTimeout(copyTimer);
+                copyTimer = window.setTimeout(() => {
+                    simCopyBtn.classList.remove('is-copied');
+                    simCopyBtn.innerHTML = defaultCopyHtml;
+                }, 2000);
+            }
+        });
+    }
 
     if (simForm && simInput && simBtn && simMsgs) {
         const appendSimMsg = (senderType, senderLabel, body, timeAst) => {
@@ -1675,6 +1797,7 @@
             wrap.appendChild(meta);
             (simMsgsInner || simMsgs).appendChild(wrap);
             simMsgs.scrollTop = simMsgs.scrollHeight;
+            syncSimCopyState();
         };
 
         simForm.addEventListener('submit', async function (e) {
