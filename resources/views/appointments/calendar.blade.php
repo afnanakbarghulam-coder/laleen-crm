@@ -2730,14 +2730,220 @@
         }
     }
 
+    /* Phase 3: Mobile-Only Calendar Quick Branch Bar & Responsive Layout (< 1024px / < 768px — Desktop untouched) */
+    .cal-mobile-branch-bar {
+        display: none;
+    }
+
+    @media (max-width: 767.98px) {
+        .cal-toolbar-card {
+            padding: 12px;
+            border-radius: 14px;
+            margin-bottom: 12px;
+        }
+        .cal-branch-heading {
+            font-size: 13.5px;
+            margin-bottom: 8px;
+        }
+        .cal-mobile-branch-bar {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 6px;
+            padding: 3px;
+            margin-bottom: 10px;
+            border-radius: 10px;
+            background: rgba(217, 143, 131, 0.08);
+            border: 1px solid rgba(217, 143, 131, 0.16);
+        }
+        .cal-mobile-branch-btn {
+            border: none;
+            background: transparent;
+            color: #c9a39a;
+            font-size: 12.5px;
+            font-weight: 700;
+            min-height: 36px;
+            border-radius: 8px;
+            cursor: pointer;
+            transition: all 0.15s ease;
+        }
+        .cal-mobile-branch-btn.active {
+            background: linear-gradient(135deg, #d98f83, #c19a8c);
+            color: #1c110f;
+            box-shadow: 0 2px 10px rgba(217, 143, 131, 0.25);
+        }
+        .cal-toolbar {
+            flex-direction: column;
+            align-items: stretch;
+            gap: 9px;
+        }
+        .cal-toolbar-left {
+            width: 100%;
+            flex-wrap: wrap;
+            gap: 8px;
+        }
+        .cal-view-toggle {
+            width: 100%;
+            display: grid;
+            grid-template-columns: repeat(4, minmax(0, 1fr));
+        }
+        .cal-view-btn {
+            min-height: 38px;
+            padding: 0 6px;
+            font-size: 12px;
+        }
+        .cal-toolbar-divider {
+            display: none !important;
+        }
+        .cal-nav button,
+        .cal-today-btn {
+            min-height: 38px;
+            height: 38px;
+        }
+        .cal-date-picker-wrap {
+            flex: 1 1 auto;
+            min-width: 0;
+        }
+        .cal-date-trigger {
+            width: 100%;
+            min-width: 0;
+            min-height: 38px;
+            height: 38px;
+            justify-content: space-between;
+            font-size: 13.5px;
+            padding: 0 10px;
+        }
+        .cal-month-jump-popover {
+            left: 0 !important;
+            right: auto !important;
+            max-width: calc(100vw - 32px);
+        }
+        .cal-toolbar-right {
+            width: 100%;
+            flex-wrap: wrap;
+            gap: 8px;
+        }
+        .cal-search-wrap {
+            flex: 1 1 100%;
+            width: 100% !important;
+            min-width: 0 !important;
+            max-width: 100% !important;
+        }
+        .cal-search-input {
+            height: 42px;
+            font-size: 16px !important;
+        }
+        .cal-search-dropdown {
+            width: 100%;
+            max-width: calc(100vw - 32px);
+        }
+        .cal-zoom button,
+        .cal-icon-btn,
+        .cal-add-btn {
+            min-height: 40px;
+            height: 40px;
+        }
+        .cal-toolbar-right > .dropdown:last-child {
+            margin-left: auto;
+        }
+        .cal-filter-panel {
+            width: min(310px, calc(100vw - 28px)) !important;
+        }
+        .cal-filter-select {
+            font-size: 16px !important;
+            min-height: 40px;
+        }
+        .cal-legend {
+            flex-wrap: nowrap;
+            overflow-x: auto;
+            -webkit-overflow-scrolling: touch;
+            scrollbar-width: none;
+            margin-top: 10px;
+            padding-top: 10px;
+            padding-bottom: 2px;
+        }
+        .cal-legend::-webkit-scrollbar {
+            display: none;
+        }
+
+        /* Readable Schedule Grid with Sticky Time Axis */
+        .cal-scroll {
+            max-width: 100%;
+            max-height: 68dvh;
+            overflow: auto;
+            -webkit-overflow-scrolling: touch;
+            border-radius: 12px;
+        }
+        .cal-time-col {
+            width: 54px;
+            left: 0;
+            z-index: 4;
+            box-shadow: 5px 0 12px rgba(0, 0, 0, 0.34);
+        }
+        .cal-time-cell {
+            font-size: 10px;
+            padding-right: 6px;
+        }
+        .cal-staff-col {
+            width: 158px;
+        }
+        .cal-staff-header {
+            height: 74px;
+            padding: 4px;
+        }
+        .cal-staff-header img {
+            width: 30px;
+            height: 30px;
+        }
+        .cal-staff-header .name {
+            font-size: 11.5px;
+        }
+
+        /* Mobile Drawers & Booking/Block Modals */
+        #apptDrawer,
+        #calendarBookModal {
+            --bs-offcanvas-width: 100vw !important;
+            width: 100vw !important;
+            max-width: 100vw !important;
+        }
+        #calendarBookModal .fb-body-row {
+            flex-direction: column;
+            overflow-y: auto;
+        }
+        #calendarBookModal .fb-rail {
+            width: 100%;
+            border-right: none;
+            border-bottom: 1px solid rgba(217, 143, 131, 0.16);
+            padding: 10px 14px;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            text-align: left;
+        }
+        #calendarBookModal .fb-rail .client-icon {
+            width: 38px;
+            height: 38px;
+            font-size: 18px;
+            margin: 0;
+            flex-shrink: 0;
+        }
+        #blockTimeModal .modal-body,
+        #drawerStatusConfirmModal .modal-body {
+            max-height: 78vh;
+            overflow-y: auto;
+        }
+        #blockTimeModal .form-control,
+        #blockTimeModal .form-select,
+        #apptDrawer .form-control,
+        #apptDrawer .form-select,
+        #calendarBookModal .form-control,
+        #calendarBookModal .form-select {
+            font-size: 16px !important;
+        }
+    }
+
     @media (max-width: 575px) {
         .cal-month-grid {
             min-width: 540px;
-        }
-        .cal-date-trigger {
-            min-width: 0;
-            font-size: 14.5px;
-            padding: 0 8px;
         }
     }
 </style>
@@ -2747,6 +2953,10 @@
 
     <div class="cal-toolbar-card">
         <h6 class="cal-branch-heading" id="activeBranchHeading">Laleen &mdash; All Locations</h6>
+        <div class="cal-mobile-branch-bar" id="calMobileBranchBar" role="group" aria-label="Branch selector">
+            <button type="button" class="cal-mobile-branch-btn active" data-cal-mobile-branch="old_airport">Old Airport</button>
+            <button type="button" class="cal-mobile-branch-btn" data-cal-mobile-branch="wakrah">Al Wakrah</button>
+        </div>
         <div class="cal-toolbar">
             <div class="cal-toolbar-left">
                 <div class="cal-view-toggle">
@@ -4010,6 +4220,9 @@
             });
             state.branch = normalizeCalendarBranch(state.branch) || DEFAULT_BRANCH;
             document.getElementById('filterBranch').value = state.branch;
+            document.querySelectorAll('.cal-mobile-branch-btn').forEach(btn => {
+                btn.classList.toggle('active', btn.dataset.calMobileBranch === state.branch);
+            });
 
             const filterStaffEl = document.getElementById('filterStaff');
             scopeSelectOptionsToBranch(filterStaffEl, state.branch);
@@ -4977,6 +5190,16 @@
             syncToolbar();
             saveFilters();
             loadCalendar();
+        });
+        document.querySelectorAll('.cal-mobile-branch-btn').forEach(btn => {
+            btn.addEventListener('click', function() {
+                const targetBranch = normalizeCalendarBranch(this.dataset.calMobileBranch) || DEFAULT_BRANCH;
+                if (state.branch === targetBranch) return;
+                state.branch = targetBranch;
+                syncToolbar();
+                saveFilters();
+                loadCalendar();
+            });
         });
         document.getElementById('filterStaff').addEventListener('change', function() {
             state.staff_id = this.value;

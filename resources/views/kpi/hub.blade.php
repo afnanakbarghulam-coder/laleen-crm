@@ -218,6 +218,7 @@
                 <h1 class="luxe-exec-title">Executive KPI Dashboard</h1>
                 <p class="luxe-exec-subtitle">Key indicators. Clear insights. Smarter decisions.</p>
 
+                <div class="luxe-filter-controls-row">
                 <div class="luxe-owner-pills" role="navigation" aria-label="Filter KPIs by Team or Staff Member">
                     <button type="button" class="luxe-owner-pill active" data-team-filter="all" data-owner-filter="all" id="allExecKpisBtn">
                         <span class="pill-dot pill-dot-all"></span>
@@ -243,49 +244,50 @@
                         <span class="pill-dot" style="background: #DDA29E;"></span>
                         Ownership Map
                     </button>
+                </div>
 
-                    <div class="luxe-staff-select-wrap">
-                        <select id="staffScorecardDropdown" class="luxe-staff-select" aria-label="Select Staff Scorecard">
-                            <option value="all">Select Staff Scorecard (All Overview)</option>
-                            <optgroup label="Admin &amp; Managers">
-                                <option value="ahana">{{ $ahanaName }} &mdash; Old Airport Manager ({{ number_format($ahanaOverallPct, 0) }}%)</option>
-                                <option value="rhea">{{ $rheaName }} &mdash; Wakrah Manager ({{ number_format($rheaOverallPct, 0) }}%)</option>
-                            </optgroup>
-                            <optgroup label="Remote Team">
-                                <option value="laden">Laden &mdash; Customer Service &amp; Sales ({{ number_format($ladenOverallPct, 0) }}%)</option>
-                                <option value="ayan">Ayan &mdash; Marketing &amp; Ads ({{ number_format($ayanOverallPct, 0) }}%)</option>
-                                @foreach ($socialMediaList as $smOpt)
-                                    <option value="{{ $smOpt['owner_key'] }}">{{ $smOpt['name'] }} &mdash; {{ $smOpt['role_label'] ?? 'Social Media' }} ({{ number_format((float) $smOpt['overall_score'], 0) }}%)</option>
+                <div class="luxe-staff-select-wrap">
+                    <select id="staffScorecardDropdown" class="luxe-staff-select" aria-label="Select Staff Scorecard">
+                        <option value="all">Select Staff Scorecard (All Overview)</option>
+                        <optgroup label="Admin &amp; Managers">
+                            <option value="ahana">{{ $ahanaName }} &mdash; Old Airport Manager ({{ number_format($ahanaOverallPct, 0) }}%)</option>
+                            <option value="rhea">{{ $rheaName }} &mdash; Wakrah Manager ({{ number_format($rheaOverallPct, 0) }}%)</option>
+                        </optgroup>
+                        <optgroup label="Remote Team">
+                            <option value="laden">Laden &mdash; Customer Service &amp; Sales ({{ number_format($ladenOverallPct, 0) }}%)</option>
+                            <option value="ayan">Ayan &mdash; Marketing &amp; Ads ({{ number_format($ayanOverallPct, 0) }}%)</option>
+                            @foreach ($socialMediaList as $smOpt)
+                                <option value="{{ $smOpt['owner_key'] }}">{{ $smOpt['name'] }} &mdash; {{ $smOpt['role_label'] ?? 'Social Media' }} ({{ number_format((float) $smOpt['overall_score'], 0) }}%)</option>
+                            @endforeach
+                            <option value="areeba">Areeba &mdash; Chat Agent ({{ number_format($areebaOverallPct, 0) }}%)</option>
+                            <option value="zoya">Zoya &mdash; Chat Agent ({{ number_format($zoyaOverallPct, 0) }}%)</option>
+                        </optgroup>
+                        @if ($legalTeamList->isNotEmpty())
+                            <optgroup label="Legal Team">
+                                @foreach ($legalTeamList as $lt)
+                                    <option value="{{ $lt['owner_key'] }}">{{ $lt['name'] }} &mdash; Legal Team ({{ number_format((float) $lt['overall_score_pct'], 0) }}%)</option>
                                 @endforeach
-                                <option value="areeba">Areeba &mdash; Chat Agent ({{ number_format($areebaOverallPct, 0) }}%)</option>
-                                <option value="zoya">Zoya &mdash; Chat Agent ({{ number_format($zoyaOverallPct, 0) }}%)</option>
                             </optgroup>
-                            @if ($legalTeamList->isNotEmpty())
-                                <optgroup label="Legal Team">
-                                    @foreach ($legalTeamList as $lt)
-                                        <option value="{{ $lt['owner_key'] }}">{{ $lt['name'] }} &mdash; Legal Team ({{ number_format((float) $lt['overall_score_pct'], 0) }}%)</option>
-                                    @endforeach
-                                </optgroup>
-                            @endif
-                            @if ($oaSalonStaff->isNotEmpty())
-                                <optgroup label="Old Airport Staff">
-                                    @foreach ($oaSalonStaff as $st)
-                                        <option value="{{ $st['owner_key'] }}">{{ $st['name'] }} &mdash; Old Airport ({{ number_format((float) $st['overall_score_pct'], 0) }}%)</option>
-                                    @endforeach
-                                </optgroup>
-                            @endif
-                            @if ($wkSalonStaff->isNotEmpty())
-                                <optgroup label="Al Wakrah Staff">
-                                    @foreach ($wkSalonStaff as $st)
-                                        <option value="{{ $st['owner_key'] }}">{{ $st['name'] }} &mdash; Al Wakrah ({{ number_format((float) $st['overall_score_pct'], 0) }}%)</option>
-                                    @endforeach
-                                </optgroup>
-                            @endif
-                        </select>
-                        <svg class="luxe-staff-select-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                            <polyline points="6 9 12 15 18 9"></polyline>
-                        </svg>
-                    </div>
+                        @endif
+                        @if ($oaSalonStaff->isNotEmpty())
+                            <optgroup label="Old Airport Staff">
+                                @foreach ($oaSalonStaff as $st)
+                                    <option value="{{ $st['owner_key'] }}">{{ $st['name'] }} &mdash; Old Airport ({{ number_format((float) $st['overall_score_pct'], 0) }}%)</option>
+                                @endforeach
+                            </optgroup>
+                        @endif
+                        @if ($wkSalonStaff->isNotEmpty())
+                            <optgroup label="Al Wakrah Staff">
+                                @foreach ($wkSalonStaff as $st)
+                                    <option value="{{ $st['owner_key'] }}">{{ $st['name'] }} &mdash; Al Wakrah ({{ number_format((float) $st['overall_score_pct'], 0) }}%)</option>
+                                @endforeach
+                            </optgroup>
+                        @endif
+                    </select>
+                    <svg class="luxe-staff-select-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <polyline points="6 9 12 15 18 9"></polyline>
+                    </svg>
+                </div>
                 </div>
             </div>
 
@@ -1166,6 +1168,13 @@
             margin: 0 0 14px 0;
         }
 
+        .luxe-filter-controls-row {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 10px;
+        }
+
         .luxe-owner-pills {
             display: flex;
             flex-wrap: wrap;
@@ -1953,6 +1962,186 @@
             width: 100%;
             max-height: 360px;
             object-fit: contain;
+        }
+
+        /* Phase 3: Mobile & Tablet Responsive KPIs Hub (< 1024px / < 768px — Desktop >= 1024px untouched) */
+        @media (max-width: 1023.98px) {
+            .luxe-exec-topbar {
+                gap: 12px;
+                margin-bottom: 18px;
+            }
+            .luxe-exec-topbar-left {
+                width: 100%;
+                min-width: 0;
+            }
+            .luxe-exec-topbar-right {
+                width: 100%;
+                align-items: stretch;
+            }
+            .luxe-filter-controls-row {
+                width: 100%;
+                min-width: 0;
+                flex-direction: column;
+                align-items: stretch;
+                gap: 8px;
+            }
+            .luxe-owner-pills {
+                width: 100%;
+                max-width: 100%;
+                flex-wrap: nowrap;
+                overflow-x: auto;
+                -webkit-overflow-scrolling: touch;
+                scrollbar-width: none;
+                gap: 7px;
+                padding-bottom: 2px;
+            }
+            .luxe-owner-pills::-webkit-scrollbar {
+                display: none;
+            }
+            .luxe-owner-pill {
+                flex-shrink: 0;
+                white-space: nowrap;
+                min-height: 40px;
+                padding: 7px 13px;
+            }
+            .luxe-staff-select-wrap {
+                width: 100%;
+            }
+            .luxe-staff-select {
+                width: 100%;
+                min-height: 42px;
+                font-size: 16px;
+                border-radius: 12px;
+                background-image: none !important;
+            }
+            .luxe-date-pill-form,
+            .luxe-date-pill {
+                width: 100%;
+                justify-content: space-between;
+                min-height: 42px;
+            }
+        }
+
+        @media (max-width: 767.98px) {
+            .luxe-exec-dashboard {
+                padding: 15px 12px 20px;
+                border-radius: 16px;
+            }
+            .luxe-exec-title {
+                font-size: 21px;
+            }
+            .luxe-exec-subtitle {
+                font-size: 12px;
+                margin-bottom: 10px;
+            }
+            .luxe-team-sections {
+                gap: 20px;
+            }
+            .luxe-section-head {
+                gap: 8px;
+                padding-bottom: 8px;
+            }
+            .luxe-section-head-right {
+                width: 100%;
+                justify-content: space-between;
+            }
+            .luxe-branch-subpills {
+                max-width: 100%;
+                overflow-x: auto;
+                -webkit-overflow-scrolling: touch;
+                scrollbar-width: none;
+            }
+            .luxe-branch-subpills::-webkit-scrollbar {
+                display: none;
+            }
+            .luxe-branch-pill {
+                white-space: nowrap;
+                flex-shrink: 0;
+                min-height: 32px;
+            }
+
+            /* 2-Column Compact KPI Summary Scorecards on Phones */
+            .luxe-staff-overview-grid {
+                grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+                gap: 10px !important;
+            }
+            .luxe-staff-master-card {
+                min-height: 0 !important;
+                padding: 13px 11px 12px !important;
+                border-radius: 14px !important;
+            }
+            .luxe-staff-master-card .luxe-card-top {
+                flex-wrap: wrap;
+                gap: 6px;
+                margin-bottom: 8px;
+            }
+            .luxe-staff-master-card .luxe-icon-orb {
+                width: 32px;
+                height: 32px;
+                font-size: 11px;
+            }
+            .luxe-staff-master-card .luxe-owner-tag {
+                font-size: 9px;
+                padding: 2px 6px;
+                white-space: normal;
+                line-height: 1.25;
+                text-align: left;
+                max-width: 100%;
+            }
+            .luxe-staff-master-card .luxe-staff-name {
+                font-size: 14.5px;
+                line-height: 1.25;
+                word-break: break-word;
+            }
+            .luxe-staff-master-card .luxe-staff-role {
+                font-size: 11px;
+                line-height: 1.3;
+                margin-bottom: 6px;
+            }
+            .luxe-staff-master-card .luxe-card-hero {
+                font-size: 24px;
+                margin-bottom: 6px;
+            }
+            .luxe-staff-master-card .luxe-card-delta {
+                font-size: 11px;
+                line-height: 1.35;
+                margin-bottom: 10px;
+            }
+            .luxe-staff-master-card .luxe-click-hint {
+                display: none;
+            }
+
+            /* Individual Staff Breakdown Cards — Clean Full-Width Stack */
+            .luxe-staff-detail-banner {
+                padding: 13px 14px;
+                gap: 10px;
+                border-radius: 14px;
+            }
+            .luxe-back-all-btn {
+                width: 100%;
+                min-height: 40px;
+                text-align: center;
+            }
+            .luxe-kpi-grid,
+            .luxe-kpi-grid.luxe-kpi-grid--2,
+            .luxe-kpi-grid.luxe-kpi-grid--3 {
+                grid-template-columns: 1fr !important;
+                gap: 12px !important;
+            }
+            .luxe-kpi-card {
+                min-height: 0;
+                padding: 15px 14px;
+                border-radius: 14px;
+            }
+            .luxe-kpi-card .luxe-card-hero {
+                font-size: 28px;
+            }
+        }
+
+        @media (max-width: 349.98px) {
+            .luxe-staff-overview-grid {
+                grid-template-columns: 1fr !important;
+            }
         }
     </style>
 

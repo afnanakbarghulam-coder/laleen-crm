@@ -1027,27 +1027,73 @@
             display: none;
         }
     }
-    @media (max-width: 767px) {
+    @media (max-width: 767.98px) {
         .oc-canvas {
             padding: 16px 12px 22px;
+            border-radius: 14px;
         }
-        .oc-dept-grid {
-            grid-template-columns: repeat(2, minmax(0, 1fr));
+        .oc-head {
+            gap: 8px;
+            margin-bottom: 14px;
+        }
+        .oc-exec-pair {
+            flex-direction: column;
+            align-items: stretch;
             gap: 10px;
         }
         .oc-node-wrap-exec {
             min-width: 0;
             max-width: 100%;
-            flex: 1 1 100%;
+            width: 100%;
+            flex: 1 1 auto;
+        }
+        .oc-svg-exec-to-ea {
+            height: 28px;
         }
         .oc-ea-shell {
             max-width: 100%;
             min-width: 0;
+            width: 100%;
         }
-    }
-    @media (max-width: 520px) {
+        .oc-svg-ea-to-depts {
+            display: none !important;
+        }
         .oc-dept-grid {
-            grid-template-columns: 1fr;
+            grid-template-columns: 1fr !important;
+            gap: 12px;
+            margin-top: 14px;
+        }
+        .oc-dept-col {
+            padding: 13px 12px;
+            gap: 10px;
+        }
+        .oc-dept-title {
+            font-size: 0.74rem;
+        }
+        .oc-node {
+            padding: 10px 11px;
+            min-height: 48px;
+        }
+        .oc-name {
+            font-size: 0.84rem;
+        }
+        .oc-role {
+            font-size: 0.74rem;
+        }
+        .oc-node.is-report {
+            padding: 9px 10px;
+            min-height: 44px;
+        }
+        .oc-node.is-report .oc-name {
+            font-size: 0.79rem;
+        }
+        .oc-collapse-btn {
+            min-height: 32px;
+            padding: 4px 8px;
+            font-size: 0.72rem;
+        }
+        .oc-drawer {
+            width: 100vw;
         }
     }
 

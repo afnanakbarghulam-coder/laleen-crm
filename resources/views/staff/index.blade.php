@@ -1648,6 +1648,277 @@
     .laleen-top-pill-wrap .laleen-staff-pill-bar {
         margin-bottom: 0;
     }
+
+    /* Phase 3: Mobile-Only Staff Directory & Complaints Card Lists (< 768px — Desktop untouched) */
+    .st-mobile-cards,
+    .cmp-mobile-cards {
+        display: none;
+    }
+
+    @media (max-width: 1023.98px) {
+        .dir-inline-switch,
+        .hr-subnav-bar {
+            display: flex !important;
+            width: 100%;
+            max-width: 100%;
+            flex-wrap: nowrap !important;
+            overflow-x: auto;
+            -webkit-overflow-scrolling: touch;
+            scrollbar-width: none;
+            gap: 6px;
+        }
+        .dir-inline-switch::-webkit-scrollbar,
+        .hr-subnav-bar::-webkit-scrollbar {
+            display: none;
+        }
+        .dir-sub-pill,
+        .hr-sub-pill {
+            flex-shrink: 0;
+            white-space: nowrap;
+            min-height: 40px;
+        }
+    }
+
+    @media (max-width: 767.98px) {
+        #dirFilterBtnWrap {
+            width: 100%;
+            display: grid !important;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 8px !important;
+        }
+        #dirFilterBtnWrap > button {
+            width: 100%;
+            min-height: 42px;
+            justify-content: center;
+        }
+        #filterCollapse .form-select,
+        #filterCollapse .form-control {
+            font-size: 16px !important;
+            min-height: 42px;
+        }
+        #filterCollapse .btn {
+            min-height: 42px;
+        }
+
+        .st-desktop-table-wrap,
+        .cmp-desktop-table-wrap {
+            display: none !important;
+        }
+        .st-mobile-cards,
+        .cmp-mobile-cards {
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            padding: 12px;
+        }
+
+        /* Staff Directory Mobile Cards */
+        .st-mcard {
+            background: linear-gradient(180deg, rgba(34, 22, 27, 0.92) 0%, rgba(21, 14, 18, 0.96) 100%);
+            border: 1px solid rgba(229, 184, 168, 0.14);
+            border-radius: 14px;
+            padding: 13px 14px;
+            display: flex;
+            flex-direction: column;
+            gap: 9px;
+        }
+        .st-mcard-top {
+            display: flex;
+            align-items: flex-start;
+            justify-content: space-between;
+            gap: 8px;
+        }
+        .st-mcard-ident {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            min-width: 0;
+            flex: 1 1 auto;
+        }
+        .st-mcard-name {
+            font-size: 0.94rem;
+            font-weight: 700;
+            color: #f8efe6;
+            line-height: 1.25;
+            word-break: break-word;
+        }
+        .st-mcard-loc {
+            font-size: 0.76rem;
+            color: #b8a29a;
+            margin-top: 2px;
+        }
+        .st-mcard-badges {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 6px;
+            align-items: center;
+        }
+        .st-mcard-contact {
+            display: flex;
+            flex-direction: column;
+            gap: 3px;
+            font-size: 0.78rem;
+            color: #d6c3bc;
+            word-break: break-word;
+        }
+        .st-mcard-contact a {
+            color: #e5b8a8;
+            text-decoration: none;
+        }
+        .st-mcard-actions {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 6px;
+            padding-top: 9px;
+            border-top: 1px solid rgba(255, 255, 255, 0.06);
+        }
+        .st-mcard-btn {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 5px;
+            flex: 1 1 auto;
+            min-height: 38px;
+            padding: 6px 11px;
+            border-radius: 10px;
+            border: 1px solid rgba(229, 184, 168, 0.22);
+            background: rgba(255, 255, 255, 0.03);
+            color: #f8efe6;
+            font-size: 0.78rem;
+            font-weight: 600;
+            text-decoration: none;
+            cursor: pointer;
+        }
+        .st-mcard-btn.is-danger {
+            flex: 0 0 auto;
+            border-color: rgba(244, 63, 94, 0.34);
+            color: #fda4af;
+            background: rgba(244, 63, 94, 0.08);
+        }
+
+        /* Complaints Header, Filters & Mobile Cards */
+        .cmp-header {
+            flex-direction: column;
+            align-items: stretch !important;
+            gap: 10px;
+        }
+        .cmp-btn-primary {
+            width: 100%;
+            min-height: 44px;
+            justify-content: center;
+        }
+        .cmp-filter-bar {
+            display: grid !important;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 8px !important;
+            padding: 12px !important;
+        }
+        .cmp-search-wrap {
+            grid-column: 1 / -1;
+            width: 100% !important;
+            min-width: 0 !important;
+        }
+        .cmp-branch-select,
+        .cmp-staff-select,
+        .cmp-search-input,
+        .cmp-date-input {
+            width: 100% !important;
+            min-width: 0 !important;
+            min-height: 42px !important;
+            height: 42px !important;
+            font-size: 16px !important;
+        }
+        .cmp-date-field {
+            width: 100%;
+            flex-direction: column;
+            align-items: stretch !important;
+            gap: 3px !important;
+        }
+        .cmp-filter-actions {
+            grid-column: 1 / -1;
+            width: 100%;
+            display: flex;
+            gap: 8px;
+        }
+        .cmp-btn-apply {
+            flex: 1 1 auto;
+            min-height: 42px !important;
+            height: 42px !important;
+        }
+        .cmp-reset-link {
+            min-height: 42px;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            padding: 0 14px;
+        }
+        .cmp-table-bar-desktop-hint {
+            display: none;
+        }
+
+        .cmp-mcard {
+            background: linear-gradient(180deg, rgba(34, 22, 27, 0.92) 0%, rgba(21, 14, 18, 0.96) 100%);
+            border: 1px solid rgba(229, 184, 168, 0.14);
+            border-radius: 14px;
+            padding: 13px 14px;
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+        .cmp-mcard-top {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            flex-wrap: wrap;
+            gap: 6px;
+        }
+        .cmp-mcard-client {
+            font-size: 0.94rem;
+            font-weight: 700;
+            color: #f8efe6;
+            line-height: 1.25;
+            word-break: break-word;
+        }
+        .cmp-mcard-meta {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 5px 10px;
+            font-size: 0.76rem;
+            color: #b8a29a;
+        }
+        .cmp-mcard-meta strong {
+            color: #f2e6e2;
+            font-weight: 600;
+        }
+        .cmp-mcard-summary {
+            font-size: 0.81rem;
+            line-height: 1.48;
+            color: #e5d5ce;
+            background: rgba(255, 255, 255, 0.025);
+            border-left: 2px solid rgba(221, 162, 158, 0.42);
+            border-radius: 0 8px 8px 0;
+            padding: 8px 10px;
+            word-break: break-word;
+        }
+        .cmp-mcard-actions {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 6px;
+            padding-top: 8px;
+            border-top: 1px solid rgba(255, 255, 255, 0.06);
+        }
+        .cmp-mcard-resolve-box {
+            margin-top: 4px;
+            padding: 11px;
+            border-radius: 10px;
+            background: rgba(14, 9, 11, 0.78);
+            border: 1px solid rgba(229, 184, 168, 0.22);
+        }
+        .sa-modal .modal-body {
+            max-height: 75vh;
+            overflow-y: auto;
+        }
+    }
 </style>
 
 @section('content')
@@ -1811,7 +2082,7 @@
         </div>
 
         <div class="card">
-            <div class="table-responsive">
+            <div class="table-responsive st-desktop-table-wrap">
                 <table class="table team-table align-middle mb-0">
                     <thead>
                         <tr>
@@ -1945,6 +2216,111 @@
                         @endforelse
                     </tbody>
                 </table>
+            </div>
+
+            {{-- Phase 3: Mobile-Only Staff Directory Card List (< 768px — Desktop >= 768px untouched) --}}
+            <div class="st-mobile-cards" id="staffDirectoryMobileList" aria-label="Staff directory mobile list">
+                @forelse ($staff as $member)
+                    @php
+                        $mLinkedUser = $member->user;
+                        $mPortalRoleText = $mLinkedUser
+                            ? ($mLinkedUser->role === 'agent' ? 'Chat Agent' : $mLinkedUser->roleBadgeLabel())
+                            : null;
+                        $mTodayOff = $member->timeOffs->first(fn ($t) => $t->coversDate(now()));
+                        $mIsRemote = ($member->branch === 'remote') || (bool) ($member->is_remote ?? false);
+                    @endphp
+                    <article class="st-mcard">
+                        <div class="st-mcard-top">
+                            <div class="st-mcard-ident">
+                                @include('partials.avatar', [
+                                    'src' => $member->profile_picture,
+                                    'name' => $member->name,
+                                    'size' => 40,
+                                ])
+                                <div style="min-width: 0;">
+                                    <div class="st-mcard-name">{{ $member->name }}</div>
+                                    <div class="st-mcard-loc">
+                                        {{ $member->location_label }}
+                                        @if ($mPortalRoleText)
+                                            &middot; {{ $mPortalRoleText }}
+                                        @endif
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div class="d-flex flex-column align-items-end gap-1" style="flex-shrink: 0;">
+                                @if ($mTodayOff)
+                                    <span class="badge {{ $mTodayOff->reason === 'sick' ? 'bg-danger' : 'bg-warning' }}">
+                                        {{ $mTodayOff->reason === 'sick' ? 'Sick' : ($mTodayOff->reason === 'unpaid' ? 'Unpaid leave' : ($mTodayOff->reason === 'other' ? 'Time off' : 'On leave')) }}
+                                    </span>
+                                @else
+                                    <span class="badge bg-success">Present</span>
+                                @endif
+                            </div>
+                        </div>
+
+                        <div class="st-mcard-badges">
+                            @if ($mLinkedUser)
+                                <span class="portal-status-pill {{ $mLinkedUser->is_active ? 'is-active' : 'is-disabled' }}">
+                                    {{ $mPortalRoleText }} &middot; {{ $mLinkedUser->is_active ? 'Active' : 'Disabled' }}
+                                </span>
+                            @endif
+                            @if ($mIsRemote)
+                                <span class="badge rounded-pill" style="background: rgba(138, 166, 171, 0.16); color: #a5d8dd; border: 1px solid rgba(138, 166, 171, 0.3);">Remote</span>
+                            @endif
+                            @if (!$member->bookable)
+                                <span class="badge bg-light text-dark border">Not bookable</span>
+                            @endif
+                        </div>
+
+                        @if ($member->email || $member->phone)
+                            <div class="st-mcard-contact">
+                                @if ($member->email)
+                                    <a href="mailto:{{ $member->email }}"><i class="bx bx-envelope me-1"></i>{{ $member->email }}</a>
+                                @endif
+                                @if ($member->phone)
+                                    <a href="tel:{{ preg_replace('/[^0-9+]/', '', (string) $member->phone) }}"><i class="bx bx-phone me-1"></i>{{ $member->phone }}</a>
+                                @endif
+                            </div>
+                        @endif
+
+                        @moduleEdit('staff_management')
+                            <div class="st-mcard-actions">
+                                <button type="button" class="st-mcard-btn edit-btn"
+                                    data-staff='@json($member->makeHidden(["base_salary", "hourly_wage", "commission_rate"]))'
+                                    data-has-access="{{ $member->user ? 1 : 0 }}"
+                                    data-access-role="{{ $member->user->role ?? '' }}"
+                                    data-access-email="{{ $member->user->email ?? '' }}">
+                                    <i class="bx bx-edit-alt"></i> Edit
+                                </button>
+                                @if ($isAdminViewer && $mLinkedUser)
+                                    <button type="button" class="st-mcard-btn" onclick="openManageAccessModal({{ $mLinkedUser->id }})">
+                                        <i class="bx bx-shield-quarter"></i> Access
+                                    </button>
+                                @elseif ($isAdminViewer)
+                                    <button type="button" class="st-mcard-btn" onclick="openAddLoginModal({ mode: 'existing_staff', staffId: {{ $member->id }} })">
+                                        <i class="bx bx-plus"></i> Login
+                                    </button>
+                                @endif
+                                @if ($isAdminViewer)
+                                    <button type="button" class="st-mcard-btn"
+                                        onclick="openStaffDocumentsModal({{ $member->id }}, {{ \Illuminate\Support\Js::from($member->name) }}, {{ \Illuminate\Support\Js::from($member->location_label) }})">
+                                        <i class="bx bx-folder"></i> Docs
+                                    </button>
+                                @endif
+                                <form action="{{ route('staffs.destroy', $member->id) }}" method="POST" class="m-0"
+                                    onsubmit="return confirm('Remove this team member?');">
+                                    @csrf @method('DELETE')
+                                    <button type="submit" class="st-mcard-btn is-danger" title="Remove" aria-label="Remove {{ $member->name }}">
+                                        <i class="bx bx-trash"></i>
+                                    </button>
+                                </form>
+                            </div>
+                        @endmoduleEdit
+                    </article>
+                @empty
+                    <div class="text-center text-muted py-4">No team members found.</div>
+                @endforelse
             </div>
         </div>
         </div>
@@ -2481,10 +2857,10 @@
 
         <div class="card hr-table-card p-0 mb-2">
             <div class="cmp-table-bar">
-                <span>Click a row to expand</span>
+                <span class="cmp-table-bar-desktop-hint">Click a row to expand</span>
                 <span class="cmp-num" id="complaintsTableCount">{{ $cmpTableCountText }}</span>
             </div>
-            <div class="table-responsive">
+            <div class="table-responsive cmp-desktop-table-wrap">
                 <table class="table team-table mb-0" id="complaintsTable">
                     <thead>
                         <tr>
@@ -2976,6 +3352,138 @@
                         @endforelse
                     </tbody>
                 </table>
+            </div>
+
+            {{-- Phase 3: Mobile-Only Complaints Card List (< 768px — Desktop >= 768px untouched) --}}
+            <div class="cmp-mobile-cards" id="complaintsMobileCardList" aria-label="Complaints mobile list">
+                @forelse ($complaints as $complaint)
+                    @php
+                        $mcDeductions = $complaint->deductions ?? collect();
+                        $mcNotices = $complaint->notices ?? collect();
+                        $mcResolved = $complaint->is_staff_mistake !== null || $mcNotices->count() > 0;
+                        $mcSummary = $complaint->what_happened ?: $complaint->description;
+                        $mcBranchLabel = \App\Models\StaffComplaint::BRANCHES[$complaint->branch] ?? $complaint->branch;
+                        $mcManager = $complaint->branch === 'old_airport' ? 'Ahana' : ($complaint->branch === 'wakrah' ? 'Rhea' : 'Branch Manager');
+                        $mcPaid = $complaint->paidServicesReceived();
+                        $mcFreebies = $complaint->freebieServicesReceived();
+                        $mcClientName = $complaint->customer->name ?? $complaint->customer_name ?: 'Client';
+                        $mcNoticePayloads = $mcNotices->map(fn ($n) => array_merge($n->toEditPayload(), [
+                            'client_name' => $mcClientName,
+                            'service_received' => $complaint->servicesReceivedSummary(),
+                            'appt_date' => $complaint->complaint_date->format('d M Y'),
+                        ]))->values();
+                    @endphp
+                    <article class="cmp-mcard">
+                        <div class="cmp-mcard-top">
+                            <div class="d-flex align-items-center gap-2">
+                                <span class="ref-badge">{{ $complaint->reference_number }}</span>
+                                @if ($mcResolved)
+                                    <span class="status-badge resolved">Resolved</span>
+                                @else
+                                    <span class="status-badge open">Open</span>
+                                @endif
+                            </div>
+                            <span class="small text-muted">{{ $complaint->complaint_date->format('d M Y') }}</span>
+                        </div>
+
+                        <div>
+                            <div class="cmp-mcard-client">{{ $complaint->customer_name ?: '—' }}</div>
+                            @if ($complaint->customer_phone)
+                                <div class="small" style="color: #c9a39a;">{{ $complaint->customer_phone }}</div>
+                            @endif
+                        </div>
+
+                        <div class="cmp-mcard-meta">
+                            <span>Branch: <strong>{{ $mcBranchLabel }}</strong></span>
+                            <span>Manager: <strong>{{ $mcManager }}</strong></span>
+                            <span>Category: <strong>{{ $complaint->category ?: '—' }}</strong></span>
+                            <span>Staff: <strong>{{ $complaint->staffMembers->pluck('name')->implode(', ') ?: '—' }}</strong></span>
+                            @if ($complaint->deduction_applied === 'Y')
+                                <span>Deduction: <strong style="color: #fda4af;">QAR {{ number_format($complaint->deduction_amount, 2) }}</strong></span>
+                            @endif
+                        </div>
+
+                        @if (!empty($mcPaid) || !empty($mcFreebies))
+                            <div class="d-flex flex-wrap gap-1 align-items-center">
+                                @foreach ($mcPaid as $ps)
+                                    <span class="svc-chip" style="padding: 2px 7px; font-size: 11px;">{{ $ps['name'] }}</span>
+                                @endforeach
+                                @foreach ($mcFreebies as $fs)
+                                    <span class="svc-chip svc-chip-freebie" style="padding: 2px 7px; font-size: 11px;">
+                                        {{ $fs['name'] }} <span class="svc-chip-tag">Freebie</span>
+                                    </span>
+                                @endforeach
+                            </div>
+                        @endif
+
+                        @if (!empty($mcSummary))
+                            <div class="cmp-mcard-summary">{{ \Illuminate\Support\Str::limit($mcSummary, 160) }}</div>
+                        @endif
+
+                        @moduleEdit('staff_management')
+                            <div class="cmp-mcard-actions">
+                                <button type="button" class="st-mcard-btn" onclick="openEditComplaintModal({{ $complaint->id }})">
+                                    <i class="bi bi-pencil-square"></i> Edit Details
+                                </button>
+                                @if ($isAdminViewer)
+                                    <button type="button" class="st-mcard-btn"
+                                        style="border-color: rgba(110, 231, 183, 0.34); color: #6ee7b7; background: rgba(16, 185, 129, 0.08);"
+                                        data-bs-toggle="collapse"
+                                        data-bs-target="#mobile-cmp-resolve-{{ $complaint->id }}"
+                                        aria-expanded="false">
+                                        <i class="bx bx-check-circle"></i> {{ $mcResolved ? 'Update HR' : 'Resolve' }}
+                                    </button>
+                                @endif
+                                @if ($mcNotices->count())
+                                    <button type="button" class="st-mcard-btn"
+                                        onclick='openViewNoticeModal(@json($complaint->reference_number), @json($mcNoticePayloads))'>
+                                        <i class="bi bi-file-earmark-text"></i> Notice
+                                    </button>
+                                @endif
+                                <button type="button" class="st-mcard-btn is-danger" onclick="deleteCo({{ $complaint->id }})" title="Delete">
+                                    <i class="bi bi-trash"></i>
+                                </button>
+                            </div>
+                        @endmoduleEdit
+
+                        @if ($isAdminViewer)
+                            <div class="collapse" id="mobile-cmp-resolve-{{ $complaint->id }}">
+                                <div class="cmp-mcard-resolve-box">
+                                    <form action="{{ route('complaints.resolve', $complaint->id) }}" method="POST">
+                                        @csrf
+                                        <div class="small fw-semibold mb-2" style="color: #e5b8a8;">HR Resolution &amp; Staff Assessment</div>
+                                        @forelse ($complaint->staff as $mStaff)
+                                            @php
+                                                $mStaffDed = $mcDeductions->firstWhere('staff_id', $mStaff->id);
+                                                $mHasDed = $mStaffDed && $mStaffDed->amount > 0;
+                                                $mMistakeYes = $mHasDed || $mcNotices->firstWhere('staff_id', $mStaff->id) || $complaint->is_staff_mistake;
+                                            @endphp
+                                            <div class="mb-2 pb-2 border-bottom border-secondary border-opacity-25">
+                                                <div class="small fw-semibold mb-1" style="color: #f8efe6;">{{ $mStaff->name }}</div>
+                                                <div class="d-flex gap-3 mb-2 small">
+                                                    <label class="d-inline-flex align-items-center gap-1">
+                                                        <input type="radio" name="staff[{{ $mStaff->id }}][mistake]" value="yes" {{ $mMistakeYes ? 'checked' : '' }}> Mistake
+                                                    </label>
+                                                    <label class="d-inline-flex align-items-center gap-1">
+                                                        <input type="radio" name="staff[{{ $mStaff->id }}][mistake]" value="no" {{ !$mMistakeYes ? 'checked' : '' }}> No Mistake
+                                                    </label>
+                                                </div>
+                                                <input type="hidden" name="staff[{{ $mStaff->id }}][deduction]" value="{{ $mHasDed ? 'yes' : 'no' }}">
+                                            </div>
+                                        @empty
+                                            <p class="text-muted small mb-2">No staff attached — saving marks incident reviewed.</p>
+                                        @endforelse
+                                        <button type="submit" class="btn btn-sm btn-primary w-100" style="min-height: 40px;">
+                                            Save Resolution
+                                        </button>
+                                    </form>
+                                </div>
+                            </div>
+                        @endif
+                    </article>
+                @empty
+                    <div class="text-center text-muted py-4">No complaints logged.</div>
+                @endforelse
             </div>
         </div>
         <div class="mb-3">{{ $complaints->links() }}</div>

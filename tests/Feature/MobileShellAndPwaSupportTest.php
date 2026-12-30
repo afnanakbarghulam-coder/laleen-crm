@@ -6,7 +6,12 @@ use App\Models\Appointment;
 use App\Models\Customer;
 use App\Models\EaManagementMessage;
 use App\Models\EaManagementThread;
+use App\Models\Expense;
 use App\Models\Lead;
+use App\Models\Sale;
+use App\Models\Service;
+use App\Models\Staff;
+use App\Models\StaffComplaint;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
@@ -199,5 +204,129 @@ class MobileShellAndPwaSupportTest extends TestCase
             ->assertSee('Noor Al-Mansoor')
             ->assertSee('Signature Blowdry')
             ->assertSee('tel:+97455123456', false);
+    }
+
+    public function test_phase_three_mobile_responsive_operational_modules_preserve_desktop_and_render_mobile_views(): void
+    {
+        $admin = User::factory()->create([
+            'name' => 'Afnan Akbar',
+            'email' => 'afnan.phase3@laleen.qa',
+            'role' => 'admin',
+            'is_active' => true,
+        ]);
+
+        $manager = User::factory()->create([
+            'name' => 'Ahana Manager',
+            'email' => 'ahana.phase3@laleen.qa',
+            'role' => 'salon_manager',
+            'permissions' => ['staff_management' => 'edit', 'operations' => 'edit'],
+            'is_active' => true,
+        ]);
+
+        $staff = Staff::create([
+            'name' => 'Layla Hassan',
+            'branch' => 'old_airport',
+            'bookable' => true,
+        ]);
+
+        $service = Service::create([
+            'name' => 'Luxury Keratin',
+            'category' => 'Hair',
+            'price' => 450,
+            'duration' => 90,
+        ]);
+
+        $customer = Customer::create([
+            'name' => 'Mariam Al-Kuwari',
+            'phone' => '+97455987654',
+        ]);
+
+        $complaint = StaffComplaint::create([
+            'complaint_date' => now()->toDateString(),
+            'branch' => 'old_airport',
+            'customer_name' => 'Mariam Al-Kuwari',
+            'customer_phone' => '+97455987654',
+            'service_id' => $service->id,
+            'category' => 'Service Quality',
+            'description' => 'Blowout did not hold after finishing.',
+            'what_happened' => 'Blowout did not hold after finishing.',
+        ]);
+        $complaint->staffMembers()->sync([$staff->id]);
+
+        Sale::create([
+            'customer_id' => $customer->id,
+            'staff_id' => $staff->id,
+            'created_by' => $admin->id,
+            'branch' => 'old_airport',
+            'services_total' => 450,
+            'products_total' => 0,
+            'packages_total' => 0,
+            'discount' => 0,
+            'tips' => 0,
+            'total_amount' => 450,
+        ]);
+
+        Expense::create([
+            'branch' => 'old_airport',
+            'category' => 'Supplies',
+            'description' => 'Keratin replenishment bottles',
+            'amount' => 180,
+            'expense_date' => now()->toDateString(),
+            'created_by' => $admin->id,
+        ]);
+
+        // 1. Staff Management Directory, Shifts, Org Chart & Complaints (Admin)
+        $this->actingAs($admin)
+            ->get(route('staffs.index', ['tab' => 'directory']))
+            ->assertOk()
+            ->assertSee('st-desktop-table-wrap', false)
+            ->assertSee('id="staffDirectoryMobileList"', false)
+            ->assertSee('Layla Hassan')
+            ->assertSee('oc-dept-grid', false)
+            ->assertSee('roster-member-col', false);
+
+        $this->actingAs($admin)
+            ->get(route('staffs.index', ['tab' => 'complaints']))
+            ->assertOk()
+            ->assertSee('cmp-desktop-table-wrap', false)
+            ->assertSee('id="complaintsMobileCardList"', false)
+            ->assertSee('Mariam Al-Kuwari')
+            ->assertSee('id="mobile-cmp-resolve-' . $complaint->id . '"', false);
+
+        // Non-admin manager must NOT see the admin-only resolution form on mobile cards
+        $this->actingAs($manager)
+            ->get(route('staffs.index', ['tab' => 'complaints']))
+            ->assertOk()
+            ->assertSee('id="complaintsMobileCardList"', false)
+            ->assertDontSee('id="mobile-cmp-resolve-' . $complaint->id . '"', false);
+
+        // 2. KPIs Hub — scrollable filter tabs + 2-column compact mobile overview cards
+        $this->actingAs($admin)
+            ->get(route('kpi.hub'))
+            ->assertOk()
+            ->assertSee('luxe-filter-controls-row', false)
+            ->assertSee('luxe-owner-pills', false)
+            ->assertSee('luxe-staff-overview-grid', false)
+            ->assertSee('grid-template-columns: repeat(2, minmax(0, 1fr))', false);
+
+        // 3. Enhanced Calendar — quick mobile branch bar + sticky time axis + mobile drawers
+        $this->actingAs($admin)
+            ->get(route('appointments.calendar'))
+            ->assertOk()
+            ->assertSee('id="calMobileBranchBar"', false)
+            ->assertSee('data-cal-mobile-branch="old_airport"', false)
+            ->assertSee('data-cal-mobile-branch="wakrah"', false)
+            ->assertSee('cal-time-col', false);
+
+        // 4. Finance — 2-col KPI row + desktop tables preserved + Sales & Expenses mobile cards
+        $this->actingAs($admin)
+            ->get(route('appointments.revenue.index'))
+            ->assertOk()
+            ->assertSee('fin-kpi-row', false)
+            ->assertSee('fin-desktop-table-wrap', false)
+            ->assertSee('id="financeSalesMobileList"', false)
+            ->assertSee('id="financeExpensesMobileList"', false)
+            ->assertSee('Mariam Al-Kuwari')
+            ->assertSee('Keratin replenishment bottles');
     }
 }

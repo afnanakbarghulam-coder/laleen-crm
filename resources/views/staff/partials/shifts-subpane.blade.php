@@ -112,6 +112,69 @@
     .timeoff-row .badge.sick { background: rgba(168, 82, 74, 0.14); color: #c07c73; }
     .timeoff-row .badge.unpaid, .timeoff-row .badge.other { background: rgba(217, 143, 131, 0.07); color: #cbb8b0; }
 
+    @media (max-width: 767.98px) {
+        .roster-card {
+            max-width: 100%;
+            overflow-x: auto;
+            -webkit-overflow-scrolling: touch;
+            border-radius: 14px;
+        }
+        .roster-member-col {
+            min-width: 152px;
+            max-width: 170px;
+            position: sticky;
+            left: 0;
+            background: #1c1317;
+            z-index: 2;
+            box-shadow: 6px 0 14px rgba(0, 0, 0, 0.35);
+        }
+        .roster-table thead th.roster-member-col {
+            background: #23161b;
+            z-index: 3;
+        }
+        .roster-table th, .roster-table td {
+            padding: 8px 9px;
+        }
+        .roster-member-name {
+            font-size: 12px;
+            word-break: break-word;
+        }
+        .roster-member-hours {
+            font-size: 10.5px;
+        }
+        [aria-label="Branch Shift Selector"] {
+            width: 100%;
+            flex-wrap: nowrap !important;
+            overflow-x: auto;
+            -webkit-overflow-scrolling: touch;
+            scrollbar-width: none;
+            padding-bottom: 2px;
+        }
+        [aria-label="Branch Shift Selector"]::-webkit-scrollbar {
+            display: none;
+        }
+        .shift-branch-pill {
+            flex-shrink: 0;
+            white-space: nowrap;
+            min-height: 36px;
+        }
+        #addShiftBtn {
+            width: 100%;
+            justify-content: center;
+            min-height: 42px;
+        }
+        #so-subpane-shifts .sc-btn-ghost,
+        #so-subpane-shifts .sc-inline-chip {
+            white-space: nowrap;
+            min-height: 36px;
+            display: inline-flex;
+            align-items: center;
+        }
+        #so-subpane-shifts .d-flex.align-items-center.gap-2 {
+            flex-wrap: wrap;
+        }
+    }
+
     @media print {
         .roster-card { background: #ffffff !important; color: #111111 !important; border-color: #dddddd !important; }
         .roster-member-col { background: #ffffff !important; }

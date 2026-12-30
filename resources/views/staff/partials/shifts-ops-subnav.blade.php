@@ -46,6 +46,27 @@
         box-shadow: 0 3px 12px rgba(217, 143, 131, 0.2);
     }
 
+    @media (max-width: 1023.98px) {
+        .so-subnav-bar {
+            display: flex;
+            flex-wrap: nowrap;
+            overflow-x: auto;
+            -webkit-overflow-scrolling: touch;
+            scrollbar-width: none;
+            gap: 6px;
+            padding-bottom: 10px;
+            margin-bottom: 14px;
+        }
+        .so-subnav-bar::-webkit-scrollbar {
+            display: none;
+        }
+        .so-sub-pill {
+            flex-shrink: 0;
+            white-space: nowrap;
+            min-height: 38px;
+        }
+    }
+
     @media print {
         .so-subnav-bar { display: none !important; }
     }

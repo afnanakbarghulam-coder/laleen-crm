@@ -355,6 +355,246 @@
         color: #1b1513;
         box-shadow: 0 2px 8px rgba(217, 143, 131, 0.25);
     }
+
+    /* Phase 3: Mobile-Only Finance KPI Grid & Transaction Card Lists (< 768px — Desktop untouched) */
+    .fin-mobile-cards {
+        display: none;
+    }
+
+    @media (max-width: 767.98px) {
+        .fin-header {
+            gap: 10px;
+            margin-bottom: 14px;
+        }
+        .fin-header > div:last-child {
+            width: 100%;
+        }
+        .fin-header .fin-apply-btn {
+            width: 100%;
+            min-height: 42px;
+            height: 42px;
+            justify-content: center;
+        }
+        .fin-filter-card {
+            padding: 12px;
+            border-radius: 14px;
+            margin-bottom: 14px;
+        }
+        .fin-filter-row {
+            gap: 8px;
+        }
+        .fin-preset-group {
+            width: 100%;
+            flex-wrap: nowrap;
+            overflow-x: auto;
+            -webkit-overflow-scrolling: touch;
+            scrollbar-width: none;
+        }
+        .fin-preset-group::-webkit-scrollbar {
+            display: none;
+        }
+        .fin-preset-btn {
+            flex-shrink: 0;
+            min-height: 36px;
+        }
+        .fin-filter-divider {
+            display: none !important;
+        }
+        .fin-date-input {
+            flex: 1 1 calc(50% - 14px);
+            min-width: 0;
+            height: 42px;
+            font-size: 16px !important;
+        }
+        .fin-branch-select,
+        #staff-filter-wrapper {
+            width: 100%;
+            flex: 1 1 100%;
+        }
+        .fin-branch-select {
+            height: 42px;
+            font-size: 16px !important;
+        }
+        .fin-filter-row .fin-apply-btn {
+            flex: 1 1 auto;
+            min-height: 42px;
+            height: 42px;
+            justify-content: center;
+        }
+        .fin-tabs-bar {
+            gap: 8px;
+            margin-bottom: 14px;
+        }
+        .fin-tabs-nav {
+            width: 100%;
+            display: grid;
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+            gap: 4px;
+        }
+        .fin-tab-btn {
+            justify-content: center;
+            min-height: 40px;
+            padding: 7px 6px;
+            font-size: 12px;
+            white-space: nowrap;
+        }
+
+        /* 2-Column Compact Finance KPI Scorecards */
+        .fin-kpi-row {
+            --bs-gutter-x: 10px;
+            --bs-gutter-y: 10px;
+        }
+        .fin-kpi-row > [class*="col-"] {
+            flex: 0 0 50%;
+            max-width: 50%;
+        }
+        .fin-kpi-card {
+            padding: 13px 12px;
+            border-radius: 14px;
+        }
+        .fin-kpi-top {
+            margin-bottom: 7px;
+            gap: 6px;
+        }
+        .fin-kpi-label {
+            font-size: 10.5px;
+            line-height: 1.25;
+        }
+        .fin-kpi-icon {
+            width: 30px;
+            height: 30px;
+            font-size: 15px;
+            border-radius: 8px;
+        }
+        .fin-kpi-value {
+            font-size: 17.5px;
+            line-height: 1.2;
+            word-break: break-word;
+        }
+        .fin-kpi-value small {
+            font-size: 11px !important;
+        }
+        .fin-kpi-sub {
+            flex-direction: column;
+            gap: 3px;
+            margin-top: 8px;
+            font-size: 11px;
+            line-height: 1.3;
+        }
+
+        #finPaymentSplitsBar {
+            padding: 12px !important;
+        }
+        #finPaymentSplitsBar .fin-pay-chip {
+            width: 100%;
+            justify-content: space-between;
+            padding: 6px 12px !important;
+        }
+        .fin-chart-card {
+            padding: 14px 12px;
+            border-radius: 14px;
+            overflow: hidden;
+        }
+        .fin-section-head {
+            padding: 13px 14px;
+        }
+        .fin-section-head .fin-apply-btn {
+            width: 100%;
+            min-height: 42px;
+            height: 42px;
+            justify-content: center;
+        }
+
+        .fin-desktop-table-wrap {
+            display: none !important;
+        }
+        .fin-mobile-cards {
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            padding: 12px;
+        }
+        .fin-mcard {
+            background: linear-gradient(180deg, rgba(34, 22, 27, 0.92) 0%, rgba(21, 14, 18, 0.96) 100%);
+            border: 1px solid rgba(229, 184, 168, 0.14);
+            border-radius: 14px;
+            padding: 13px 14px;
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+        .fin-mcard-top {
+            display: flex;
+            align-items: flex-start;
+            justify-content: space-between;
+            gap: 8px;
+        }
+        .fin-mcard-title {
+            font-size: 0.92rem;
+            font-weight: 700;
+            color: #f8efe6;
+            line-height: 1.25;
+            word-break: break-word;
+        }
+        .fin-mcard-date {
+            font-size: 0.74rem;
+            color: #b8a29a;
+            margin-top: 2px;
+        }
+        .fin-mcard-amount {
+            font-size: 0.96rem;
+            font-weight: 800;
+            font-variant-numeric: tabular-nums;
+            white-space: nowrap;
+            flex-shrink: 0;
+        }
+        .fin-mcard-amount.is-revenue { color: #6ee7b7; }
+        .fin-mcard-amount.is-expense { color: #fda4af; }
+        .fin-mcard-meta {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 5px 10px;
+            font-size: 0.76rem;
+            color: #b8a29a;
+        }
+        .fin-mcard-meta strong {
+            color: #f2e6e2;
+            font-weight: 600;
+        }
+        .fin-mcard-chips {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 4px;
+        }
+        .fin-mcard-footer {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            padding-top: 8px;
+            border-top: 1px solid rgba(255, 255, 255, 0.06);
+        }
+        .fin-mcard-total-bar {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 11px 14px;
+            border-radius: 12px;
+            background: rgba(217, 143, 131, 0.10);
+            border: 1px solid rgba(217, 143, 131, 0.24);
+            font-size: 0.85rem;
+            font-weight: 700;
+            color: #f8efe6;
+        }
+        #addExpenseModal .modal-body {
+            max-height: 75vh;
+            overflow-y: auto;
+        }
+        #addExpenseModal .form-control,
+        #addExpenseModal .form-select {
+            font-size: 16px !important;
+        }
+    }
 </style>
 
 @section('content')
@@ -474,7 +714,7 @@
     <!-- TAB 1: OVERVIEW -->
     <div id="fin-tab-overview" class="fin-tab-pane {{ $activeTab === 'overview' ? '' : 'd-none' }}">
     <!-- KPI CARDS -->
-    <div class="row g-3 mb-3">
+    <div class="row g-3 mb-3 fin-kpi-row">
         <div class="col-md-6 col-xl-3">
             <div class="fin-kpi-card">
                 <div class="fin-kpi-top">
@@ -646,7 +886,7 @@
                 @endif
             </div>
         </div>
-        <div class="table-responsive">
+        <div class="table-responsive fin-desktop-table-wrap">
             <table class="table fin-table">
                 <thead>
                     <tr>
@@ -706,6 +946,63 @@
                 </tbody>
             </table>
         </div>
+
+        {{-- Phase 3: Mobile-Only Sales Ledger Cards (< 768px — Desktop >= 768px untouched) --}}
+        <div class="fin-mobile-cards" id="financeSalesMobileList" aria-label="Sales ledger mobile list">
+            @forelse ($sales as $sale)
+                @php
+                    $mMaskSale = $hideBlindPaymentTotals
+                        && $sale->created_at
+                        && $sale->created_at->timezone('Asia/Qatar')->toDateString() === $eodDate;
+                    $mSaleTotal = ($staffId && isset($staffSaleFigures[$sale->id]))
+                        ? (float) $staffSaleFigures[$sale->id]['net']
+                        : (float) $sale->total_amount;
+                    $mSaleBranch = $branches[$sale->branch] ?? ucwords(str_replace('_', ' ', $sale->branch ?? ''));
+                @endphp
+                <article class="fin-mcard">
+                    <div class="fin-mcard-top">
+                        <div style="min-width: 0;">
+                            <div class="fin-mcard-title">{{ $sale->customer->name ?? $sale->appointment?->customer_name ?? 'Walk-in' }}</div>
+                            <div class="fin-mcard-date">{{ $sale->created_at->format('d M Y, h:i A') }}</div>
+                        </div>
+                        <div class="fin-mcard-amount is-revenue">
+                            {{ $mMaskSale ? '—' : '+' . number_format($mSaleTotal, 2) . ' QAR' }}
+                        </div>
+                    </div>
+
+                    <div class="fin-mcard-meta">
+                        <span>Branch: <strong>{{ $mSaleBranch ?: '—' }}</strong></span>
+                        <span>Staff: <strong>{{ $sale->staff->name ?? '—' }}</strong></span>
+                    </div>
+
+                    @if ($sale->items->isNotEmpty())
+                        <div class="fin-mcard-chips">
+                            @foreach ($sale->items as $item)
+                                <span class="fin-item-chip {{ $item->type }}">
+                                    <i class="bx {{ $item->type === 'service' ? 'bx-cut' : 'bx-package' }}"></i>
+                                    {{ $item->name }}{{ $item->type === 'product' && $item->quantity > 1 ? ' × ' . $item->quantity : '' }}
+                                </span>
+                            @endforeach
+                        </div>
+                    @endif
+
+                    <div class="fin-mcard-chips">
+                        @if ($mMaskSale)
+                            <span class="fin-pay-chip"><i class="bx bx-hide"></i> Hidden until EOD Close</span>
+                        @else
+                            @foreach ($sale->payments as $payment)
+                                <span class="fin-pay-chip">
+                                    <i class="bx {{ $payment->method === 'cash' ? 'bx-money' : ($payment->method === 'card' ? 'bx-credit-card' : 'bx-transfer') }}"></i>
+                                    {{ ucfirst(str_replace('_', ' ', $payment->method)) }}: {{ number_format($payment->amount, 2) }}
+                                </span>
+                            @endforeach
+                        @endif
+                    </div>
+                </article>
+            @empty
+                <div class="text-center text-muted py-4">No sales recorded for this period.</div>
+            @endforelse
+        </div>
     </div>
     </div>
     <!-- /TAB 2: SALES LEDGER -->
@@ -726,7 +1023,7 @@
                 </button>
             @endmoduleEdit
         </div>
-        <div class="table-responsive">
+        <div class="table-responsive fin-desktop-table-wrap">
             <table class="table fin-table">
                 <thead>
                     <tr>
@@ -777,6 +1074,56 @@
                     </tfoot>
                 @endif
             </table>
+        </div>
+
+        {{-- Phase 3: Mobile-Only Expense Tracker Cards (< 768px — Desktop >= 768px untouched) --}}
+        <div class="fin-mobile-cards" id="financeExpensesMobileList" aria-label="Expenses mobile list">
+            @forelse ($expenses as $expense)
+                @php
+                    $mExpBranch = $expense->branch ? ($branches[$expense->branch] ?? $expense->branch) : 'General';
+                @endphp
+                <article class="fin-mcard">
+                    <div class="fin-mcard-top">
+                        <div style="min-width: 0;">
+                            <div class="mb-1"><span class="fin-category-badge">{{ $expense->category }}</span></div>
+                            <div class="fin-mcard-date">{{ $expense->expense_date->format('d M Y') }}</div>
+                        </div>
+                        <div class="fin-mcard-amount is-expense">
+                            &minus;{{ number_format($expense->amount, 2) }} QAR
+                        </div>
+                    </div>
+
+                    @if (!empty($expense->description))
+                        <div style="font-size: 0.82rem; color: #f2e6e2; line-height: 1.45; word-break: break-word;">
+                            {{ $expense->description }}
+                        </div>
+                    @endif
+
+                    <div class="fin-mcard-footer">
+                        <div class="fin-mcard-meta">
+                            <span>Branch: <strong>{{ $mExpBranch }}</strong></span>
+                            <span>By: <strong>{{ $expense->creator->name ?? '—' }}</strong></span>
+                        </div>
+                        @moduleEdit('finance')
+                            <form action="{{ route('expenses.destroy', $expense->id) }}" method="POST" class="m-0" onsubmit="return confirm('Delete this expense?')">
+                                @csrf @method('DELETE')
+                                <button type="submit" class="btn btn-sm btn-outline-danger" style="min-height: 36px; min-width: 36px;" title="Delete" aria-label="Delete expense">
+                                    <i class="bx bx-trash"></i>
+                                </button>
+                            </form>
+                        @endmoduleEdit
+                    </div>
+                </article>
+            @empty
+                <div class="text-center text-muted py-4">No expenses recorded for this period.</div>
+            @endforelse
+
+            @if ($expenses->count())
+                <div class="fin-mcard-total-bar">
+                    <span>Total Expenses</span>
+                    <span style="color: #fda4af;">{{ number_format($totalExpenses, 2) }} QAR</span>
+                </div>
+            @endif
         </div>
     </div>
     </div>

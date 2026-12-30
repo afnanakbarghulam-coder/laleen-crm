@@ -310,4 +310,29 @@
         font-weight: 500;
         font-variant-numeric: tabular-nums;
     }
+    @media (max-width: 767.98px) {
+        .luxe-staff-detail-banner {
+            padding: 13px 14px;
+            gap: 10px;
+            border-radius: 14px;
+        }
+        .luxe-kpi-grid,
+        .luxe-kpi-grid--2,
+        .luxe-kpi-grid--3 {
+            grid-template-columns: 1fr;
+            gap: 12px;
+        }
+        .luxe-kpi-card {
+            min-height: 0;
+            padding: 15px 14px;
+            border-radius: 14px;
+        }
+        .luxe-card-hero {
+            font-size: 28px;
+        }
+        .luxe-owner-tag {
+            white-space: normal;
+            line-height: 1.25;
+        }
+    }
 </style>

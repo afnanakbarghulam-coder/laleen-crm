@@ -61,6 +61,35 @@
         border: 1px solid rgba(255, 255, 255, 0.22);
     }
 
+    @media (max-width: 1023.98px) {
+        .laleen-top-pill-wrap {
+            width: 100%;
+            max-width: 100%;
+            min-width: 0;
+        }
+        .laleen-staff-pill-bar {
+            width: 100%;
+            max-width: 100%;
+            flex-wrap: nowrap;
+            overflow-x: auto;
+            -webkit-overflow-scrolling: touch;
+            scrollbar-width: none;
+            border-radius: 14px;
+            padding: 5px;
+            gap: 6px;
+            margin-bottom: 14px;
+        }
+        .laleen-staff-pill-bar::-webkit-scrollbar {
+            display: none;
+        }
+        .laleen-staff-pill-bar .ui-chip.staff-nav-pill {
+            flex-shrink: 0;
+            white-space: nowrap;
+            min-height: 40px;
+            padding: 7px 14px;
+        }
+    }
+
     @media print {
         .laleen-staff-pill-bar { display: none !important; }
     }
