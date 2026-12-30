@@ -654,7 +654,7 @@ class EaTeamManagementInboxTest extends TestCase
             'sender_user_id' => $this->admin->id,
         ]);
 
-        // Admin opens Simulator (Test Mode) and sees active DB staff picker + all 6 scenarios
+        // Admin opens Simulator (Test Mode) and sees direct-report staff picker + all 6 scenarios
         $this->actingAs($this->admin)
             ->get(route('command-center.index', ['tab' => 'oversight', 'view' => 'simulator']))
             ->assertOk()
@@ -666,7 +666,8 @@ class EaTeamManagementInboxTest extends TestCase
             ->assertSee('Weekly KPI Accountability Review')
             ->assertSee('Staff Reports a Blocker')
             ->assertSee('Ahana')
-            ->assertSee('Zoya');
+            ->assertSee('Laden')
+            ->assertDontSee('Zoya —');
 
         // Admin launches a scenario for Ahana
         $launchResp = $this->actingAs($this->admin)

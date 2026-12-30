@@ -807,4 +807,122 @@ class EaAutonomousFollowUpAndAdminDeleteTest extends TestCase
             ->assertOk()
             ->assertDontSee('Overdue Meta Ads Backlog — Zoya Delete QA');
     }
+
+    public function test_acknowledgments_do_not_nag_and_simulator_syncs_live_chat_team_lead_counts_and_direct_report_scope(): void
+    {
+        \Illuminate\Support\Facades\Http::fake();
+
+        $now = Carbon::create(2026, 12, 30, 14, 0, 0, 'Asia/Qatar');
+        Carbon::setTestNow($now);
+
+        // Seed 5 unassigned leads created 4 hours ago with NULL next_followup_date (previously missed by opening message!)
+        // plus 2 overdue leads assigned to Zoya = 7 total live chat-team breaching leads!
+        for ($i = 1; $i <= 5; $i++) {
+            $unassigned = Lead::create([
+                'phone' => sprintf('+9745512%04d', $i),
+                'assigned_agent_id' => null,
+                'category' => 'inquiry',
+                'source' => 'WhatsApp',
+                'needful_done' => null,
+                'next_followup_date' => null,
+            ]);
+            Lead::where('id', $unassigned->id)->update(['created_at' => $now->copy()->subHours(4)]);
+        }
+
+        for ($i = 1; $i <= 2; $i++) {
+            Lead::create([
+                'phone' => sprintf('+9745522%04d', $i),
+                'assigned_agent_id' => $this->zoya->id,
+                'category' => 'follow_up',
+                'source' => 'WhatsApp',
+                'needful_done' => null,
+                'next_followup_date' => '2026-12-28',
+            ]);
+        }
+
+        // 1. Open Simulator view -> staff picker scoped strictly to direct reports (NO Zoya / Areeba!)
+        //    and streamlined single-row control bar renders cleanly
+        $simViewResp = $this->actingAs($this->afnan)
+            ->get(route('command-center.index', ['tab' => 'oversight', 'view' => 'simulator']))
+            ->assertOk()
+            ->assertSee('id="ovSimControlBar"', false)
+            ->assertSee('id="ovSimStaffPicker"', false)
+            ->assertSee('id="ovSimScenarioPicker"', false)
+            ->assertSee('id="ovSimLaunchBtn"', false);
+
+        $simOptions = collect($simViewResp->viewData('simulatorStaffOptions'));
+        $simOptionIds = $simOptions->pluck('user_id')->all();
+        $this->assertContains($this->laden->id, $simOptionIds);
+        $this->assertContains($this->ahana->id, $simOptionIds);
+        $this->assertContains($this->rhea->id, $simOptionIds);
+        $this->assertContains($this->minal->id, $simOptionIds);
+        $this->assertNotContains($this->zoya->id, $simOptionIds);
+        $this->assertNotContains($this->areeba->id, $simOptionIds);
+        $this->assertNotContains($this->afnan->id, $simOptionIds);
+
+        // 2. Launch `Overdue Lead Backlog` scenario for Laden Khan
+        $launchResp = $this->actingAs($this->afnan)
+            ->postJson(route('ai-ea.simulator.launch'), [
+                'staff_user_id' => $this->laden->id,
+                'scenario' => 'lead_backlog',
+            ])
+            ->assertOk()
+            ->assertJsonPath('ok', true);
+
+        $simThreadId = (int) $launchResp->json('thread_id');
+        $simThread = EaManagementThread::with('messages')->findOrFail($simThreadId);
+        $openingBody = (string) $simThread->messages->first()?->body;
+
+        // Opening message MUST reflect exact live chat-team + unassigned counts (NEVER "0 overdue / 0 unassigned"!)
+        $this->assertStringContainsString('Zoya has 2', $openingBody);
+        $this->assertStringContainsString('5 unassigned', $openingBody);
+        $this->assertStringNotContainsString('0 unassigned', $openingBody);
+
+        // Inspector Role & Scope reflects Chain of Command ownership (Sales & CS + Areeba & Zoya)
+        // and Live DB Verification matches exact count (7 remaining)
+        $activeSimResp = $this->actingAs($this->afnan)
+            ->get(route('command-center.index', ['tab' => 'oversight', 'view' => 'simulator', 'sim_thread' => $simThreadId]))
+            ->assertOk();
+
+        $inspector = $activeSimResp->viewData('simInspector');
+        $this->assertStringContainsString('Areeba & Zoya', (string) ($inspector['role_scope'] ?? ''));
+        $this->assertSame(7, (int) ($inspector['db_verification']['remaining_count'] ?? -1));
+        $this->assertStringContainsString('I just checked the CRM', (string) ($inspector['db_verification']['detail'] ?? ''));
+
+        // 3. Simple acknowledgments ("Okay", "I just said okay", "Got it", "Working on it")
+        //    -> concise natural 1-line confirmation, ZERO nagging, ZERO completion pushback, ZERO robotic "telemetry still shows"
+        foreach (['Okay', 'I just said okay', 'Got it', 'Working on it'] as $ackReply) {
+            $ackResp = $this->actingAs($this->afnan)
+                ->postJson(route('ai-ea.simulator.reply', $simThread), [
+                    'body' => $ackReply,
+                ])
+                ->assertOk()
+                ->assertJsonPath('thread.status', EaManagementThread::STATUS_ACTION_REQUIRED)
+                ->assertJsonPath('ea_message.guardrail_triggered', 'acknowledged');
+
+            $eaBody = (string) $ackResp->json('ea_message.body');
+            $eaLower = strtolower($eaBody);
+            $this->assertStringNotContainsString('telemetry still shows', $eaLower);
+            $this->assertStringNotContainsString('still open', $eaLower);
+            $this->assertStringNotContainsString('not cleared yet', $eaLower);
+            $this->assertStringNotContainsString('5 unassigned', $eaLower);
+            $this->assertLessThan(200, mb_strlen($eaBody), 'Acknowledgment reply should stay a crisp 1-line confirmation.');
+        }
+
+        // 4. Actual completion claim ("Done, all cleared") while 7 leads remain
+        //    -> triggers strict live DB verification pushback with natural human phrasing
+        $doneResp = $this->actingAs($this->afnan)
+            ->postJson(route('ai-ea.simulator.reply', $simThread), [
+                'body' => 'Done, all cleared!',
+            ])
+            ->assertOk()
+            ->assertJsonPath('thread.status', EaManagementThread::STATUS_ACTION_REQUIRED)
+            ->assertJsonPath('ea_message.guardrail_triggered', 'db_verification_failed')
+            ->assertJsonPath('inspector.db_verification.remaining_count', 7);
+
+        $doneBody = (string) $doneResp->json('ea_message.body');
+        $this->assertStringContainsString('I just checked the CRM', $doneBody);
+        $this->assertStringContainsString('7 chat-team lead', $doneBody);
+        $this->assertStringNotContainsString('telemetry still shows', strtolower($doneBody));
+    }
 }

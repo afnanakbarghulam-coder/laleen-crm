@@ -9,6 +9,7 @@ use App\Models\EaExecutiveMemory;
 use App\Models\EaManagementThread;
 use App\Models\TelegramConfig;
 use App\Models\User;
+use App\Services\Ea\EaChainOfCommandResolver;
 use App\Services\Ea\EaExecutiveMemoryService;
 use App\Services\Ea\EaManagementChatService;
 use App\Services\Ea\EaRosterAndKpiTelemetryService;
@@ -111,18 +112,73 @@ class CommandCenterController extends Controller
         $staffFilter = (int) $request->query('staff_id', 0);
 
         $rosterService = app(EaRosterAndKpiTelemetryService::class);
+        $chainOfCommand = app(EaChainOfCommandResolver::class);
         $chatService = app(EaManagementChatService::class);
         $activeRoster = $rosterService->activeRoster();
 
-        // Active DB staff options for filter + Role Simulator picker (excludes pure Owner unless desired)
+        // Direct Reports First (Chain of Command): Scope Simulator staff picker to EA's 6 direct reports
+        // (Laden Khan, Ahana, Rhea, Ayan, Minal Abid Hussain, Shaukat Ansari) with concise department labels.
+        $directReportIds = $chainOfCommand->directReportUsers()->pluck('id')->map(fn ($id) => (int) $id)->all();
+        $roleSortOrder = [
+            'sales_coordinator' => 1,
+            'salon_manager' => 2,
+            'marketing_specialist' => 3,
+            'social_media_agent' => 4,
+            'legal_team' => 5,
+            'manager' => 6,
+        ];
+
+        $formatSimOption = static function (array $u) use ($roleSortOrder): array {
+            $roles = (array) ($u['roles'] ?? []);
+            $branchKey = strtolower(trim((string) ($u['branch_key'] ?? '')));
+            $nameLower = strtolower((string) ($u['name'] ?? ''));
+            $isBranchMgr = in_array('salon_manager', $roles, true) || in_array('manager', $roles, true);
+            $isWakrah = str_contains($branchKey, 'wakrah') || str_contains($nameLower, 'rhea');
+            $deptTag = match (true) {
+                in_array('sales_coordinator', $roles, true) => 'Sales & CS',
+                $isBranchMgr && $isWakrah => 'Al Wakrah',
+                $isBranchMgr => 'Old Airport',
+                in_array('marketing_specialist', $roles, true) => 'Paid Ads',
+                in_array('social_media_agent', $roles, true) => 'Social Media',
+                in_array('legal_team', $roles, true) => 'Legal',
+                default => (string) (($u['role_labels'][0] ?? null) ?: 'Staff'),
+            };
+            $rank = 99;
+            foreach ($roles as $r) {
+                if (isset($roleSortOrder[$r])) {
+                    $rank = min($rank, $roleSortOrder[$r]);
+                }
+            }
+
+            return array_merge($u, [
+                'dept_tag' => $deptTag,
+                '_sort_rank' => $rank,
+            ]);
+        };
+
         $simulatorStaffOptions = collect($activeRoster['crm_users'])
-            ->filter(fn (array $u) => ! in_array('admin', $u['roles'], true))
+            ->filter(fn (array $u) => in_array((int) ($u['user_id'] ?? 0), $directReportIds, true))
+            ->map($formatSimOption)
+            ->sort(function (array $a, array $b): int {
+                if ($a['_sort_rank'] !== $b['_sort_rank']) {
+                    return $a['_sort_rank'] <=> $b['_sort_rank'];
+                }
+
+                return strcasecmp((string) $a['name'], (string) $b['name']);
+            })
             ->values()
             ->all();
 
-        // Fallback: if only admin exists in a minimal DB, allow selecting any active CRM user
+        // Fallback: if 0 direct reports exist in a minimal test DB, allow non-admin CRM users
         if (empty($simulatorStaffOptions)) {
-            $simulatorStaffOptions = $activeRoster['crm_users'];
+            $simulatorStaffOptions = collect($activeRoster['crm_users'])
+                ->filter(fn (array $u) => ! in_array('admin', (array) ($u['roles'] ?? []), true))
+                ->map($formatSimOption)
+                ->values()
+                ->all();
+        }
+        if (empty($simulatorStaffOptions)) {
+            $simulatorStaffOptions = collect($activeRoster['crm_users'])->map($formatSimOption)->values()->all();
         }
 
         // Live production threads — mutually exclusive buckets:
@@ -195,9 +251,11 @@ class CommandCenterController extends Controller
 
                 $roles = $staffUser ? $staffUser->allRoles() : [];
                 $branchKey = strtolower(trim((string) ($rosterBranchByUserId[(int) $staffUserId] ?? ($staffUser?->staff?->branch ?? ''))));
+                $isBranchMgr = in_array('salon_manager', $roles, true) || in_array('manager', $roles, true);
+                $isWakrah = str_contains($branchKey, 'wakrah') || str_contains(strtolower($name), 'rhea');
                 $deptTag = match (true) {
-                    in_array('salon_manager', $roles, true) && str_contains($branchKey, 'wakrah') => 'Al Wakrah',
-                    in_array('salon_manager', $roles, true) => 'Old Airport',
+                    $isBranchMgr && $isWakrah => 'Al Wakrah',
+                    $isBranchMgr => 'Old Airport',
                     in_array('sales_coordinator', $roles, true) => 'Sales & CS',
                     in_array('marketing_specialist', $roles, true) => 'Paid Ads',
                     in_array('social_media_agent', $roles, true) => 'Social Media',

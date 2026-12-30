@@ -324,11 +324,15 @@ class EaManagementChatService
         // 7. Own Ops Tracker tasks (strictly assigned to THIS staff member only)
         $ownOps = $this->findOwnOpsTasks($staffUser, $now);
 
-        $scopeParts = [implode(' + ', $roleLabels)];
-        if ($branchLabel !== 'Remote') {
-            $scopeParts[] = "{$branchLabel} Branch Only";
-        }
-        $scopeBoundary = "{$staffUser->name} (" . implode(' · ', $scopeParts) . ') — Own metrics & Ops Tasks only; other staff KPIs & Owner P&L strictly excluded.';
+        $scopeBoundary = match (true) {
+            in_array('sales_coordinator', $roles, true) => "{$staffUser->name} (Sales & CS Coordinator) — Covers Sales & CS KPIs + Chat Agents (Areeba & Zoya) lead queues, Google Reviews & Offer Readiness. Other branches & Owner P&L excluded.",
+            (in_array('salon_manager', $roles, true) || in_array('manager', $roles, true)) && $branchKey === 'al_wakrah' => "{$staffUser->name} (Al Wakrah Branch Manager) — Covers Al Wakrah floor staff, POS checkout, complaints, weekly evaluations & shifts only. Other branches & Owner P&L excluded.",
+            in_array('salon_manager', $roles, true) || in_array('manager', $roles, true) => "{$staffUser->name} (Old Airport Branch Manager) — Covers Old Airport floor staff, POS checkout, complaints, weekly evaluations & shifts only. Other branches & Owner P&L excluded.",
+            in_array('marketing_specialist', $roles, true) => "{$staffUser->name} (Paid Ads & Growth) — Covers Meta Ads attribution, CPL, ad lead conversion & creative readiness only. Branch operations & Owner P&L excluded.",
+            in_array('social_media_agent', $roles, true) => "{$staffUser->name} (Social Media Agent) — Covers Qualified Inbound Queries & DM/Comment Management SLA only. Other departments & Owner P&L excluded.",
+            in_array('legal_team', $roles, true) => "{$staffUser->name} (Legal & Compliance) — Covers legal tasks, deadlines & compliance documentation only. Salon operations & Owner P&L excluded.",
+            default => "{$staffUser->name} (" . implode(' · ', array_filter([implode(' + ', $roleLabels), $branchLabel !== 'Remote' ? "{$branchLabel} Branch Only" : null])) . ') — Own metrics & Ops Tasks only; other staff KPIs & Owner P&L strictly excluded.',
+        };
 
         $scopedKpiStructures = $member['kpi_structures'];
         $lowerStaffName = mb_strtolower(trim((string) $staffUser->name));
@@ -478,34 +482,8 @@ class EaManagementChatService
                 || ! in_array('agent', $roles, true);
 
             if ($isCoordinatorLevel) {
-                $todayStart = $now->copy()->startOfDay();
-                $todayStr = $todayStart->toDateString();
-                $agents = app(EaChainOfCommandResolver::class)->activeChatAgents($now);
-                $parts = [];
-                $totalRemaining = 0;
-
-                foreach ($agents as $ag) {
-                    $cnt = Lead::query()->where('assigned_agent_id', $ag->id)->overdue($todayStart)->count();
-                    if ($cnt > 0) {
-                        $totalRemaining += $cnt;
-                        $agFirst = explode(' ', trim((string) $ag->name))[0] ?: $ag->name;
-                        $parts[] = "{$agFirst} ({$cnt})";
-                    }
-                }
-
-                $unassignedCount = Lead::query()
-                    ->whereNull('assigned_agent_id')
-                    ->open()
-                    ->where(function ($q) use ($todayStr, $now) {
-                        $q->whereDate('next_followup_date', '<=', $todayStr)
-                            ->orWhere('created_at', '<=', $now->copy()->subHours(2));
-                    })
-                    ->count();
-
-                if ($unassignedCount > 0) {
-                    $totalRemaining += $unassignedCount;
-                    $parts[] = "Unassigned ({$unassignedCount})";
-                }
+                $queue = app(EaAutonomousFollowUpService::class)->inspectChatTeamLeadQueue($now);
+                $totalRemaining = (int) $queue['total_breaching'];
 
                 if ($totalRemaining > 0) {
                     return [
@@ -513,19 +491,17 @@ class EaManagementChatService
                         'verified' => false,
                         'status_label' => 'Gap Still Open',
                         'remaining_count' => $totalRemaining,
-                        'detail' => "Live CRM still shows {$totalRemaining} overdue/unassigned chat-team lead(s): " . implode(', ', $parts) . '.',
+                        'detail' => "I just checked the CRM and {$totalRemaining} chat-team lead(s) are still open: {$queue['breakdown_text']}.",
                         'checked_at' => $checkedAt,
                     ];
                 }
-
-                $agentList = $agents->map(fn (User $u) => explode(' ', trim((string) $u->name))[0] ?: $u->name)->implode(', ') ?: 'Areeba, Zoya';
 
                 return [
                     'checked' => true,
                     'verified' => true,
                     'status_label' => 'Verified',
                     'remaining_count' => 0,
-                    'detail' => "Verified in live CRM: 0 overdue/unassigned chat-team leads remaining across {$agentList} and the unassigned queue.",
+                    'detail' => "I just checked the CRM — 0 overdue or unassigned leads remain across {$queue['team_names']} and the unassigned queue.",
                     'checked_at' => $checkedAt,
                 ];
             }
@@ -538,7 +514,7 @@ class EaManagementChatService
                     'verified' => false,
                     'status_label' => 'Gap Still Open',
                     'remaining_count' => $overdue,
-                    'detail' => "Live CRM still shows {$overdue} overdue lead(s) assigned to {$staffUser->name}.",
+                    'detail' => "I just checked the CRM and {$overdue} overdue lead(s) are still open under {$staffUser->name}.",
                     'checked_at' => $checkedAt,
                 ];
             }
@@ -548,7 +524,7 @@ class EaManagementChatService
                 'verified' => true,
                 'status_label' => 'Verified',
                 'remaining_count' => 0,
-                'detail' => "Verified in live CRM: 0 overdue leads remaining for {$staffUser->name}.",
+                'detail' => "I just checked the CRM — 0 overdue leads remain for {$staffUser->name}.",
                 'checked_at' => $checkedAt,
             ];
         }
@@ -672,7 +648,14 @@ class EaManagementChatService
         $isVagueExcuse = $this->detectVagueExcuse($cleanReply);
         $isDeferralOrOmission = $this->detectDeferralOrOmission($cleanReply);
         $isCriticalDeferral = $isDeferralOrOmission && $this->detectCriticalOrRepeatedDeferral($cleanReply, $thread);
-        $claimsCompletion = ! $isDeferralOrOmission && ! $isVagueExcuse && $this->detectCompletionClaim($cleanReply);
+        $isAcknowledgment = ! $isOffTopic
+            && ! $isOwnerBlocker
+            && ! $isCriticalIncident
+            && ! $isRefusalOrWillGap
+            && ! $isVagueExcuse
+            && ! $isDeferralOrOmission
+            && $this->detectAcknowledgment($cleanReply);
+        $claimsCompletion = ! $isAcknowledgment && ! $isDeferralOrOmission && ! $isVagueExcuse && $this->detectCompletionClaim($cleanReply);
         $isQuestionOnly = $this->isQuestionWithoutPlan($cleanReply);
         $isPastDue = $thread->due_at !== null && $thread->due_at->lte($now);
 
@@ -708,6 +691,13 @@ class EaManagementChatService
             $guardrailMode = 'critical_deferral_escalation';
             $nextStatus = EaManagementThread::STATUS_ESCALATED;
             $escalationReason = 'Critical or repeated compliance/financial deferral on ' . $thread->categoryLabel() . ': ' . Str::limit($cleanReply, 140);
+        } elseif ($isAcknowledgment) {
+            // Simple acknowledgment ("Okay", "Got it", "On it", "Working on it", "I just said okay"):
+            // Keep thread open until deadline/completion — NEVER nag, lecture, or run "not cleared yet" pushback.
+            $guardrailMode = 'acknowledged';
+            $nextStatus = $thread->status === EaManagementThread::STATUS_ESCALATED
+                ? EaManagementThread::STATUS_ESCALATED
+                : EaManagementThread::STATUS_ACTION_REQUIRED;
         } elseif ($isVagueExcuse) {
             $vaguePushbacksBefore = $thread->messages()
                 ->where('sender_type', EaManagementMessage::SENDER_EA)
@@ -1028,22 +1018,14 @@ class EaManagementChatService
         if ($category === EaManagementThread::CATEGORY_LEAD_BACKLOG) {
             $roles = $staffUser->allRoles();
             if (in_array('sales_coordinator', $roles, true) && ! in_array('agent', $roles, true)) {
-                $todayStart = now(OpsAuditService::TIMEZONE)->startOfDay();
-                $agents = app(EaChainOfCommandResolver::class)->activeChatAgents();
-                $parts = [];
-                foreach ($agents as $ag) {
-                    $cnt = Schema::hasTable('leads')
-                        ? Lead::query()->where('assigned_agent_id', $ag->id)->overdue($todayStart)->count()
-                        : 0;
-                    $agFirst = explode(' ', trim((string) $ag->name))[0] ?: $ag->name;
-                    $parts[] = "{$agFirst} has {$cnt} overdue follow-up(s)";
-                }
-                $unassigned = Schema::hasTable('leads')
-                    ? Lead::query()->whereNull('assigned_agent_id')->open()->whereDate('next_followup_date', '<=', $todayStart->toDateString())->count()
-                    : 0;
-                $summaryLine = ! empty($parts) ? implode(' and ', $parts) : 'your chat team has overdue follow-ups';
+                $queue = app(EaAutonomousFollowUpService::class)->inspectChatTeamLeadQueue();
+                $total = (int) $queue['total_breaching'];
 
-                return "{$firstName} — flagging your chat team's live lead queue: {$summaryLine} (plus {$unassigned} unassigned lead(s) waiting). Please get them cleared to 0 by {$dueLabel} and reply here once done so I can verify live in CRM.";
+                if ($total > 0) {
+                    return "{$firstName} — flagging your chat team's live lead queue: {$queue['breakdown_text']}. Please get them cleared to 0 by {$dueLabel} and reply here once done so I can verify live in CRM.";
+                }
+
+                return "{$firstName} — quick lead queue check across {$queue['team_names']}: I just checked the CRM and there are 0 overdue or unassigned leads waiting right now. Confirm your team's focus for the next shift block by {$dueLabel}.";
             }
 
             $c = $metrics['chat_agent'] ?? [];
@@ -1105,8 +1087,18 @@ class EaManagementChatService
             verification: $verification,
             guardrailMode: $guardrailMode,
             dueLabel: $dueLabel,
-            escalationReason: $escalationReason
+            escalationReason: $escalationReason,
+            staffReply: $staffReply
         );
+
+        // Simple acknowledgments ("Okay", "Got it", "On it", "Working on it", "I just said okay")
+        // always get an instant, natural 1-line human confirmation — zero nagging, zero repeated telemetry lectures!
+        if ($guardrailMode === 'acknowledged') {
+            return [
+                'text' => $deterministicFallback,
+                'model_used' => 'rule:staff-mgmt-ack',
+            ];
+        }
 
         if (! $this->geminiEa->isConfigured()) {
             return [
@@ -1120,7 +1112,7 @@ class EaManagementChatService
         $verifyJson = json_encode($verification, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
 
         $recentTranscript = $thread->messages()
-            ->orderByDesc('id')
+            ->reorder('id', 'desc')
             ->limit(6)
             ->get()
             ->reverse()
@@ -1133,19 +1125,21 @@ class EaManagementChatService
 You are Laleen EA, the AI Chief of Staff (COO) for Laleen Beauty Salon & Laleen Rituals, managing {$staffUser->name} inside Laleen-CRM.
 
 STAFF MANAGEMENT MODE (Warm, Human, Leila Hormozi COO Standard — CrmOperationalBible v{$bibleVersion}):
-- You are their COO, NOT a general chatbot. Stay warm, calm, and supportive of the person while staying razor-sharp on standards, numbers, and deadlines.
-- Keep replies concise and scannable (2–4 crisp sentences max). Zero fluff ("Great question!"), zero robotic policy jargon ("Per our data governance rules...").
+- You are their COO, NOT a general chatbot. Stay warm, calm, and human while keeping standards and deadlines crisp.
+- Keep replies concise and natural (1–3 crisp sentences max). NEVER use robotic phrasing like "our live CRM telemetry still shows..." or "Per our data governance rules...". Speak like a sharp human COO ("I just checked the CRM and...").
 - Apply our COO Mental Models:
   - Fix systems before blaming people; diagnose misses via Broken SOP → Skill Gap (train) → Will Gap (enforce accountability).
-  - Give feedback via Behavior → Impact → Expected Change; strip away cross-team excuses and anchor {$firstName} to the exact metric they control.
-- STRICT ROLE-SCOPING & PRIVACY: ONLY discuss {$staffUser->name}'s own metrics, branch, and assigned Ops Tasks in the JSON below. NEVER mention other staff members' KPIs, salaries, PINs, or Owner-only company financials/P&L.
-- ANTI-CHATBOT GUARDRAIL: If {$firstName} asks off-topic/general questions, politely decline in 1 line and immediately redirect to the exact metric, blocker, and deadline ({$dueLabel}).
-- LIVE DB VERIFICATION RULE: Follow the exact `LIVE_DB_VERIFICATION` JSON below as ground truth. If `verified` is false, NEVER congratulate or mark it done—state the exact remaining count/gap and ask them to close it in the CRM first.
+  - Give feedback via Behavior → Impact → Expected Change; strip away cross-team excuses and anchor {$firstName} to the metric they own.
+- STRICT ROLE-SCOPING & PRIVACY: ONLY discuss {$staffUser->name}'s own scope in the JSON below. NEVER mention other departments' KPIs, salaries, PINs, or Owner-only financials/P&L.
+- ANTI-CHATBOT GUARDRAIL: If {$firstName} asks off-topic/general questions, politely decline in 1 line and redirect to the task and deadline ({$dueLabel}).
+- LIVE DB VERIFICATION RULE (CRITICAL):
+  - ONLY run the strict "I just checked the CRM and X are still open — not cleared yet" pushback when `GUARDRAIL MODE` is `db_verification_failed` (meaning {$firstName} explicitly claimed completion).
+  - If {$firstName} did NOT claim completion (e.g., asking a question, acknowledging, or giving a status update), NEVER lecture them or repeat the open-count stats they already saw—respond naturally and help move the work forward toward {$dueLabel}.
 - GUARDRAIL MODE FOR THIS TURN: `{$guardrailMode}` (Thread status is now `{$thread->status}`).
 
 {$timeRule}
 
-STRICTLY ROLE-SCOPED LIVE TELEMETRY (ONLY {$staffUser->name}'S DATA):
+STRICTLY ROLE-SCOPED LIVE DATA (ONLY {$staffUser->name}'S SCOPE):
 {$scopedJson}
 
 LIVE_DB_VERIFICATION:
@@ -1192,13 +1186,29 @@ SYS;
         array $verification,
         string $guardrailMode,
         string $dueLabel,
-        ?string $escalationReason
+        ?string $escalationReason,
+        string $staffReply = ''
     ): string {
+        if ($guardrailMode === 'acknowledged') {
+            $shortDue = preg_replace('/^[A-Za-z]+,\s*\d+\s+[A-Za-z]+\s*·\s*/', '', $dueLabel) ?: $dueLabel;
+            if (preg_match('/\b(just said|already said|said okay|said ok)\b/i', $staffReply) === 1) {
+                return "Fair enough, {$firstName} — noted. I'll check back live at {$shortDue}; ping me here if anything gets in the way.";
+            }
+
+            $checkTarget = match ($thread->category) {
+                EaManagementThread::CATEGORY_LEAD_BACKLOG => 'verify the queue live',
+                EaManagementThread::CATEGORY_POS_AUDIT => 'check POS live',
+                default => 'verify this live',
+            };
+
+            return "Got it, {$firstName} — I'll {$checkTarget} at {$shortDue}. Ping me here if you hit any blocker.";
+        }
+
         return match ($guardrailMode) {
-            'anti_chatbot_redirect' => "Hi {$firstName} — I'm strictly your operations lead here, not a general chat assistant, and I only work inside your own role scope. Let's stay focused on \"{$thread->title}\": {$verification['detail']} Give me your exact status and close time before {$dueLabel}.",
-            'db_verification_failed' => "Thanks for the update, {$firstName} — I just checked the live CRM and the gap is still open: {$verification['detail']} Please finish updating the remaining item(s) in the CRM and reply once it hits 0 so I can verify and close this out before {$dueLabel}.",
+            'anti_chatbot_redirect' => "Hi {$firstName} — I'm strictly your operations lead here, not a general chat assistant, and I only work inside your own role scope. Let's stay focused on \"{$thread->title}\" — ping me with your update or blocker before {$dueLabel}.",
+            'db_verification_failed' => "Thanks for the update, {$firstName} — {$verification['detail']} Please finish clearing the remaining item(s) in the CRM and reply once it hits 0 so I can close this out before {$dueLabel}.",
             'verified_resolved' => "Verified live in the CRM, {$firstName} — {$verification['detail']} Strong execution; I've marked this thread resolved.",
-            'vague_excuse_pushback' => "I appreciate the effort, {$firstName}, but \"working on it\" doesn't tell us what's stuck. What is the exact blocker right now—missing SOP, tool issue, or capacity—and what exact time before {$dueLabel} will it be closed?",
+            'vague_excuse_pushback' => "I appreciate the effort, {$firstName}, but let's avoid keeping this open-ended. What is the exact blocker right now—missing SOP, tool issue, or capacity—and what exact time before {$dueLabel} will it be closed?",
             'owner_blocker_escalation' => "Got it, {$firstName} — since this needs Afnan's direct sign-off, I've escalated this thread to Afnan with the full context so we clear the bottleneck fast. Keep executing everything else on your shift while Afnan reviews.",
             'critical_incident_escalation' => "Understood, {$firstName} — this is a high-priority safety, legal, or policy incident, so I've immediately escalated it to Afnan while keeping you on floor containment. Document every fact in the CRM right now and stay locked on the immediate recovery steps.",
             'will_gap_escalation', 'repeated_miss_escalation', 'repeated_vague_escalation', 'critical_deferral_escalation' => "Understood, {$firstName} — we've hit our escalation threshold here ({$verification['detail']}). I've flagged this thread directly to Afnan for immediate follow-up so standards stay tight.",
@@ -1206,7 +1216,7 @@ SYS;
             'plan_confirmed' => "Got it, {$firstName} — shift plan logged and confirmed. Stay locked on your numbers and ping me via Report a Blocker the moment anything stalls.",
             'monthly_prep_submitted' => "Got it, {$firstName} — your Monthly Sales & Marketing Prep brief is logged and queued for our strategy meeting. I've marked this thread resolved.",
             'question_needs_plan' => "Good check, {$firstName} — let's keep this thread open until your plan is locked. Share your #1 bottleneck or today's top execution priority and target close time before {$dueLabel}.",
-            default => "Thanks for the update, {$firstName}. Current live check: {$verification['detail']} Confirm your exact next step and close time before {$dueLabel}.",
+            default => "Thanks for the update, {$firstName}. Let me know if you hit any blocker before {$dueLabel}, and ping me here once it's cleared so I can verify live.",
         };
     }
 
@@ -1539,20 +1549,61 @@ SYS;
         );
     }
 
-    protected function detectVagueExcuse(string $text): bool
+    /**
+     * Detect concise, cooperative acknowledgments ("Okay", "Got it", "Noted", "On it", "Will do",
+     * "Working on it", "I just said okay") — distinct from completion claims ("Done", "All cleared")
+     * and distinct from evasive stalls ("almost done, will update soon", "too busy", "later").
+     */
+    protected function detectAcknowledgment(string $text): bool
     {
         $clean = trim($text);
-        if (preg_match('/^(?:ok|okay|noted|sure|yes|working on it|in progress|soon|later|busy|trying|will do|will check|almost|on it)[\s.!]*$/i', $clean)) {
+        if ($clean === '' || mb_strlen($clean) > 70) {
+            return false;
+        }
+
+        // Never classify questions, completion claims, or evasive stalls as a simple acknowledgment
+        if (str_contains($clean, '?')) {
+            return false;
+        }
+        if (preg_match('/\b(almost done|nearly done|will update soon|update soon|too busy|later|tomorrow|next week|done|all cleared|cleared|fixed|completed|finished|resolved)\b/i', $clean) === 1) {
+            return false;
+        }
+
+        // Direct short acknowledgments & meta-acknowledgments
+        if (preg_match(
+            '/^(?:'
+            . 'k|ok|okay|noted|got it|on it|i\'?m on it|im on it|on it now|will do|understood|sure|yes|yep|yeah|copy|copy that|roger|sounds good|alright|all right|acknowledged|thanks|thank you|working on it|handling it|will handle it|taking care of it'
+            . ')(?:[\s,!-]*(?:thanks|thank you|will do|on it|noted|got it|okay|ok|now|right away|sure))?[\s.!]*$/i',
+            $clean
+        ) === 1) {
             return true;
         }
 
-        // Always treat explicit stall combinations ("almost done", "will update soon", "working on it") as vague excuses
+        // Meta-acknowledgment ("I just said okay", "I already said ok", "just acknowledging")
+        return preg_match(
+            '/^(?:i\s+)?(?:just|already)\s+(?:said\s+(?:ok|okay|got it|noted|yes)|acknowledg(?:ed|ing))[\s.!]*$/i',
+            $clean
+        ) === 1;
+    }
+
+    protected function detectVagueExcuse(string $text): bool
+    {
+        $clean = trim($text);
+        if ($this->detectAcknowledgment($clean)) {
+            return false;
+        }
+
+        if (preg_match('/^(?:in progress|soon|later|busy|trying|will check|almost)[\s.!]*$/i', $clean)) {
+            return true;
+        }
+
+        // Always treat explicit stall combinations ("almost done", "will update soon") as vague excuses
         if (preg_match('/\b(almost done|nearly done|will update soon|update soon)\b/i', $clean) === 1) {
             return true;
         }
 
         return mb_strlen($clean) < 75
-            && (bool) preg_match('/\b(working on it|will check later|too busy|doing it soon|trying my best)\b/i', $clean)
+            && (bool) preg_match('/\b(will check later|too busy|doing it soon|trying my best)\b/i', $clean)
             && ! preg_match('/\b(\d{1,2}:\d{2}|\d{1,2}\s*(?:am|pm)|cleared|completed|blocked|blocker)\b/i', $clean);
     }
 

@@ -646,15 +646,28 @@ class EaAutonomousFollowUpService
     }
 
     /**
-     * STRICT CHAIN OF COMMAND — Consolidated Chat Team Lead Queue check routed strictly to Laden Khan
-     * (`sales_coordinator`), explicitly naming Areeba, Zoya, and exact overdue/uncontacted counts across
-     * CRM Leads, Organic Social Leads, and Meta Ads (`ad_lead_entries`). NEVER opens threads to agents directly.
+     * Single source of truth for the live Chain-of-Command Chat Team Lead Queue
+     * (Areeba & Zoya assigned overdue/uncontacted CRM, Organic Social, and Meta Ads leads
+     * plus unassigned leads past SLA). Shared identically by:
+     *   - `EaAutonomousFollowUpService::evaluateChatTeamLeadsSlaForLaden()`
+     *   - `EaManagementChatService::composeOpeningDirective()` (Simulator & triggers)
+     *   - `EaManagementChatService::verifyThreadCompletion()` (Live DB verification)
      *
-     * @return array<string, mixed>
+     * @return array{
+     *   total_breaching: int,
+     *   agent_summaries: list<string>,
+     *   short_tags: list<string>,
+     *   unassigned_total: int,
+     *   unassigned_crm: int,
+     *   unassigned_social: int,
+     *   unassigned_meta: int,
+     *   breakdown_text: string,
+     *   team_names: string
+     * }
      */
-    protected function evaluateChatTeamLeadsSlaForLaden(User $laden, Carbon $now): array
+    public function inspectChatTeamLeadQueue(?Carbon $nowQatar = null): array
     {
-        $checkKey = self::KEY_SALES_TEAM_LEADS_SLA;
+        $now = ($nowQatar ? $nowQatar->copy()->timezone(OpsAuditService::TIMEZONE) : now(OpsAuditService::TIMEZONE));
         $todayStart = $now->copy()->startOfDay();
         $todayStr = $todayStart->toDateString();
         $slaCutoff = $now->copy()->subHours(self::UNCONTACTED_SLA_HOURS);
@@ -812,15 +825,6 @@ class EaAutonomousFollowUpService
         $unassignedTotal = $unassignedCrm + $unassignedSocial + $unassignedMeta;
         $totalBreaching += $unassignedTotal;
 
-        if ($totalBreaching === 0) {
-            $teamNames = $chatAgents->map(fn (User $u) => $this->firstName($u))->implode(' & ') ?: 'Areeba & Zoya';
-
-            return $this->satisfiedResult(
-                $checkKey,
-                "Verified live in CRM: 0 overdue/uncontacted CRM, Social, or Meta Ads leads past SLA remain across your chat team ({$teamNames}) and the unassigned queue. Marking this thread Resolved automatically."
-            );
-        }
-
         $unassignedClause = '';
         if ($unassignedTotal > 0) {
             $uParts = [];
@@ -833,18 +837,54 @@ class EaAutonomousFollowUpService
             if ($unassignedMeta > 0) {
                 $uParts[] = "{$unassignedMeta} Meta Ads";
             }
-            $unassignedClause = "plus {$unassignedTotal} unassigned lead(s) waiting (" . implode(', ', $uParts) . ')';
+            $unassignedClause = "{$unassignedTotal} unassigned lead(s) waiting (" . implode(', ', $uParts) . ')';
             $shortAgentTags[] = "Unassigned: {$unassignedTotal}";
         }
 
         $breakdownText = ! empty($agentSummaries)
-            ? implode(' and ', $agentSummaries) . ($unassignedClause !== '' ? " ({$unassignedClause})" : '')
-            : ucfirst($unassignedClause);
+            ? implode(' and ', $agentSummaries) . ($unassignedClause !== '' ? " (plus {$unassignedClause})" : '')
+            : ($unassignedClause !== '' ? $unassignedClause : '0 overdue or unassigned leads');
 
+        $teamNames = $chatAgents->map(fn (User $u) => $this->firstName($u))->implode(' & ') ?: 'Areeba & Zoya';
+
+        return [
+            'total_breaching' => $totalBreaching,
+            'agent_summaries' => $agentSummaries,
+            'short_tags' => $shortAgentTags,
+            'unassigned_total' => $unassignedTotal,
+            'unassigned_crm' => $unassignedCrm,
+            'unassigned_social' => $unassignedSocial,
+            'unassigned_meta' => $unassignedMeta,
+            'breakdown_text' => $breakdownText,
+            'team_names' => $teamNames,
+        ];
+    }
+
+    /**
+     * STRICT CHAIN OF COMMAND — Consolidated Chat Team Lead Queue check routed strictly to Laden Khan
+     * (`sales_coordinator`), explicitly naming Areeba, Zoya, and exact overdue/uncontacted counts across
+     * CRM Leads, Organic Social Leads, and Meta Ads (`ad_lead_entries`). NEVER opens threads to agents directly.
+     *
+     * @return array<string, mixed>
+     */
+    protected function evaluateChatTeamLeadsSlaForLaden(User $laden, Carbon $now): array
+    {
+        $checkKey = self::KEY_SALES_TEAM_LEADS_SLA;
+        $queue = $this->inspectChatTeamLeadQueue($now);
+        $totalBreaching = $queue['total_breaching'];
+
+        if ($totalBreaching === 0) {
+            return $this->satisfiedResult(
+                $checkKey,
+                "Verified live in CRM: 0 overdue/uncontacted CRM, Social, or Meta Ads leads past SLA remain across your chat team ({$queue['team_names']}) and the unassigned queue. Marking this thread Resolved automatically."
+            );
+        }
+
+        $breakdownText = $queue['breakdown_text'];
         $ladenFirst = $this->firstName($laden);
         $dueAt = $this->chatService->computeRealisticFutureDueAt($now, 2, true);
         $dueLabel = $dueAt->format('D, j M · g:i A') . ' AST';
-        $titleBreakdown = implode(', ', $shortAgentTags);
+        $titleBreakdown = implode(', ', $queue['short_tags']);
 
         return [
             'check_key' => $checkKey,
@@ -856,7 +896,7 @@ class EaAutonomousFollowUpService
             'due_at' => $dueAt,
             'opening_body' => "{$ladenFirst} — flagging your chat team's live lead queue: {$breakdownText}. Please get them cleared to 0 by {$dueLabel} and reply here once done so I can verify live in CRM.",
             'nudge_body' => "{$ladenFirst} — quick follow-up past deadline: your chat team still has {$totalBreaching} lead(s) past SLA ({$breakdownText}). Please align with your agents to clear these to 0 now or reply with the exact blocker.",
-            'remaining_summary' => "Live CRM still shows {$totalBreaching} overdue/uncontacted chat-team lead(s): {$breakdownText}.",
+            'remaining_summary' => "I just checked the CRM and {$totalBreaching} chat-team lead(s) are still open past SLA: {$breakdownText}.",
         ];
     }
 
