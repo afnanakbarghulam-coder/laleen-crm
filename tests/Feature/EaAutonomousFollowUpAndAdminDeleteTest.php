@@ -925,4 +925,132 @@ class EaAutonomousFollowUpAndAdminDeleteTest extends TestCase
         $this->assertStringContainsString('7 chat-team lead', $doneBody);
         $this->assertStringNotContainsString('telemetry still shows', strtolower($doneBody));
     }
+
+    public function test_laden_morning_brief_excludes_48h_complaints_kpi_and_simulator_provides_role_aware_kpi_and_non_kpi_scenarios(): void
+    {
+        \Illuminate\Support\Facades\Http::fake();
+
+        $now = Carbon::create(2026, 12, 30, 9, 30, 0, 'Asia/Qatar');
+        Carbon::setTestNow($now);
+
+        $ayan = User::factory()->create([
+            'name' => 'Ayan',
+            'email' => 'ayan@laleen.qa',
+            'role' => 'marketing_specialist',
+            'is_active' => true,
+        ]);
+        $shaukat = User::factory()->create([
+            'name' => 'Shaukat Ansari',
+            'email' => 'shaukat@laleen.qa',
+            'role' => 'legal_team',
+            'is_active' => true,
+        ]);
+
+        // Seed an open branch complaint WITH `what_happened` ALREADY filled in -> belongs to Ahana (48h SLA), NOT Laden!
+        StaffComplaint::create([
+            'complaint_date' => '2026-12-29',
+            'branch' => 'old_airport',
+            'customer_name' => 'Dana',
+            'category' => 'Wait Time',
+            'description' => 'Delay',
+            'what_happened' => 'Client waited 25 mins past slot.',
+            'corrective_action' => '',
+            'manager_feedback' => '',
+        ]);
+
+        // 1. Laden's Morning Shift Brief (when 0 complaints miss `What Happened` and 0 offers miss readiness):
+        //    MUST NEVER mention `<= 48h SLA` or `Open complaints:`!
+        $chatService = app(EaManagementChatService::class);
+        $ladenBriefClean = $chatService->launchSimulatorScenario($this->laden, 'morning_brief', $now);
+        $cleanBody = (string) $ladenBriefClean->messages->first()?->body;
+
+        $this->assertStringNotContainsString('48h SLA', $cleanBody);
+        $this->assertStringNotContainsString('Open complaints:', $cleanBody);
+        $this->assertStringContainsString('Chat Team Bookings:', $cleanBody);
+        $this->assertStringContainsString('/26/day', $cleanBody);
+        $this->assertStringContainsString('Chat Team Leads', $cleanBody);
+        $this->assertStringContainsString('Agent Chat QA:', $cleanBody);
+        $this->assertStringNotContainsString('Complaints missing What Happened:', $cleanBody);
+        $this->assertStringNotContainsString('Offers missing readiness:', $cleanBody);
+
+        // 2. Now seed 1 complaint missing `what_happened` AND 1 active offer missing workflow ->
+        //    Laden's Morning Shift Brief surfaces those Non-KPI items ONLY when open, STILL zero `48h SLA`!
+        $missingWhatHappenedComplaint = StaffComplaint::create([
+            'complaint_date' => '2026-12-30',
+            'branch' => 'wakrah',
+            'customer_name' => 'Reem',
+            'category' => 'Service Quality',
+            'description' => 'Issue',
+            'what_happened' => '',
+        ]);
+        MonthlyOffer::create([
+            'title' => 'January Silk Protein Promo',
+            'offer_type' => MonthlyOffer::TYPE_STANDALONE,
+            'category' => MonthlyOffer::CATEGORY_HAIR,
+            'promo_price_qar' => 249,
+            'branch_scope' => 'all',
+            'valid_from' => '2026-12-01',
+            'valid_until' => '2026-12-31',
+            'terms_and_conditions' => 'Salon branches only.',
+            'flyer_status' => MonthlyOffer::FLYER_READY,
+            'workflow_status' => MonthlyOffer::WORKFLOW_TO_SETUP,
+            'is_active' => true,
+        ]);
+
+        $ladenBriefWithGaps = $chatService->launchSimulatorScenario($this->laden, 'morning_brief', $now);
+        $gapsBody = (string) $ladenBriefWithGaps->messages->first()?->body;
+        $this->assertStringNotContainsString('48h SLA', $gapsBody);
+        $this->assertStringNotContainsString('Open complaints:', $gapsBody);
+        $this->assertStringContainsString('Complaints missing What Happened: 1', $gapsBody);
+        $this->assertStringContainsString('Offers missing readiness: 1', $gapsBody);
+
+        // 3. Simulator page returns exact role-aware `KPIs`, `Non-KPI Operational Ownership`, and `General` groups per direct report
+        $simResp = $this->actingAs($this->afnan)
+            ->get(route('command-center.index', ['tab' => 'oversight', 'view' => 'simulator']))
+            ->assertOk()
+            ->assertSee('<optgroup label="KPIs">', false)
+            ->assertSee('<optgroup label="Non-KPI Operational Ownership">', false)
+            ->assertSee('<optgroup label="General">', false);
+
+        $byUser = $simResp->viewData('simulatorScenariosByUserId');
+
+        $extractByGroup = static function (array $groups): array {
+            $out = [];
+            foreach ($groups as $g) {
+                $out[$g['group']] = array_column($g['items'], 'key');
+            }
+
+            return $out;
+        };
+
+        $ladenGroups = $extractByGroup($byUser[$this->laden->id] ?? []);
+        $this->assertSame(['lead_backlog', 'laden_daily_bookings', 'laden_agent_chat_qa'], $ladenGroups['kpis'] ?? []);
+        $this->assertSame(['laden_complaint_what_happened', 'laden_google_reviews', 'laden_offer_readiness', 'laden_hiring_recruitment'], $ladenGroups['non_kpi'] ?? []);
+        $this->assertSame(['morning_brief', 'blocker'], $ladenGroups['general'] ?? []);
+
+        $ahanaGroups = $extractByGroup($byUser[$this->ahana->id] ?? []);
+        $this->assertSame(['pos_audit', 'branch_weekly_evaluations', 'kpi_review'], $ahanaGroups['kpis'] ?? []);
+        $this->assertSame(['branch_complaint_resolution', 'branch_weekly_shifts'], $ahanaGroups['non_kpi'] ?? []);
+
+        $minalGroups = $extractByGroup($byUser[$this->minal->id] ?? []);
+        $this->assertSame(['minal_inbound_queries', 'minal_dm_spot_checks'], $minalGroups['kpis'] ?? []);
+        $this->assertArrayNotHasKey('non_kpi', $minalGroups);
+
+        $ayanGroups = $extractByGroup($byUser[$ayan->id] ?? []);
+        $this->assertSame(['ayan_paid_ads_roas'], $ayanGroups['kpis'] ?? []);
+        $this->assertSame(['ayan_offer_ad_readiness'], $ayanGroups['non_kpi'] ?? []);
+
+        $shaukatGroups = $extractByGroup($byUser[$shaukat->id] ?? []);
+        $this->assertSame(['shaukat_legal_sla'], $shaukatGroups['kpis'] ?? []);
+
+        // 4. 1:1 Live DB Parity: Launching `laden_complaint_what_happened` pulls the EXACT missing complaint reference
+        //    from live DB and live-verifies it when fixed!
+        $cmpSim = $chatService->launchSimulatorScenario($this->laden, 'laden_complaint_what_happened', $now);
+        $this->assertSame(EaAutonomousFollowUpService::KEY_LADEN_COMPLAINT_WHAT_HAPPENED, $cmpSim->idempotency_key);
+        $this->assertStringContainsString($missingWhatHappenedComplaint->reference_number, (string) $cmpSim->messages->first()?->body);
+        $this->assertFalse($chatService->verifyThreadCompletion($cmpSim, $this->laden, $now)['verified']);
+
+        $missingWhatHappenedComplaint->update(['what_happened' => 'Client felt hair wash temperature was too warm.']);
+        $this->assertTrue($chatService->verifyThreadCompletion($cmpSim->fresh(), $this->laden, $now)['verified']);
+    }
 }

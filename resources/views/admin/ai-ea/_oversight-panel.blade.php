@@ -8,6 +8,8 @@
     $ovActiveLive = $activeLiveThread ?? null;
     $ovStaffOptions = $simulatorStaffOptions ?? [];
     $ovScenarios = $simulatorScenarios ?? [];
+    $ovScenariosByUser = $simulatorScenariosByUserId ?? [];
+    $ovSelectedSimGroups = $selectedSimScenarioGroups ?? [];
     $ovTestThreads = $testThreads ?? collect();
     $ovActiveSim = $activeSimThread ?? null;
     $ovSimStaffId = (int) ($selectedSimStaffId ?? 0);
@@ -854,14 +856,23 @@
         min-width: 0;
     }
     .ov-sim-select {
-        background: #111111 !important;
+        background-color: #111111 !important;
+        background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8' fill='none'%3E%3Cpath d='M1 1.5L6 6.5L11 1.5' stroke='%23a3928b' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") !important;
+        background-repeat: no-repeat !important;
+        background-position: right 9px center !important;
+        background-size: 10px 6px !important;
+        appearance: none !important;
+        -webkit-appearance: none !important;
         border: 1px solid rgba(255, 255, 255, 0.09) !important;
         color: #f3e8e2 !important;
         border-radius: 9px !important;
         font-size: 0.75rem !important;
-        padding: 5px 26px 5px 10px !important;
+        padding: 0 26px 0 10px !important;
         height: 31px;
-        line-height: 1.2;
+        line-height: 29px;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
     }
     .ov-sim-select:focus {
         border-color: rgba(221, 162, 158, 0.45) !important;
@@ -871,8 +882,14 @@
         background: #161112;
         color: #f8efe6;
     }
-    .ov-sim-select.is-staff { width: 215px; max-width: 240px; }
-    .ov-sim-select.is-scenario { width: 200px; max-width: 225px; }
+    .ov-sim-select optgroup {
+        background: #120e0f;
+        color: #DDA29E;
+        font-weight: 700;
+        font-style: normal;
+    }
+    .ov-sim-select.is-staff { width: 210px; max-width: 235px; }
+    .ov-sim-select.is-scenario { width: 245px; max-width: 270px; }
     .ov-sim-select.is-threads {
         width: auto;
         max-width: 190px;
@@ -1371,19 +1388,25 @@
                     @endforeach
                 </select>
 
+                @php
+                    $activeScenarioKey = $ovActiveSim
+                        ? (string) ($ovActiveSim->messages->first()?->metadata['scenario_key'] ?? $ovActiveSim->category)
+                        : '';
+                @endphp
                 <select id="ovSimScenarioPicker"
                         name="scenario"
                         required
                         aria-label="Select simulator scenario"
                         class="form-select form-select-sm ov-sim-select is-scenario">
-                    <option value="" disabled {{ ! $ovActiveSim ? 'selected' : '' }}>Select scenario...</option>
-                    @foreach ($ovScenarios as $sKey => $sMeta)
-                        @php
-                            $isCurScenario = $ovActiveSim && (($ovActiveSim->messages->first()?->metadata['scenario_key'] ?? $ovActiveSim->category) === $sKey);
-                        @endphp
-                        <option value="{{ $sKey }}" {{ $isCurScenario ? 'selected' : '' }}>
-                            {{ $sMeta['label'] }}
-                        </option>
+                    <option value="" disabled {{ $activeScenarioKey === '' ? 'selected' : '' }}>Select scenario...</option>
+                    @foreach ($ovSelectedSimGroups as $sGroup)
+                        <optgroup label="{{ $sGroup['label'] }}">
+                            @foreach ($sGroup['items'] as $sItem)
+                                <option value="{{ $sItem['key'] }}" {{ $activeScenarioKey === $sItem['key'] ? 'selected' : '' }}>
+                                    {{ $sItem['label'] }}
+                                </option>
+                            @endforeach
+                        </optgroup>
                     @endforeach
                 </select>
 
@@ -1721,6 +1744,51 @@
                     }
                 }
             });
+        });
+    }
+
+    // 3. Dynamic Role-Aware KPI / Non-KPI / General Simulator Scenario Dropdown
+    const simStaffPicker = document.getElementById('ovSimStaffPicker');
+    const simScenarioPicker = document.getElementById('ovSimScenarioPicker');
+    const simScenariosByUser = {{ \Illuminate\Support\Js::from($ovScenariosByUser) }};
+
+    if (simStaffPicker && simScenarioPicker && simScenariosByUser && typeof simScenariosByUser === 'object') {
+        const rebuildScenarioDropdown = (userId, preserveKey) => {
+            const groups = simScenariosByUser[String(userId)] || simScenariosByUser[Number(userId)] || [];
+            simScenarioPicker.innerHTML = '';
+
+            const placeholder = document.createElement('option');
+            placeholder.value = '';
+            placeholder.disabled = true;
+            placeholder.textContent = 'Select scenario...';
+            simScenarioPicker.appendChild(placeholder);
+
+            let matched = false;
+            groups.forEach((grp) => {
+                if (!grp || !Array.isArray(grp.items) || grp.items.length === 0) return;
+                const optgroup = document.createElement('optgroup');
+                optgroup.label = grp.label || 'Scenarios';
+                grp.items.forEach((item) => {
+                    const opt = document.createElement('option');
+                    opt.value = item.key;
+                    opt.textContent = item.label;
+                    if (preserveKey && preserveKey === item.key) {
+                        opt.selected = true;
+                        matched = true;
+                    }
+                    optgroup.appendChild(opt);
+                });
+                simScenarioPicker.appendChild(optgroup);
+            });
+
+            if (!matched) {
+                placeholder.selected = true;
+                simScenarioPicker.value = '';
+            }
+        };
+
+        simStaffPicker.addEventListener('change', () => {
+            rebuildScenarioDropdown(simStaffPicker.value, '');
         });
     }
 

@@ -654,16 +654,18 @@ class EaTeamManagementInboxTest extends TestCase
             'sender_user_id' => $this->admin->id,
         ]);
 
-        // Admin opens Simulator (Test Mode) and sees direct-report staff picker + all 6 scenarios
+        // Admin opens Simulator (Test Mode) and sees direct-report staff picker + role-aware KPI/Non-KPI/General scenario groups
         $this->actingAs($this->admin)
             ->get(route('command-center.index', ['tab' => 'oversight', 'view' => 'simulator']))
             ->assertOk()
             ->assertSee('TEST MODE')
+            ->assertSee('KPIs')
+            ->assertSee('Non-KPI Operational Ownership')
+            ->assertSee('General')
+            ->assertSee('Chat Team Lead Backlog (Areeba &amp; Zoya)', false)
+            ->assertSee('Daily Bookings Target (26/day)')
+            ->assertSee('Google Reviews Check-In')
             ->assertSee('Morning Shift Brief')
-            ->assertSee('POS Checkout Breach (0 QAR)')
-            ->assertSee('Overdue Lead Backlog')
-            ->assertSee('Overdue Ops Task / Missed Deadline')
-            ->assertSee('Weekly KPI Accountability Review')
             ->assertSee('Staff Reports a Blocker')
             ->assertSee('Ahana')
             ->assertSee('Laden')

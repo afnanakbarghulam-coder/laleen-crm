@@ -311,9 +311,89 @@ class EaAutonomousFollowUpService
             'status_label' => $unmet ? 'Gap Still Open' : 'Verified',
             'remaining_count' => $unmet ? max(1, (int) ($eval['remaining_count'] ?? 1)) : 0,
             'detail' => $unmet
-                ? (string) ($eval['remaining_summary'] ?? 'Live CRM check still shows unmet items.')
-                : (string) ($eval['resolved_note'] ?? 'Verified live in CRM: requirement satisfied.'),
+                ? (string) ($eval['remaining_summary'] ?? 'I just checked the CRM and this requirement is still open.')
+                : (string) ($eval['resolved_note'] ?? 'I just checked the CRM — this requirement is satisfied.'),
             'checked_at' => $checkedAt,
+        ];
+    }
+
+    /**
+     * Build a 1:1 live CRM preview for a Simulator KPI or Non-KPI scenario using the EXACT
+     * same live database evaluators as `ea:autonomous-followup`.
+     *
+     * @return array{
+     *   check_key: string,
+     *   unmet: bool,
+     *   remaining_count: int,
+     *   opening_body: string,
+     *   detail: string
+     * }|null
+     */
+    public function buildScenarioPreviewForStaff(
+        string $scenarioKey,
+        User $staffUser,
+        Carbon $dueAt,
+        ?Carbon $nowQatar = null
+    ): ?array {
+        $now = ($nowQatar ? $nowQatar->copy()->timezone(OpsAuditService::TIMEZONE) : now(OpsAuditService::TIMEZONE));
+        $dueLabel = $dueAt->copy()->timezone(OpsAuditService::TIMEZONE)->format('D, j M · g:i A') . ' AST';
+        $firstName = $this->firstName($staffUser);
+
+        $managedBranch = $staffUser->managedSalonBranch();
+        $branchKey = $managedBranch === 'wakrah'
+            ? 'wakrah'
+            : (str_contains(strtolower((string) $staffUser->name), 'rhea') ? 'wakrah' : 'old_airport');
+        $branchLabel = $branchKey === 'wakrah' ? 'Al Wakrah' : 'Old Airport';
+
+        $eval = match ($scenarioKey) {
+            'lead_backlog' => in_array('sales_coordinator', $staffUser->allRoles(), true)
+                ? $this->evaluateChatTeamLeadsSlaForLaden($staffUser, $now)
+                : null,
+            'laden_complaint_what_happened' => $this->evaluateLadenComplaintsMissingWhatHappened($staffUser, $now),
+            'laden_offer_readiness' => $this->evaluateLadenOfferReadiness($staffUser, $now),
+            'branch_complaint_resolution' => $this->evaluateBranchComplaintsMissingManagerFields($staffUser, $branchKey, $branchLabel, $now),
+            'branch_weekly_evaluations' => $this->evaluateBranchWeeklyEvaluations($staffUser, $branchKey, $branchLabel, $now),
+            'branch_weekly_shifts' => $this->evaluateBranchUpcomingShifts($staffUser, $branchKey, $branchLabel, $now),
+            'minal_dm_spot_checks' => $this->evaluateMinalDmSpotChecks($staffUser, $now),
+            'minal_inbound_queries' => $this->evaluateMinalInboundQueries($staffUser, $now),
+            default => null,
+        };
+
+        if (! is_array($eval)) {
+            return null;
+        }
+
+        $unmet = (bool) ($eval['unmet'] ?? false);
+        $checkKey = (string) ($eval['check_key'] ?? '');
+
+        if ($unmet) {
+            return [
+                'check_key' => $checkKey,
+                'unmet' => true,
+                'remaining_count' => max(1, (int) ($eval['remaining_count'] ?? 1)),
+                'opening_body' => (string) ($eval['opening_body'] ?? ''),
+                'detail' => (string) ($eval['remaining_summary'] ?? ''),
+            ];
+        }
+
+        $cleanStatus = match ($scenarioKey) {
+            'lead_backlog' => "Hi {$firstName} — I just checked your chat team's live lead queue and there are 0 overdue or unassigned leads past SLA right now. Confirm your team's focus for the next shift block by {$dueLabel}.",
+            'laden_complaint_what_happened' => "Hi {$firstName} — I just checked the Complaints module and 0 open complaints are missing \"What Happened\" details right now. Reply by {$dueLabel} if any new complaint still needs logging.",
+            'laden_offer_readiness' => "Hi {$firstName} — I just checked Monthly Offers and all active offers currently have their Graphic Post and CRM Offer Workflow ready. Confirm if any upcoming offer needs prep by {$dueLabel}.",
+            'branch_complaint_resolution' => "Hi {$firstName} — I just checked {$branchLabel} complaints and 0 open tickets are missing Corrective Action or Manager's Feedback right now. Confirm if any floor issue needs follow-up by {$dueLabel}.",
+            'branch_weekly_evaluations' => "Hi {$firstName} — I just checked {$branchLabel} weekly staff evaluations for this week and all eligible branch stylists are logged. Share any coaching priorities for the floor by {$dueLabel}.",
+            'branch_weekly_shifts' => "Hi {$firstName} — I just checked {$branchLabel} Scheduled Shifts for next week and all physical branch salon staff are scheduled. Confirm if any leave or shift swaps are pending by {$dueLabel}.",
+            'minal_dm_spot_checks' => "Hi {$firstName} — I just checked your twice-weekly DM & Comment SLA spot checks and this week's cadence is currently on track. Share any DM response or WhatsApp handoff bottlenecks by {$dueLabel}.",
+            'minal_inbound_queries' => "Hi {$firstName} — I just checked your Qualified Inbound Queries and you're currently on pace for this month. Share which content angle is driving the strongest DM handoffs by {$dueLabel}.",
+            default => "Hi {$firstName} — I just checked the live CRM and this item is currently clear. Confirm your next focus area by {$dueLabel}.",
+        };
+
+        return [
+            'check_key' => $checkKey,
+            'unmet' => false,
+            'remaining_count' => 0,
+            'opening_body' => $cleanStatus,
+            'detail' => (string) ($eval['resolved_note'] ?? 'I just checked the CRM — 0 gaps currently open.'),
         ];
     }
 

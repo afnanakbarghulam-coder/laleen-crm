@@ -5,11 +5,14 @@ namespace App\Services\Ea;
 use App\Models\AdLeadEntry;
 use App\Models\AiEaLog;
 use App\Models\Appointment;
+use App\Models\EaExecutiveMemory;
 use App\Models\EaManagementMessage;
 use App\Models\EaManagementThread;
+use App\Models\KpiChatEvaluation;
 use App\Models\KpiStaffEvaluation;
 use App\Models\Lead;
 use App\Models\LegalTask;
+use App\Models\MonthlyOffer;
 use App\Models\StaffComplaint;
 use App\Models\TelegramConfig;
 use App\Models\User;
@@ -37,44 +40,246 @@ class EaManagementChatService
 {
     public const BRANCH_OPENING_HOUR_AST = 10;
 
+    /**
+     * Full registry of Simulator scenario keys (legacy + role-scoped KPI & Non-KPI operational duties).
+     * Every key maps cleanly to its `<optgroup>` (`kpis`, `non_kpi`, `general`), category, priority, and label.
+     */
     public const SIMULATOR_SCENARIOS = [
+        // General (available for every direct report)
         'morning_brief' => [
             'label' => 'Morning Shift Brief',
+            'group' => 'general',
             'category' => EaManagementThread::CATEGORY_MORNING_BRIEF,
             'priority' => EaManagementThread::PRIORITY_NORMAL,
             'icon' => 'bx-sun',
         ],
-        'pos_audit' => [
-            'label' => 'POS Checkout Breach (0 QAR)',
-            'category' => EaManagementThread::CATEGORY_POS_AUDIT,
-            'priority' => EaManagementThread::PRIORITY_HIGH,
-            'icon' => 'bx-receipt',
-        ],
-        'lead_backlog' => [
-            'label' => 'Overdue Lead Backlog',
-            'category' => EaManagementThread::CATEGORY_LEAD_BACKLOG,
-            'priority' => EaManagementThread::PRIORITY_HIGH,
-            'icon' => 'bx-user-voice',
-        ],
-        'ops_task' => [
-            'label' => 'Overdue Ops Task / Missed Deadline',
-            'category' => EaManagementThread::CATEGORY_OPS_TASK,
-            'priority' => EaManagementThread::PRIORITY_CRITICAL,
-            'icon' => 'bx-task-x',
-        ],
-        'kpi_review' => [
-            'label' => 'Weekly KPI Accountability Review',
-            'category' => EaManagementThread::CATEGORY_KPI_REVIEW,
-            'priority' => EaManagementThread::PRIORITY_NORMAL,
-            'icon' => 'bx-line-chart',
-        ],
         'blocker' => [
             'label' => 'Staff Reports a Blocker',
+            'group' => 'general',
             'category' => EaManagementThread::CATEGORY_BLOCKER,
             'priority' => EaManagementThread::PRIORITY_HIGH,
             'icon' => 'bx-error-circle',
         ],
+
+        // Sales & CS Coordinator (Laden Khan) — KPIs
+        'lead_backlog' => [
+            'label' => 'Chat Team Lead Backlog (Areeba & Zoya)',
+            'group' => 'kpis',
+            'category' => EaManagementThread::CATEGORY_LEAD_BACKLOG,
+            'priority' => EaManagementThread::PRIORITY_HIGH,
+            'icon' => 'bx-user-voice',
+        ],
+        'laden_daily_bookings' => [
+            'label' => 'Daily Bookings Target (26/day)',
+            'group' => 'kpis',
+            'category' => EaManagementThread::CATEGORY_KPI_REVIEW,
+            'priority' => EaManagementThread::PRIORITY_NORMAL,
+            'icon' => 'bx-calendar-check',
+        ],
+        'laden_agent_chat_qa' => [
+            'label' => 'Agent Chat QA (≥ 85%)',
+            'group' => 'kpis',
+            'category' => EaManagementThread::CATEGORY_KPI_REVIEW,
+            'priority' => EaManagementThread::PRIORITY_NORMAL,
+            'icon' => 'bx-check-shield',
+        ],
+
+        // Sales & CS Coordinator (Laden Khan) — Non-KPI Operational Ownership
+        'laden_complaint_what_happened' => [
+            'label' => 'Complaint Logging (Missing "What Happened")',
+            'group' => 'non_kpi',
+            'category' => EaManagementThread::CATEGORY_SLA_BREACH,
+            'priority' => EaManagementThread::PRIORITY_HIGH,
+            'icon' => 'bx-edit-alt',
+        ],
+        'laden_google_reviews' => [
+            'label' => 'Google Reviews Check-In',
+            'group' => 'non_kpi',
+            'category' => EaManagementThread::CATEGORY_GOOGLE_REVIEWS_CHECKIN,
+            'priority' => EaManagementThread::PRIORITY_HIGH,
+            'icon' => 'bx-star',
+        ],
+        'laden_offer_readiness' => [
+            'label' => 'Offer Readiness',
+            'group' => 'non_kpi',
+            'category' => EaManagementThread::CATEGORY_OPS_TASK,
+            'priority' => EaManagementThread::PRIORITY_HIGH,
+            'icon' => 'bx-purchase-tag-alt',
+        ],
+        'laden_hiring_recruitment' => [
+            'label' => 'Hiring & Recruitment',
+            'group' => 'non_kpi',
+            'category' => EaManagementThread::CATEGORY_OPS_TASK,
+            'priority' => EaManagementThread::PRIORITY_NORMAL,
+            'icon' => 'bx-user-plus',
+        ],
+
+        // Salon Managers (Ahana — Old Airport & Rhea — Al Wakrah) — KPIs
+        'pos_audit' => [
+            'label' => 'POS Checkout Gap',
+            'group' => 'kpis',
+            'category' => EaManagementThread::CATEGORY_POS_AUDIT,
+            'priority' => EaManagementThread::PRIORITY_HIGH,
+            'icon' => 'bx-receipt',
+        ],
+        'branch_weekly_evaluations' => [
+            'label' => 'Weekly Staff Evaluations',
+            'group' => 'kpis',
+            'category' => EaManagementThread::CATEGORY_KPI_REVIEW,
+            'priority' => EaManagementThread::PRIORITY_HIGH,
+            'icon' => 'bx-clipboard',
+        ],
+        'kpi_review' => [
+            'label' => 'Branch Staff KPIs',
+            'group' => 'kpis',
+            'category' => EaManagementThread::CATEGORY_KPI_REVIEW,
+            'priority' => EaManagementThread::PRIORITY_NORMAL,
+            'icon' => 'bx-line-chart',
+        ],
+
+        // Salon Managers (Ahana & Rhea) — Non-KPI Operational Ownership
+        'branch_complaint_resolution' => [
+            'label' => 'Complaint Resolution (Corrective Action & Feedback)',
+            'group' => 'non_kpi',
+            'category' => EaManagementThread::CATEGORY_SLA_BREACH,
+            'priority' => EaManagementThread::PRIORITY_HIGH,
+            'icon' => 'bx-message-square-error',
+        ],
+        'branch_weekly_shifts' => [
+            'label' => 'Weekly Branch Shift Schedule',
+            'group' => 'non_kpi',
+            'category' => EaManagementThread::CATEGORY_OPS_TASK,
+            'priority' => EaManagementThread::PRIORITY_NORMAL,
+            'icon' => 'bx-calendar-week',
+        ],
+
+        // Social Media Agent (Minal Abid Hussain) — KPIs
+        'minal_inbound_queries' => [
+            'label' => 'Qualified Inbound Queries',
+            'group' => 'kpis',
+            'category' => EaManagementThread::CATEGORY_KPI_REVIEW,
+            'priority' => EaManagementThread::PRIORITY_NORMAL,
+            'icon' => 'bx-trending-up',
+        ],
+        'minal_dm_spot_checks' => [
+            'label' => 'DM & Comment SLA Spot-Check',
+            'group' => 'kpis',
+            'category' => EaManagementThread::CATEGORY_KPI_REVIEW,
+            'priority' => EaManagementThread::PRIORITY_HIGH,
+            'icon' => 'bx-chat',
+        ],
+
+        // Paid Ads & Growth (Ayan) — KPIs & Non-KPI
+        'ayan_paid_ads_roas' => [
+            'label' => 'Paid Ads / ROAS Performance',
+            'group' => 'kpis',
+            'category' => EaManagementThread::CATEGORY_KPI_REVIEW,
+            'priority' => EaManagementThread::PRIORITY_NORMAL,
+            'icon' => 'bx-bullseye',
+        ],
+        'ayan_offer_ad_readiness' => [
+            'label' => 'Offer Ad Readiness & Monthly Research',
+            'group' => 'non_kpi',
+            'category' => EaManagementThread::CATEGORY_OPS_TASK,
+            'priority' => EaManagementThread::PRIORITY_NORMAL,
+            'icon' => 'bx-rocket',
+        ],
+
+        // Legal & Compliance (Shaukat Ansari) — KPIs
+        'shaukat_legal_sla' => [
+            'label' => 'Legal Tasks SLA',
+            'group' => 'kpis',
+            'category' => EaManagementThread::CATEGORY_SLA_BREACH,
+            'priority' => EaManagementThread::PRIORITY_HIGH,
+            'icon' => 'bx-briefcase',
+        ],
+
+        // Legacy compatibility scenario (retained for backward compatibility in existing automated tests)
+        'ops_task' => [
+            'label' => 'Overdue Ops Task / Missed Deadline',
+            'group' => 'general',
+            'category' => EaManagementThread::CATEGORY_OPS_TASK,
+            'priority' => EaManagementThread::PRIORITY_CRITICAL,
+            'icon' => 'bx-task-x',
+        ],
     ];
+
+    /**
+     * Build clean role-aware `<optgroup>` Simulator scenarios (`KPIs`, `Non-KPI Operational Ownership`, `General`)
+     * tailored strictly to the selected direct report's actual scorecard KPIs and Non-KPI duties.
+     *
+     * @return list<array{group: string, label: string, items: list<array{key: string, label: string}>}>
+     */
+    public function scenariosGroupedForUser(User $user): array
+    {
+        $roles = $user->allRoles();
+
+        $kpiKeys = [];
+        $nonKpiKeys = [];
+
+        if (in_array('sales_coordinator', $roles, true)) {
+            $kpiKeys = ['lead_backlog', 'laden_daily_bookings', 'laden_agent_chat_qa'];
+            $nonKpiKeys = ['laden_complaint_what_happened', 'laden_google_reviews', 'laden_offer_readiness', 'laden_hiring_recruitment'];
+        } elseif (in_array('salon_manager', $roles, true) || in_array('manager', $roles, true)) {
+            $kpiKeys = ['pos_audit', 'branch_weekly_evaluations', 'kpi_review'];
+            $nonKpiKeys = ['branch_complaint_resolution', 'branch_weekly_shifts'];
+        } elseif (in_array('social_media_agent', $roles, true)) {
+            $kpiKeys = ['minal_inbound_queries', 'minal_dm_spot_checks'];
+            $nonKpiKeys = [];
+        } elseif (in_array('marketing_specialist', $roles, true)) {
+            $kpiKeys = ['ayan_paid_ads_roas'];
+            $nonKpiKeys = ['ayan_offer_ad_readiness'];
+        } elseif (in_array('legal_team', $roles, true)) {
+            $kpiKeys = ['shaukat_legal_sla'];
+            $nonKpiKeys = [];
+        } else {
+            $kpiKeys = ['kpi_review'];
+            $nonKpiKeys = ['ops_task'];
+        }
+
+        $generalKeys = ['morning_brief', 'blocker'];
+
+        $mapItems = static function (array $keys): array {
+            $items = [];
+            foreach ($keys as $key) {
+                if (isset(self::SIMULATOR_SCENARIOS[$key])) {
+                    $items[] = [
+                        'key' => $key,
+                        'label' => self::SIMULATOR_SCENARIOS[$key]['label'],
+                    ];
+                }
+            }
+
+            return $items;
+        };
+
+        $groups = [];
+        $kpiItems = $mapItems($kpiKeys);
+        if (! empty($kpiItems)) {
+            $groups[] = [
+                'group' => 'kpis',
+                'label' => 'KPIs',
+                'items' => $kpiItems,
+            ];
+        }
+
+        $nonKpiItems = $mapItems($nonKpiKeys);
+        if (! empty($nonKpiItems)) {
+            $groups[] = [
+                'group' => 'non_kpi',
+                'label' => 'Non-KPI Operational Ownership',
+                'items' => $nonKpiItems,
+            ];
+        }
+
+        $groups[] = [
+            'group' => 'general',
+            'label' => 'General',
+            'items' => $mapItems($generalKeys),
+        ];
+
+        return $groups;
+    }
 
     public function __construct(
         private readonly CrmOperationalBible $bible,
@@ -226,21 +431,66 @@ class EaManagementChatService
             ];
         }
 
-        // 3. Sales & Chat Coordinator / Google Reviews scope
+        // 3. Sales & Chat Coordinator (Laden Khan) — Active 3-Pillar KPIs + Live Non-KPI Operational Gaps ONLY
+        //    (Complaints 48h Resolution SLA belongs strictly to Branch Managers Ahana & Rhea, NEVER Laden!)
         if (in_array('sales_coordinator', $roles, true)) {
-            $openComplaints = Schema::hasTable('staff_complaints')
-                ? StaffComplaint::query()->whereNull('resolved_at')->count()
+            $todayTeamBookings = 0;
+            if (Schema::hasTable('appointments')) {
+                $agentIds = AgentBookingQuotaCalculator::allChatAgentUserIds();
+                if ($agentIds->isEmpty()) {
+                    $agentIds = app(EaChainOfCommandResolver::class)->activeChatAgents($now)->pluck('id');
+                }
+                if ($agentIds->isNotEmpty()) {
+                    $todayTeamBookings = AgentBookingQuotaCalculator::fetchForRange($agentIds, $todayStr, $todayStr)->count();
+                }
+            }
+
+            $chatQueue = app(EaAutonomousFollowUpService::class)->inspectChatTeamLeadQueue($now);
+
+            $chatQaCount = 0;
+            $chatQaAvg = null;
+            if (Schema::hasTable('kpi_chat_evaluations')) {
+                $qaRows = KpiChatEvaluation::query()
+                    ->whereDate('evaluation_date', '>=', $monthStart->toDateString())
+                    ->whereDate('evaluation_date', '<=', $todayStr)
+                    ->get(['percentage']);
+                $chatQaCount = $qaRows->count();
+                if ($chatQaCount > 0) {
+                    $chatQaAvg = round((float) $qaRows->avg('percentage'), 1);
+                }
+            }
+
+            $missingWhatHappenedCount = Schema::hasTable('staff_complaints')
+                ? StaffComplaint::query()
+                    ->whereNull('is_staff_mistake')
+                    ->whereDoesntHave('notices')
+                    ->whereRaw("TRIM(COALESCE(what_happened, '')) = ''")
+                    ->count()
                 : 0;
-            $overdueQueue = Schema::hasTable('leads')
-                ? Lead::query()->whereNull('assigned_agent_id')->open()->count()
+
+            $offersMissingReadinessCount = Schema::hasTable('monthly_offers')
+                ? MonthlyOffer::query()
+                    ->where('is_active', true)
+                    ->where(function ($q) {
+                        $q->whereIn('flyer_status', [MonthlyOffer::FLYER_TO_DESIGN, MonthlyOffer::FLYER_FIX_NEEDED])
+                            ->orWhere('workflow_status', MonthlyOffer::WORKFLOW_TO_SETUP);
+                    })
+                    ->count()
                 : 0;
 
             $metrics['coordinator'] = [
                 'team_daily_booking_target' => StaffKpiScorecardService::LADEN_DAILY_BOOKING_QUOTA,
-                'open_complaints_count' => $openComplaints,
-                'complaint_sla_hours' => StaffKpiScorecardService::LADEN_COMPLAINT_SLA_HOURS,
-                'unassigned_open_leads' => $overdueQueue,
-                'scope_note' => 'Google Reviews & marketing coordination (lead/KPI tracking is automated in CRM).',
+                'today_team_bookings' => $todayTeamBookings,
+                'chat_team_names' => $chatQueue['team_names'],
+                'chat_team_leads_breaching' => $chatQueue['total_breaching'],
+                'chat_team_leads_breakdown' => $chatQueue['breakdown_text'],
+                'unassigned_open_leads' => $chatQueue['unassigned_total'],
+                'agent_chat_qa_avg_pct' => $chatQaAvg,
+                'agent_chat_qa_count' => $chatQaCount,
+                'agent_chat_qa_target_pct' => 85.0,
+                'complaints_missing_what_happened_count' => $missingWhatHappenedCount,
+                'offers_missing_readiness_count' => $offersMissingReadinessCount,
+                'scope_note' => 'Sales & CS 3-pillar KPIs (26/day Team Bookings, Agent Chat QA ≥85%, Lead Conversion ≥30%) + Chat Team (Areeba & Zoya), Google Reviews, Offer Readiness, Hiring, and Complaint What Happened logging.',
             ];
         }
 
@@ -293,6 +543,23 @@ class EaManagementChatService
                     'points_of_50' => $pRituals['points'] ?? null,
                     'overdue_total' => (int) ($pRituals['overdue_total'] ?? 0),
                 ],
+            ];
+        }
+
+        // 5b. Social Media Agent scope (Minal Abid Hussain — 2-Pillar 100-Point Scorecard)
+        if (in_array('social_media_agent', $roles, true)) {
+            $agScore = app(SocialMediaKpiScoreService::class)->buildAgentScorecard($monthKey, $staffUser);
+            $pIn = $agScore['pillars']['inbound_queries'] ?? [];
+            $pDm = $agScore['pillars']['dm_management'] ?? [];
+            $metrics['social_media_agent'] = [
+                'overall_score' => $agScore['overall_score'] ?? 0,
+                'is_baseline_month' => (bool) ($pIn['is_baseline'] ?? true),
+                'qualified_inbound_queries' => (int) ($pIn['total_qualified'] ?? 0),
+                'inbound_queries_target' => $pIn['target'] ?? null,
+                'total_organic_leads' => (int) ($pIn['total_organic_leads'] ?? 0),
+                'dm_spot_checks_total' => (int) ($pDm['total_checks'] ?? 0),
+                'dm_spot_checks_passed' => (int) ($pDm['passed_checks'] ?? 0),
+                'dm_sla_pct' => $pDm['pct'] ?? null,
             ];
         }
 
@@ -541,7 +808,36 @@ class EaManagementChatService
             ];
         }
 
-        // 4. Generic SLA Breach Verification
+        // 4. Legal Tasks SLA Verification (Shaukat Ansari)
+        $scenarioKey = (string) ($thread->messages()->orderBy('id')->first()?->metadata['scenario_key'] ?? '');
+        if ($scenarioKey === 'shaukat_legal_sla' && Schema::hasTable('legal_tasks')) {
+            $lg = $telemetry['metrics']['legal'] ?? [];
+            $overdueL = (int) ($lg['overdue_tasks'] ?? 0);
+            $undatedL = (int) ($lg['pending_without_deadline_count'] ?? 0);
+            $openIssues = $overdueL + $undatedL;
+
+            if ($openIssues > 0) {
+                return [
+                    'checked' => true,
+                    'verified' => false,
+                    'status_label' => 'Gap Still Open',
+                    'remaining_count' => $openIssues,
+                    'detail' => "I just checked the CRM and Legal Tasks still has {$overdueL} overdue task(s) and {$undatedL} open task(s) missing a deadline.",
+                    'checked_at' => $checkedAt,
+                ];
+            }
+
+            return [
+                'checked' => true,
+                'verified' => true,
+                'status_label' => 'Verified',
+                'remaining_count' => 0,
+                'detail' => 'I just checked the CRM — 0 overdue or undated legal tasks remain.',
+                'checked_at' => $checkedAt,
+            ];
+        }
+
+        // 5. Generic SLA Breach Verification
         if ($thread->category === EaManagementThread::CATEGORY_SLA_BREACH) {
             $remaining = 0;
             $reasons = [];
@@ -948,7 +1244,15 @@ class EaManagementChatService
 
         $title = '[SIM] ' . $cfg['label'] . ' — ' . $targetStaff->name;
 
-        $thread = EaManagementThread::create([
+        // 1:1 Live CRM Parity: Pull exact autonomous evaluator check key & opening message whenever mapped
+        $autoPreview = app(EaAutonomousFollowUpService::class)->buildScenarioPreviewForStaff(
+            $scenarioKey,
+            $targetStaff,
+            $dueAt,
+            $now
+        );
+
+        $threadAttributes = [
             'staff_user_id' => $targetStaff->id,
             'category' => $cfg['category'],
             'title' => Str::limit($title, 195, ''),
@@ -958,10 +1262,21 @@ class EaManagementChatService
             'due_at' => $dueAt,
             'last_ea_message_at' => $now,
             'is_test' => true,
-        ]);
+        ];
+        if (
+            is_array($autoPreview)
+            && ! empty($autoPreview['check_key'])
+            && Schema::hasColumn('ea_management_threads', 'idempotency_key')
+        ) {
+            $threadAttributes['idempotency_key'] = (string) $autoPreview['check_key'];
+        }
+
+        $thread = EaManagementThread::create($threadAttributes);
 
         $verification = $this->verifyThreadCompletion($thread, $targetStaff, $now);
-        $openingBody = $this->composeOpeningDirective($cfg['category'], $targetStaff, $telemetry, $dueAt, $relatedTaskId);
+        $openingBody = is_array($autoPreview) && trim((string) ($autoPreview['opening_body'] ?? '')) !== ''
+            ? (string) $autoPreview['opening_body']
+            : $this->composeOpeningDirective($cfg['category'], $targetStaff, $telemetry, $dueAt, $relatedTaskId, $scenarioKey);
 
         EaManagementMessage::create([
             'thread_id' => $thread->id,
@@ -997,12 +1312,101 @@ class EaManagementChatService
         User $staffUser,
         array $telemetry,
         Carbon $dueAt,
-        ?int $relatedTaskId = null
+        ?int $relatedTaskId = null,
+        ?string $scenarioKey = null
     ): string {
         $firstName = explode(' ', trim((string) $staffUser->name))[0] ?: $staffUser->name;
         $dueLabel = $dueAt->copy()->timezone(OpsAuditService::TIMEZONE)->format('D, j M · g:i A') . ' AST';
         $metrics = $telemetry['metrics'] ?? [];
         $ops = $telemetry['own_ops_tasks'] ?? [];
+
+        // Dedicated role-specific KPI & Non-KPI Simulator openings grounded in live DB data
+        if ($scenarioKey === 'laden_daily_bookings') {
+            $co = $metrics['coordinator'] ?? [];
+            $todayBk = (int) ($co['today_team_bookings'] ?? 0);
+            $targetBk = (int) ($co['team_daily_booking_target'] ?? StaffKpiScorecardService::LADEN_DAILY_BOOKING_QUOTA);
+            $gapBk = max(0, $targetBk - $todayBk);
+            $teamNames = (string) ($co['chat_team_names'] ?? 'Areeba & Zoya');
+
+            return "Hi {$firstName} — live booking pulse check for your chat team ({$teamNames}): we're at {$todayBk}/{$targetBk} bookings today ({$gapBk} remaining to hit daily target). Share your conversion push plan for the remaining shift block by {$dueLabel}.";
+        }
+
+        if ($scenarioKey === 'laden_agent_chat_qa') {
+            $co = $metrics['coordinator'] ?? [];
+            $qaCount = (int) ($co['agent_chat_qa_count'] ?? 0);
+            $qaAvg = $co['agent_chat_qa_avg_pct'] ?? null;
+            $qaSummary = $qaCount > 0 && $qaAvg !== null
+                ? "{$qaAvg}% average across {$qaCount} MTD evaluation(s) (target ≥ 85%)"
+                : '0 chat QA evaluations logged MTD (target ≥ 85%)';
+
+            return "Hi {$firstName} — quick Agent Chat QA check for Areeba & Zoya: I just checked the CRM and we're at {$qaSummary}. Share the #1 script or response-speed gap you're coaching this week by {$dueLabel}.";
+        }
+
+        if ($scenarioKey === 'laden_google_reviews') {
+            $managers = $this->rosterService->activeBranchManagers();
+            $oaMgr = $managers['old_airport'] ?: 'Ahana';
+            $wkMgr = $managers['al_wakrah'] ?: 'Rhea';
+
+            return implode("\n", [
+                "Hi {$firstName} — scheduled Google Business Profile Reviews check-in for Old Airport & Al Wakrah. Please reply by {$dueLabel} with:",
+                '1. Confirmation that 100% of new Google reviews from the last 48 hours are replied to.',
+                '2. Exact count of reviews replied to across both branches.',
+                "3. Confirmation that any 1–3 star reviews were logged in Complaints for {$oaMgr} or {$wkMgr} (or confirm 0 negative reviews).",
+            ]);
+        }
+
+        if ($scenarioKey === 'laden_hiring_recruitment') {
+            $activeHiring = Schema::hasTable('ea_executive_memories')
+                ? EaExecutiveMemory::query()
+                    ->where('is_active', true)
+                    ->where(function ($q) {
+                        $q->whereNull('expires_at')->orWhere('expires_at', '>', now());
+                    })
+                    ->get(['subject', 'content', 'category'])
+                    ->first(fn (EaExecutiveMemory $m) => preg_match('/\b(hiring|hire|recruit|recruitment|interview|candidate|shortlist|vacancy|job post)\b/i', strtolower($m->subject . ' ' . $m->content . ' ' . $m->category)) === 1)
+                : null;
+            $context = $activeHiring ? " (referencing active role: {$activeHiring->subject})" : '';
+
+            return "Hi {$firstName} — quick Hiring & Recruitment pipeline check{$context}. Reply by {$dueLabel} with: (1) active job post status, (2) CVs filtered & shortlisted count, and (3) interviews or trial runs scheduled with Afnan or Sundus.";
+        }
+
+        if ($scenarioKey === 'ayan_paid_ads_roas') {
+            $a = $metrics['paid_ads'] ?? [];
+            $mtdLeads = (int) ($a['mtd_ad_leads'] ?? 0);
+            $mtdBooked = (int) ($a['mtd_booked_ad_leads'] ?? 0);
+            $convPct = (float) ($a['mtd_ad_conversion_pct'] ?? 0);
+            $targetConv = (float) ($a['ad_conversion_target_pct'] ?? StaffKpiScorecardService::AYAN_AD_CONVERSION_TARGET_PCT);
+            $oaRev = number_format((float) ($a['old_airport_ad_revenue_qar'] ?? 0), 0);
+            $wkRev = number_format((float) ($a['al_wakrah_ad_revenue_qar'] ?? 0), 0);
+
+            return "Hi {$firstName} — live Paid Ads & ROAS check: MTD attribution shows {$mtdBooked}/{$mtdLeads} booked ad leads ({$convPct}% vs {$targetConv}% target) with {$oaRev} QAR at Old Airport and {$wkRev} QAR at Al Wakrah. Share your top creative/targeting adjustment for this week by {$dueLabel}.";
+        }
+
+        if ($scenarioKey === 'ayan_offer_ad_readiness') {
+            $unreadyAds = Schema::hasTable('monthly_offers')
+                ? MonthlyOffer::query()
+                    ->where('is_active', true)
+                    ->whereIn('ad_creative_status', [MonthlyOffer::AD_CREATIVE_TO_BUILD, MonthlyOffer::AD_CREATIVE_FIX_NEEDED])
+                    ->pluck('title')
+                    ->take(4)
+                    ->implode(', ')
+                : '';
+
+            $detail = $unreadyAds !== ''
+                ? "I just checked Monthly Offers and these active offers still need ad creatives finalized: {$unreadyAds}."
+                : 'I just checked Monthly Offers and active ad creatives currently look clear.';
+
+            return "Hi {$firstName} — quick Offer Ad Readiness & Monthly Research check. {$detail} Confirm pre-launch tracking status and your next winning-ad angle by {$dueLabel}.";
+        }
+
+        if ($scenarioKey === 'shaukat_legal_sla') {
+            $lg = $metrics['legal'] ?? [];
+            $openL = (int) ($lg['open_tasks'] ?? 0);
+            $overdueL = (int) ($lg['overdue_tasks'] ?? 0);
+            $undatedL = (int) ($lg['pending_without_deadline_count'] ?? 0);
+
+            return "Hi {$firstName} — live Legal Tasks SLA check: I just checked the CRM and we have {$openL} open legal task(s) ({$overdueL} overdue, {$undatedL} missing a deadline). Please assign realistic deadlines to every undated task and confirm next actions on overdue items by {$dueLabel}.";
+        }
 
         if ($category === EaManagementThread::CATEGORY_POS_AUDIT) {
             $b = $metrics['branch_ops'] ?? [];
@@ -1268,7 +1672,47 @@ SYS;
         }
         if (isset($m['coordinator'])) {
             $co = $m['coordinator'];
-            $parts[] = "Team target: {$co['team_daily_booking_target']}/day · Open complaints: {$co['open_complaints_count']} (<= {$co['complaint_sla_hours']}h SLA) · Unassigned leads: {$co['unassigned_open_leads']}";
+            $todayBk = (int) ($co['today_team_bookings'] ?? 0);
+            $targetBk = (int) ($co['team_daily_booking_target'] ?? StaffKpiScorecardService::LADEN_DAILY_BOOKING_QUOTA);
+            $teamNames = (string) ($co['chat_team_names'] ?? 'Areeba & Zoya');
+            $breaching = (int) ($co['chat_team_leads_breaching'] ?? 0);
+            $leadsPart = $breaching > 0
+                ? "{$breaching} overdue/unassigned ({$co['chat_team_leads_breakdown']})"
+                : '0 overdue/unassigned';
+            $qaCount = (int) ($co['agent_chat_qa_count'] ?? 0);
+            $qaAvg = $co['agent_chat_qa_avg_pct'] ?? null;
+            $qaPart = $qaCount > 0 && $qaAvg !== null
+                ? "{$qaAvg}% ({$qaCount} MTD)"
+                : '0 logged MTD (target ≥ 85%)';
+
+            $coordParts = [
+                "Chat Team Bookings: {$todayBk}/{$targetBk}/day",
+                "Chat Team Leads ({$teamNames}): {$leadsPart}",
+                "Agent Chat QA: {$qaPart}",
+            ];
+
+            $missingWhatHappened = (int) ($co['complaints_missing_what_happened_count'] ?? 0);
+            if ($missingWhatHappened > 0) {
+                $coordParts[] = "Complaints missing What Happened: {$missingWhatHappened}";
+            }
+
+            $offersMissing = (int) ($co['offers_missing_readiness_count'] ?? 0);
+            if ($offersMissing > 0) {
+                $coordParts[] = "Offers missing readiness: {$offersMissing}";
+            }
+
+            $parts[] = implode(' · ', $coordParts);
+        }
+        if (isset($m['social_media_agent'])) {
+            $sm = $m['social_media_agent'];
+            $inQ = (int) ($sm['qualified_inbound_queries'] ?? 0);
+            $inTarget = $sm['inbound_queries_target'] ?? null;
+            $inLabel = ! empty($sm['is_baseline_month'])
+                ? "{$inQ} qualified (Month 1 Baseline)"
+                : "{$inQ}/{$inTarget} qualified MTD";
+            $dmTot = (int) ($sm['dm_spot_checks_total'] ?? 0);
+            $dmPass = (int) ($sm['dm_spot_checks_passed'] ?? 0);
+            $parts[] = "Qualified Inbound Queries: {$inLabel} · DM & Comment SLA Spot Checks: {$dmPass}/{$dmTot} passed MTD";
         }
         if (isset($m['paid_ads'])) {
             $a = $m['paid_ads'];

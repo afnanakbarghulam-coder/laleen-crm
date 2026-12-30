@@ -375,6 +375,22 @@ class CommandCenterController extends Controller
             ];
         }
 
+        // Precompute role-aware KPI / Non-KPI / General Simulator scenarios for each selectable direct report
+        $simOptionUserIds = array_values(array_unique(array_filter(array_column($simulatorStaffOptions, 'user_id'))));
+        $simOptionUsers = ! empty($simOptionUserIds)
+            ? User::query()->whereIn('id', $simOptionUserIds)->get()->keyBy('id')
+            : collect();
+        $simulatorScenariosByUserId = [];
+        foreach ($simulatorStaffOptions as $opt) {
+            $uid = (int) ($opt['user_id'] ?? 0);
+            $uModel = $simOptionUsers->get($uid);
+            if ($uModel) {
+                $simulatorScenariosByUserId[$uid] = $chatService->scenariosGroupedForUser($uModel);
+            }
+        }
+        $selectedSimScenarioGroups = $simulatorScenariosByUserId[$selectedSimStaffId]
+            ?? (reset($simulatorScenariosByUserId) ?: []);
+
         return [
             'oversightEscalatedCount' => $escalatedCount,
             'oversightView' => $oversightView,
@@ -386,6 +402,8 @@ class CommandCenterController extends Controller
             'activeLiveThread' => $activeLiveThread,
             'simulatorStaffOptions' => $simulatorStaffOptions,
             'simulatorScenarios' => EaManagementChatService::SIMULATOR_SCENARIOS,
+            'simulatorScenariosByUserId' => $simulatorScenariosByUserId,
+            'selectedSimScenarioGroups' => $selectedSimScenarioGroups,
             'testThreads' => $testThreads,
             'activeSimThread' => $activeSimThread,
             'selectedSimStaffId' => $selectedSimStaffId,
