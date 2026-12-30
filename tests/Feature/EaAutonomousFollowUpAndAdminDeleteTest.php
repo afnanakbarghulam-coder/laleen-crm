@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\AdLeadEntry;
+use App\Models\Appointment;
 use App\Models\EaExecutiveMemory;
 use App\Models\EaManagementMessage;
 use App\Models\EaManagementThread;
@@ -26,6 +27,7 @@ use App\Services\LaleenCommandCenterService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
 class EaAutonomousFollowUpAndAdminDeleteTest extends TestCase
@@ -48,6 +50,12 @@ class EaAutonomousFollowUpAndAdminDeleteTest extends TestCase
 
         // Wednesday 30 Dec 2026, 10:00 AM AST (past Tue midnight evaluation cutoff, mid-week DM spot check due)
         Carbon::setTestNow(Carbon::create(2026, 12, 30, 10, 0, 0, 'Asia/Qatar'));
+
+        // Keep Gemini disabled by default so tests run deterministic fast fallbacks unless explicitly configured
+        config([
+            'services.gemini.key' => '',
+            'services.gemini.api_key' => '',
+        ]);
 
         $this->afnan = User::factory()->create([
             'name' => 'Afnan Akbar',
@@ -1052,5 +1060,219 @@ class EaAutonomousFollowUpAndAdminDeleteTest extends TestCase
 
         $missingWhatHappenedComplaint->update(['what_happened' => 'Client felt hair wash temperature was too warm.']);
         $this->assertTrue($chatService->verifyThreadCompletion($cmpSim->fresh(), $this->laden, $now)['verified']);
+    }
+
+    public function test_natural_gemini_openings_met_target_bookings_and_recent_active_lead_queue_scoping(): void
+    {
+        $now = Carbon::create(2026, 12, 30, 15, 0, 0, 'Asia/Qatar');
+        Carbon::setTestNow($now);
+
+        /** @var EaAutonomousFollowUpService $autoService */
+        $autoService = app(EaAutonomousFollowUpService::class);
+        /** @var EaManagementChatService $chatService */
+        $chatService = app(EaManagementChatService::class);
+
+        // ---------------------------------------------------------------------
+        // 1. Copy Sanitizer: strips `lead(s)`, `((...))`, bolding, and telemetry jargon
+        // ---------------------------------------------------------------------
+        $sanitized = EaManagementChatService::sanitizeNaturalCopy(
+            'Hi Laden — **live CRM telemetry** shows 5 overdue lead(s) (Areeba has 2 lead(s) (2 CRM)) and 3 complaint(s).'
+        );
+        $this->assertStringNotContainsString('lead(s)', $sanitized);
+        $this->assertStringNotContainsString('complaint(s)', $sanitized);
+        $this->assertStringNotContainsString('((', $sanitized);
+        $this->assertStringNotContainsString('))', $sanitized);
+        $this->assertStringNotContainsString('telemetry', strtolower($sanitized));
+        $this->assertStringNotContainsString('**', $sanitized);
+
+        // ---------------------------------------------------------------------
+        // 2. Already-Met Daily Bookings Target (27/26 bookings):
+        //    - Autonomous midday sweep MUST skip opening a daily bookings alert!
+        //    - Simulator `laden_daily_bookings` MUST celebrate warmly with NO push plan & NO hard deadline!
+        // ---------------------------------------------------------------------
+        for ($i = 1; $i <= 27; $i++) {
+            $agentId = $i <= 14 ? $this->areeba->id : $this->zoya->id;
+            $appt = Appointment::create([
+                'customer_name' => "Booking Client {$i}",
+                'phone' => sprintf('+9745510%04d', $i),
+                'booking_date' => '2026-12-30',
+                'start_time' => sprintf('%02d:00', 10 + ($i % 10)),
+                'appointment_datetime' => '2026-12-30 12:00:00',
+                'branch' => $i % 2 === 0 ? 'old_airport' : 'wakrah',
+                'service_name' => 'Blowdry',
+                'price' => 180,
+                'status' => 'confirmed',
+                'booking_agent_id' => $agentId,
+                'booking_agent_type' => 'agent',
+            ]);
+            // Ensure created_at is inside today Qatar bounds
+            $appt->forceFill(['created_at' => $now->copy()->subHours(2)])->saveQuietly();
+        }
+
+        // Autonomous evening sweep -> MUST skip `KEY_LADEN_DAILY_BOOKINGS` because 27 >= 26
+        $eveningSweep = $autoService->run($now->copy()->setTime(18, 0), false, 'evening');
+        $this->assertFalse(
+            EaManagementThread::query()
+                ->production()
+                ->where('staff_user_id', $this->laden->id)
+                ->where('idempotency_key', EaAutonomousFollowUpService::KEY_LADEN_DAILY_BOOKINGS)
+                ->exists(),
+            'Autonomous mode must NEVER open a daily bookings pressure alert once target (27/26) is already met.'
+        );
+
+        // Simulator mode (human fallback first when Gemini unconfigured) -> celebrates win naturally, due_at is null
+        $simBookingsFallback = $chatService->launchSimulatorScenario($this->laden, 'laden_daily_bookings', $now);
+        $fallbackBody = (string) $simBookingsFallback->messages->first()?->body;
+        $this->assertNull($simBookingsFallback->due_at, 'Met-target Simulator thread must not attach a hard corrective deadline.');
+        $this->assertTrue((bool) ($simBookingsFallback->messages->first()?->metadata['target_met'] ?? false));
+        $this->assertStringContainsString('27/26', $fallbackBody);
+        $this->assertStringNotContainsString('conversion push plan', strtolower($fallbackBody));
+        $this->assertStringNotContainsString('remaining to hit', strtolower($fallbackBody));
+
+        // Now enable Gemini API and verify natural AI opening copywriting via `Http::fake()`
+        config(['services.gemini.key' => 'TEST_GEMINI_KEY_NATURAL_OPENINGS']);
+        Http::fake([
+            'https://generativelanguage.googleapis.com/*' => Http::sequence()
+                ->push([
+                    'candidates' => [[
+                        'content' => [
+                            'parts' => [[
+                                'text' => 'Great work today, Laden — Areeba and Zoya already pushed past target at 27/26 bookings. Keep the energy steady through the evening shift and flag me if anything slows them down.',
+                            ]],
+                        ],
+                    ]],
+                ], 200)
+                ->push(['error' => ['message' => 'Temporary 503']], 503),
+        ]);
+
+        $simBookingsAi = $chatService->launchSimulatorScenario($this->laden, 'laden_daily_bookings', $now);
+        $aiMsg = $simBookingsAi->messages->first();
+        $this->assertTrue((bool) ($aiMsg?->metadata['opening_ai_generated'] ?? false));
+        $this->assertStringContainsString('27/26', (string) $aiMsg?->body);
+        $this->assertStringNotContainsString('lead(s)', (string) $aiMsg?->body);
+        $this->assertStringNotContainsString('conversion push plan', strtolower((string) $aiMsg?->body));
+
+        // Second call returns HTTP 503 -> falls back cleanly to warm human opening (no crash, no robotic artifacts)
+        $simBookingsGraceful = $chatService->launchSimulatorScenario($this->laden, 'laden_daily_bookings', $now);
+        $gracefulMsg = $simBookingsGraceful->messages->first();
+        $this->assertFalse((bool) ($gracefulMsg?->metadata['opening_ai_generated'] ?? true));
+        $this->assertStringContainsString('27/26', (string) $gracefulMsg?->body);
+        $this->assertStringNotContainsString('conversion push plan', strtolower((string) $gracefulMsg?->body));
+
+        // Disable Gemini again for deterministic queue scoping & triage checks
+        config(['services.gemini.key' => '']);
+
+        // ---------------------------------------------------------------------
+        // 3. Realistic Active Lead Scoping (Last 7 Days ONLY — Ignore Historical Meta Ads):
+        //    Seed 60 historical unassigned Meta Ads entries from 45 days ago + 20 old CRM leads
+        //    from 30 days ago + 4 recent active leads from the last 2 days.
+        //    Active queue MUST count ONLY 4 — NEVER 84!
+        // ---------------------------------------------------------------------
+        $oldDate = $now->copy()->subDays(45);
+        for ($i = 1; $i <= 60; $i++) {
+            $oldAd = AdLeadEntry::create([
+                'date' => $oldDate->toDateString(),
+                'customer_name' => "Historical Meta {$i}",
+                'phone' => sprintf('+9745520%04d', $i),
+                'category' => 'Facial',
+                'status' => 'pending',
+                'assigned_agent_id' => null,
+            ]);
+            $oldAd->forceFill([
+                'created_at' => $oldDate,
+                'updated_at' => $oldDate,
+            ])->saveQuietly();
+        }
+
+        $oldLeadDate = $now->copy()->subDays(30);
+        for ($i = 1; $i <= 20; $i++) {
+            $oldLead = Lead::create([
+                'phone' => sprintf('+9745530%04d', $i),
+                'assigned_agent_id' => null,
+                'category' => 'inquiry',
+                'source' => 'WhatsApp',
+                'branch' => 'old_airport',
+                'service_interest' => 'Facial',
+                'needful_done' => null,
+                'next_followup_date' => $oldLeadDate->toDateString(),
+            ]);
+            $oldLead->forceFill([
+                'created_at' => $oldLeadDate,
+                'updated_at' => $oldLeadDate,
+            ])->saveQuietly();
+        }
+
+        // Seed 4 genuinely recent active leads (within last 7 days)
+        for ($i = 1; $i <= 2; $i++) {
+            Lead::create([
+                'phone' => sprintf('+9745540%04d', $i),
+                'assigned_agent_id' => $this->zoya->id,
+                'category' => 'follow_up',
+                'source' => 'WhatsApp',
+                'branch' => 'old_airport',
+                'service_interest' => 'Hair Color',
+                'needful_done' => null,
+                'next_followup_date' => $now->copy()->subDays(2)->toDateString(),
+            ]);
+        }
+        for ($i = 1; $i <= 2; $i++) {
+            $recentAd = AdLeadEntry::create([
+                'date' => $now->copy()->subDay()->toDateString(),
+                'customer_name' => "Recent Meta {$i}",
+                'phone' => sprintf('+9745550%04d', $i),
+                'category' => 'Hair Treatment',
+                'status' => 'pending',
+                'assigned_agent_id' => null,
+            ]);
+            $recentAd->forceFill(['created_at' => $now->copy()->subDay()])->saveQuietly();
+        }
+
+        $queue = $autoService->inspectChatTeamLeadQueue($now);
+        $this->assertSame(4, $queue['total_breaching'], 'Historical leads older than 7 days must be excluded from live alerts.');
+        $this->assertSame(2, $queue['unassigned_meta']);
+        $this->assertFalse($queue['is_large_backlog']);
+        $this->assertStringNotContainsString('lead(s)', $queue['breakdown_text']);
+        $this->assertStringNotContainsString('((', $queue['breakdown_text']);
+        $this->assertStringNotContainsString('))', $queue['breakdown_text']);
+
+        $recentSim = $chatService->launchSimulatorScenario($this->laden, 'lead_backlog', $now);
+        $recentBody = (string) $recentSim->messages->first()?->body;
+        $this->assertStringContainsString('Zoya has 2', $recentBody);
+        $this->assertStringContainsString('2 unassigned Meta Ads leads', $recentBody);
+        $this->assertStringNotContainsString('lead(s)', $recentBody);
+        $this->assertStringNotContainsString('((', $recentBody);
+        $this->assertStringNotContainsString('60', $recentBody);
+
+        // ---------------------------------------------------------------------
+        // 4. Large Active Backlog (50+ Recent Leads):
+        //    Must instruct Laden to triage today's newest leads first + realistic batch target
+        //    (NEVER demand clearing all 59 to 0 in 2 hours!)
+        // ---------------------------------------------------------------------
+        for ($i = 1; $i <= 55; $i++) {
+            $recentSpikeAd = AdLeadEntry::create([
+                'date' => $now->copy()->subDays($i % 3)->toDateString(),
+                'customer_name' => "Recent Spike Meta {$i}",
+                'phone' => sprintf('+9745560%04d', $i),
+                'category' => 'Ramadan Deal',
+                'status' => 'pending',
+                'assigned_agent_id' => null,
+            ]);
+            $recentSpikeAd->forceFill(['created_at' => $now->copy()->subHours(4)])->saveQuietly();
+        }
+
+        $largeQueue = $autoService->inspectChatTeamLeadQueue($now);
+        $this->assertSame(59, $largeQueue['total_breaching']);
+        $this->assertTrue($largeQueue['is_large_backlog']);
+        $this->assertGreaterThanOrEqual(20, $largeQueue['recommended_batch_target']);
+        $this->assertLessThanOrEqual(40, $largeQueue['recommended_batch_target']);
+
+        $largeSim = $chatService->launchSimulatorScenario($this->laden, 'lead_backlog', $now);
+        $largeBody = (string) $largeSim->messages->first()?->body;
+        $this->assertStringContainsString('59 active leads', $largeBody);
+        $this->assertStringContainsString("today's newest", strtolower($largeBody));
+        $this->assertStringContainsString('batch', strtolower($largeBody));
+        $this->assertStringNotContainsString('cleared to 0', strtolower($largeBody));
+        $this->assertStringNotContainsString('lead(s)', $largeBody);
+        $this->assertStringNotContainsString('((', $largeBody);
     }
 }

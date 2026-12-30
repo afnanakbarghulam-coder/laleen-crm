@@ -4,6 +4,7 @@ namespace App\Services\Ea;
 
 use App\Models\AdLeadEntry;
 use App\Models\AiEaLog;
+use App\Models\Appointment;
 use App\Models\EaExecutiveMemory;
 use App\Models\EaManagementMessage;
 use App\Models\EaManagementThread;
@@ -18,7 +19,9 @@ use App\Models\TelegramConfig;
 use App\Models\User;
 use App\Services\GeminiEaService;
 use App\Services\OpsAuditService;
+use App\Support\AgentBookingQuotaCalculator;
 use App\Support\SocialMediaKpiScoreService;
+use App\Support\StaffKpiScorecardService;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Schema;
@@ -53,6 +56,7 @@ class EaAutonomousFollowUpService
 {
     public const KEY_LADEN_COMPLAINT_WHAT_HAPPENED = 'auto:laden_complaint_what_happened';
     public const KEY_LADEN_OFFER_READINESS = 'auto:laden_offer_readiness';
+    public const KEY_LADEN_DAILY_BOOKINGS = 'auto:laden_daily_bookings';
     public const KEY_SALES_TEAM_LEADS_SLA = 'auto:sales_team_chat_leads_sla';
     public const KEY_BRANCH_COMPLAINT_ACTION_PREFIX = 'auto:branch_complaint_manager_action:';
     public const KEY_BRANCH_WEEKLY_EVALS_PREFIX = 'auto:branch_weekly_evaluations:';
@@ -64,6 +68,18 @@ class EaAutonomousFollowUpService
     public const KEY_LADEN_RECRUITMENT_PREFIX = 'auto:laden_recruitment_checkin:';
 
     public const UNCONTACTED_SLA_HOURS = 2;
+
+    /**
+     * Rolling active pipeline window (in days) for autonomous overdue/unassigned lead checks.
+     * Prevents dredging up months-old historical CRM or Meta Ads records during live shift alerts.
+     */
+    public const ACTIVE_LEAD_WINDOW_DAYS = 7;
+
+    /**
+     * Backlog volume threshold above which EA shifts from "clear to 0" to realistic triage
+     * (triage today's newest incoming leads first + commit to a realistic shift batch target).
+     */
+    public const LARGE_BACKLOG_TRIAGE_THRESHOLD = 50;
 
     public function __construct(
         private readonly EaRosterAndKpiTelemetryService $rosterService,
@@ -178,6 +194,20 @@ class EaAutonomousFollowUpService
                 $now
             );
 
+            // Check Chat Team Daily Bookings Target (26/day) on active salon days at evening checkpoint ONLY
+            // (skips automatically if target >= 26 is already met, or on closed/empty-calendar days)
+            $hasActiveDayAppointments = Schema::hasTable('appointments')
+                && (Appointment::query()->whereDate('booking_date', $now->toDateString())->exists()
+                    || Appointment::query()->where('created_at', '>=', $now->copy()->startOfDay())->exists());
+            if ($hasActiveDayAppointments && ($resolvedCheckpoint === 'evening' || $now->hour >= 18)) {
+                $this->applyLiveCheckResult(
+                    $summary,
+                    $ladenUser,
+                    $this->evaluateLadenDailyBookings($ladenUser, $now),
+                    $now
+                );
+            }
+
             $this->runScheduledLadenCheckIns($summary, $ladenUser, $crmUsers, $now, $resolvedCheckpoint, $includeScheduled);
         }
 
@@ -277,6 +307,8 @@ class EaAutonomousFollowUpService
             $eval = $this->evaluateLadenComplaintsMissingWhatHappened($staffUser, $now);
         } elseif ($key === self::KEY_LADEN_OFFER_READINESS) {
             $eval = $this->evaluateLadenOfferReadiness($staffUser, $now);
+        } elseif ($key === self::KEY_LADEN_DAILY_BOOKINGS) {
+            $eval = $this->evaluateLadenDailyBookings($staffUser, $now);
         } elseif (str_starts_with($key, self::KEY_BRANCH_COMPLAINT_ACTION_PREFIX)) {
             $bKey = substr($key, strlen(self::KEY_BRANCH_COMPLAINT_ACTION_PREFIX));
             $bLabel = $bKey === 'wakrah' ? 'Al Wakrah' : 'Old Airport';
@@ -308,7 +340,7 @@ class EaAutonomousFollowUpService
         return [
             'checked' => true,
             'verified' => ! $unmet,
-            'status_label' => $unmet ? 'Gap Still Open' : 'Verified',
+            'status_label' => $unmet ? 'Gap Still Open' : ($key === self::KEY_LADEN_DAILY_BOOKINGS ? 'Target Met' : 'Verified'),
             'remaining_count' => $unmet ? max(1, (int) ($eval['remaining_count'] ?? 1)) : 0,
             'detail' => $unmet
                 ? (string) ($eval['remaining_summary'] ?? 'I just checked the CRM and this requirement is still open.')
@@ -319,14 +351,17 @@ class EaAutonomousFollowUpService
 
     /**
      * Build a 1:1 live CRM preview for a Simulator KPI or Non-KPI scenario using the EXACT
-     * same live database evaluators as `ea:autonomous-followup`.
+     * same live database evaluators as `ea:autonomous-followup`, rendered through Gemini's
+     * natural COO copywriter (with clean human fallback).
      *
      * @return array{
      *   check_key: string,
      *   unmet: bool,
      *   remaining_count: int,
      *   opening_body: string,
-     *   detail: string
+     *   detail: string,
+     *   model_used: string,
+     *   ai_generated: bool
      * }|null
      */
     public function buildScenarioPreviewForStaff(
@@ -336,7 +371,6 @@ class EaAutonomousFollowUpService
         ?Carbon $nowQatar = null
     ): ?array {
         $now = ($nowQatar ? $nowQatar->copy()->timezone(OpsAuditService::TIMEZONE) : now(OpsAuditService::TIMEZONE));
-        $dueLabel = $dueAt->copy()->timezone(OpsAuditService::TIMEZONE)->format('D, j M · g:i A') . ' AST';
         $firstName = $this->firstName($staffUser);
 
         $managedBranch = $staffUser->managedSalonBranch();
@@ -349,6 +383,7 @@ class EaAutonomousFollowUpService
             'lead_backlog' => in_array('sales_coordinator', $staffUser->allRoles(), true)
                 ? $this->evaluateChatTeamLeadsSlaForLaden($staffUser, $now)
                 : null,
+            'laden_daily_bookings' => $this->evaluateLadenDailyBookings($staffUser, $now),
             'laden_complaint_what_happened' => $this->evaluateLadenComplaintsMissingWhatHappened($staffUser, $now),
             'laden_offer_readiness' => $this->evaluateLadenOfferReadiness($staffUser, $now),
             'branch_complaint_resolution' => $this->evaluateBranchComplaintsMissingManagerFields($staffUser, $branchKey, $branchLabel, $now),
@@ -367,39 +402,140 @@ class EaAutonomousFollowUpService
         $checkKey = (string) ($eval['check_key'] ?? '');
 
         if ($unmet) {
+            $gen = $this->chatService->composeNaturalOpeningMessage(
+                staffUser: $staffUser,
+                contextLabel: (string) ($eval['opening_context'] ?? $scenarioKey),
+                facts: (array) ($eval['opening_facts'] ?? []),
+                humanFallback: (string) ($eval['opening_body'] ?? ''),
+                dueAt: $dueAt,
+                targetMet: false
+            );
+
             return [
                 'check_key' => $checkKey,
                 'unmet' => true,
                 'remaining_count' => max(1, (int) ($eval['remaining_count'] ?? 1)),
-                'opening_body' => (string) ($eval['opening_body'] ?? ''),
+                'opening_body' => $gen['text'],
                 'detail' => (string) ($eval['remaining_summary'] ?? ''),
+                'model_used' => $gen['model_used'],
+                'ai_generated' => $gen['ai_generated'],
             ];
         }
 
-        $cleanStatus = match ($scenarioKey) {
-            'lead_backlog' => "Hi {$firstName} — I just checked your chat team's live lead queue and there are 0 overdue or unassigned leads past SLA right now. Confirm your team's focus for the next shift block by {$dueLabel}.",
-            'laden_complaint_what_happened' => "Hi {$firstName} — I just checked the Complaints module and 0 open complaints are missing \"What Happened\" details right now. Reply by {$dueLabel} if any new complaint still needs logging.",
-            'laden_offer_readiness' => "Hi {$firstName} — I just checked Monthly Offers and all active offers currently have their Graphic Post and CRM Offer Workflow ready. Confirm if any upcoming offer needs prep by {$dueLabel}.",
-            'branch_complaint_resolution' => "Hi {$firstName} — I just checked {$branchLabel} complaints and 0 open tickets are missing Corrective Action or Manager's Feedback right now. Confirm if any floor issue needs follow-up by {$dueLabel}.",
-            'branch_weekly_evaluations' => "Hi {$firstName} — I just checked {$branchLabel} weekly staff evaluations for this week and all eligible branch stylists are logged. Share any coaching priorities for the floor by {$dueLabel}.",
-            'branch_weekly_shifts' => "Hi {$firstName} — I just checked {$branchLabel} Scheduled Shifts for next week and all physical branch salon staff are scheduled. Confirm if any leave or shift swaps are pending by {$dueLabel}.",
-            'minal_dm_spot_checks' => "Hi {$firstName} — I just checked your twice-weekly DM & Comment SLA spot checks and this week's cadence is currently on track. Share any DM response or WhatsApp handoff bottlenecks by {$dueLabel}.",
-            'minal_inbound_queries' => "Hi {$firstName} — I just checked your Qualified Inbound Queries and you're currently on pace for this month. Share which content angle is driving the strongest DM handoffs by {$dueLabel}.",
-            default => "Hi {$firstName} — I just checked the live CRM and this item is currently clear. Confirm your next focus area by {$dueLabel}.",
-        };
+        // Target already met or queue already clear -> warm executive win acknowledgment (NO pressure, NO hard deadline!)
+        $cleanFallback = (string) ($eval['target_met_fallback'] ?? match ($scenarioKey) {
+            'lead_backlog' => "Clean work on the lead queue today, {$firstName} — your chat team has zero overdue or unassigned leads from the last 7 days. Keep response times sharp through the rest of the shift and let me know if volume spikes.",
+            'laden_complaint_what_happened' => "Nice job keeping complaints clean, {$firstName} — every open ticket already has its What Happened summary filled in. Keep staying on top of new cases as they come in.",
+            'laden_offer_readiness' => "All active offers are launch-ready right now, {$firstName} — both the Graphic Posts and CRM Offer Workflows are in place. Let me know when the next promo starts moving into prep.",
+            'branch_complaint_resolution' => "Great follow-through at {$branchLabel}, {$firstName} — zero open complaints are missing Corrective Action or Manager's Feedback right now. Keep the desk tight and flag me if anything escalates on the floor.",
+            'branch_weekly_evaluations' => "Strong compliance this week at {$branchLabel}, {$firstName} — all eligible stylist evaluations are logged in the CRM. Keep coaching the floor and reach out if any stylist needs extra support.",
+            'branch_weekly_shifts' => "Next week's {$branchLabel} shift schedule is all set, {$firstName} — every branch salon staff member is scheduled cleanly. Let me know if any last-minute swap or leave request comes up.",
+            'minal_dm_spot_checks' => "Great consistency this week, {$firstName} — your twice-weekly DM and Comment SLA spot checks are right on track. Keep reply speeds sharp and flag me if any channel slows down.",
+            'minal_inbound_queries' => "You're right on pace with Qualified Inbound Queries this month, {$firstName}. Keep leaning into the angles driving strong WhatsApp handoffs and let me know if you need anything from the team.",
+            default => "Everything looks on track in the CRM right now, {$firstName}. Keep up the momentum and let me know if anything slows you down.",
+        });
+
+        $metFacts = (array) ($eval['opening_facts'] ?? [
+            'scenario' => $scenarioKey,
+            'status' => 'Target met or zero gaps open',
+            'detail' => (string) ($eval['resolved_note'] ?? ''),
+        ]);
+
+        $gen = $this->chatService->composeNaturalOpeningMessage(
+            staffUser: $staffUser,
+            contextLabel: "{$scenarioKey}_met",
+            facts: $metFacts,
+            humanFallback: $cleanFallback,
+            dueAt: null,
+            targetMet: true
+        );
 
         return [
             'check_key' => $checkKey,
             'unmet' => false,
             'remaining_count' => 0,
-            'opening_body' => $cleanStatus,
-            'detail' => (string) ($eval['resolved_note'] ?? 'I just checked the CRM — 0 gaps currently open.'),
+            'opening_body' => $gen['text'],
+            'detail' => (string) ($eval['resolved_note'] ?? 'I just checked the CRM — target met with zero gaps open.'),
+            'model_used' => $gen['model_used'],
+            'ai_generated' => $gen['ai_generated'],
         ];
     }
 
     // =========================================================================
     // LIVE CRM CHECK EVALUATORS
     // =========================================================================
+
+    /**
+     * Laden (`sales_coordinator`): Chat team daily bookings target (26/day across Areeba & Zoya).
+     * When bookings >= target (e.g. 27/26), returns `unmet: false` so autonomous mode skips alerts
+     * and Simulator mode celebrates the win naturally without a corrective push deadline.
+     *
+     * @return array<string, mixed>
+     */
+    protected function evaluateLadenDailyBookings(User $laden, Carbon $now): array
+    {
+        $checkKey = self::KEY_LADEN_DAILY_BOOKINGS;
+        $todayStr = $now->toDateString();
+        $target = StaffKpiScorecardService::LADEN_DAILY_BOOKING_QUOTA;
+        $firstName = $this->firstName($laden);
+
+        $chatAgents = $this->chainOfCommand->activeChatAgents($now);
+        $teamNames = $this->formatTeamNamesNaturally($chatAgents);
+
+        $todayBookings = 0;
+        if (Schema::hasTable('appointments')) {
+            $agentIds = AgentBookingQuotaCalculator::allChatAgentUserIds();
+            if ($agentIds->isEmpty()) {
+                $agentIds = $chatAgents->pluck('id');
+            }
+            if ($agentIds->isNotEmpty()) {
+                $todayBookings = AgentBookingQuotaCalculator::fetchForRange($agentIds, $todayStr, $todayStr)->count();
+            }
+        }
+
+        if ($todayBookings >= $target) {
+            return [
+                'check_key' => $checkKey,
+                'unmet' => false,
+                'remaining_count' => 0,
+                'resolved_note' => "Verified live in CRM: {$teamNames} already hit {$todayBookings}/{$target} bookings today.",
+                'target_met_fallback' => "Great work today, {$firstName} — {$teamNames} already hit {$todayBookings}/{$target} bookings. Keep the momentum going through the evening shift and let me know if anything slows them down.",
+                'opening_facts' => [
+                    'metric' => 'Chat Team Daily Bookings Target',
+                    'chat_team' => $teamNames,
+                    'bookings_today' => $todayBookings,
+                    'daily_target' => $target,
+                    'exceeded_by' => $todayBookings - $target,
+                ],
+            ];
+        }
+
+        $remaining = max(1, $target - $todayBookings);
+        $remainingPhrase = EaManagementChatService::pluralize($remaining, 'more booking');
+        $dueAt = $this->chatService->computeRealisticFutureDueAt($now, 2, true);
+        $dueLabel = $dueAt->format('D, j M · g:i A') . ' AST';
+
+        return [
+            'check_key' => $checkKey,
+            'unmet' => true,
+            'remaining_count' => $remaining,
+            'category' => EaManagementThread::CATEGORY_KPI_REVIEW,
+            'priority' => EaManagementThread::PRIORITY_HIGH,
+            'title' => "Chat Team Daily Bookings Pace ({$todayBookings}/{$target} Today)",
+            'due_at' => $dueAt,
+            'opening_context' => 'laden_daily_bookings',
+            'opening_facts' => [
+                'metric' => 'Chat Team Daily Bookings Target',
+                'chat_team' => $teamNames,
+                'bookings_today' => $todayBookings,
+                'daily_target' => $target,
+                'remaining_to_target' => $remaining,
+            ],
+            'opening_body' => "Hi {$firstName} — checking in on today's booking pace for {$teamNames}: we're at {$todayBookings}/{$target} so far, leaving {$remainingPhrase} to hit target. Share your conversion focus for the next shift block by {$dueLabel}.",
+            'nudge_body' => "Hi {$firstName} — quick follow-up on today's bookings: {$teamNames} are at {$todayBookings}/{$target} with {$remainingPhrase} left. Let me know what's holding up conversions or how you're closing the gap.",
+            'remaining_summary' => "I just checked the CRM and {$teamNames} are at {$todayBookings}/{$target} bookings today ({$remainingPhrase} remaining).",
+        ];
+    }
 
     /**
      * Laden: Open customer complaints missing `what_happened` details.
@@ -440,6 +576,7 @@ class EaAutonomousFollowUpService
 
         $dueAt = $this->chatService->computeRealisticFutureDueAt($now, 2, true);
         $dueLabel = $dueAt->format('D, j M · g:i A') . ' AST';
+        $complaintPhrase = EaManagementChatService::pluralize($count, 'open customer complaint');
 
         return [
             'check_key' => self::KEY_LADEN_COMPLAINT_WHAT_HAPPENED,
@@ -449,9 +586,16 @@ class EaAutonomousFollowUpService
             'priority' => EaManagementThread::PRIORITY_HIGH,
             'title' => "Complaints Missing \"What Happened\" ({$count} Open)",
             'due_at' => $dueAt,
-            'opening_body' => "Hi {$firstName} — live CRM check shows {$count} open customer complaint(s) missing the \"What Happened\" section: {$refs}. Please complete the exact incident details in Staff Management -> Complaints by {$dueLabel} so the branch managers can execute their corrective action cleanly.",
-            'nudge_body' => "Hi {$firstName} — quick follow-up past deadline: {$count} open complaint(s) still have a blank \"What Happened\" field ({$refs}). Please update these in CRM now and reply here once done.",
-            'remaining_summary' => "Live CRM still shows {$count} open complaint(s) missing \"What Happened\": {$refs}.",
+            'opening_context' => 'laden_complaint_what_happened',
+            'opening_facts' => [
+                'duty' => 'Complaint What Happened Summary',
+                'missing_count' => $count,
+                'complaint_references' => $refs,
+                'action_needed' => 'Complete the What Happened incident details in Staff Management -> Complaints so branch managers can add their corrective action',
+            ],
+            'opening_body' => "Hi {$firstName} — I just checked Complaints and {$complaintPhrase} are still missing the \"What Happened\" summary: {$refs}. Please add the incident details by {$dueLabel} so the branch managers can execute their corrective action.",
+            'nudge_body' => "Hi {$firstName} — quick follow-up past deadline: {$complaintPhrase} still have a blank \"What Happened\" section ({$refs}). Please update these in the CRM now and let me know here once done.",
+            'remaining_summary' => "I just checked the CRM and {$complaintPhrase} are still missing \"What Happened\": {$refs}.",
         ];
     }
 
@@ -514,6 +658,7 @@ class EaAutonomousFollowUpService
 
         $dueAt = $this->chatService->computeRealisticFutureDueAt($now, 2, true);
         $dueLabel = $dueAt->format('D, j M · g:i A') . ' AST';
+        $complaintPhrase = EaManagementChatService::pluralize($count, "open {$branchLabel} complaint");
 
         return [
             'check_key' => $checkKey,
@@ -523,9 +668,17 @@ class EaAutonomousFollowUpService
             'priority' => EaManagementThread::PRIORITY_HIGH,
             'title' => "{$branchLabel} Complaints Missing Manager Action ({$count} Open)",
             'due_at' => $dueAt,
-            'opening_body' => "Hi {$firstName} — live CRM check shows {$count} open {$branchLabel} complaint(s) still missing manager resolution fields: {$items}. Please fill in \"Corrective Action to Be Taken\" and \"Manager's Feedback\" in the Complaints module by {$dueLabel} (48h branch SLA).",
-            'nudge_body' => "Hi {$firstName} — gentle reminder past SLA: {$count} open {$branchLabel} complaint(s) are still missing Corrective Action or Manager's Feedback ({$items}). Please update them in CRM now and confirm here.",
-            'remaining_summary' => "Live CRM still shows {$count} open {$branchLabel} complaint(s) missing manager fields: {$items}.",
+            'opening_context' => 'branch_complaint_resolution',
+            'opening_facts' => [
+                'branch' => $branchLabel,
+                'duty' => 'Branch Complaint Resolution (48h SLA)',
+                'missing_count' => $count,
+                'complaint_details' => $items,
+                'fields_required' => 'Corrective Action to Be Taken and Manager\'s Feedback',
+            ],
+            'opening_body' => "Hi {$firstName} — I just checked {$branchLabel} complaints and {$complaintPhrase} still need your manager action: {$items}. Please complete Corrective Action and Manager's Feedback in Complaints by {$dueLabel} to stay inside the 48-hour SLA.",
+            'nudge_body' => "Hi {$firstName} — quick follow-up past deadline: {$complaintPhrase} are still missing Corrective Action or Manager's Feedback ({$items}). Please update them in the CRM now and confirm here.",
+            'remaining_summary' => "I just checked the CRM and {$complaintPhrase} are still missing manager fields: {$items}.",
         ];
     }
 
@@ -604,6 +757,7 @@ class EaAutonomousFollowUpService
         }
 
         $dueLabel = $dueAt->format('D, j M · g:i A') . ' AST';
+        $evalPhrase = EaManagementChatService::pluralize($missingCount, "{$branchLabel} weekly staff evaluation");
 
         return [
             'check_key' => $checkKey,
@@ -613,9 +767,20 @@ class EaAutonomousFollowUpService
             'priority' => $priority,
             'title' => "{$branchLabel} Weekly Staff Evaluations Missing ({$completedCount}/{$eligibleStaff->count()} Done)",
             'due_at' => $dueAt,
-            'opening_body' => "Hi {$firstName} — live CRM check for the week of {$weekMonday->format('j M')} shows {$completedCount}/{$eligibleStaff->count()} {$branchLabel} staff evaluations submitted ({$timingNote}). Still missing: {$missingNames}. Please complete all remaining evaluations in KPIs -> Staff Evaluations by {$dueLabel}.",
-            'nudge_body' => "Hi {$firstName} — follow-up past deadline: {$missingCount} {$branchLabel} weekly staff evaluation(s) are still unsubmitted ({$missingNames}). Please submit them in CRM today so your branch compliance stays on target.",
-            'remaining_summary' => "Live CRM still shows {$missingCount} missing {$branchLabel} weekly staff evaluation(s): {$missingNames}.",
+            'opening_context' => 'branch_weekly_evaluations',
+            'opening_facts' => [
+                'branch' => $branchLabel,
+                'kpi' => 'Weekly Staff Evaluations',
+                'week_of' => $weekMonday->format('j M'),
+                'completed_count' => $completedCount,
+                'total_eligible' => $eligibleStaff->count(),
+                'missing_count' => $missingCount,
+                'missing_staff' => $missingNames,
+                'timing_note' => $timingNote,
+            ],
+            'opening_body' => "Hi {$firstName} — I just checked {$branchLabel} staff evaluations for the week of {$weekMonday->format('j M')}: {$completedCount} of {$eligibleStaff->count()} are submitted ({$timingNote}), still waiting on {$missingNames}. Please finish the remaining evaluations in KPIs -> Staff Evaluations by {$dueLabel}.",
+            'nudge_body' => "Hi {$firstName} — follow-up past deadline: {$evalPhrase} are still unsubmitted ({$missingNames}). Please submit them in the CRM today so your branch compliance stays on target.",
+            'remaining_summary' => "I just checked the CRM and {$evalPhrase} are still missing: {$missingNames}.",
         ];
     }
 
@@ -710,6 +875,7 @@ class EaAutonomousFollowUpService
 
         $dueAt = $this->chatService->computeRealisticFutureDueAt($now, 4, false);
         $dueLabel = $dueAt->format('D, j M · g:i A') . ' AST';
+        $memberPhrase = EaManagementChatService::pluralize($count, "{$branchLabel} salon staff member");
 
         return [
             'check_key' => $checkKey,
@@ -719,22 +885,38 @@ class EaAutonomousFollowUpService
             'priority' => $now->dayOfWeekIso >= 5 ? EaManagementThread::PRIORITY_HIGH : EaManagementThread::PRIORITY_NORMAL,
             'title' => "{$branchLabel} Upcoming Week Shifts Missing ({$count} Salon Staff)",
             'due_at' => $dueAt,
-            'opening_body' => "Hi {$firstName} — live CRM check shows {$count} {$branchLabel} branch salon staff member(s) have no Scheduled Shifts set for next week ({$nextWeekStart->format('j M')}–{$nextWeekEnd->format('j M')}): {$names}. Please update their weekly shift timings and off days in Staff Management -> Scheduled Shifts (branch salon staff only) by {$dueLabel}.",
-            'nudge_body' => "Hi {$firstName} — reminder past deadline: {$count} {$branchLabel} salon staff member(s) still need next week's Scheduled Shifts published ({$names}). Please publish them in CRM and reply once live.",
-            'remaining_summary' => "Live CRM still shows {$count} {$branchLabel} salon staff missing upcoming week's Scheduled Shifts: {$names}.",
+            'opening_context' => 'branch_weekly_shifts',
+            'opening_facts' => [
+                'branch' => $branchLabel,
+                'duty' => 'Weekly Branch Scheduled Shifts (branch salon staff only)',
+                'next_week_range' => "{$nextWeekStart->format('j M')}–{$nextWeekEnd->format('j M')}",
+                'missing_count' => $count,
+                'unscheduled_staff' => $names,
+            ],
+            'opening_body' => "Hi {$firstName} — I just checked next week's shifts ({$nextWeekStart->format('j M')}–{$nextWeekEnd->format('j M')}) and {$memberPhrase} still have no shifts published: {$names}. Please update their timings and off days in Staff Management -> Scheduled Shifts by {$dueLabel}.",
+            'nudge_body' => "Hi {$firstName} — reminder past deadline: {$memberPhrase} still need next week's shifts published ({$names}). Please get those live in the CRM and let me know once updated.",
+            'remaining_summary' => "I just checked the CRM and {$memberPhrase} are still missing next week's Scheduled Shifts: {$names}.",
         ];
     }
 
     /**
      * Single source of truth for the live Chain-of-Command Chat Team Lead Queue
      * (Areeba & Zoya assigned overdue/uncontacted CRM, Organic Social, and Meta Ads leads
-     * plus unassigned leads past SLA). Shared identically by:
+     * plus unassigned leads past SLA) — STRICTLY SCOPED to the active rolling 7-day pipeline
+     * (`ACTIVE_LEAD_WINDOW_DAYS`) so historical months-old Meta Ads entries are never dumped.
+     *
+     * Shared identically by:
      *   - `EaAutonomousFollowUpService::evaluateChatTeamLeadsSlaForLaden()`
-     *   - `EaManagementChatService::composeOpeningDirective()` (Simulator & triggers)
+     *   - `EaManagementTriggerService::runMiddaySlaAudit()`
+     *   - `EaManagementChatService::composeOpeningDirectiveWithMeta()` (Simulator & triggers)
      *   - `EaManagementChatService::verifyThreadCompletion()` (Live DB verification)
      *
      * @return array{
      *   total_breaching: int,
+     *   today_new_breaching: int,
+     *   window_days: int,
+     *   is_large_backlog: bool,
+     *   recommended_batch_target: int,
      *   agent_summaries: list<string>,
      *   short_tags: list<string>,
      *   unassigned_total: int,
@@ -751,6 +933,8 @@ class EaAutonomousFollowUpService
         $todayStart = $now->copy()->startOfDay();
         $todayStr = $todayStart->toDateString();
         $slaCutoff = $now->copy()->subHours(self::UNCONTACTED_SLA_HOURS);
+        $activeWindowStart = $now->copy()->subDays(self::ACTIVE_LEAD_WINDOW_DAYS)->startOfDay();
+        $activeWindowStr = $activeWindowStart->toDateString();
         $organicSources = array_keys(Lead::ORGANIC_SOCIAL_SOURCES);
 
         $chatAgents = $this->chainOfCommand->activeChatAgents($now);
@@ -760,6 +944,40 @@ class EaAutonomousFollowUpService
         $agentSummaries = [];
         $shortAgentTags = [];
         $totalBreaching = 0;
+        $todayNewBreaching = 0;
+
+        $applyActiveLeadSlaWindow = static function ($query) use ($todayStr, $slaCutoff, $activeWindowStart, $activeWindowStr): void {
+            $query->where(function ($q) use ($todayStr, $slaCutoff, $activeWindowStart, $activeWindowStr) {
+                $q->where(function ($sub) use ($todayStr, $activeWindowStr) {
+                    $sub->whereNotNull('next_followup_date')
+                        ->whereDate('next_followup_date', '>=', $activeWindowStr)
+                        ->whereDate('next_followup_date', '<', $todayStr);
+                })->orWhere(function ($sub) use ($slaCutoff, $activeWindowStart) {
+                    $sub->where('created_at', '>=', $activeWindowStart)
+                        ->where('created_at', '<=', $slaCutoff);
+                });
+            });
+        };
+
+        $applyActiveAdSlaWindow = static function ($query) use ($todayStr, $slaCutoff, $activeWindowStart, $activeWindowStr): void {
+            $query->where(function ($q) use ($todayStr, $slaCutoff, $activeWindowStart, $activeWindowStr) {
+                $q->where(function ($sub) use ($todayStr, $activeWindowStr) {
+                    $sub->whereNotNull('follow_up_date')
+                        ->whereDate('follow_up_date', '>=', $activeWindowStr)
+                        ->whereDate('follow_up_date', '<', $todayStr);
+                })->orWhere(function ($sub) use ($todayStr, $activeWindowStr) {
+                    $sub->whereNotNull('date')
+                        ->whereDate('date', '>=', $activeWindowStr)
+                        ->whereDate('date', '<', $todayStr);
+                })->orWhere(function ($sub) use ($todayStr, $slaCutoff, $activeWindowStart) {
+                    $sub->where(function ($d) use ($todayStr) {
+                        $d->whereNull('date')->orWhereDate('date', '>=', $todayStr);
+                    })
+                        ->where('created_at', '>=', $activeWindowStart)
+                        ->where('created_at', '<=', $slaCutoff);
+                });
+            });
+        };
 
         foreach ($chatAgents as $agent) {
             $crmCount = 0;
@@ -767,35 +985,27 @@ class EaAutonomousFollowUpService
             $metaCount = 0;
 
             if ($hasLeads) {
-                $crmCount = Lead::query()
+                $crmBase = Lead::query()
                     ->where('assigned_agent_id', $agent->id)
                     ->where(function ($q) use ($organicSources) {
                         $q->whereNull('source')->orWhereNotIn('source', $organicSources);
                     })
-                    ->pendingStatus()
-                    ->where(function ($q) use ($todayStr, $slaCutoff) {
-                        $q->where(function ($sub) use ($todayStr) {
-                            $sub->whereNotNull('next_followup_date')
-                                ->whereDate('next_followup_date', '<', $todayStr);
-                        })->orWhere('created_at', '<=', $slaCutoff);
-                    })
-                    ->count();
+                    ->pendingStatus();
+                $applyActiveLeadSlaWindow($crmBase);
+                $crmCount = (clone $crmBase)->count();
+                $todayNewBreaching += (clone $crmBase)->where('created_at', '>=', $todayStart)->count();
 
-                $socialCount = Lead::query()
+                $socialBase = Lead::query()
                     ->organicSocial()
                     ->where('assigned_agent_id', $agent->id)
-                    ->pendingStatus()
-                    ->where(function ($q) use ($todayStr, $slaCutoff) {
-                        $q->where(function ($sub) use ($todayStr) {
-                            $sub->whereNotNull('next_followup_date')
-                                ->whereDate('next_followup_date', '<', $todayStr);
-                        })->orWhere('created_at', '<=', $slaCutoff);
-                    })
-                    ->count();
+                    ->pendingStatus();
+                $applyActiveLeadSlaWindow($socialBase);
+                $socialCount = (clone $socialBase)->count();
+                $todayNewBreaching += (clone $socialBase)->where('created_at', '>=', $todayStart)->count();
             }
 
             if ($hasAds) {
-                $adCandidates = AdLeadEntry::query()
+                $adQuery = AdLeadEntry::query()
                     ->with('lead:id,needful_done,next_followup_date')
                     ->where('assigned_agent_id', $agent->id)
                     ->where(function ($q) {
@@ -805,20 +1015,16 @@ class EaAutonomousFollowUpService
                     ->where(function ($q) {
                         $q->whereNull('status')
                             ->orWhereIn('status', ['pending', 'follow_up', 'will_let_you_know']);
-                    })
-                    ->where(function ($q) use ($todayStr, $slaCutoff) {
-                        $q->where(function ($sub) use ($todayStr) {
-                            $sub->whereNotNull('follow_up_date')
-                                ->whereDate('follow_up_date', '<', $todayStr);
-                        })->orWhere(function ($sub) use ($todayStr, $slaCutoff) {
-                            $sub->whereDate('date', '<', $todayStr)
-                                ->orWhere('created_at', '<=', $slaCutoff);
-                        });
-                    })
-                    ->get();
+                    });
+                $applyActiveAdSlaWindow($adQuery);
 
-                $metaCount = $adCandidates->filter(function (AdLeadEntry $entry): bool {
+                $activeAds = $adQuery->get()->filter(function (AdLeadEntry $entry): bool {
                     return ! in_array($entry->effectiveStatusKey(), ['booked', 'lost', 'contacted'], true);
+                });
+                $metaCount = $activeAds->count();
+                $todayNewBreaching += $activeAds->filter(function (AdLeadEntry $entry) use ($todayStr, $todayStart): bool {
+                    return ($entry->date && $entry->date->toDateString() === $todayStr)
+                        || ($entry->created_at && $entry->created_at->gte($todayStart));
                 })->count();
             }
 
@@ -836,46 +1042,44 @@ class EaAutonomousFollowUpService
                 if ($metaCount > 0) {
                     $subParts[] = "{$metaCount} Meta Ads";
                 }
-                $agentSummaries[] = "{$agentFirst} has {$agentTotal} overdue/uncontacted lead(s) (" . implode(', ', $subParts) . ')';
+
+                if (count($subParts) === 1) {
+                    $singleChannel = $crmCount > 0 ? 'CRM' : ($socialCount > 0 ? 'Social' : 'Meta Ads');
+                    $agentSummaries[] = "{$agentFirst} has " . EaManagementChatService::pluralize($agentTotal, "overdue {$singleChannel} lead");
+                } else {
+                    $agentSummaries[] = "{$agentFirst} has " . EaManagementChatService::pluralize($agentTotal, 'overdue lead') . ' — ' . implode(' and ', $subParts);
+                }
                 $shortAgentTags[] = "{$agentFirst}: {$agentTotal}";
             }
         }
 
-        // Unassigned CRM, Social, and Meta Ads leads past SLA
+        // Unassigned active CRM, Social, and Meta Ads leads within the rolling 7-day window
         $unassignedCrm = 0;
         $unassignedSocial = 0;
         $unassignedMeta = 0;
 
         if ($hasLeads) {
-            $unassignedCrm = Lead::query()
+            $unassignedCrmBase = Lead::query()
                 ->whereNull('assigned_agent_id')
                 ->where(function ($q) use ($organicSources) {
                     $q->whereNull('source')->orWhereNotIn('source', $organicSources);
                 })
-                ->pendingStatus()
-                ->where(function ($q) use ($todayStr, $slaCutoff) {
-                    $q->where(function ($sub) use ($todayStr) {
-                        $sub->whereNotNull('next_followup_date')
-                            ->whereDate('next_followup_date', '<', $todayStr);
-                    })->orWhere('created_at', '<=', $slaCutoff);
-                })
-                ->count();
+                ->pendingStatus();
+            $applyActiveLeadSlaWindow($unassignedCrmBase);
+            $unassignedCrm = (clone $unassignedCrmBase)->count();
+            $todayNewBreaching += (clone $unassignedCrmBase)->where('created_at', '>=', $todayStart)->count();
 
-            $unassignedSocial = Lead::query()
+            $unassignedSocialBase = Lead::query()
                 ->organicSocial()
                 ->whereNull('assigned_agent_id')
-                ->pendingStatus()
-                ->where(function ($q) use ($todayStr, $slaCutoff) {
-                    $q->where(function ($sub) use ($todayStr) {
-                        $sub->whereNotNull('next_followup_date')
-                            ->whereDate('next_followup_date', '<', $todayStr);
-                    })->orWhere('created_at', '<=', $slaCutoff);
-                })
-                ->count();
+                ->pendingStatus();
+            $applyActiveLeadSlaWindow($unassignedSocialBase);
+            $unassignedSocial = (clone $unassignedSocialBase)->count();
+            $todayNewBreaching += (clone $unassignedSocialBase)->where('created_at', '>=', $todayStart)->count();
         }
 
         if ($hasAds) {
-            $unassignedAds = AdLeadEntry::query()
+            $unassignedAdQuery = AdLeadEntry::query()
                 ->with('lead:id,needful_done,next_followup_date')
                 ->whereNull('assigned_agent_id')
                 ->where(function ($q) {
@@ -885,20 +1089,16 @@ class EaAutonomousFollowUpService
                 ->where(function ($q) {
                     $q->whereNull('status')
                         ->orWhereIn('status', ['pending', 'follow_up', 'will_let_you_know']);
-                })
-                ->where(function ($q) use ($todayStr, $slaCutoff) {
-                    $q->where(function ($sub) use ($todayStr) {
-                        $sub->whereNotNull('follow_up_date')
-                            ->whereDate('follow_up_date', '<', $todayStr);
-                    })->orWhere(function ($sub) use ($todayStr, $slaCutoff) {
-                        $sub->whereDate('date', '<', $todayStr)
-                            ->orWhere('created_at', '<=', $slaCutoff);
-                    });
-                })
-                ->get();
+                });
+            $applyActiveAdSlaWindow($unassignedAdQuery);
 
-            $unassignedMeta = $unassignedAds->filter(function (AdLeadEntry $entry): bool {
+            $activeUnassignedAds = $unassignedAdQuery->get()->filter(function (AdLeadEntry $entry): bool {
                 return ! in_array($entry->effectiveStatusKey(), ['booked', 'lost', 'contacted'], true);
+            });
+            $unassignedMeta = $activeUnassignedAds->count();
+            $todayNewBreaching += $activeUnassignedAds->filter(function (AdLeadEntry $entry) use ($todayStr, $todayStart): bool {
+                return ($entry->date && $entry->date->toDateString() === $todayStr)
+                    || ($entry->created_at && $entry->created_at->gte($todayStart));
             })->count();
         }
 
@@ -917,18 +1117,32 @@ class EaAutonomousFollowUpService
             if ($unassignedMeta > 0) {
                 $uParts[] = "{$unassignedMeta} Meta Ads";
             }
-            $unassignedClause = "{$unassignedTotal} unassigned lead(s) waiting (" . implode(', ', $uParts) . ')';
+
+            if (count($uParts) === 1) {
+                $singleChannel = $unassignedCrm > 0 ? 'CRM' : ($unassignedSocial > 0 ? 'Social' : 'Meta Ads');
+                $unassignedClause = EaManagementChatService::pluralize($unassignedTotal, "unassigned {$singleChannel} lead") . ' waiting';
+            } else {
+                $unassignedClause = EaManagementChatService::pluralize($unassignedTotal, 'unassigned lead') . ' waiting — ' . implode(' and ', $uParts);
+            }
             $shortAgentTags[] = "Unassigned: {$unassignedTotal}";
         }
 
         $breakdownText = ! empty($agentSummaries)
-            ? implode(' and ', $agentSummaries) . ($unassignedClause !== '' ? " (plus {$unassignedClause})" : '')
+            ? implode(' and ', $agentSummaries) . ($unassignedClause !== '' ? ", plus {$unassignedClause}" : '')
             : ($unassignedClause !== '' ? $unassignedClause : '0 overdue or unassigned leads');
 
-        $teamNames = $chatAgents->map(fn (User $u) => $this->firstName($u))->implode(' & ') ?: 'Areeba & Zoya';
+        $teamNames = $this->formatTeamNamesNaturally($chatAgents);
+        $isLargeBacklog = $totalBreaching >= self::LARGE_BACKLOG_TRIAGE_THRESHOLD;
+        $recommendedBatchTarget = $isLargeBacklog
+            ? max(20, min(40, (int) ceil($totalBreaching * 0.30)))
+            : $totalBreaching;
 
         return [
             'total_breaching' => $totalBreaching,
+            'today_new_breaching' => $todayNewBreaching,
+            'window_days' => self::ACTIVE_LEAD_WINDOW_DAYS,
+            'is_large_backlog' => $isLargeBacklog,
+            'recommended_batch_target' => $recommendedBatchTarget,
             'agent_summaries' => $agentSummaries,
             'short_tags' => $shortAgentTags,
             'unassigned_total' => $unassignedTotal,
@@ -942,8 +1156,9 @@ class EaAutonomousFollowUpService
 
     /**
      * STRICT CHAIN OF COMMAND — Consolidated Chat Team Lead Queue check routed strictly to Laden Khan
-     * (`sales_coordinator`), explicitly naming Areeba, Zoya, and exact overdue/uncontacted counts across
-     * CRM Leads, Organic Social Leads, and Meta Ads (`ad_lead_entries`). NEVER opens threads to agents directly.
+     * (`sales_coordinator`), scoped to the active 7-day pipeline. When the backlog is large (50+ leads),
+     * directs Laden to triage today's newest leads first and set a realistic shift batch target rather
+     * than demanding clearing everything to 0 in 2 hours.
      *
      * @return array<string, mixed>
      */
@@ -952,11 +1167,12 @@ class EaAutonomousFollowUpService
         $checkKey = self::KEY_SALES_TEAM_LEADS_SLA;
         $queue = $this->inspectChatTeamLeadQueue($now);
         $totalBreaching = $queue['total_breaching'];
+        $teamNames = $queue['team_names'];
 
         if ($totalBreaching === 0) {
             return $this->satisfiedResult(
                 $checkKey,
-                "Verified live in CRM: 0 overdue/uncontacted CRM, Social, or Meta Ads leads past SLA remain across your chat team ({$queue['team_names']}) and the unassigned queue. Marking this thread Resolved automatically."
+                "Verified live in CRM: 0 overdue or unassigned CRM, Social, or Meta Ads leads from the last " . self::ACTIVE_LEAD_WINDOW_DAYS . " days remain across {$teamNames}. Marking this thread Resolved automatically."
             );
         }
 
@@ -965,6 +1181,17 @@ class EaAutonomousFollowUpService
         $dueAt = $this->chatService->computeRealisticFutureDueAt($now, 2, true);
         $dueLabel = $dueAt->format('D, j M · g:i A') . ' AST';
         $titleBreakdown = implode(', ', $queue['short_tags']);
+        $isLarge = $queue['is_large_backlog'];
+        $batchTarget = $queue['recommended_batch_target'];
+        $leadPhrase = EaManagementChatService::pluralize($totalBreaching, 'active lead');
+
+        $openingBody = $isLarge
+            ? "Hi {$ladenFirst} — looking at the last " . self::ACTIVE_LEAD_WINDOW_DAYS . " days, your chat team has {$leadPhrase} waiting: {$breakdownText}. Don't try to clear the whole stack at once — have {$teamNames} triage today's newest incoming leads first and commit to a realistic first batch of {$batchTarget} leads by {$dueLabel}."
+            : "Hi {$ladenFirst} — flagging your chat team's active lead queue from the last " . self::ACTIVE_LEAD_WINDOW_DAYS . " days: {$breakdownText}. Please have {$teamNames} follow up and clear these by {$dueLabel}, and reply here once updated so I can verify in the CRM.";
+
+        $nudgeBody = $isLarge
+            ? "Hi {$ladenFirst} — quick follow-up past our check-in time: the 7-day active queue still has {$leadPhrase} waiting ({$breakdownText}). Share where today's newest leads stand and how many your team has triaged so far."
+            : "Hi {$ladenFirst} — quick follow-up past deadline: your chat team still has {$leadPhrase} open ({$breakdownText}). Please align with {$teamNames} to finish clearing these or tell me what's blocking them.";
 
         return [
             'check_key' => $checkKey,
@@ -972,11 +1199,22 @@ class EaAutonomousFollowUpService
             'remaining_count' => $totalBreaching,
             'category' => EaManagementThread::CATEGORY_LEAD_BACKLOG,
             'priority' => EaManagementThread::PRIORITY_HIGH,
-            'title' => "Chat Team Lead Queue Breach — {$totalBreaching} Overdue/Pending ({$titleBreakdown})",
+            'title' => "Chat Team Lead Queue — {$totalBreaching} Active ({$titleBreakdown})",
             'due_at' => $dueAt,
-            'opening_body' => "{$ladenFirst} — flagging your chat team's live lead queue: {$breakdownText}. Please get them cleared to 0 by {$dueLabel} and reply here once done so I can verify live in CRM.",
-            'nudge_body' => "{$ladenFirst} — quick follow-up past deadline: your chat team still has {$totalBreaching} lead(s) past SLA ({$breakdownText}). Please align with your agents to clear these to 0 now or reply with the exact blocker.",
-            'remaining_summary' => "I just checked the CRM and {$totalBreaching} chat-team lead(s) are still open past SLA: {$breakdownText}.",
+            'opening_context' => 'chat_team_lead_backlog',
+            'opening_facts' => [
+                'metric' => 'Chat Team Active Lead Queue (Last ' . self::ACTIVE_LEAD_WINDOW_DAYS . ' Days)',
+                'chat_team' => $teamNames,
+                'window_days' => self::ACTIVE_LEAD_WINDOW_DAYS,
+                'active_leads_waiting' => $totalBreaching,
+                'today_new_waiting' => $queue['today_new_breaching'],
+                'breakdown' => $breakdownText,
+                'large_backlog_triage' => $isLarge,
+                'recommended_batch_target' => $batchTarget,
+            ],
+            'opening_body' => $openingBody,
+            'nudge_body' => $nudgeBody,
+            'remaining_summary' => "I just checked the CRM and {$totalBreaching} chat-team " . ($totalBreaching === 1 ? 'lead is' : 'leads are') . " still open from the last " . self::ACTIVE_LEAD_WINDOW_DAYS . " days: {$breakdownText}.",
         ];
     }
 
@@ -1166,6 +1404,7 @@ class EaAutonomousFollowUpService
         $missingCount = $expectedThisWeek > 0 ? max(1, $expectedThisWeek - $thisWeekCount) : max(1, 2 - $rolling7DayChecks);
         $dueAt = $this->chatService->computeRealisticFutureDueAt($now, 3, true);
         $dueLabel = $dueAt->format('D, j M · g:i A') . ' AST';
+        $checkPhrase = EaManagementChatService::pluralize($thisWeekCount, 'DM & Comment SLA spot check');
 
         return [
             'check_key' => $checkKey,
@@ -1175,9 +1414,16 @@ class EaAutonomousFollowUpService
             'priority' => EaManagementThread::PRIORITY_HIGH,
             'title' => "DM & Comment SLA Spot Checks Behind ({$thisWeekCount}/2 This Week)",
             'due_at' => $dueAt,
-            'opening_body' => "Hi {$firstName} — live CRM check shows only {$thisWeekCount} DM & Comment SLA spot check(s) logged this week (cadence: twice weekly, ≤15 min reply & 100% WhatsApp routing). Please ensure this week's spot check is completed and logged in Social Media Management by {$dueLabel}.",
-            'nudge_body' => "Hi {$firstName} — follow-up past deadline: your twice-weekly DM & Comment SLA spot check is still missing ({$thisWeekCount}/2 logged this week). Please confirm status and close this gap today.",
-            'remaining_summary' => "Live CRM still shows {$thisWeekCount}/2 DM & Comment SLA spot checks logged this week.",
+            'opening_context' => 'minal_dm_spot_checks',
+            'opening_facts' => [
+                'kpi' => 'DM & Comment Management SLA (Twice-Weekly Spot Checks)',
+                'logged_this_week' => $thisWeekCount,
+                'weekly_cadence_target' => 2,
+                'sla_standard' => 'Under 15-minute replies and 100% WhatsApp handoff routing',
+            ],
+            'opening_body' => "Hi {$firstName} — I just checked Social Media Management and we only have {$checkPhrase} logged this week against our twice-weekly cadence (under 15-minute replies and 100% WhatsApp routing). Please get this week's spot check logged by {$dueLabel}.",
+            'nudge_body' => "Hi {$firstName} — quick follow-up past deadline: your twice-weekly DM & Comment SLA spot check is still missing ({$thisWeekCount} of 2 logged this week). Please confirm status and close this gap today.",
+            'remaining_summary' => "I just checked the CRM and {$thisWeekCount} of 2 DM & Comment SLA spot checks are logged this week.",
         ];
     }
 
@@ -1256,6 +1502,16 @@ class EaAutonomousFollowUpService
             'priority' => EaManagementThread::PRIORITY_NORMAL,
             'title' => $title,
             'due_at' => $dueAt,
+            'opening_context' => 'minal_inbound_queries',
+            'opening_facts' => [
+                'kpi' => 'Qualified Inbound Queries',
+                'is_baseline_month' => $isBaseline,
+                'month_name' => $now->format('F'),
+                'qualified_mtd' => $totalQualified,
+                'monthly_target' => $target,
+                'expected_pace_mtd' => $expectedByNow,
+                'shortfall_vs_pace' => $shortfall,
+            ],
             'opening_body' => $opening,
             'nudge_body' => $nudge,
             'remaining_summary' => $remaining,
@@ -1310,6 +1566,7 @@ class EaAutonomousFollowUpService
 
         $dueAt = $this->chatService->computeRealisticFutureDueAt($now, 4, true);
         $dueLabel = $dueAt->format('D, j M · g:i A') . ' AST';
+        $offerPhrase = EaManagementChatService::pluralize($count, 'active offer');
 
         return [
             'check_key' => $checkKey,
@@ -1317,11 +1574,17 @@ class EaAutonomousFollowUpService
             'remaining_count' => $count,
             'category' => EaManagementThread::CATEGORY_OPS_TASK,
             'priority' => EaManagementThread::PRIORITY_HIGH,
-            'title' => "Offer Readiness Gap — {$count} Active Offer(s) Incomplete",
+            'title' => "Offer Readiness Gap — {$count} Active " . ($count === 1 ? 'Offer' : 'Offers') . ' Incomplete',
             'due_at' => $dueAt,
-            'opening_body' => "Hi {$firstName} — live CRM check shows {$count} active offer(s) still missing pre-launch assets or CRM workflow setup: {$list}. Please finalize these in Monthly Offers before ads scale, due by {$dueLabel}.",
-            'nudge_body' => "Hi {$firstName} — reminder past deadline: {$count} active offer(s) are still not launch-ready ({$list}). Please update their Graphic Post / Offer Workflow status in CRM and confirm here.",
-            'remaining_summary' => "Live CRM still shows {$count} active offer(s) missing graphic post or workflow readiness: {$list}.",
+            'opening_context' => 'laden_offer_readiness',
+            'opening_facts' => [
+                'duty' => 'Monthly Offer Readiness (Graphic Post & CRM Workflow)',
+                'incomplete_count' => $count,
+                'incomplete_offers' => $list,
+            ],
+            'opening_body' => "Hi {$firstName} — I just checked Monthly Offers and {$offerPhrase} still need pre-launch setup: {$list}. Please get those finalized before ads scale, due by {$dueLabel}.",
+            'nudge_body' => "Hi {$firstName} — quick reminder past deadline: {$offerPhrase} are still not launch-ready ({$list}). Please update their Graphic Post or Offer Workflow in the CRM and confirm here.",
+            'remaining_summary' => "I just checked the CRM and {$offerPhrase} are still missing graphic post or workflow readiness: {$list}.",
         ];
     }
 
@@ -1366,15 +1629,47 @@ class EaAutonomousFollowUpService
         $oaManager = $managers['old_airport'] ?: 'Ahana';
         $wkManager = $managers['al_wakrah'] ?: 'Rhea';
 
+        $hasExistingGoogle = Schema::hasColumn('ea_management_threads', 'idempotency_key')
+            && EaManagementThread::query()
+                ->production()
+                ->where('staff_user_id', $laden->id)
+                ->where('idempotency_key', $googleKey)
+                ->exists();
+
+        $googleFallback = implode("\n", [
+            "Hi {$this->firstName($laden)} — time for our Mon/Thu Google Reviews check-in ({$dateLabel}). Please reply here by {$dueLabel} with:",
+            '1. Confirmation that every new Old Airport and Al Wakrah Google review from the last 48 hours has a reply.',
+            '2. The exact count of reviews you replied to across both branches.',
+            "3. Confirmation that any 1 to 3 star reviews were logged in Complaints for {$oaManager} or {$wkManager}, or confirm zero negative reviews.",
+        ]);
+
+        $googleDirective = $hasExistingGoogle
+            ? $googleFallback
+            : $this->chatService->composeNaturalOpeningMessage(
+                staffUser: $laden,
+                contextLabel: 'scheduled_google_reviews_checkin',
+                facts: [
+                    'duty' => 'Mon/Thu Google Business Profile Reviews Check-In',
+                    'date_label' => $dateLabel,
+                    'branches' => 'Old Airport and Al Wakrah',
+                    'branch_managers' => "{$oaManager} (Old Airport) and {$wkManager} (Al Wakrah)",
+                    'reply_sla' => '48 hours',
+                    'require_numbered_checklist' => true,
+                    'checklist_items' => [
+                        'Confirm 100% of new Old Airport and Al Wakrah Google reviews from the last 48 hours are replied to',
+                        'Exact count of reviews replied to across both branches',
+                        "Confirm any 1-3 star reviews were logged in Complaints for {$oaManager} or {$wkManager} (or confirm 0 negative reviews)",
+                    ],
+                ],
+                humanFallback: $googleFallback,
+                dueAt: $hardDeadline,
+                targetMet: false
+            )['text'];
+
         $res = $this->threadCreator->create(
             staffName: $laden->name,
             title: "Google Reviews Check-In ({$dateLabel}) — Old Airport & Al Wakrah",
-            directive: implode("\n", [
-                "Hi {$this->firstName($laden)} — it's time for our scheduled Mon/Thu Google Business Profile Reviews check-in ({$dateLabel}). Please reply directly in this thread by {$dueLabel} (24-hour hard deadline) with:",
-                '1. Confirmation that 100% of new Old Airport & Al Wakrah Google reviews from the last 48 hours have been replied to.',
-                '2. The exact count of Google reviews you replied to across both branches.',
-                "3. Confirmation that any 1–3 star reviews were logged in the Complaints module for {$oaManager} or {$wkManager} to handle (or confirm 0 negative reviews).",
-            ]),
+            directive: $googleDirective,
             deadlineRaw: '24h',
             categoryRaw: EaManagementThread::CATEGORY_GOOGLE_REVIEWS_CHECKIN,
             priorityRaw: EaManagementThread::PRIORITY_HIGH,
@@ -1415,10 +1710,35 @@ class EaAutonomousFollowUpService
                 $recKey = self::KEY_LADEN_RECRUITMENT_PREFIX . $weekKey;
                 $summary['checks_evaluated']++;
 
+                $hasExistingRec = Schema::hasColumn('ea_management_threads', 'idempotency_key')
+                    && EaManagementThread::query()
+                        ->production()
+                        ->where('staff_user_id', $laden->id)
+                        ->where('idempotency_key', $recKey)
+                        ->exists();
+
+                $recFallback = "Hi {$this->firstName($laden)} — quick check-in on our active hiring for {$activeHiring->subject}. By {$dueLabel}, let me know where the job posts stand, how many strong CVs you've shortlisted, and which interviews or trials are booked with Afnan or Sundus.";
+
+                $recDirective = $hasExistingRec
+                    ? $recFallback
+                    : $this->chatService->composeNaturalOpeningMessage(
+                        staffUser: $laden,
+                        contextLabel: 'scheduled_hiring_recruitment_checkin',
+                        facts: [
+                            'duty' => 'Active Hiring & Recruitment Pipeline Check-In',
+                            'active_role' => $activeHiring->subject,
+                            'owners_for_interviews' => 'Afnan or Sundus',
+                            'update_needed' => 'Job post status, CVs filtered & shortlisted count, and interviews or trial runs scheduled',
+                        ],
+                        humanFallback: $recFallback,
+                        dueAt: $hardDeadline,
+                        targetMet: false
+                    )['text'];
+
                 $recRes = $this->threadCreator->create(
                     staffName: $laden->name,
                     title: "Hiring & Recruitment Pipeline Check-In ({$weekKey})",
-                    directive: "Hi {$this->firstName($laden)} — quick active recruitment check-in (referencing: {$activeHiring->subject}). Please reply by {$dueLabel} with: (1) Job post status, (2) CVs filtered & shortlisted count, and (3) Interviews or trial runs scheduled with Afnan or Sundus.",
+                    directive: $recDirective,
                     deadlineRaw: '24h',
                     categoryRaw: EaManagementThread::CATEGORY_OPS_TASK,
                     priorityRaw: EaManagementThread::PRIORITY_NORMAL,
@@ -1598,14 +1918,30 @@ class EaAutonomousFollowUpService
 
         $thread = EaManagementThread::create($threadAttributes);
 
+        $composedOpening = $this->chatService->composeNaturalOpeningMessage(
+            staffUser: $staffUser,
+            contextLabel: (string) ($result['opening_context'] ?? $checkKey),
+            facts: (array) ($result['opening_facts'] ?? [
+                'check_key' => $checkKey,
+                'title' => (string) ($result['title'] ?? ''),
+                'remaining_count' => (int) ($result['remaining_count'] ?? 1),
+                'detail' => (string) ($result['remaining_summary'] ?? ''),
+            ]),
+            humanFallback: (string) ($result['opening_body'] ?? ''),
+            dueAt: $dueAt,
+            targetMet: false
+        );
+
         EaManagementMessage::create([
             'thread_id' => $thread->id,
             'sender_type' => EaManagementMessage::SENDER_EA,
             'sender_user_id' => null,
-            'body' => (string) ($result['opening_body'] ?? ''),
+            'body' => $composedOpening['text'],
             'metadata' => [
                 'autonomous_followup' => true,
                 'autonomous_check_key' => $checkKey,
+                'opening_model_used' => $composedOpening['model_used'],
+                'opening_ai_generated' => $composedOpening['ai_generated'],
                 'remaining_count' => (int) ($result['remaining_count'] ?? 1),
                 'role_scope' => $telemetry['scope_boundary'] ?? '',
                 'telemetry_snapshot' => $telemetry['metrics'] ?? [],
@@ -1666,6 +2002,28 @@ class EaAutonomousFollowUpService
     protected function firstName(User $user): string
     {
         return explode(' ', trim((string) $user->name))[0] ?: (string) $user->name;
+    }
+
+    /**
+     * Join chat team first names in plain English (`Areeba and Zoya` or `Areeba, Nadia, and Zoya`).
+     *
+     * @param  Collection<int, User>  $users
+     */
+    protected function formatTeamNamesNaturally(Collection $users): string
+    {
+        $names = $users->map(fn (User $u) => $this->firstName($u))->filter()->unique()->values()->all();
+        if (empty($names)) {
+            return 'Areeba and Zoya';
+        }
+        if (count($names) === 1) {
+            return $names[0];
+        }
+        if (count($names) === 2) {
+            return "{$names[0]} and {$names[1]}";
+        }
+        $last = array_pop($names);
+
+        return implode(', ', $names) . ', and ' . $last;
     }
 
     /**

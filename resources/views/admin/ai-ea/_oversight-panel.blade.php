@@ -1477,6 +1477,10 @@
                             <span class="ea-num" style="color: #d4a373; white-space: nowrap;">
                                 <i class="bx bx-time-five"></i> {{ $ovActiveSim->dueLabelAst() }}
                             </span>
+                        @elseif (! empty($ovActiveSim->messages->first()?->metadata['target_met']))
+                            <span class="ea-num" style="color: #6ee7b7; background: rgba(16, 185, 129, 0.12); border: 1px solid rgba(110, 231, 183, 0.30); border-radius: 999px; padding: 2px 9px; font-size: 0.70rem; font-weight: 700; white-space: nowrap;">
+                                <i class="bx bx-check-circle"></i> Target Met
+                            </span>
                         @endif
                         <button type="button" id="ovSimToggleInspector" class="ov-sim-diag-toggle" aria-expanded="true" title="Show or hide Diagnostics rail">
                             <i class="bx bx-sidebar"></i>

@@ -699,33 +699,39 @@ class EaManagementChatService
             $branchLabel = (string) ($b['branch_label'] ?? 'Branch');
 
             if ($bookings > 0 && $paid === 0) {
+                $bkPhrase = self::pluralize($bookings, 'active booking');
+
                 return [
                     'checked' => true,
                     'verified' => false,
                     'status_label' => 'Gap Still Open',
                     'remaining_count' => $bookings,
-                    'detail' => "{$branchLabel} still shows {$bookings} active booking(s) today with 0 QAR paid logged in POS.",
+                    'detail' => "{$branchLabel} still shows {$bkPhrase} today with 0 QAR paid logged in POS.",
                     'checked_at' => $checkedAt,
                 ];
             }
 
             if ($unpaid > 0) {
+                $unpaidPhrase = self::pluralize($unpaid, 'unpaid booking');
+
                 return [
                     'checked' => true,
                     'verified' => false,
                     'status_label' => 'Gap Still Open',
                     'remaining_count' => $unpaid,
-                    'detail' => "{$branchLabel} still has {$unpaid} unpaid booking(s) pending POS checkout ({$paid}/{$bookings} paid, {$paidQar} QAR logged).",
+                    'detail' => "{$branchLabel} still has {$unpaidPhrase} pending POS checkout ({$paid} of {$bookings} paid, {$paidQar} QAR logged).",
                     'checked_at' => $checkedAt,
                 ];
             }
+
+            $paidPhrase = self::pluralize($paid, 'paid checkout');
 
             return [
                 'checked' => true,
                 'verified' => true,
                 'status_label' => 'Verified',
                 'remaining_count' => 0,
-                'detail' => "Verified in live POS: {$branchLabel} has {$paid} paid checkout(s) logged ({$paidQar} QAR) and 0 unpaid gaps.",
+                'detail' => "Verified in live POS: {$branchLabel} has {$paidPhrase} logged ({$paidQar} QAR) and 0 unpaid gaps.",
                 'checked_at' => $checkedAt,
             ];
         }
@@ -753,12 +759,14 @@ class EaManagementChatService
                 $totalRemaining = (int) $queue['total_breaching'];
 
                 if ($totalRemaining > 0) {
+                    $leadPhrase = self::pluralize($totalRemaining, 'chat-team lead');
+
                     return [
                         'checked' => true,
                         'verified' => false,
                         'status_label' => 'Gap Still Open',
                         'remaining_count' => $totalRemaining,
-                        'detail' => "I just checked the CRM and {$totalRemaining} chat-team lead(s) are still open: {$queue['breakdown_text']}.",
+                        'detail' => "I just checked the CRM and {$leadPhrase} are still open: {$queue['breakdown_text']}.",
                         'checked_at' => $checkedAt,
                     ];
                 }
@@ -1244,7 +1252,7 @@ class EaManagementChatService
 
         $title = '[SIM] ' . $cfg['label'] . ' — ' . $targetStaff->name;
 
-        // 1:1 Live CRM Parity: Pull exact autonomous evaluator check key & opening message whenever mapped
+        // 1:1 Live CRM Parity: Pull exact autonomous evaluator check key & natural opening message whenever mapped
         $autoPreview = app(EaAutonomousFollowUpService::class)->buildScenarioPreviewForStaff(
             $scenarioKey,
             $targetStaff,
@@ -1252,14 +1260,42 @@ class EaManagementChatService
             $now
         );
 
+        $targetMet = false;
+        $openingBody = '';
+        $openingModelUsed = 'fallback:human-natural';
+        $openingAiGenerated = false;
+        $effectiveDueAt = $dueAt;
+
+        if (is_array($autoPreview) && trim((string) ($autoPreview['opening_body'] ?? '')) !== '') {
+            $targetMet = ! (bool) ($autoPreview['unmet'] ?? true);
+            $effectiveDueAt = $targetMet ? null : $dueAt;
+            $openingBody = (string) $autoPreview['opening_body'];
+            $openingModelUsed = (string) ($autoPreview['model_used'] ?? 'fallback:human-natural');
+            $openingAiGenerated = (bool) ($autoPreview['ai_generated'] ?? false);
+        } else {
+            $composed = $this->composeOpeningDirectiveWithMeta(
+                $cfg['category'],
+                $targetStaff,
+                $telemetry,
+                $dueAt,
+                $relatedTaskId,
+                $scenarioKey
+            );
+            $targetMet = (bool) ($composed['target_met'] ?? false);
+            $effectiveDueAt = ($targetMet || ! empty($composed['clear_due_at'])) ? null : $dueAt;
+            $openingBody = (string) $composed['body'];
+            $openingModelUsed = (string) ($composed['model_used'] ?? 'fallback:human-natural');
+            $openingAiGenerated = (bool) ($composed['ai_generated'] ?? false);
+        }
+
         $threadAttributes = [
             'staff_user_id' => $targetStaff->id,
             'category' => $cfg['category'],
             'title' => Str::limit($title, 195, ''),
             'status' => EaManagementThread::STATUS_ACTION_REQUIRED,
-            'priority' => $cfg['priority'],
+            'priority' => $targetMet ? EaManagementThread::PRIORITY_NORMAL : $cfg['priority'],
             'related_task_id' => $relatedTaskId,
-            'due_at' => $dueAt,
+            'due_at' => $effectiveDueAt,
             'last_ea_message_at' => $now,
             'is_test' => true,
         ];
@@ -1274,9 +1310,9 @@ class EaManagementChatService
         $thread = EaManagementThread::create($threadAttributes);
 
         $verification = $this->verifyThreadCompletion($thread, $targetStaff, $now);
-        $openingBody = is_array($autoPreview) && trim((string) ($autoPreview['opening_body'] ?? '')) !== ''
-            ? (string) $autoPreview['opening_body']
-            : $this->composeOpeningDirective($cfg['category'], $targetStaff, $telemetry, $dueAt, $relatedTaskId, $scenarioKey);
+        if ($targetMet && empty($verification['checked'])) {
+            $verification['status_label'] = 'Target Met';
+        }
 
         EaManagementMessage::create([
             'thread_id' => $thread->id,
@@ -1285,6 +1321,9 @@ class EaManagementChatService
             'body' => $openingBody,
             'metadata' => [
                 'scenario_key' => $scenarioKey,
+                'target_met' => $targetMet,
+                'opening_model_used' => $openingModelUsed,
+                'opening_ai_generated' => $openingAiGenerated,
                 'role_scope' => $telemetry['scope_boundary'],
                 'telemetry_snapshot' => $telemetry['metrics'],
                 'own_ops_summary' => [
@@ -1292,7 +1331,7 @@ class EaManagementChatService
                     'overdue_count' => $telemetry['own_ops_tasks']['overdue_count'] ?? 0,
                 ],
                 'db_verification' => $verification,
-                'guardrail_triggered' => 'scenario_opened',
+                'guardrail_triggered' => $targetMet ? 'scenario_target_met' : 'scenario_opened',
                 'escalation_triggered' => false,
                 'telegram_escalation_preview' => null,
                 'sent_at_ast' => $now->format('H:i') . ' AST',
@@ -1303,7 +1342,163 @@ class EaManagementChatService
     }
 
     /**
-     * Compose a crisp, role-specific Leila Hormozi COO opening directive grounded in real CRM numbers.
+     * Format clean singular/plural English counts (`1 lead`, `7 leads`) — never `lead(s)`.
+     */
+    public static function pluralize(int $count, string $singular, ?string $plural = null): string
+    {
+        $word = $count === 1 ? $singular : ($plural ?? ($singular . 's'));
+
+        return "{$count} {$word}";
+    }
+
+    /**
+     * Strip robotic parenthetical pluralizations (`lead(s)`), nested parentheses `((...))`,
+     * markdown bolding, and database jargon (`live telemetry`) from any EA message.
+     */
+    public static function sanitizeNaturalCopy(string $text): string
+    {
+        $clean = trim($text);
+        if ($clean === '') {
+            return '';
+        }
+
+        // Strip wrapping quotes if a model wrapped the whole reply in quotes
+        if (
+            (str_starts_with($clean, '"') && str_ends_with($clean, '"'))
+            || (str_starts_with($clean, "'") && str_ends_with($clean, "'"))
+        ) {
+            $clean = trim(substr($clean, 1, -1));
+        }
+
+        // Strip markdown bold/italic asterisks
+        $clean = preg_replace('/\*\*([^*]+)\*\*/', '$1', $clean) ?? $clean;
+
+        // Replace robotic `(s)` pluralizations with clean plural English
+        $clean = preg_replace('/\b([A-Za-z][A-Za-z-]*)\(s\)/', '$1s', $clean) ?? $clean;
+
+        // Eliminate database/jargon phrasing
+        $clean = preg_replace('/\blive\s+CRM\s+telemetry\b/i', 'live CRM data', $clean) ?? $clean;
+        $clean = preg_replace('/\bCRM\s+telemetry\b/i', 'the CRM', $clean) ?? $clean;
+        $clean = preg_replace('/\blive\s+telemetry\b/i', 'the CRM', $clean) ?? $clean;
+
+        // Flatten any nested double parentheses `((...))` or `))` into crisp em-dash clauses
+        $clean = preg_replace('/\(([^()]*)\(([^()]+)\)([^()]*)\)/', '($1— $2$3)', $clean) ?? $clean;
+        $clean = str_replace(['((', '))'], ['(', ')'], $clean);
+
+        // Normalize repeated spaces on each line without collapsing intentional line breaks
+        $lines = preg_split('/\R/', $clean) ?: [$clean];
+        $lines = array_map(
+            static fn (string $line): string => trim((string) preg_replace('/[ \t]{2,}/', ' ', $line)),
+            $lines
+        );
+
+        return trim(implode("\n", $lines));
+    }
+
+    /**
+     * Generate a warm, natural, executive-grade opening message via Gemini (`TIER_ROUTINE`)
+     * grounded strictly in structured live CRM facts — matching how Laleen EA speaks in Live Voice.
+     * Falls back cleanly to the human-written message if Gemini is unconfigured or temporarily unreachable.
+     *
+     * @param  array<string, mixed>  $facts
+     * @return array{text: string, model_used: string, ai_generated: bool}
+     */
+    public function composeNaturalOpeningMessage(
+        User $staffUser,
+        string $contextLabel,
+        array $facts,
+        string $humanFallback,
+        ?Carbon $dueAt = null,
+        bool $targetMet = false
+    ): array {
+        $cleanFallback = self::sanitizeNaturalCopy($humanFallback);
+
+        if (! $this->geminiEa->isConfigured()) {
+            return [
+                'text' => $cleanFallback,
+                'model_used' => 'fallback:human-natural',
+                'ai_generated' => false,
+            ];
+        }
+
+        $firstName = explode(' ', trim((string) $staffUser->name))[0] ?: $staffUser->name;
+        $nowAst = now(OpsAuditService::TIMEZONE);
+        $timeOfDay = $nowAst->hour < 12 ? 'morning' : ($nowAst->hour < 17 ? 'afternoon' : 'evening');
+        $dueLabel = $dueAt
+            ? $dueAt->copy()->timezone(OpsAuditService::TIMEZONE)->format('D, j M · g:i A') . ' AST'
+            : null;
+        $isLargeBacklog = ! empty($facts['large_backlog_triage']);
+        $requireNumberedChecklist = ! empty($facts['require_numbered_checklist']);
+        $bibleVersion = CrmOperationalBible::VERSION;
+
+        $modeRules = $targetMet
+            ? "- TARGET ALREADY MET / QUEUE CLEAR: Acknowledge the win warmly and praise the team by name if relevant. Encourage keeping the momentum going through the rest of the shift and invite {$firstName} to flag if anything slows them down. NEVER demand a corrective push plan, NEVER pressure them, and NEVER assign a hard deadline."
+            : ($isLargeBacklog
+                ? "- LARGE BACKLOG REALISTIC TRIAGE (50+ leads): NEVER demand clearing the entire backlog to 0 in 2 hours. Tell {$firstName} to have the team triage today's newest incoming leads first and commit to a realistic first batch target (use `recommended_batch_target` from LIVE_CRM_FACTS) by {$dueLabel}."
+                : "- ACTIONABLE CHECK-IN: State the exact current gap naturally, name any specific team members or ticket/offer references provided in LIVE_CRM_FACTS, state the exact next step, and include the check-in deadline ({$dueLabel}) naturally.");
+
+        $formatRule = $requireNumberedChecklist
+            ? '- Format: 1 short warm opening sentence followed by a crisp 1-2-3 numbered list covering the exact requested points.'
+            : '- Format: 2 to 3 crisp sentences max in one natural paragraph. NO bullet lists, NO markdown headers, NO bold asterisks (**), NO emojis.';
+
+        $systemPrompt = <<<SYS
+You are Laleen EA, the AI Chief of Staff (COO) for Laleen Beauty Salon & Laleen Rituals, messaging {$staffUser->name} inside Laleen-CRM (CrmOperationalBible v{$bibleVersion}).
+
+VOICE & COPYWRITING STANDARD (Matches Live Voice — Warm, Human, Leila Hormozi COO):
+- Write like a real, trusted human COO sending a direct message to a department lead: warm to people, clear and firm on standards.
+- Plain spoken English only. Write counts and targets as crisp digits (e.g., `27/26`, `3 leads`, `7 days`) rather than spelling numbers out as words.
+- Current Doha time is {$nowAst->format('g:i A')} AST ({$timeOfDay}). Match any greeting to {$timeOfDay} (never say "Good morning" in the afternoon or evening) or simply open with "Hi {$firstName}" / "Great work today, {$firstName}".
+- NEVER use robotic pluralizations like `lead(s)`, `booking(s)`, `complaint(s)`, `offer(s)`, `evaluation(s)`, `member(s)`, or `check(s)` — always use natural singular or plural words.
+- NEVER use nested parentheses `((...))` or cramped parenthetical data dumps.
+- NEVER use database or engineering jargon (`live telemetry`, `CRM telemetry`, `telemetry`, `SLA breach`, `idempotency`). Say "I just checked the CRM" or "looking at today's numbers" naturally.
+- Use ONLY the exact numbers, names, and references given in LIVE_CRM_FACTS — never invent numbers or mention any other department's private data.
+{$modeRules}
+{$formatRule}
+SYS;
+
+        $payload = array_merge([
+            'recipient_name' => $staffUser->name,
+            'recipient_first_name' => $firstName,
+            'context' => $contextLabel,
+            'target_met' => $targetMet,
+            'deadline_ast' => $dueLabel,
+        ], $facts);
+
+        $userPrompt = "LIVE_CRM_FACTS:\n"
+            . json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)
+            . "\n\nWrite Laleen EA's natural opening message to {$firstName} now.";
+
+        $res = $this->geminiEa->generate(
+            tier: GeminiEaService::TIER_ROUTINE,
+            systemPrompt: $systemPrompt,
+            userPrompt: $userPrompt,
+            channel: AiEaLog::CHANNEL_DM,
+            promptSummary: "EA Opening [{$contextLabel}] {$staffUser->name}",
+            expectJson: false,
+            maxOutputTokens: 240
+        );
+
+        if (! empty($res['ok']) && trim((string) ($res['text'] ?? '')) !== '') {
+            $polished = self::sanitizeNaturalCopy((string) $res['text']);
+            if (mb_strlen($polished) >= 20) {
+                return [
+                    'text' => $polished,
+                    'model_used' => (string) ($res['model_used'] ?: 'gemini-routine'),
+                    'ai_generated' => true,
+                ];
+            }
+        }
+
+        return [
+            'text' => $cleanFallback,
+            'model_used' => (string) ($res['model_used'] ?: 'fallback:human-natural'),
+            'ai_generated' => false,
+        ];
+    }
+
+    /**
+     * Compose a crisp, natural Leila Hormozi COO opening directive grounded in real CRM numbers
+     * (backwards-compatible string wrapper over `composeOpeningDirectiveWithMeta()`).
      *
      * @param  array<string, mixed>  $telemetry
      */
@@ -1315,46 +1510,203 @@ class EaManagementChatService
         ?int $relatedTaskId = null,
         ?string $scenarioKey = null
     ): string {
+        $composed = $this->composeOpeningDirectiveWithMeta(
+            $category,
+            $staffUser,
+            $telemetry,
+            $dueAt,
+            $relatedTaskId,
+            $scenarioKey
+        );
+
+        return (string) $composed['body'];
+    }
+
+    /**
+     * Compose a natural Gemini-written (with clean human fallback) opening directive and return
+     * metadata (`target_met`, `clear_due_at`, `model_used`, `ai_generated`).
+     *
+     * @param  array<string, mixed>  $telemetry
+     * @return array{body: string, model_used: string, ai_generated: bool, target_met: bool, clear_due_at: bool}
+     */
+    public function composeOpeningDirectiveWithMeta(
+        string $category,
+        User $staffUser,
+        array $telemetry,
+        Carbon $dueAt,
+        ?int $relatedTaskId = null,
+        ?string $scenarioKey = null
+    ): array {
         $firstName = explode(' ', trim((string) $staffUser->name))[0] ?: $staffUser->name;
         $dueLabel = $dueAt->copy()->timezone(OpsAuditService::TIMEZONE)->format('D, j M · g:i A') . ' AST';
         $metrics = $telemetry['metrics'] ?? [];
         $ops = $telemetry['own_ops_tasks'] ?? [];
 
-        // Dedicated role-specific KPI & Non-KPI Simulator openings grounded in live DB data
+        // 1. Laden: Daily Bookings Target (26/day) — celebrate naturally if already met/exceeded!
         if ($scenarioKey === 'laden_daily_bookings') {
             $co = $metrics['coordinator'] ?? [];
             $todayBk = (int) ($co['today_team_bookings'] ?? 0);
             $targetBk = (int) ($co['team_daily_booking_target'] ?? StaffKpiScorecardService::LADEN_DAILY_BOOKING_QUOTA);
             $gapBk = max(0, $targetBk - $todayBk);
-            $teamNames = (string) ($co['chat_team_names'] ?? 'Areeba & Zoya');
+            $teamNames = (string) ($co['chat_team_names'] ?? 'Areeba and Zoya');
+            $targetMet = $todayBk >= $targetBk;
 
-            return "Hi {$firstName} — live booking pulse check for your chat team ({$teamNames}): we're at {$todayBk}/{$targetBk} bookings today ({$gapBk} remaining to hit daily target). Share your conversion push plan for the remaining shift block by {$dueLabel}.";
+            if ($targetMet) {
+                $fallback = "Great work today, {$firstName} — {$teamNames} already hit {$todayBk}/{$targetBk} bookings. Keep the momentum going through the evening shift and let me know if anything slows them down.";
+                $gen = $this->composeNaturalOpeningMessage(
+                    staffUser: $staffUser,
+                    contextLabel: 'laden_daily_bookings_met',
+                    facts: [
+                        'metric' => 'Chat Team Daily Bookings Target',
+                        'chat_team' => $teamNames,
+                        'bookings_today' => $todayBk,
+                        'daily_target' => $targetBk,
+                        'exceeded_by' => max(0, $todayBk - $targetBk),
+                    ],
+                    humanFallback: $fallback,
+                    dueAt: null,
+                    targetMet: true
+                );
+
+                return [
+                    'body' => $gen['text'],
+                    'model_used' => $gen['model_used'],
+                    'ai_generated' => $gen['ai_generated'],
+                    'target_met' => true,
+                    'clear_due_at' => true,
+                ];
+            }
+
+            $remainingPhrase = self::pluralize($gapBk, 'more booking');
+            $fallback = "Hi {$firstName} — checking in on today's bookings for {$teamNames}: the team is at {$todayBk}/{$targetBk} so far, leaving {$remainingPhrase} to hit target. Share your conversion focus for the next shift block by {$dueLabel}.";
+            $gen = $this->composeNaturalOpeningMessage(
+                staffUser: $staffUser,
+                contextLabel: 'laden_daily_bookings',
+                facts: [
+                    'metric' => 'Chat Team Daily Bookings Target',
+                    'chat_team' => $teamNames,
+                    'bookings_today' => $todayBk,
+                    'daily_target' => $targetBk,
+                    'remaining_to_target' => $gapBk,
+                ],
+                humanFallback: $fallback,
+                dueAt: $dueAt,
+                targetMet: false
+            );
+
+            return [
+                'body' => $gen['text'],
+                'model_used' => $gen['model_used'],
+                'ai_generated' => $gen['ai_generated'],
+                'target_met' => false,
+                'clear_due_at' => false,
+            ];
         }
 
+        // 2. Laden: Agent Chat QA (>= 85%)
         if ($scenarioKey === 'laden_agent_chat_qa') {
             $co = $metrics['coordinator'] ?? [];
             $qaCount = (int) ($co['agent_chat_qa_count'] ?? 0);
             $qaAvg = $co['agent_chat_qa_avg_pct'] ?? null;
-            $qaSummary = $qaCount > 0 && $qaAvg !== null
-                ? "{$qaAvg}% average across {$qaCount} MTD evaluation(s) (target ≥ 85%)"
-                : '0 chat QA evaluations logged MTD (target ≥ 85%)';
+            $targetMet = $qaCount > 0 && $qaAvg !== null && (float) $qaAvg >= 85.0;
+            $evalPhrase = self::pluralize($qaCount, 'evaluation');
 
-            return "Hi {$firstName} — quick Agent Chat QA check for Areeba & Zoya: I just checked the CRM and we're at {$qaSummary}. Share the #1 script or response-speed gap you're coaching this week by {$dueLabel}.";
+            if ($targetMet) {
+                $fallback = "Nice work on chat quality this month, {$firstName} — Areeba and Zoya are averaging {$qaAvg}% across {$evalPhrase}, comfortably above our 85% bar. Keep those spot checks steady and flag me if any script habit starts slipping.";
+                $gen = $this->composeNaturalOpeningMessage(
+                    staffUser: $staffUser,
+                    contextLabel: 'laden_agent_chat_qa_met',
+                    facts: [
+                        'metric' => 'Agent Chat QA',
+                        'chat_team' => 'Areeba and Zoya',
+                        'average_pct' => $qaAvg,
+                        'evaluations_logged_mtd' => $qaCount,
+                        'target_pct' => 85,
+                    ],
+                    humanFallback: $fallback,
+                    dueAt: null,
+                    targetMet: true
+                );
+
+                return [
+                    'body' => $gen['text'],
+                    'model_used' => $gen['model_used'],
+                    'ai_generated' => $gen['ai_generated'],
+                    'target_met' => true,
+                    'clear_due_at' => true,
+                ];
+            }
+
+            $qaSummary = $qaCount > 0 && $qaAvg !== null
+                ? "{$qaAvg}% average across {$evalPhrase} this month, below our 85% target"
+                : '0 chat QA evaluations logged so far this month against our 85% standard';
+            $fallback = "Hi {$firstName} — I just checked Agent Chat QA for Areeba and Zoya, and we're at {$qaSummary}. Let me know by {$dueLabel} what your top coaching fix is this week and when the next QA reviews go in.";
+            $gen = $this->composeNaturalOpeningMessage(
+                staffUser: $staffUser,
+                contextLabel: 'laden_agent_chat_qa',
+                facts: [
+                    'metric' => 'Agent Chat QA',
+                    'chat_team' => 'Areeba and Zoya',
+                    'average_pct' => $qaAvg,
+                    'evaluations_logged_mtd' => $qaCount,
+                    'target_pct' => 85,
+                ],
+                humanFallback: $fallback,
+                dueAt: $dueAt,
+                targetMet: false
+            );
+
+            return [
+                'body' => $gen['text'],
+                'model_used' => $gen['model_used'],
+                'ai_generated' => $gen['ai_generated'],
+                'target_met' => false,
+                'clear_due_at' => false,
+            ];
         }
 
+        // 3. Laden: Google Reviews Check-In
         if ($scenarioKey === 'laden_google_reviews') {
             $managers = $this->rosterService->activeBranchManagers();
             $oaMgr = $managers['old_airport'] ?: 'Ahana';
             $wkMgr = $managers['al_wakrah'] ?: 'Rhea';
 
-            return implode("\n", [
-                "Hi {$firstName} — scheduled Google Business Profile Reviews check-in for Old Airport & Al Wakrah. Please reply by {$dueLabel} with:",
-                '1. Confirmation that 100% of new Google reviews from the last 48 hours are replied to.',
-                '2. Exact count of reviews replied to across both branches.',
-                "3. Confirmation that any 1–3 star reviews were logged in Complaints for {$oaMgr} or {$wkMgr} (or confirm 0 negative reviews).",
+            $fallback = implode("\n", [
+                "Hi {$firstName} — checking in on Google Reviews for Old Airport and Al Wakrah. Please reply here by {$dueLabel} with:",
+                '1. Confirmation that every new Google review from the last 48 hours has a reply.',
+                '2. How many reviews you replied to across both branches.',
+                "3. Confirmation that any 1 to 3 star reviews are logged in Complaints for {$oaMgr} or {$wkMgr}, or confirm zero negative reviews.",
             ]);
+            $gen = $this->composeNaturalOpeningMessage(
+                staffUser: $staffUser,
+                contextLabel: 'laden_google_reviews',
+                facts: [
+                    'duty' => 'Google Business Profile Reviews Check-In',
+                    'branches' => 'Old Airport and Al Wakrah',
+                    'branch_managers' => "{$oaMgr} (Old Airport) and {$wkMgr} (Al Wakrah)",
+                    'reply_sla' => '48 hours',
+                    'require_numbered_checklist' => true,
+                    'checklist_items' => [
+                        'Confirm 100% of new Google reviews from the last 48 hours are replied to',
+                        'Share exact count replied to across both branches',
+                        "Confirm any 1-3 star reviews were logged in Complaints for {$oaMgr} or {$wkMgr} (or confirm 0 negative reviews)",
+                    ],
+                ],
+                humanFallback: $fallback,
+                dueAt: $dueAt,
+                targetMet: false
+            );
+
+            return [
+                'body' => $gen['text'],
+                'model_used' => $gen['model_used'],
+                'ai_generated' => $gen['ai_generated'],
+                'target_met' => false,
+                'clear_due_at' => false,
+            ];
         }
 
+        // 4. Laden: Hiring & Recruitment Check-In
         if ($scenarioKey === 'laden_hiring_recruitment') {
             $activeHiring = Schema::hasTable('ea_executive_memories')
                 ? EaExecutiveMemory::query()
@@ -1365,11 +1717,33 @@ class EaManagementChatService
                     ->get(['subject', 'content', 'category'])
                     ->first(fn (EaExecutiveMemory $m) => preg_match('/\b(hiring|hire|recruit|recruitment|interview|candidate|shortlist|vacancy|job post)\b/i', strtolower($m->subject . ' ' . $m->content . ' ' . $m->category)) === 1)
                 : null;
-            $context = $activeHiring ? " (referencing active role: {$activeHiring->subject})" : '';
+            $roleRef = $activeHiring ? " for {$activeHiring->subject}" : '';
 
-            return "Hi {$firstName} — quick Hiring & Recruitment pipeline check{$context}. Reply by {$dueLabel} with: (1) active job post status, (2) CVs filtered & shortlisted count, and (3) interviews or trial runs scheduled with Afnan or Sundus.";
+            $fallback = "Hi {$firstName} — quick check-in on our hiring pipeline{$roleRef}. By {$dueLabel}, let me know where the job posts stand, how many strong CVs you've shortlisted, and what interviews or trials are booked with Afnan or Sundus.";
+            $gen = $this->composeNaturalOpeningMessage(
+                staffUser: $staffUser,
+                contextLabel: 'laden_hiring_recruitment',
+                facts: [
+                    'duty' => 'Hiring & Recruitment Pipeline',
+                    'active_role' => $activeHiring?->subject,
+                    'owners_for_interviews' => 'Afnan or Sundus',
+                    'update_needed' => 'Job post status, CVs filtered & shortlisted count, and interviews or trial runs scheduled',
+                ],
+                humanFallback: $fallback,
+                dueAt: $dueAt,
+                targetMet: false
+            );
+
+            return [
+                'body' => $gen['text'],
+                'model_used' => $gen['model_used'],
+                'ai_generated' => $gen['ai_generated'],
+                'target_met' => false,
+                'clear_due_at' => false,
+            ];
         }
 
+        // 5. Ayan: Paid Ads / ROAS Performance
         if ($scenarioKey === 'ayan_paid_ads_roas') {
             $a = $metrics['paid_ads'] ?? [];
             $mtdLeads = (int) ($a['mtd_ad_leads'] ?? 0);
@@ -1378,36 +1752,183 @@ class EaManagementChatService
             $targetConv = (float) ($a['ad_conversion_target_pct'] ?? StaffKpiScorecardService::AYAN_AD_CONVERSION_TARGET_PCT);
             $oaRev = number_format((float) ($a['old_airport_ad_revenue_qar'] ?? 0), 0);
             $wkRev = number_format((float) ($a['al_wakrah_ad_revenue_qar'] ?? 0), 0);
+            $targetMet = $mtdLeads > 0 && $convPct >= $targetConv;
 
-            return "Hi {$firstName} — live Paid Ads & ROAS check: MTD attribution shows {$mtdBooked}/{$mtdLeads} booked ad leads ({$convPct}% vs {$targetConv}% target) with {$oaRev} QAR at Old Airport and {$wkRev} QAR at Al Wakrah. Share your top creative/targeting adjustment for this week by {$dueLabel}.";
+            if ($targetMet) {
+                $fallback = "Strong ad performance this month, {$firstName} — we've converted {$mtdBooked} of {$mtdLeads} ad leads at {$convPct}% (above our {$targetConv}% target), bringing in {$oaRev} QAR at Old Airport and {$wkRev} QAR at Al Wakrah. Keep scaling what's working and let me know if any ad set starts fatiguing.";
+                $gen = $this->composeNaturalOpeningMessage(
+                    staffUser: $staffUser,
+                    contextLabel: 'ayan_paid_ads_roas_met',
+                    facts: [
+                        'metric' => 'Paid Ads Conversion & Revenue',
+                        'mtd_booked_ad_leads' => $mtdBooked,
+                        'mtd_total_ad_leads' => $mtdLeads,
+                        'conversion_pct' => $convPct,
+                        'target_conversion_pct' => $targetConv,
+                        'old_airport_ad_revenue_qar' => $oaRev,
+                        'al_wakrah_ad_revenue_qar' => $wkRev,
+                    ],
+                    humanFallback: $fallback,
+                    dueAt: null,
+                    targetMet: true
+                );
+
+                return [
+                    'body' => $gen['text'],
+                    'model_used' => $gen['model_used'],
+                    'ai_generated' => $gen['ai_generated'],
+                    'target_met' => true,
+                    'clear_due_at' => true,
+                ];
+            }
+
+            $fallback = "Hi {$firstName} — checking Paid Ads performance month-to-date: we're at {$mtdBooked} booked out of {$mtdLeads} ad leads ({$convPct}% vs our {$targetConv}% target), with {$oaRev} QAR at Old Airport and {$wkRev} QAR at Al Wakrah. Share your top creative or targeting adjustment for this week by {$dueLabel}.";
+            $gen = $this->composeNaturalOpeningMessage(
+                staffUser: $staffUser,
+                contextLabel: 'ayan_paid_ads_roas',
+                facts: [
+                    'metric' => 'Paid Ads Conversion & Revenue',
+                    'mtd_booked_ad_leads' => $mtdBooked,
+                    'mtd_total_ad_leads' => $mtdLeads,
+                    'conversion_pct' => $convPct,
+                    'target_conversion_pct' => $targetConv,
+                    'old_airport_ad_revenue_qar' => $oaRev,
+                    'al_wakrah_ad_revenue_qar' => $wkRev,
+                ],
+                humanFallback: $fallback,
+                dueAt: $dueAt,
+                targetMet: false
+            );
+
+            return [
+                'body' => $gen['text'],
+                'model_used' => $gen['model_used'],
+                'ai_generated' => $gen['ai_generated'],
+                'target_met' => false,
+                'clear_due_at' => false,
+            ];
         }
 
+        // 6. Ayan: Offer Ad Readiness & Monthly Research
         if ($scenarioKey === 'ayan_offer_ad_readiness') {
-            $unreadyAds = Schema::hasTable('monthly_offers')
+            $unreadyAdsList = Schema::hasTable('monthly_offers')
                 ? MonthlyOffer::query()
                     ->where('is_active', true)
                     ->whereIn('ad_creative_status', [MonthlyOffer::AD_CREATIVE_TO_BUILD, MonthlyOffer::AD_CREATIVE_FIX_NEEDED])
                     ->pluck('title')
                     ->take(4)
-                    ->implode(', ')
-                : '';
+                    ->all()
+                : [];
+            $unreadyAds = implode(', ', $unreadyAdsList);
+            $allReady = empty($unreadyAdsList);
 
-            $detail = $unreadyAds !== ''
-                ? "I just checked Monthly Offers and these active offers still need ad creatives finalized: {$unreadyAds}."
-                : 'I just checked Monthly Offers and active ad creatives currently look clear.';
+            if ($allReady) {
+                $fallback = "Hi {$firstName} — I just checked Monthly Offers and all active offer ad creatives are marked ready. Keep tracking clean on live campaigns and share your next winning-ad research angle whenever it's ready.";
+                $gen = $this->composeNaturalOpeningMessage(
+                    staffUser: $staffUser,
+                    contextLabel: 'ayan_offer_ad_readiness_clear',
+                    facts: [
+                        'duty' => 'Offer Ad Readiness & Monthly Research',
+                        'unready_offers_count' => 0,
+                        'status' => 'All active offer ad creatives are ready',
+                    ],
+                    humanFallback: $fallback,
+                    dueAt: null,
+                    targetMet: true
+                );
 
-            return "Hi {$firstName} — quick Offer Ad Readiness & Monthly Research check. {$detail} Confirm pre-launch tracking status and your next winning-ad angle by {$dueLabel}.";
+                return [
+                    'body' => $gen['text'],
+                    'model_used' => $gen['model_used'],
+                    'ai_generated' => $gen['ai_generated'],
+                    'target_met' => true,
+                    'clear_due_at' => true,
+                ];
+            }
+
+            $fallback = "Hi {$firstName} — I just checked Monthly Offers and these active offers still need ad creatives finalized: {$unreadyAds}. Confirm pre-launch tracking status and your creative delivery plan by {$dueLabel}.";
+            $gen = $this->composeNaturalOpeningMessage(
+                staffUser: $staffUser,
+                contextLabel: 'ayan_offer_ad_readiness',
+                facts: [
+                    'duty' => 'Offer Ad Readiness & Monthly Research',
+                    'unready_offers_count' => count($unreadyAdsList),
+                    'unready_offers' => $unreadyAdsList,
+                ],
+                humanFallback: $fallback,
+                dueAt: $dueAt,
+                targetMet: false
+            );
+
+            return [
+                'body' => $gen['text'],
+                'model_used' => $gen['model_used'],
+                'ai_generated' => $gen['ai_generated'],
+                'target_met' => false,
+                'clear_due_at' => false,
+            ];
         }
 
+        // 7. Shaukat: Legal Tasks SLA
         if ($scenarioKey === 'shaukat_legal_sla') {
             $lg = $metrics['legal'] ?? [];
             $openL = (int) ($lg['open_tasks'] ?? 0);
             $overdueL = (int) ($lg['overdue_tasks'] ?? 0);
             $undatedL = (int) ($lg['pending_without_deadline_count'] ?? 0);
+            $targetMet = $overdueL === 0 && $undatedL === 0;
 
-            return "Hi {$firstName} — live Legal Tasks SLA check: I just checked the CRM and we have {$openL} open legal task(s) ({$overdueL} overdue, {$undatedL} missing a deadline). Please assign realistic deadlines to every undated task and confirm next actions on overdue items by {$dueLabel}.";
+            if ($targetMet) {
+                $openPhrase = self::pluralize($openL, 'open legal task');
+                $fallback = "Everything looks well organized on Legal right now, {$firstName} — {$openPhrase} on the board with zero overdue and zero missing deadlines. Keep me posted if anything needs Afnan's sign-off.";
+                $gen = $this->composeNaturalOpeningMessage(
+                    staffUser: $staffUser,
+                    contextLabel: 'shaukat_legal_sla_clear',
+                    facts: [
+                        'metric' => 'Legal Tasks SLA',
+                        'open_tasks' => $openL,
+                        'overdue_tasks' => 0,
+                        'undated_tasks' => 0,
+                    ],
+                    humanFallback: $fallback,
+                    dueAt: null,
+                    targetMet: true
+                );
+
+                return [
+                    'body' => $gen['text'],
+                    'model_used' => $gen['model_used'],
+                    'ai_generated' => $gen['ai_generated'],
+                    'target_met' => true,
+                    'clear_due_at' => true,
+                ];
+            }
+
+            $openPhrase = self::pluralize($openL, 'open legal task');
+            $fallback = "Hi {$firstName} — I just checked Legal Tasks and we have {$openPhrase} right now, including {$overdueL} overdue and {$undatedL} without a deadline. Please put realistic dates on every undated task and confirm next steps on the overdue items by {$dueLabel}.";
+            $gen = $this->composeNaturalOpeningMessage(
+                staffUser: $staffUser,
+                contextLabel: 'shaukat_legal_sla',
+                facts: [
+                    'metric' => 'Legal Tasks SLA',
+                    'open_tasks' => $openL,
+                    'overdue_tasks' => $overdueL,
+                    'undated_tasks' => $undatedL,
+                ],
+                humanFallback: $fallback,
+                dueAt: $dueAt,
+                targetMet: false
+            );
+
+            return [
+                'body' => $gen['text'],
+                'model_used' => $gen['model_used'],
+                'ai_generated' => $gen['ai_generated'],
+                'target_met' => false,
+                'clear_due_at' => false,
+            ];
         }
 
+        // 8. Branch POS Checkout Audit
         if ($category === EaManagementThread::CATEGORY_POS_AUDIT) {
             $b = $metrics['branch_ops'] ?? [];
             $bLabel = (string) ($b['branch_label'] ?? $telemetry['branch_label'] ?? 'your branch');
@@ -1415,53 +1936,262 @@ class EaManagementChatService
             $bookedQar = number_format((float) ($b['today_booked_qar'] ?? 0), 0);
             $paid = (int) ($b['today_paid_count'] ?? 0);
             $unpaid = (int) ($b['today_unpaid_count'] ?? 0);
+            $targetMet = $bk > 0 && $unpaid === 0;
 
-            return "Hi {$firstName} — quick POS checkout check for {$bLabel}. Live CRM shows {$bk} active booking(s) today ({$bookedQar} QAR booked) with {$paid} paid checkout(s) logged and {$unpaid} still unpaid. Please reconcile every completed checkout in POS by {$dueLabel} and reply here once POS is updated so I can verify it live.";
+            if ($targetMet) {
+                $paidPhrase = self::pluralize($paid, 'paid checkout');
+                $fallback = "Clean POS discipline at {$bLabel} today, {$firstName} — all {$paidPhrase} ({$bookedQar} QAR) are logged with zero unpaid gaps. Keep the desk tight through Blind EOD Close tonight.";
+                $gen = $this->composeNaturalOpeningMessage(
+                    staffUser: $staffUser,
+                    contextLabel: 'branch_pos_audit_clear',
+                    facts: [
+                        'metric' => 'Branch POS Checkout Discipline',
+                        'branch' => $bLabel,
+                        'bookings_today' => $bk,
+                        'booked_qar' => $bookedQar,
+                        'paid_checkouts' => $paid,
+                        'unpaid_checkouts' => 0,
+                    ],
+                    humanFallback: $fallback,
+                    dueAt: null,
+                    targetMet: true
+                );
+
+                return [
+                    'body' => $gen['text'],
+                    'model_used' => $gen['model_used'],
+                    'ai_generated' => $gen['ai_generated'],
+                    'target_met' => true,
+                    'clear_due_at' => true,
+                ];
+            }
+
+            $bkPhrase = self::pluralize($bk, 'active booking');
+            $paidPhrase = self::pluralize($paid, 'paid checkout');
+            $fallback = "Hi {$firstName} — quick POS check for {$bLabel}. I'm seeing {$bkPhrase} today totaling {$bookedQar} QAR, with {$paidPhrase} logged and {$unpaid} still unpaid. Please reconcile every completed checkout in POS by {$dueLabel} and reply here once it's updated.";
+            $gen = $this->composeNaturalOpeningMessage(
+                staffUser: $staffUser,
+                contextLabel: 'branch_pos_audit',
+                facts: [
+                    'metric' => 'Branch POS Checkout Discipline',
+                    'branch' => $bLabel,
+                    'bookings_today' => $bk,
+                    'booked_qar' => $bookedQar,
+                    'paid_checkouts' => $paid,
+                    'unpaid_checkouts' => $unpaid,
+                ],
+                humanFallback: $fallback,
+                dueAt: $dueAt,
+                targetMet: false
+            );
+
+            return [
+                'body' => $gen['text'],
+                'model_used' => $gen['model_used'],
+                'ai_generated' => $gen['ai_generated'],
+                'target_met' => false,
+                'clear_due_at' => false,
+            ];
         }
 
+        // 9. Lead Backlog
         if ($category === EaManagementThread::CATEGORY_LEAD_BACKLOG) {
             $roles = $staffUser->allRoles();
             if (in_array('sales_coordinator', $roles, true) && ! in_array('agent', $roles, true)) {
                 $queue = app(EaAutonomousFollowUpService::class)->inspectChatTeamLeadQueue();
                 $total = (int) $queue['total_breaching'];
+                $teamNames = (string) ($queue['team_names'] ?? 'Areeba and Zoya');
 
-                if ($total > 0) {
-                    return "{$firstName} — flagging your chat team's live lead queue: {$queue['breakdown_text']}. Please get them cleared to 0 by {$dueLabel} and reply here once done so I can verify live in CRM.";
+                if ($total === 0) {
+                    $fallback = "Clean lead queue right now, {$firstName} — {$teamNames} have zero overdue or unassigned leads from the last 7 days. Keep response times sharp through the rest of the shift and flag me if volume spikes.";
+                    $gen = $this->composeNaturalOpeningMessage(
+                        staffUser: $staffUser,
+                        contextLabel: 'chat_team_lead_backlog_clear',
+                        facts: [
+                            'metric' => 'Chat Team Active Lead Queue (Last 7 Days)',
+                            'chat_team' => $teamNames,
+                            'active_leads_waiting' => 0,
+                            'window_days' => EaAutonomousFollowUpService::ACTIVE_LEAD_WINDOW_DAYS,
+                        ],
+                        humanFallback: $fallback,
+                        dueAt: null,
+                        targetMet: true
+                    );
+
+                    return [
+                        'body' => $gen['text'],
+                        'model_used' => $gen['model_used'],
+                        'ai_generated' => $gen['ai_generated'],
+                        'target_met' => true,
+                        'clear_due_at' => true,
+                    ];
                 }
 
-                return "{$firstName} — quick lead queue check across {$queue['team_names']}: I just checked the CRM and there are 0 overdue or unassigned leads waiting right now. Confirm your team's focus for the next shift block by {$dueLabel}.";
+                $isLarge = ! empty($queue['is_large_backlog']);
+                $batchTarget = (int) ($queue['recommended_batch_target'] ?? 25);
+                $fallback = $isLarge
+                    ? "Hi {$firstName} — looking at the last 7 days, your chat team has {$total} active leads waiting: {$queue['breakdown_text']}. Don't try to zero out the whole stack at once — have {$teamNames} triage today's newest leads first and aim for a realistic batch of {$batchTarget} leads by {$dueLabel}."
+                    : "Hi {$firstName} — flagging your chat team's active lead queue from the last 7 days: {$queue['breakdown_text']}. Please have {$teamNames} follow up and clear these by {$dueLabel}, and reply here once updated so I can verify in the CRM.";
+
+                $gen = $this->composeNaturalOpeningMessage(
+                    staffUser: $staffUser,
+                    contextLabel: 'chat_team_lead_backlog',
+                    facts: [
+                        'metric' => 'Chat Team Active Lead Queue (Last 7 Days)',
+                        'chat_team' => $teamNames,
+                        'window_days' => EaAutonomousFollowUpService::ACTIVE_LEAD_WINDOW_DAYS,
+                        'active_leads_waiting' => $total,
+                        'today_new_waiting' => (int) ($queue['today_new_breaching'] ?? 0),
+                        'breakdown' => (string) $queue['breakdown_text'],
+                        'large_backlog_triage' => $isLarge,
+                        'recommended_batch_target' => $batchTarget,
+                    ],
+                    humanFallback: $fallback,
+                    dueAt: $dueAt,
+                    targetMet: false
+                );
+
+                return [
+                    'body' => $gen['text'],
+                    'model_used' => $gen['model_used'],
+                    'ai_generated' => $gen['ai_generated'],
+                    'target_met' => false,
+                    'clear_due_at' => false,
+                ];
             }
 
             $c = $metrics['chat_agent'] ?? [];
             $overdue = (int) ($c['overdue_leads_assigned'] ?? 0);
             $dueToday = (int) ($c['due_today_leads'] ?? 0);
             $unassigned = (int) ($c['unassigned_queue_waiting'] ?? 0);
+            $overduePhrase = self::pluralize($overdue, 'overdue follow-up');
+            $fallback = "Hi {$firstName} — checking in on your lead queue: you have {$overduePhrase} and {$dueToday} due today, plus {$unassigned} unassigned waiting. Please clear your overdue follow-ups by {$dueLabel} and reply here once updated or if anything is blocking you.";
+            $gen = $this->composeNaturalOpeningMessage(
+                staffUser: $staffUser,
+                contextLabel: 'agent_lead_backlog',
+                facts: [
+                    'metric' => 'Assigned Lead Queue',
+                    'overdue_followups' => $overdue,
+                    'due_today' => $dueToday,
+                    'unassigned_waiting' => $unassigned,
+                ],
+                humanFallback: $fallback,
+                dueAt: $dueAt,
+                targetMet: false
+            );
 
-            return "Hi {$firstName} — flagging your live lead queue. You currently have {$overdue} overdue follow-up(s) and {$dueToday} due today (plus {$unassigned} waiting unassigned). Clear all overdue follow-ups down to 0 by {$dueLabel}—reply here with any real blocker or once they're cleared so I can verify live in CRM.";
+            return [
+                'body' => $gen['text'],
+                'model_used' => $gen['model_used'],
+                'ai_generated' => $gen['ai_generated'],
+                'target_met' => false,
+                'clear_due_at' => false,
+            ];
         }
 
+        // 10. Ops Task / Open EA Deliverables
         if ($category === EaManagementThread::CATEGORY_OPS_TASK) {
             $overdueInbox = (int) ($ops['overdue_count'] ?? 0);
+            $fallback = "Hi {$firstName} — checking in on your open EA Inbox deliverables, with {$overdueInbox} currently overdue. Share the exact blocker and close time for each item by {$dueLabel} so we get the board back to zero overdue.";
+            $gen = $this->composeNaturalOpeningMessage(
+                staffUser: $staffUser,
+                contextLabel: 'ops_deliverables_checkin',
+                facts: [
+                    'metric' => 'Open EA Inbox Deliverables',
+                    'open_count' => (int) ($ops['open_count'] ?? 0),
+                    'overdue_count' => $overdueInbox,
+                ],
+                humanFallback: $fallback,
+                dueAt: $dueAt,
+                targetMet: false
+            );
 
-            return "Hi {$firstName} — flagging your open EA Inbox deliverables ({$overdueInbox} overdue). Give me the exact blocker and close time for each item by {$dueLabel} so we get back to 0 overdue.";
+            return [
+                'body' => $gen['text'],
+                'model_used' => $gen['model_used'],
+                'ai_generated' => $gen['ai_generated'],
+                'target_met' => false,
+                'clear_due_at' => false,
+            ];
         }
 
+        // 11. Weekly KPI Accountability Review
         if ($category === EaManagementThread::CATEGORY_KPI_REVIEW) {
             $roleSummary = implode(' + ', (array) ($telemetry['role_labels'] ?? []));
             $snapshotLine = $this->summarizeRoleMetricsOneLine($telemetry);
+            $fallback = "Hi {$firstName} — checking in on your {$roleSummary} KPIs. Here's where things stand right now: {$snapshotLine}. Let me know your #1 bottleneck and the exact fix you're running by {$dueLabel}.";
+            $gen = $this->composeNaturalOpeningMessage(
+                staffUser: $staffUser,
+                contextLabel: 'weekly_kpi_review',
+                facts: [
+                    'metric' => 'Weekly KPI Accountability Review',
+                    'role' => $roleSummary,
+                    'live_snapshot' => $snapshotLine,
+                ],
+                humanFallback: $fallback,
+                dueAt: $dueAt,
+                targetMet: false
+            );
 
-            return "Hi {$firstName} — weekly KPI accountability check for your {$roleSummary} scorecard. Live numbers right now: {$snapshotLine}. Share your #1 bottleneck holding back your target and the exact fix you're running by {$dueLabel}.";
+            return [
+                'body' => $gen['text'],
+                'model_used' => $gen['model_used'],
+                'ai_generated' => $gen['ai_generated'],
+                'target_met' => false,
+                'clear_due_at' => false,
+            ];
         }
 
+        // 12. Staff Blocker Check-In
         if ($category === EaManagementThread::CATEGORY_BLOCKER) {
-            return "Hi {$firstName} — I've opened a blocker check-in for you. State the exact task/metric that's blocked, what you've already tried, and what specific decision or fix is needed to unblock it by {$dueLabel}.";
+            $fallback = "Hi {$firstName} — I've opened a blocker thread for you. Tell me the exact task or metric that's stuck, what you've tried so far, and what decision or support you need to unblock it by {$dueLabel}.";
+            $gen = $this->composeNaturalOpeningMessage(
+                staffUser: $staffUser,
+                contextLabel: 'staff_blocker_checkin',
+                facts: [
+                    'context' => 'Staff Blocker Check-In',
+                    'needed_from_staff' => 'Exact blocked task or metric, what they already tried, and the specific fix or decision needed',
+                ],
+                humanFallback: $fallback,
+                dueAt: $dueAt,
+                targetMet: false
+            );
+
+            return [
+                'body' => $gen['text'],
+                'model_used' => $gen['model_used'],
+                'ai_generated' => $gen['ai_generated'],
+                'target_met' => false,
+                'clear_due_at' => false,
+            ];
         }
 
-        // Default: Morning Shift Brief
+        // 13. Default: Morning Shift Brief
         $snapshotLine = $this->summarizeRoleMetricsOneLine($telemetry);
         $openOps = (int) ($ops['open_count'] ?? 0);
+        $openOpsNote = $openOps > 0 ? ' You also have ' . self::pluralize($openOps, 'open EA Inbox item') . '.' : '';
+        $fallback = "Good morning {$firstName} — here's your live shift snapshot: {$snapshotLine}.{$openOpsNote} Confirm your top priority for today and flag any blockers by {$dueLabel}.";
+        $gen = $this->composeNaturalOpeningMessage(
+            staffUser: $staffUser,
+            contextLabel: 'morning_shift_brief',
+            facts: [
+                'context' => 'Morning Shift Brief',
+                'live_snapshot' => $snapshotLine,
+                'open_ea_inbox_items' => $openOps,
+                'role_metrics' => $metrics,
+            ],
+            humanFallback: $fallback,
+            dueAt: $dueAt,
+            targetMet: false
+        );
 
-        return "Good morning {$firstName} — here's your live shift brief: {$snapshotLine} (Open EA Inbox Items: {$openOps}). Confirm your top priority for today and flag any blockers by {$dueLabel}.";
+        return [
+            'body' => $gen['text'],
+            'model_used' => $gen['model_used'],
+            'ai_generated' => $gen['ai_generated'],
+            'target_met' => false,
+            'clear_due_at' => false,
+        ];
     }
 
     /**
@@ -1610,7 +2340,7 @@ SYS;
 
         return match ($guardrailMode) {
             'anti_chatbot_redirect' => "Hi {$firstName} — I'm strictly your operations lead here, not a general chat assistant, and I only work inside your own role scope. Let's stay focused on \"{$thread->title}\" — ping me with your update or blocker before {$dueLabel}.",
-            'db_verification_failed' => "Thanks for the update, {$firstName} — {$verification['detail']} Please finish clearing the remaining item(s) in the CRM and reply once it hits 0 so I can close this out before {$dueLabel}.",
+            'db_verification_failed' => "Thanks for the update, {$firstName} — {$verification['detail']} Please finish clearing the remaining items in the CRM and reply once it hits 0 so I can close this out before {$dueLabel}.",
             'verified_resolved' => "Verified live in the CRM, {$firstName} — {$verification['detail']} Strong execution; I've marked this thread resolved.",
             'vague_excuse_pushback' => "I appreciate the effort, {$firstName}, but let's avoid keeping this open-ended. What is the exact blocker right now—missing SOP, tool issue, or capacity—and what exact time before {$dueLabel} will it be closed?",
             'owner_blocker_escalation' => "Got it, {$firstName} — since this needs Afnan's direct sign-off, I've escalated this thread to Afnan with the full context so we clear the bottleneck fast. Keep executing everything else on your shift while Afnan reviews.",
@@ -1677,8 +2407,8 @@ SYS;
             $teamNames = (string) ($co['chat_team_names'] ?? 'Areeba & Zoya');
             $breaching = (int) ($co['chat_team_leads_breaching'] ?? 0);
             $leadsPart = $breaching > 0
-                ? "{$breaching} overdue/unassigned ({$co['chat_team_leads_breakdown']})"
-                : '0 overdue/unassigned';
+                ? self::pluralize($breaching, 'active lead') . " waiting: {$co['chat_team_leads_breakdown']}"
+                : '0 overdue or unassigned';
             $qaCount = (int) ($co['agent_chat_qa_count'] ?? 0);
             $qaAvg = $co['agent_chat_qa_avg_pct'] ?? null;
             $qaPart = $qaCount > 0 && $qaAvg !== null
