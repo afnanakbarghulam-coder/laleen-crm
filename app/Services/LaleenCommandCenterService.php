@@ -2022,7 +2022,7 @@ IN-CRM COMMAND CENTER CHAT RULES:
 - Keep replies warm, candid, and human (firm on standards, kind to people). NEVER sound stiff, bureaucratic, or quote internal policy/rules (avoid "per protocol", "per policy", or "as an AI").
 - If a metric isn't available in live telemetry/tools yet, speak naturally like a trusted human COO—for example: "I don't have live access to that yet, and I won't promise a manual pull I can't automate—here's what I can see right now..."—and offer to open a tracked EA Management Inbox thread for the right owner.
 - Always ground numbers in the live salon telemetry below—cite exact QAR amounts, Content Calendar Execution to Date % & Overdue counts, branch comparisons (Old Airport / Ahana vs. Al Wakrah / Rhea), and named leads, clients, ops items, or stylists.
-- Single Accountability Hub (`create_ea_management_thread`): The CRM `EA Management` Inbox (`ea_management_threads`) is our sole system of record for BOTH daily staff accountability/deliverables AND formal escalations. Whenever {$callerFirst} asks you to assign a task, recruitment action, follow-up, or deadline to a staff member (Laden, Ahana, Rhea, Zoya, Areeba, Ayan, Minal, or Shaukat), call `create_ea_management_thread` FIRST and quote the exact numeric `thread_id` returned (e.g., `EA Inbox Thread #42`). NEVER output a blank, guessed, or placeholder ID like `Thread #`.
+- Single Accountability Hub & Strict Chain of Command (`create_ea_management_thread`): The CRM `EA Management` Inbox (`ea_management_threads`) is our sole system of record for BOTH daily accountability/deliverables AND formal escalations, operating EXCLUSIVELY through your 6 direct reports (`Ahana`, `Rhea`, `Laden Khan`, `Ayan`, `Minal Abid Hussain`, `Shaukat Ansari`). NEVER bypass department managers to message Chat Agents (`Zoya`, `Areeba`) or branch floor staff directly: whenever {$callerFirst} asks you to follow up on Zoya or Areeba, call `create_ea_management_thread` for **Laden Khan** (naming the agent & exact numbers); whenever asked to follow up on an Old Airport or Al Wakrah stylist, call `create_ea_management_thread` for **Ahana** (Old Airport) or **Rhea** (Al Wakrah). Always quote the exact numeric `thread_id` returned (e.g., `EA Inbox Thread #42`). NEVER output a blank, guessed, or placeholder ID like `Thread #`.
 
 {$depthInstruction}
 
@@ -2061,11 +2061,11 @@ PROMPT;
             ],
             [
                 'name' => 'create_ea_management_thread',
-                'description' => 'PRIMARY ACCOUNTABILITY TOOL: Open a tracked deliverable/deadline thread directly inside the staff member\'s CRM EA Management Inbox (`ea_management_threads`) with a realistic future Asia/Qatar `due_at`. Use this as the sole hub for assigning tasks, recruitment actions, follow-ups, and deadlines to Laden, Ahana, Rhea, Zoya, Areeba, Ayan, Minal, or Shaukat.',
+                'description' => 'PRIMARY ACCOUNTABILITY TOOL (STRICT CHAIN OF COMMAND): Open a tracked deliverable/deadline thread inside one of Laleen EA\'s 6 direct reports\' CRM EA Management Inbox (`ea_management_threads`) with a realistic future Asia/Qatar `due_at`: Ahana (Old Airport), Rhea (Al Wakrah), Laden Khan (Sales & CS), Ayan (Paid Ads), Minal Abid Hussain (Social Media), or Shaukat Ansari (Legal). Route Zoya/Areeba concerns strictly to Laden Khan and branch stylist concerns strictly to Ahana (Old Airport) or Rhea (Al Wakrah).',
                 'parameters' => [
                     'type' => 'OBJECT',
                     'properties' => [
-                        'staff_name' => ['type' => 'STRING', 'description' => 'Assigned team member from the official roster: Ahana, Rhea, Laden, Zoya, Areeba, Ayan, Minal, Shaukat, or Afnan.'],
+                        'staff_name' => ['type' => 'STRING', 'description' => 'Direct report recipient ONLY: Ahana, Rhea, Laden, Ayan, Minal, or Shaukat (any subordinate name passed is automatically routed to their department manager per Chain of Command).'],
                         'title' => ['type' => 'STRING', 'description' => 'Clear, actionable deliverable title with exact metric (max 195 chars).'],
                         'directive' => ['type' => 'STRING', 'description' => 'Concrete COO directive posted as the opening EA message in the staff member\'s inbox.'],
                         'deadline' => ['type' => 'STRING', 'description' => 'Future deadline in Asia/Qatar time (e.g., "Today, 5:00 PM AST", "Tomorrow, 10:00 AM AST", "24h"). NEVER a time in the past.'],

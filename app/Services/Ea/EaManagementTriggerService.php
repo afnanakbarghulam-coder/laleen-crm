@@ -30,6 +30,7 @@ class EaManagementTriggerService
 
     public function __construct(
         private readonly EaRosterAndKpiTelemetryService $rosterService,
+        private readonly EaChainOfCommandResolver $chainOfCommand,
         private readonly EaManagementChatService $chatService
     ) {
     }
@@ -191,7 +192,10 @@ class EaManagementTriggerService
         }
 
         // ---------------------------------------------------------------------
-        // 2. Chat Agent Lead Backlog: Overdue follow-ups OR unassigned SLA breach
+        // 2. STRICT CHAIN OF COMMAND — Chat Team Lead Backlog routed to Laden Khan
+        //    Evaluates overdue leads across all active Chat Agents (Areeba & Zoya)
+        //    plus unassigned SLA breaches, opening ONE thread on Laden Khan naming
+        //    the exact agent(s) & counts (NEVER messaging Areeba or Zoya directly).
         // ---------------------------------------------------------------------
         if (Schema::hasTable('leads')) {
             $unassignedBreachingCount = Lead::query()
@@ -203,11 +207,10 @@ class EaManagementTriggerService
                 })
                 ->count();
 
-            $activeAgents = collect($roster['crm_users'])
-                ->filter(fn (array $u) => in_array('agent', $u['roles'], true))
-                ->map(fn (array $u) => $usersById->get($u['user_id']))
-                ->filter()
-                ->values();
+            $activeAgents = $this->chainOfCommand->activeChatAgents($now);
+            $agentBreakdown = [];
+            $titleParts = [];
+            $totalAgentOverdue = 0;
 
             foreach ($activeAgents as $agentUser) {
                 $overdueForAgent = Lead::query()
@@ -215,45 +218,54 @@ class EaManagementTriggerService
                     ->overdue($todayStart)
                     ->count();
 
-                if ($overdueForAgent <= 0 && $unassignedBreachingCount <= 0) {
-                    continue;
+                if ($overdueForAgent > 0) {
+                    $totalAgentOverdue += $overdueForAgent;
+                    $agentFirst = explode(' ', trim((string) $agentUser->name))[0] ?: $agentUser->name;
+                    $agentBreakdown[] = "{$agentFirst} has {$overdueForAgent} overdue follow-up(s)";
+                    $titleParts[] = "{$agentFirst}: {$overdueForAgent}";
                 }
+            }
 
-                if ($this->hasTodayProductionThread($agentUser->id, EaManagementThread::CATEGORY_LEAD_BACKLOG, null, $now)) {
+            $totalTeamBreaching = $totalAgentOverdue + $unassignedBreachingCount;
+            $ladenUser = $this->chainOfCommand->resolveSalesCoordinator($now);
+
+            if ($totalTeamBreaching > 0 && $ladenUser) {
+                if ($this->hasTodayProductionThread($ladenUser->id, EaManagementThread::CATEGORY_LEAD_BACKLOG, null, $now)) {
                     $skipped++;
-                    continue;
+                } else {
+                    $dueAt = $now->copy()->setTime(17, 30);
+                    if ($dueAt->lte($now)) {
+                        $dueAt = $this->chatService->computeRealisticFutureDueAt($now, 2, true);
+                    }
+                    $dueLabel = $dueAt->format('D, j M · g:i A') . ' AST';
+                    $ladenFirst = explode(' ', trim((string) $ladenUser->name))[0] ?: $ladenUser->name;
+
+                    if ($unassignedBreachingCount > 0) {
+                        $titleParts[] = "Unassigned: {$unassignedBreachingCount}";
+                    }
+
+                    $detailClause = ! empty($agentBreakdown)
+                        ? implode(' and ', $agentBreakdown) . ($unassignedBreachingCount > 0 ? " (plus {$unassignedBreachingCount} unassigned lead(s) waiting)" : '')
+                        : "{$unassignedBreachingCount} unassigned lead(s) waiting past SLA";
+
+                    $telemetry = $this->chatService->buildRoleScopedTelemetry($ladenUser, $now);
+                    $body = "{$ladenFirst} — flagging your chat team's live lead queue: {$detailClause}. Please get them cleared to 0 by {$dueLabel} and reply here once done so I can verify live in CRM.";
+                    $title = "Chat Team Lead Backlog — {$totalTeamBreaching} Overdue/Waiting (" . implode(', ', $titleParts) . ')';
+
+                    $thread = $this->createProactiveThread(
+                        staffUser: $ladenUser,
+                        category: EaManagementThread::CATEGORY_LEAD_BACKLOG,
+                        title: $title,
+                        priority: EaManagementThread::PRIORITY_HIGH,
+                        dueAt: $dueAt,
+                        openingBody: $body,
+                        telemetry: $telemetry,
+                        nowQatar: $now
+                    );
+
+                    $leadCreated++;
+                    $threadIds[] = (int) $thread->id;
                 }
-
-                $dueAt = $now->copy()->setTime(17, 30);
-                if ($dueAt->lte($now)) {
-                    $dueAt = $this->chatService->computeRealisticFutureDueAt($now, 2, true);
-                }
-
-                $telemetry = $this->chatService->buildRoleScopedTelemetry($agentUser, $now);
-                $body = $this->chatService->composeOpeningDirective(
-                    EaManagementThread::CATEGORY_LEAD_BACKLOG,
-                    $agentUser,
-                    $telemetry,
-                    $dueAt
-                );
-
-                $title = $overdueForAgent > 0
-                    ? "Lead Backlog Alert — {$overdueForAgent} Overdue Follow-Up(s)"
-                    : "Unassigned Lead SLA Alert — {$unassignedBreachingCount} Waiting";
-
-                $thread = $this->createProactiveThread(
-                    staffUser: $agentUser,
-                    category: EaManagementThread::CATEGORY_LEAD_BACKLOG,
-                    title: $title,
-                    priority: EaManagementThread::PRIORITY_HIGH,
-                    dueAt: $dueAt,
-                    openingBody: $body,
-                    telemetry: $telemetry,
-                    nowQatar: $now
-                );
-
-                $leadCreated++;
-                $threadIds[] = (int) $thread->id;
             }
         }
 
@@ -360,32 +372,16 @@ class EaManagementTriggerService
     }
 
     /**
-     * Active non-admin managed staff users resolved dynamically from the CRM DB.
+     * Strictly Laleen EA's 6 direct reports resolved dynamically from the CRM DB
+     * (`Ahana`, `Rhea`, `Laden Khan`, `Ayan`, `Minal Abid Hussain`, `Shaukat Ansari`).
+     * Enforces Chain of Command: NEVER includes Chat Agents (`Areeba`, `Zoya`),
+     * Branch Floor Staff (`salon_staff`), or Owners/Admins.
      *
      * @return Collection<int, User>
      */
     public function activeManagedStaffUsers(?Carbon $nowQatar = null): Collection
     {
-        $roster = $this->rosterService->activeRoster($nowQatar);
-        $ids = [];
-
-        foreach ($roster['crm_users'] as $u) {
-            if (in_array('admin', $u['roles'], true) || in_array('owner', $u['roles'], true)) {
-                continue;
-            }
-            // Include active operational staff roles (managers, agents, coordinator, paid ads, legal, social)
-            $ids[] = (int) $u['user_id'];
-        }
-
-        if (empty($ids) || ! Schema::hasTable('users')) {
-            return collect();
-        }
-
-        return User::query()
-            ->whereIn('id', $ids)
-            ->where('is_active', true)
-            ->orderBy('name')
-            ->get();
+        return $this->chainOfCommand->directReportUsers($nowQatar);
     }
 
     protected function hasTodayProductionThread(

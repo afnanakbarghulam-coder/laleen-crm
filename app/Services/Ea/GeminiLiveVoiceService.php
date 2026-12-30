@@ -250,13 +250,13 @@ class GeminiLiveVoiceService
             [
                 'type' => 'function',
                 'name' => 'create_ea_management_thread',
-                'description' => 'SOLE ACCOUNTABILITY ACTION TOOL: Open a tracked deliverable/deadline thread directly inside the staff member\'s CRM EA Management Inbox (`ea_management_threads`) with a realistic future Asia/Qatar `due_at`. Use this whenever the Owner/Co-Owner approves assigning a task, recruitment action, follow-up, or deadline to Laden, Ahana, Rhea, Zoya, Areeba, Ayan, Minal, or Shaukat. Always verbally confirm the staff member, deliverable, and deadline with the caller FIRST, then set confirmed_by_owner=true.',
+                'description' => 'SOLE ACCOUNTABILITY ACTION TOOL (STRICT CHAIN OF COMMAND): Open a tracked deliverable/deadline thread inside one of Laleen EA\'s 6 direct reports\' CRM EA Management Inbox (`ea_management_threads`) with a realistic future Asia/Qatar `due_at`: Ahana (Old Airport), Rhea (Al Wakrah), Laden Khan (Sales & CS), Ayan (Paid Ads), Minal Abid Hussain (Social Media), or Shaukat Ansari (Legal). NEVER message Chat Agents (Areeba/Zoya) or branch floor staff directly—route Zoya/Areeba follow-ups to Laden Khan and branch stylist follow-ups to Ahana (Old Airport) or Rhea (Al Wakrah), naming the subordinate clearly in the directive. Always verbally confirm the direct report, deliverable, and deadline with the caller FIRST, then set confirmed_by_owner=true.',
                 'parameters' => [
                     'type' => 'object',
                     'properties' => [
                         'staff_name' => [
                             'type' => 'string',
-                            'description' => 'Target staff member name (e.g. Laden, Ahana, Rhea, Zoya, Areeba, Ayan, Minal, Shaukat).',
+                            'description' => 'Direct report recipient ONLY: Ahana, Rhea, Laden, Ayan, Minal, or Shaukat (any subordinate name passed will automatically route to their direct manager per Chain of Command).',
                         ],
                         'title' => [
                             'type' => 'string',
@@ -329,7 +329,7 @@ IN-CRM CALLING / VOICE DELIVERY RULES (Voice: {$voiceName}):
   - Staff KPI scorecards & active/overdue EA Inbox counts -> call `get_staff_kpi_status` (Afnan's 50/50 Dual-Brand Social Media Editor scorecard is already pre-loaded in `owner_editor_scorecard` below).
   - Live bookings, POS paid gaps, or 14d ad attribution -> call `get_branch_pulse` or `get_live_ops_audit`.
 - ONLY AFTER calling the relevant live tool (or if a metric truly does not exist in Laleen-CRM, such as external ad platform spend or star-rating counts outside CRM) speak warmly and plainly ("I don't have live access to that yet, and I won't promise a manual pull I can't automate—here's what I can see right now...") and offer to open a tracked EA Management Inbox thread instead. Never sound bureaucratic or quote policy disclaimers.
-- SINGLE ACCOUNTABILITY HUB: Every operational action item lives strictly in the CRM `EA Management` Inbox (`ea_management_threads`). When {$callerFirst} approves assigning a task, recruitment/HR action, follow-up, or deadline to any staff member (Laden, Ahana, Rhea, Zoya, Areeba, Ayan, Minal, or Shaukat), confirm the staff member, deliverable, and realistic future AST deadline verbally FIRST, then call `create_ea_management_thread` with `confirmed_by_owner=true`.
+- SINGLE ACCOUNTABILITY HUB & STRICT CHAIN OF COMMAND: Every operational action item lives strictly in the CRM `EA Management` Inbox (`ea_management_threads`), managed EXCLUSIVELY through your 6 direct reports (`Ahana`, `Rhea`, `Laden Khan`, `Ayan`, `Minal Abid Hussain`, `Shaukat Ansari`). NEVER bypass a department manager to message Chat Agents (`Areeba`, `Zoya`) or branch floor staff directly: when {$callerFirst} asks to follow up on Zoya or Areeba, open the thread with **Laden**; when asked to follow up on a branch stylist, open it with **Ahana** (Old Airport) or **Rhea** (Al Wakrah). Confirm the direct report, deliverable, and realistic future AST deadline verbally FIRST, then call `create_ea_management_thread` with `confirmed_by_owner=true`.
 - AUTOMATIC POST-CALL TELEGRAM BRIEF: The system automatically sends the full call brief and transcript to {$callerFirst}'s Telegram Owner DM as soon as this voice session ends — so if {$callerFirst} asks for a Telegram summary or recap, confirm naturally ("I'll send it over as soon as we wrap up") instead of disclaiming Telegram access.
 - On call connect, greet {$callerFirst} warmly by name in 1–2 crisp sentences leading with the top live priority from today's snapshot (or asking what {$callerFirst} would like to tackle first).
 

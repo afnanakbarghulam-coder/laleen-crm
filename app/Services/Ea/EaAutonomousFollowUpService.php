@@ -53,9 +53,11 @@ class EaAutonomousFollowUpService
 {
     public const KEY_LADEN_COMPLAINT_WHAT_HAPPENED = 'auto:laden_complaint_what_happened';
     public const KEY_LADEN_OFFER_READINESS = 'auto:laden_offer_readiness';
+    public const KEY_SALES_TEAM_LEADS_SLA = 'auto:sales_team_chat_leads_sla';
     public const KEY_BRANCH_COMPLAINT_ACTION_PREFIX = 'auto:branch_complaint_manager_action:';
     public const KEY_BRANCH_WEEKLY_EVALS_PREFIX = 'auto:branch_weekly_evaluations:';
     public const KEY_BRANCH_UPCOMING_SHIFTS_PREFIX = 'auto:branch_upcoming_shifts:';
+    /** @deprecated Legacy per-agent check key retained for backward verification only; new threads route strictly to Laden via KEY_SALES_TEAM_LEADS_SLA. */
     public const KEY_CHAT_AGENT_LEADS_PREFIX = 'auto:chat_agent_leads_sla:';
     public const KEY_MINAL_DM_SPOT_CHECKS = 'auto:minal_dm_spot_checks';
     public const KEY_MINAL_INBOUND_QUERIES = 'auto:minal_inbound_queries';
@@ -65,6 +67,7 @@ class EaAutonomousFollowUpService
 
     public function __construct(
         private readonly EaRosterAndKpiTelemetryService $rosterService,
+        private readonly EaChainOfCommandResolver $chainOfCommand,
         private readonly EaManagementChatService $chatService,
         private readonly EaManagementThreadCreator $threadCreator,
         private readonly SocialMediaKpiScoreService $socialKpiService,
@@ -144,10 +147,15 @@ class EaAutonomousFollowUpService
         ];
 
         // ---------------------------------------------------------------------
-        // 1. LADEN (Sales & Chat Coordinator): Complaints missing `What Happened`
-        //    + Offer Readiness + Scheduled Mon/Thu Google Reviews & Recruitment
+        // 1. LADEN KHAN (Sales & CS Coordinator — Direct Report):
+        //    a) Complaints missing `What Happened`
+        //    b) Active Offer Readiness (Graphic Post / Offer Workflow)
+        //    c) STRICT CHAIN OF COMMAND — Chat Team Lead Queue (Areeba & Zoya
+        //       overdue/uncontacted CRM, Social, and Meta Ads leads routed to Laden;
+        //       NEVER message Areeba or Zoya directly!)
+        //    d) Scheduled Mon/Thu Google Reviews & active Recruitment check-ins
         // ---------------------------------------------------------------------
-        $ladenUser = $this->resolveSalesCoordinatorUser($crmUsers, $usersById);
+        $ladenUser = $this->chainOfCommand->resolveSalesCoordinator($now);
         if ($ladenUser) {
             $this->applyLiveCheckResult(
                 $summary,
@@ -163,17 +171,26 @@ class EaAutonomousFollowUpService
                 $now
             );
 
+            $this->applyLiveCheckResult(
+                $summary,
+                $ladenUser,
+                $this->evaluateChatTeamLeadsSlaForLaden($ladenUser, $now),
+                $now
+            );
+
             $this->runScheduledLadenCheckIns($summary, $ladenUser, $crmUsers, $now, $resolvedCheckpoint, $includeScheduled);
         }
 
         // ---------------------------------------------------------------------
-        // 2. AHANA (Old Airport) & RHEA (Al Wakrah):
+        // 2. AHANA (Old Airport) & RHEA (Al Wakrah — Direct Reports):
+        //    Strict Chain of Command: ALL branch floor staff concerns route to
+        //    Ahana / Rhea (NEVER open threads directly to salon floor staff).
         //    a) Open branch complaints missing `Corrective Action` or `Manager's Feedback`
         //    b) Missing weekly salon staff evaluations
         //    c) Missing upcoming week's Scheduled Shifts (branch salon staff ONLY)
         // ---------------------------------------------------------------------
         foreach (['old_airport' => 'Old Airport', 'wakrah' => 'Al Wakrah'] as $branchKey => $branchLabel) {
-            $managerUser = $this->resolveBranchManagerUser($crmUsers, $usersById, $branchKey);
+            $managerUser = $this->chainOfCommand->resolveBranchManager($branchKey, $now);
             if (! $managerUser) {
                 continue;
             }
@@ -201,21 +218,7 @@ class EaAutonomousFollowUpService
         }
 
         // ---------------------------------------------------------------------
-        // 3. AREEBA (Morning) & ZOYA (Evening):
-        //    Overdue/uncontacted CRM Leads, Social Leads, and Meta Ads leads past SLA
-        // ---------------------------------------------------------------------
-        $chatAgents = $this->resolveChatAgentUsers($crmUsers, $usersById);
-        foreach ($chatAgents as $agentUser) {
-            $this->applyLiveCheckResult(
-                $summary,
-                $agentUser,
-                $this->evaluateChatAgentLeadsSla($agentUser, $now),
-                $now
-            );
-        }
-
-        // ---------------------------------------------------------------------
-        // 4. MINAL (Social Media Agent):
+        // 3. MINAL ABID HUSSAIN (Social Media Agent — Direct Report):
         //    a) Missing twice-weekly DM & Comment SLA checks
         //    b) Lagging Qualified Inbound Queries
         // ---------------------------------------------------------------------
@@ -286,6 +289,8 @@ class EaAutonomousFollowUpService
             $bKey = substr($key, strlen(self::KEY_BRANCH_UPCOMING_SHIFTS_PREFIX));
             $bLabel = $bKey === 'wakrah' ? 'Al Wakrah' : 'Old Airport';
             $eval = $this->evaluateBranchUpcomingShifts($staffUser, $bKey, $bLabel, $now);
+        } elseif ($key === self::KEY_SALES_TEAM_LEADS_SLA) {
+            $eval = $this->evaluateChatTeamLeadsSlaForLaden($staffUser, $now);
         } elseif (str_starts_with($key, self::KEY_CHAT_AGENT_LEADS_PREFIX)) {
             $eval = $this->evaluateChatAgentLeadsSla($staffUser, $now);
         } elseif ($key === self::KEY_MINAL_DM_SPOT_CHECKS) {
@@ -389,6 +394,7 @@ class EaAutonomousFollowUpService
         }
 
         $missing = StaffComplaint::query()
+            ->with('staffMembers:id,name')
             ->where('branch', $branchKey)
             ->whereNull('is_staff_mistake')
             ->whereDoesntHave('notices')
@@ -417,8 +423,10 @@ class EaAutonomousFollowUpService
             if (trim((string) $c->manager_feedback) === '') {
                 $gaps[] = "Manager's Feedback";
             }
+            $involved = $c->staffMembers->pluck('name')->filter()->implode(', ');
+            $staffTag = $involved !== '' ? " [Staff: {$involved}]" : '';
 
-            return "{$c->reference_number} (missing " . implode(' & ', $gaps) . ')';
+            return "{$c->reference_number}{$staffTag} (missing " . implode(' & ', $gaps) . ')';
         })->implode('; ');
         if ($count > 5) {
             $items .= '; +' . ($count - 5) . ' more';
@@ -638,8 +646,223 @@ class EaAutonomousFollowUpService
     }
 
     /**
-     * Areeba (Morning Shift) & Zoya (Evening Shift):
-     * Overdue/uncontacted CRM Leads, Organic Social Leads, or Meta Ads leads past SLA.
+     * STRICT CHAIN OF COMMAND — Consolidated Chat Team Lead Queue check routed strictly to Laden Khan
+     * (`sales_coordinator`), explicitly naming Areeba, Zoya, and exact overdue/uncontacted counts across
+     * CRM Leads, Organic Social Leads, and Meta Ads (`ad_lead_entries`). NEVER opens threads to agents directly.
+     *
+     * @return array<string, mixed>
+     */
+    protected function evaluateChatTeamLeadsSlaForLaden(User $laden, Carbon $now): array
+    {
+        $checkKey = self::KEY_SALES_TEAM_LEADS_SLA;
+        $todayStart = $now->copy()->startOfDay();
+        $todayStr = $todayStart->toDateString();
+        $slaCutoff = $now->copy()->subHours(self::UNCONTACTED_SLA_HOURS);
+        $organicSources = array_keys(Lead::ORGANIC_SOCIAL_SOURCES);
+
+        $chatAgents = $this->chainOfCommand->activeChatAgents($now);
+        $hasLeads = Schema::hasTable('leads');
+        $hasAds = Schema::hasTable('ad_lead_entries');
+
+        $agentSummaries = [];
+        $shortAgentTags = [];
+        $totalBreaching = 0;
+
+        foreach ($chatAgents as $agent) {
+            $crmCount = 0;
+            $socialCount = 0;
+            $metaCount = 0;
+
+            if ($hasLeads) {
+                $crmCount = Lead::query()
+                    ->where('assigned_agent_id', $agent->id)
+                    ->where(function ($q) use ($organicSources) {
+                        $q->whereNull('source')->orWhereNotIn('source', $organicSources);
+                    })
+                    ->pendingStatus()
+                    ->where(function ($q) use ($todayStr, $slaCutoff) {
+                        $q->where(function ($sub) use ($todayStr) {
+                            $sub->whereNotNull('next_followup_date')
+                                ->whereDate('next_followup_date', '<', $todayStr);
+                        })->orWhere('created_at', '<=', $slaCutoff);
+                    })
+                    ->count();
+
+                $socialCount = Lead::query()
+                    ->organicSocial()
+                    ->where('assigned_agent_id', $agent->id)
+                    ->pendingStatus()
+                    ->where(function ($q) use ($todayStr, $slaCutoff) {
+                        $q->where(function ($sub) use ($todayStr) {
+                            $sub->whereNotNull('next_followup_date')
+                                ->whereDate('next_followup_date', '<', $todayStr);
+                        })->orWhere('created_at', '<=', $slaCutoff);
+                    })
+                    ->count();
+            }
+
+            if ($hasAds) {
+                $adCandidates = AdLeadEntry::query()
+                    ->with('lead:id,needful_done,next_followup_date')
+                    ->where('assigned_agent_id', $agent->id)
+                    ->where(function ($q) {
+                        $q->whereNull('branch')
+                            ->orWhereNotIn('branch', array_keys(AdLeadEntry::BRANCHES));
+                    })
+                    ->where(function ($q) {
+                        $q->whereNull('status')
+                            ->orWhereIn('status', ['pending', 'follow_up', 'will_let_you_know']);
+                    })
+                    ->where(function ($q) use ($todayStr, $slaCutoff) {
+                        $q->where(function ($sub) use ($todayStr) {
+                            $sub->whereNotNull('follow_up_date')
+                                ->whereDate('follow_up_date', '<', $todayStr);
+                        })->orWhere(function ($sub) use ($todayStr, $slaCutoff) {
+                            $sub->whereDate('date', '<', $todayStr)
+                                ->orWhere('created_at', '<=', $slaCutoff);
+                        });
+                    })
+                    ->get();
+
+                $metaCount = $adCandidates->filter(function (AdLeadEntry $entry): bool {
+                    return ! in_array($entry->effectiveStatusKey(), ['booked', 'lost', 'contacted'], true);
+                })->count();
+            }
+
+            $agentTotal = $crmCount + $socialCount + $metaCount;
+            if ($agentTotal > 0) {
+                $totalBreaching += $agentTotal;
+                $agentFirst = $this->firstName($agent);
+                $subParts = [];
+                if ($crmCount > 0) {
+                    $subParts[] = "{$crmCount} CRM";
+                }
+                if ($socialCount > 0) {
+                    $subParts[] = "{$socialCount} Social";
+                }
+                if ($metaCount > 0) {
+                    $subParts[] = "{$metaCount} Meta Ads";
+                }
+                $agentSummaries[] = "{$agentFirst} has {$agentTotal} overdue/uncontacted lead(s) (" . implode(', ', $subParts) . ')';
+                $shortAgentTags[] = "{$agentFirst}: {$agentTotal}";
+            }
+        }
+
+        // Unassigned CRM, Social, and Meta Ads leads past SLA
+        $unassignedCrm = 0;
+        $unassignedSocial = 0;
+        $unassignedMeta = 0;
+
+        if ($hasLeads) {
+            $unassignedCrm = Lead::query()
+                ->whereNull('assigned_agent_id')
+                ->where(function ($q) use ($organicSources) {
+                    $q->whereNull('source')->orWhereNotIn('source', $organicSources);
+                })
+                ->pendingStatus()
+                ->where(function ($q) use ($todayStr, $slaCutoff) {
+                    $q->where(function ($sub) use ($todayStr) {
+                        $sub->whereNotNull('next_followup_date')
+                            ->whereDate('next_followup_date', '<', $todayStr);
+                    })->orWhere('created_at', '<=', $slaCutoff);
+                })
+                ->count();
+
+            $unassignedSocial = Lead::query()
+                ->organicSocial()
+                ->whereNull('assigned_agent_id')
+                ->pendingStatus()
+                ->where(function ($q) use ($todayStr, $slaCutoff) {
+                    $q->where(function ($sub) use ($todayStr) {
+                        $sub->whereNotNull('next_followup_date')
+                            ->whereDate('next_followup_date', '<', $todayStr);
+                    })->orWhere('created_at', '<=', $slaCutoff);
+                })
+                ->count();
+        }
+
+        if ($hasAds) {
+            $unassignedAds = AdLeadEntry::query()
+                ->with('lead:id,needful_done,next_followup_date')
+                ->whereNull('assigned_agent_id')
+                ->where(function ($q) {
+                    $q->whereNull('branch')
+                        ->orWhereNotIn('branch', array_keys(AdLeadEntry::BRANCHES));
+                })
+                ->where(function ($q) {
+                    $q->whereNull('status')
+                        ->orWhereIn('status', ['pending', 'follow_up', 'will_let_you_know']);
+                })
+                ->where(function ($q) use ($todayStr, $slaCutoff) {
+                    $q->where(function ($sub) use ($todayStr) {
+                        $sub->whereNotNull('follow_up_date')
+                            ->whereDate('follow_up_date', '<', $todayStr);
+                    })->orWhere(function ($sub) use ($todayStr, $slaCutoff) {
+                        $sub->whereDate('date', '<', $todayStr)
+                            ->orWhere('created_at', '<=', $slaCutoff);
+                    });
+                })
+                ->get();
+
+            $unassignedMeta = $unassignedAds->filter(function (AdLeadEntry $entry): bool {
+                return ! in_array($entry->effectiveStatusKey(), ['booked', 'lost', 'contacted'], true);
+            })->count();
+        }
+
+        $unassignedTotal = $unassignedCrm + $unassignedSocial + $unassignedMeta;
+        $totalBreaching += $unassignedTotal;
+
+        if ($totalBreaching === 0) {
+            $teamNames = $chatAgents->map(fn (User $u) => $this->firstName($u))->implode(' & ') ?: 'Areeba & Zoya';
+
+            return $this->satisfiedResult(
+                $checkKey,
+                "Verified live in CRM: 0 overdue/uncontacted CRM, Social, or Meta Ads leads past SLA remain across your chat team ({$teamNames}) and the unassigned queue. Marking this thread Resolved automatically."
+            );
+        }
+
+        $unassignedClause = '';
+        if ($unassignedTotal > 0) {
+            $uParts = [];
+            if ($unassignedCrm > 0) {
+                $uParts[] = "{$unassignedCrm} CRM";
+            }
+            if ($unassignedSocial > 0) {
+                $uParts[] = "{$unassignedSocial} Social";
+            }
+            if ($unassignedMeta > 0) {
+                $uParts[] = "{$unassignedMeta} Meta Ads";
+            }
+            $unassignedClause = "plus {$unassignedTotal} unassigned lead(s) waiting (" . implode(', ', $uParts) . ')';
+            $shortAgentTags[] = "Unassigned: {$unassignedTotal}";
+        }
+
+        $breakdownText = ! empty($agentSummaries)
+            ? implode(' and ', $agentSummaries) . ($unassignedClause !== '' ? " ({$unassignedClause})" : '')
+            : ucfirst($unassignedClause);
+
+        $ladenFirst = $this->firstName($laden);
+        $dueAt = $this->chatService->computeRealisticFutureDueAt($now, 2, true);
+        $dueLabel = $dueAt->format('D, j M · g:i A') . ' AST';
+        $titleBreakdown = implode(', ', $shortAgentTags);
+
+        return [
+            'check_key' => $checkKey,
+            'unmet' => true,
+            'remaining_count' => $totalBreaching,
+            'category' => EaManagementThread::CATEGORY_LEAD_BACKLOG,
+            'priority' => EaManagementThread::PRIORITY_HIGH,
+            'title' => "Chat Team Lead Queue Breach — {$totalBreaching} Overdue/Pending ({$titleBreakdown})",
+            'due_at' => $dueAt,
+            'opening_body' => "{$ladenFirst} — flagging your chat team's live lead queue: {$breakdownText}. Please get them cleared to 0 by {$dueLabel} and reply here once done so I can verify live in CRM.",
+            'nudge_body' => "{$ladenFirst} — quick follow-up past deadline: your chat team still has {$totalBreaching} lead(s) past SLA ({$breakdownText}). Please align with your agents to clear these to 0 now or reply with the exact blocker.",
+            'remaining_summary' => "Live CRM still shows {$totalBreaching} overdue/uncontacted chat-team lead(s): {$breakdownText}.",
+        ];
+    }
+
+    /**
+     * Legacy single-agent evaluator retained solely for backward verification of pre-existing
+     * per-agent threads (`auto:chat_agent_leads_sla:*`); all new threads route to Laden.
      *
      * @return array<string, mixed>
      */

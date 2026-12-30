@@ -17,7 +17,12 @@ use App\Models\Staff;
 use App\Models\StaffComplaint;
 use App\Models\TelegramConfig;
 use App\Models\User;
+use App\Services\Ea\CrmOperationalBible;
 use App\Services\Ea\EaAutonomousFollowUpService;
+use App\Services\Ea\EaManagementChatService;
+use App\Services\Ea\EaManagementThreadCreator;
+use App\Services\Ea\GeminiLiveVoiceService;
+use App\Services\LaleenCommandCenterService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Artisan;
@@ -210,14 +215,18 @@ class EaAutonomousFollowUpAndAdminDeleteTest extends TestCase
         /** @var EaAutonomousFollowUpService $service */
         $service = app(EaAutonomousFollowUpService::class);
 
-        // --- PASS 1: Initial Autonomous Sweep -> Opens all unmet threads ---
+        // --- PASS 1: Initial Autonomous Sweep -> Opens all unmet threads (STRICT CHAIN OF COMMAND) ---
         $pass1 = $service->run($now, false, 'morning');
         $this->assertFalse($pass1['skipped_disabled']);
         $this->assertGreaterThanOrEqual(8, $pass1['opened']);
         $this->assertSame(0, $pass1['nudged']);
         $this->assertSame(0, $pass1['auto_resolved']);
 
-        // Laden: missing `What Happened` + Offer Readiness
+        // STRICT CHAIN OF COMMAND: ZERO autonomous threads opened directly for Chat Agents (Areeba/Zoya) or Floor Staff!
+        $this->assertSame(0, EaManagementThread::query()->production()->where('staff_user_id', $this->areeba->id)->count());
+        $this->assertSame(0, EaManagementThread::query()->production()->where('staff_user_id', $this->zoya->id)->count());
+
+        // Laden: missing `What Happened` + Offer Readiness + Consolidated Chat Team Lead Queue (naming Areeba & Zoya!)
         $ladenComplaintThread = EaManagementThread::query()
             ->production()
             ->where('staff_user_id', $this->laden->id)
@@ -232,6 +241,16 @@ class EaAutonomousFollowUpAndAdminDeleteTest extends TestCase
             ->where('idempotency_key', EaAutonomousFollowUpService::KEY_LADEN_OFFER_READINESS)
             ->first();
         $this->assertNotNull($ladenOfferThread);
+
+        $ladenChatLeadsThread = EaManagementThread::query()
+            ->production()
+            ->where('staff_user_id', $this->laden->id)
+            ->where('idempotency_key', EaAutonomousFollowUpService::KEY_SALES_TEAM_LEADS_SLA)
+            ->first();
+        $this->assertNotNull($ladenChatLeadsThread, 'Overdue leads for Areeba & Zoya must route to Laden Khan per Chain of Command.');
+        $ladenLeadBody = (string) $ladenChatLeadsThread->messages()->first()?->body;
+        $this->assertStringContainsString('Areeba', $ladenLeadBody);
+        $this->assertStringContainsString('Zoya', $ladenLeadBody);
 
         // Ahana (Old Airport): Missing Manager Complaint Fields + Missing Weekly Evals + Missing Upcoming Shifts
         $ahanaComplaintThread = EaManagementThread::query()
@@ -265,22 +284,6 @@ class EaAutonomousFollowUpAndAdminDeleteTest extends TestCase
                 ->where('idempotency_key', EaAutonomousFollowUpService::KEY_BRANCH_UPCOMING_SHIFTS_PREFIX . 'wakrah')
                 ->exists(),
             'Remote staff must NEVER trigger branch Scheduled Shifts follow-ups.'
-        );
-
-        // Areeba & Zoya: Lead SLA threads opened
-        $this->assertTrue(
-            EaManagementThread::query()
-                ->production()
-                ->where('staff_user_id', $this->areeba->id)
-                ->where('idempotency_key', EaAutonomousFollowUpService::KEY_CHAT_AGENT_LEADS_PREFIX . $this->areeba->id)
-                ->exists()
-        );
-        $this->assertTrue(
-            EaManagementThread::query()
-                ->production()
-                ->where('staff_user_id', $this->zoya->id)
-                ->where('idempotency_key', EaAutonomousFollowUpService::KEY_CHAT_AGENT_LEADS_PREFIX . $this->zoya->id)
-                ->exists()
         );
 
         // Minal: Missing DM Spot Checks + Lagging Qualified Inbound Queries
@@ -403,10 +406,196 @@ class EaAutonomousFollowUpAndAdminDeleteTest extends TestCase
 
         $ahanaComplaintThread->refresh();
         $this->assertSame(EaManagementThread::STATUS_RESOLVED, $ahanaComplaintThread->status);
+        $this->assertSame(EaManagementThread::STATUS_RESOLVED, $ladenChatLeadsThread->fresh()->status);
         $lastMsg = $ahanaComplaintThread->messages()->reorder('id', 'desc')->first();
         $this->assertNotNull($lastMsg);
         $this->assertTrue((bool) ($lastMsg->metadata['autonomous_auto_resolved'] ?? false));
         $this->assertStringContainsString('Verified live in CRM', $lastMsg->body);
+    }
+
+    public function test_strict_chain_of_command_routes_subordinates_to_managers_verifies_laden_done_replies_and_syncs_prompts(): void
+    {
+        $now = Carbon::now('Asia/Qatar');
+
+        // Seed Al Wakrah salon floor staff WITH a `salon_staff` user login + Ayan & Shaukat direct reports
+        $wakrahStylistUser = User::factory()->create([
+            'name' => 'Mina Wakrah Stylist',
+            'email' => 'mina@laleen.qa',
+            'role' => 'salon_staff',
+            'is_active' => true,
+        ]);
+        $wakrahStylist = Staff::create([
+            'user_id' => $wakrahStylistUser->id,
+            'name' => 'Mina Wakrah Stylist',
+            'branch' => 'wakrah',
+            'is_remote' => false,
+            'employment_type' => 'Salon Staff',
+            'bookable' => true,
+        ]);
+
+        $ayan = User::factory()->create([
+            'name' => 'Ayan',
+            'email' => 'ayan@laleen.qa',
+            'role' => 'marketing_specialist',
+            'is_active' => true,
+        ]);
+        $shaukat = User::factory()->create([
+            'name' => 'Shaukat Ansari',
+            'email' => 'shaukat@laleen.qa',
+            'role' => 'legal_team',
+            'is_active' => true,
+        ]);
+
+        /** @var EaManagementThreadCreator $creator */
+        $creator = app(EaManagementThreadCreator::class);
+
+        // 1. Tool call targeting Chat Agent `Zoya` -> auto-routes strictly to Laden Khan (0 threads on Zoya!)
+        $zoyaRoute = $creator->create(
+            staffName: 'Zoya',
+            title: 'Clear overdue Meta Ads follow-ups',
+            directive: 'Clear all overdue Meta Ads leads before closing.',
+            deadlineRaw: 'Today, 6:00 PM AST',
+            categoryRaw: EaManagementThread::CATEGORY_LEAD_BACKLOG,
+            nowQatar: $now
+        );
+        $this->assertTrue($zoyaRoute['ok']);
+        $this->assertTrue($zoyaRoute['routed_via_chain_of_command']);
+        $this->assertSame('Zoya', $zoyaRoute['requested_subject']);
+        $this->assertSame($this->laden->id, $zoyaRoute['thread']['staff_user_id']);
+        $this->assertStringContainsString('Zoya', $zoyaRoute['thread']['title']);
+        $this->assertSame(0, EaManagementThread::where('staff_user_id', $this->zoya->id)->count());
+
+        // 2. Tool call targeting Chat Agent `Areeba` -> auto-routes strictly to Laden Khan (0 threads on Areeba!)
+        $areebaRoute = $creator->create(
+            staffName: 'Areeba',
+            title: 'Follow up on morning feedback calls',
+            directive: 'Collect post-service feedback on yesterday bookings.',
+            deadlineRaw: 'Today, 5:00 PM AST',
+            categoryRaw: EaManagementThread::CATEGORY_OPS_TASK,
+            nowQatar: $now
+        );
+        $this->assertTrue($areebaRoute['ok']);
+        $this->assertTrue($areebaRoute['routed_via_chain_of_command']);
+        $this->assertSame($this->laden->id, $areebaRoute['thread']['staff_user_id']);
+        $this->assertSame(0, EaManagementThread::where('staff_user_id', $this->areeba->id)->count());
+
+        // 3. Tool call targeting Old Airport floor stylist (`Priya Stylist`, no User login) -> routes to Ahana!
+        $oaStylistRoute = $creator->create(
+            staffName: 'Priya Stylist',
+            title: 'Coach on protein treatment timing checklist',
+            directive: 'Review strand timing SOP before next shift.',
+            deadlineRaw: 'Today, 6:00 PM AST',
+            categoryRaw: EaManagementThread::CATEGORY_OPS_TASK,
+            nowQatar: $now
+        );
+        $this->assertTrue($oaStylistRoute['ok']);
+        $this->assertTrue($oaStylistRoute['routed_via_chain_of_command']);
+        $this->assertSame($this->ahana->id, $oaStylistRoute['thread']['staff_user_id']);
+        $this->assertStringContainsString('Priya Stylist', $oaStylistRoute['thread']['title']);
+
+        // 4. Tool call targeting Al Wakrah floor stylist (`Mina Wakrah Stylist`, HAS User login) -> routes to Rhea (0 threads on Mina!)
+        $wkStylistRoute = $creator->create(
+            staffName: 'Mina Wakrah Stylist',
+            title: 'Review Al Wakrah station hygiene audit',
+            directive: 'Recalibrate station hygiene checklist before closing.',
+            deadlineRaw: 'Today, 6:00 PM AST',
+            categoryRaw: EaManagementThread::CATEGORY_OPS_TASK,
+            nowQatar: $now
+        );
+        $this->assertTrue($wkStylistRoute['ok']);
+        $this->assertTrue($wkStylistRoute['routed_via_chain_of_command']);
+        $this->assertSame($this->rhea->id, $wkStylistRoute['thread']['staff_user_id']);
+        $this->assertSame(0, EaManagementThread::where('staff_user_id', $wakrahStylistUser->id)->count());
+
+        // 5. Autonomous branch shift/evaluation/complaint checks route Al Wakrah floor staff (`Mina`) strictly to Rhea (0 threads on Mina!)
+        $wkComplaint = StaffComplaint::create([
+            'complaint_date' => '2026-12-29',
+            'branch' => 'wakrah',
+            'customer_name' => 'Latifa',
+            'category' => 'Service Quality',
+            'description' => 'Blowout concern',
+            'what_happened' => 'Client felt blowout dropped too fast.',
+            'corrective_action' => '',
+            'manager_feedback' => '',
+        ]);
+        $wkComplaint->staffMembers()->attach($wakrahStylist->id);
+
+        $zoyaOverdueLead = Lead::create([
+            'phone' => '+97455889900',
+            'assigned_agent_id' => $this->zoya->id,
+            'category' => 'follow_up',
+            'source' => 'WhatsApp',
+            'needful_done' => null,
+            'next_followup_date' => '2026-12-28',
+        ]);
+
+        /** @var EaAutonomousFollowUpService $autoService */
+        $autoService = app(EaAutonomousFollowUpService::class);
+        $autoService->run($now, false, 'morning');
+
+        // Zero threads created for floor staff or chat agents
+        $this->assertSame(0, EaManagementThread::where('staff_user_id', $wakrahStylistUser->id)->count());
+        $this->assertSame(0, EaManagementThread::where('staff_user_id', $this->zoya->id)->count());
+        $this->assertSame(0, EaManagementThread::where('staff_user_id', $this->areeba->id)->count());
+
+        // Rhea received the Al Wakrah complaint thread naming Mina Wakrah Stylist
+        $rheaComplaintThread = EaManagementThread::query()
+            ->production()
+            ->where('staff_user_id', $this->rhea->id)
+            ->where('idempotency_key', EaAutonomousFollowUpService::KEY_BRANCH_COMPLAINT_ACTION_PREFIX . 'wakrah')
+            ->first();
+        $this->assertNotNull($rheaComplaintThread);
+        $this->assertStringContainsString('Mina Wakrah Stylist', (string) $rheaComplaintThread->messages()->first()?->body);
+
+        // 6. Live DB verification when Laden replies "Done" on his chat-team leads thread:
+        //    - While Zoya's lead is still overdue -> rejects bluff & stays `action_required`
+        //    - Once Zoya's lead is cleared -> resolves cleanly!
+        $ladenTeamThread = EaManagementThread::query()
+            ->production()
+            ->where('staff_user_id', $this->laden->id)
+            ->where('idempotency_key', EaAutonomousFollowUpService::KEY_SALES_TEAM_LEADS_SLA)
+            ->firstOrFail();
+
+        /** @var EaManagementChatService $chatService */
+        $chatService = app(EaManagementChatService::class);
+        $bluffRes = $chatService->handleStaffReply($ladenTeamThread, $this->laden, 'All done, Zoya cleared everything.');
+        $this->assertFalse((bool) ($bluffRes['db_verification']['verified'] ?? true));
+        $this->assertSame(EaManagementThread::STATUS_ACTION_REQUIRED, $bluffRes['thread']->status);
+        $this->assertStringContainsString('Zoya', (string) ($bluffRes['db_verification']['detail'] ?? ''));
+
+        $zoyaOverdueLead->update(['needful_done' => 'yes']);
+        $verifiedRes = $chatService->handleStaffReply($ladenTeamThread->fresh(), $this->laden, 'All done, Zoya cleared the remaining lead.');
+        $this->assertTrue((bool) ($verifiedRes['db_verification']['verified'] ?? false));
+        $this->assertSame(EaManagementThread::STATUS_RESOLVED, $verifiedRes['thread']->status);
+
+        // 7. Direct reports Ayan & Shaukat receive direct threads with routed_via_chain_of_command = false
+        $ayanRes = $creator->create(staffName: 'Ayan', title: 'Audit ad creative CTR', deadlineRaw: '24h', nowQatar: $now);
+        $shaukatRes = $creator->create(staffName: 'Shaukat', title: 'Assign deadlines to undated legal tasks', deadlineRaw: '24h', nowQatar: $now);
+        $this->assertTrue($ayanRes['ok']);
+        $this->assertFalse($ayanRes['routed_via_chain_of_command']);
+        $this->assertSame($ayan->id, $ayanRes['thread']['staff_user_id']);
+        $this->assertTrue($shaukatRes['ok']);
+        $this->assertFalse($shaukatRes['routed_via_chain_of_command']);
+        $this->assertSame($shaukat->id, $shaukatRes['thread']['staff_user_id']);
+
+        // 8. Prompts & Operational Bible explicitly encode Strict Chain of Command (6 direct reports only)
+        $bible = app(CrmOperationalBible::class);
+        $voiceSvc = app(GeminiLiveVoiceService::class);
+        $ccSvc = app(LaleenCommandCenterService::class);
+
+        foreach ([
+            $bible->forExecutivePrompt(),
+            $bible->forVoicePrompt(),
+            $bible->meetStreamSystemPrompt(),
+            $bible->forRoutineClassificationPrompt(),
+            $voiceSvc->buildVoiceSystemInstruction(['meta' => ['date_label' => '30 Dec 2026', 'time_label' => '10:00 AST']], $this->afnan),
+        ] as $promptText) {
+            $this->assertStringContainsString('6 direct reports', strtolower($promptText));
+        }
+
+        $ccDecls = json_encode($ccSvc->geminiFunctionDeclarations(), JSON_UNESCAPED_SLASHES) ?: '';
+        $this->assertStringContainsString('STRICT CHAIN OF COMMAND', $ccDecls);
+        $this->assertStringContainsString('Route Zoya/Areeba concerns strictly to Laden Khan', $ccDecls);
     }
 
     public function test_autonomous_command_runs_mon_thu_google_reviews_respects_admin_toggle_and_is_scheduled(): void

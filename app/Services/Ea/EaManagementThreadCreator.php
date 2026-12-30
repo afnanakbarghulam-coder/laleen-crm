@@ -27,6 +27,7 @@ class EaManagementThreadCreator
 {
     public function __construct(
         private readonly EaRosterAndKpiTelemetryService $rosterService,
+        private readonly EaChainOfCommandResolver $chainOfCommand,
         private readonly EaManagementChatService $chatService,
         private readonly OpsTaskCreator $opsTaskCreator,
         private readonly GeminiEaService $geminiEa
@@ -71,18 +72,31 @@ class EaManagementThreadCreator
         }
 
         $now = ($nowQatar ? $nowQatar->copy()->timezone(OpsAuditService::TIMEZONE) : now(OpsAuditService::TIMEZONE));
-        $targetUser = $this->resolveActiveStaffUser($cleanStaff, $now);
 
-        if (! $targetUser) {
-            $activeNames = array_values(array_map(
-                static fn (array $u) => $u['name'],
-                $this->rosterService->activeRoster($now)['crm_users'] ?? []
-            ));
-
+        // Strict Chain of Command enforcement:
+        // Only EA's 6 direct reports (`Ahana`, `Rhea`, `Laden`, `Ayan`, `Minal`, `Shaukat`) may receive
+        // EA Inbox threads. Any attempt targeting a Chat Agent routes automatically to Laden Khan;
+        // any attempt targeting branch floor staff routes automatically to Ahana (Old Airport) or Rhea (Al Wakrah).
+        $resolved = $this->chainOfCommand->resolveRecipientForTarget($cleanStaff, $now);
+        if (! ($resolved['ok'] ?? false) || ! ($resolved['recipient'] instanceof User)) {
             return [
                 'ok' => false,
-                'error' => "Could not find an active CRM user matching \"{$cleanStaff}\". Active roster: " . implode(', ', $activeNames),
+                'error' => (string) ($resolved['error'] ?? "Could not resolve an authorized direct report for \"{$cleanStaff}\"."),
             ];
+        }
+
+        /** @var User $targetUser */
+        $targetUser = $resolved['recipient'];
+        $routedViaManager = (bool) ($resolved['routed_via_manager'] ?? false);
+        $requestedSubject = $resolved['subject_name'] ?? null;
+        $routingReason = $resolved['routing_reason'] ?? null;
+
+        // When auto-routed via Chain of Command, ensure the subordinate's name is explicitly preserved in title
+        if ($routedViaManager && is_string($requestedSubject) && $requestedSubject !== '') {
+            $subjectFirst = explode(' ', trim($requestedSubject))[0] ?: $requestedSubject;
+            if (! str_contains(strtolower($cleanTitle), strtolower($subjectFirst))) {
+                $cleanTitle = "{$requestedSubject} — {$cleanTitle}";
+            }
         }
 
         $category = $this->normalizeCategory($categoryRaw);
@@ -142,9 +156,22 @@ class EaManagementThreadCreator
         $dueLabel = $dueAt->copy()->timezone(OpsAuditService::TIMEZONE)->format('D, j M Y · g:i A') . ' AST';
         $firstName = explode(' ', trim((string) $targetUser->name))[0] ?: $targetUser->name;
 
-        $openingBody = $cleanDirective !== ''
-            ? $cleanDirective
-            : "Hi {$firstName} — Afnan asked me to track this directly with you: {$cleanTitle}. Please reply here with your exact update and confirm once complete by {$dueLabel}.";
+        if ($routedViaManager && is_string($requestedSubject) && $requestedSubject !== '') {
+            if ($cleanDirective !== '') {
+                $directiveLower = strtolower($cleanDirective);
+                $hasManagerAddr = str_contains($directiveLower, strtolower($firstName));
+                $hasSubjectAddr = str_contains($directiveLower, strtolower(explode(' ', trim($requestedSubject))[0] ?: $requestedSubject));
+                $openingBody = ($hasManagerAddr && $hasSubjectAddr)
+                    ? $cleanDirective
+                    : "Hi {$firstName} — routing this follow-up regarding {$requestedSubject} through you per Chain of Command: {$cleanDirective}";
+            } else {
+                $openingBody = "Hi {$firstName} — routing this follow-up regarding {$requestedSubject} through you per Chain of Command: {$cleanTitle}. Please address this with {$requestedSubject} and confirm once completed by {$dueLabel}.";
+            }
+        } else {
+            $openingBody = $cleanDirective !== ''
+                ? $cleanDirective
+                : "Hi {$firstName} — Afnan asked me to track this directly with you: {$cleanTitle}. Please reply here with your exact update and confirm once complete by {$dueLabel}.";
+        }
 
         if (! str_contains(strtolower($openingBody), 'ast') && ! str_contains(strtolower($openingBody), strtolower($dueAt->format('g:i')))) {
             $openingBody .= " Deadline: {$dueLabel}.";
@@ -181,6 +208,9 @@ class EaManagementThreadCreator
                 'telemetry_snapshot' => $telemetry['metrics'],
                 'db_verification' => $verification,
                 'created_via_owner_tool' => true,
+                'routed_via_chain_of_command' => $routedViaManager,
+                'requested_subject' => $requestedSubject,
+                'routing_reason' => $routingReason,
                 'idempotency_key' => $cleanIdempotencyKey,
                 'source' => $sourceLabel,
                 'deadline_requested' => $cleanDeadline !== '' ? $cleanDeadline : null,
@@ -190,26 +220,39 @@ class EaManagementThreadCreator
             ],
         ]);
 
-        $summary = sprintf(
-            'Opened EA Management Inbox thread #%d for %s: "%s" (%s priority), due %s.',
-            (int) $thread->id,
-            $targetUser->name,
-            $thread->title,
-            $priority,
-            $dueLabel
-        );
+        $summary = $routedViaManager && is_string($requestedSubject)
+            ? sprintf(
+                'Per Chain of Command, routed %s follow-up to %s — opened EA Management Inbox thread #%d: "%s" (%s priority), due %s.',
+                $requestedSubject,
+                $targetUser->name,
+                (int) $thread->id,
+                $thread->title,
+                $priority,
+                $dueLabel
+            )
+            : sprintf(
+                'Opened EA Management Inbox thread #%d for %s: "%s" (%s priority), due %s.',
+                (int) $thread->id,
+                $targetUser->name,
+                $thread->title,
+                $priority,
+                $dueLabel
+            );
 
         $this->geminiEa->recordLog(
             direction: AiEaLog::DIRECTION_IN,
             channel: AiEaLog::CHANNEL_DM,
             modelUsed: $modelUsed,
-            promptSummary: "{$sourceLabel} create_ea_management_thread: {$thread->title} (staff={$targetUser->name}, due={$dueLabel})",
+            promptSummary: "{$sourceLabel} create_ea_management_thread: {$thread->title} (staff={$targetUser->name}" . ($routedViaManager ? ", routed_for={$requestedSubject}" : '') . ", due={$dueLabel})",
             responseSummary: $summary
         );
 
         return [
             'ok' => true,
             'skipped_duplicate' => false,
+            'routed_via_chain_of_command' => $routedViaManager,
+            'requested_subject' => $requestedSubject,
+            'routing_reason' => $routingReason,
             'tool' => 'create_ea_management_thread',
             'thread_id' => (int) $thread->id,
             'summary' => $summary,
@@ -224,6 +267,8 @@ class EaManagementThreadCreator
                 'priority' => $priority,
                 'status' => $thread->status,
                 'idempotency_key' => $cleanIdempotencyKey,
+                'routed_via_chain_of_command' => $routedViaManager,
+                'requested_subject' => $requestedSubject,
                 'due_at' => $dueAt->toIso8601String(),
                 'due_label' => $dueLabel,
             ],

@@ -459,11 +459,78 @@ class EaManagementChatService
             ];
         }
 
-        // 2. Lead Backlog Verification
+        // 2. Lead Backlog Verification (Chain of Command: Sales Coordinator / Laden verifies entire chat team;
+        //    individual agent threads in Simulator verify that agent's assigned queue)
         if ($thread->category === EaManagementThread::CATEGORY_LEAD_BACKLOG) {
-            $overdue = Schema::hasTable('leads')
-                ? Lead::query()->where('assigned_agent_id', $staffUser->id)->overdue($now->copy()->startOfDay())->count()
-                : 0;
+            if (! Schema::hasTable('leads')) {
+                return [
+                    'checked' => true,
+                    'verified' => true,
+                    'status_label' => 'Verified',
+                    'remaining_count' => 0,
+                    'detail' => 'Leads table unavailable.',
+                    'checked_at' => $checkedAt,
+                ];
+            }
+
+            $roles = $staffUser->allRoles();
+            $isCoordinatorLevel = in_array('sales_coordinator', $roles, true)
+                || ! in_array('agent', $roles, true);
+
+            if ($isCoordinatorLevel) {
+                $todayStart = $now->copy()->startOfDay();
+                $todayStr = $todayStart->toDateString();
+                $agents = app(EaChainOfCommandResolver::class)->activeChatAgents($now);
+                $parts = [];
+                $totalRemaining = 0;
+
+                foreach ($agents as $ag) {
+                    $cnt = Lead::query()->where('assigned_agent_id', $ag->id)->overdue($todayStart)->count();
+                    if ($cnt > 0) {
+                        $totalRemaining += $cnt;
+                        $agFirst = explode(' ', trim((string) $ag->name))[0] ?: $ag->name;
+                        $parts[] = "{$agFirst} ({$cnt})";
+                    }
+                }
+
+                $unassignedCount = Lead::query()
+                    ->whereNull('assigned_agent_id')
+                    ->open()
+                    ->where(function ($q) use ($todayStr, $now) {
+                        $q->whereDate('next_followup_date', '<=', $todayStr)
+                            ->orWhere('created_at', '<=', $now->copy()->subHours(2));
+                    })
+                    ->count();
+
+                if ($unassignedCount > 0) {
+                    $totalRemaining += $unassignedCount;
+                    $parts[] = "Unassigned ({$unassignedCount})";
+                }
+
+                if ($totalRemaining > 0) {
+                    return [
+                        'checked' => true,
+                        'verified' => false,
+                        'status_label' => 'Gap Still Open',
+                        'remaining_count' => $totalRemaining,
+                        'detail' => "Live CRM still shows {$totalRemaining} overdue/unassigned chat-team lead(s): " . implode(', ', $parts) . '.',
+                        'checked_at' => $checkedAt,
+                    ];
+                }
+
+                $agentList = $agents->map(fn (User $u) => explode(' ', trim((string) $u->name))[0] ?: $u->name)->implode(', ') ?: 'Areeba, Zoya';
+
+                return [
+                    'checked' => true,
+                    'verified' => true,
+                    'status_label' => 'Verified',
+                    'remaining_count' => 0,
+                    'detail' => "Verified in live CRM: 0 overdue/unassigned chat-team leads remaining across {$agentList} and the unassigned queue.",
+                    'checked_at' => $checkedAt,
+                ];
+            }
+
+            $overdue = Lead::query()->where('assigned_agent_id', $staffUser->id)->overdue($now->copy()->startOfDay())->count();
 
             if ($overdue > 0) {
                 return [
@@ -959,6 +1026,26 @@ class EaManagementChatService
         }
 
         if ($category === EaManagementThread::CATEGORY_LEAD_BACKLOG) {
+            $roles = $staffUser->allRoles();
+            if (in_array('sales_coordinator', $roles, true) && ! in_array('agent', $roles, true)) {
+                $todayStart = now(OpsAuditService::TIMEZONE)->startOfDay();
+                $agents = app(EaChainOfCommandResolver::class)->activeChatAgents();
+                $parts = [];
+                foreach ($agents as $ag) {
+                    $cnt = Schema::hasTable('leads')
+                        ? Lead::query()->where('assigned_agent_id', $ag->id)->overdue($todayStart)->count()
+                        : 0;
+                    $agFirst = explode(' ', trim((string) $ag->name))[0] ?: $ag->name;
+                    $parts[] = "{$agFirst} has {$cnt} overdue follow-up(s)";
+                }
+                $unassigned = Schema::hasTable('leads')
+                    ? Lead::query()->whereNull('assigned_agent_id')->open()->whereDate('next_followup_date', '<=', $todayStart->toDateString())->count()
+                    : 0;
+                $summaryLine = ! empty($parts) ? implode(' and ', $parts) : 'your chat team has overdue follow-ups';
+
+                return "{$firstName} — flagging your chat team's live lead queue: {$summaryLine} (plus {$unassigned} unassigned lead(s) waiting). Please get them cleared to 0 by {$dueLabel} and reply here once done so I can verify live in CRM.";
+            }
+
             $c = $metrics['chat_agent'] ?? [];
             $overdue = (int) ($c['overdue_leads_assigned'] ?? 0);
             $dueToday = (int) ($c['due_today_leads'] ?? 0);

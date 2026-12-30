@@ -134,21 +134,31 @@ class EaTeamManagementInboxTest extends TestCase
 
         $triggers = app(EaManagementTriggerService::class);
 
-        // 09:30 AST Morning Shift Briefs -> creates 6 production threads (excludes Admin)
+        // 09:30 AST Morning Shift Briefs -> STRICT CHAIN OF COMMAND:
+        // creates 4 production threads strictly for EA's direct reports (Ahana, Rhea, Laden, Ayan);
+        // excludes Admin AND excludes Chat Agents (Zoya, Areeba) who report to Laden.
         $morningTime = Carbon::create(2026, 12, 29, 9, 30, 0, 'Asia/Qatar');
         $m1 = $triggers->runMorningShiftBriefs($morningTime);
 
-        $this->assertSame(6, $m1['created']);
+        $this->assertSame(4, $m1['created']);
         $this->assertSame(0, $m1['skipped_duplicate']);
         $this->assertDatabaseMissing('ea_management_threads', [
             'staff_user_id' => $this->admin->id,
+            'category' => EaManagementThread::CATEGORY_MORNING_BRIEF,
+        ]);
+        $this->assertDatabaseMissing('ea_management_threads', [
+            'staff_user_id' => $this->zoya->id,
+            'category' => EaManagementThread::CATEGORY_MORNING_BRIEF,
+        ]);
+        $this->assertDatabaseMissing('ea_management_threads', [
+            'staff_user_id' => $this->areeba->id,
             'category' => EaManagementThread::CATEGORY_MORNING_BRIEF,
         ]);
 
         // Re-running same day deduplicates cleanly (zero spam)
         $m2 = $triggers->runMorningShiftBriefs($morningTime->copy()->addMinutes(15));
         $this->assertSame(0, $m2['created']);
-        $this->assertSame(6, $m2['skipped_duplicate']);
+        $this->assertSame(4, $m2['skipped_duplicate']);
 
         // Seed live operational breaches for 15:00 AST Midday SLA Audit:
         // (a) Old Airport has 2 active bookings with 0 QAR paid POS
@@ -232,7 +242,8 @@ class EaTeamManagementInboxTest extends TestCase
         $this->assertSame(1, $audit1['lead_backlog_created']);
         $this->assertSame(0, $audit1['ops_task_created']);
 
-        // Confirm exact thread owners & zero breach for Rhea (Al Wakrah paid) & zero legacy ops_task thread for Laden
+        // Confirm exact thread owners (Chain of Command: Zoya's overdue leads route strictly to Laden Khan,
+        // 0 threads on Zoya; zero breach for Rhea since Al Wakrah paid; zero legacy ops_task thread for Laden)
         $this->assertDatabaseHas('ea_management_threads', [
             'staff_user_id' => $this->ahana->id,
             'category' => EaManagementThread::CATEGORY_POS_AUDIT,
@@ -244,10 +255,20 @@ class EaTeamManagementInboxTest extends TestCase
             'category' => EaManagementThread::CATEGORY_POS_AUDIT,
         ]);
         $this->assertDatabaseHas('ea_management_threads', [
-            'staff_user_id' => $this->zoya->id,
+            'staff_user_id' => $this->laden->id,
             'category' => EaManagementThread::CATEGORY_LEAD_BACKLOG,
             'is_test' => false,
         ]);
+        $this->assertDatabaseMissing('ea_management_threads', [
+            'staff_user_id' => $this->zoya->id,
+            'category' => EaManagementThread::CATEGORY_LEAD_BACKLOG,
+        ]);
+        $ladenMiddayLeadThread = EaManagementThread::query()
+            ->production()
+            ->where('staff_user_id', $this->laden->id)
+            ->where('category', EaManagementThread::CATEGORY_LEAD_BACKLOG)
+            ->firstOrFail();
+        $this->assertStringContainsString('Zoya', (string) $ladenMiddayLeadThread->messages()->first()?->body);
         $this->assertDatabaseMissing('ea_management_threads', [
             'staff_user_id' => $this->laden->id,
             'category' => EaManagementThread::CATEGORY_OPS_TASK,

@@ -237,7 +237,7 @@ class EaVoiceIdentityBilingualContentDirectorAndKnowledgeSyncTest extends TestCa
         $telemetry = app(EaRosterAndKpiTelemetryService::class);
         $voiceSvc = app(GeminiLiveVoiceService::class);
 
-        $this->assertSame('2026.12-v10', CrmOperationalBible::VERSION);
+        $this->assertSame('2026.12-v11', CrmOperationalBible::VERSION);
 
         $execPrompt = $bible->forExecutivePrompt();
         $voicePrompt = $bible->forVoicePrompt();
