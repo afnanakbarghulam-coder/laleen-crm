@@ -4,10 +4,11 @@
 
 <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="csrf-token" content="{{ csrf_token() }}" />
     @include('partials.csrf-guard')
     <link rel="icon" type="image/png" href="{{ asset('images/laleen logo1.PNG') }}">
+    @include('partials.pwa-head')
 
     <script>
         try {
@@ -256,6 +257,8 @@
         </div>
         <!-- Overlay -->
         <div class="layout-overlay layout-menu-toggle"></div>
+        <!-- Mobile Navigation Drawer Backdrop (< 1024px only) -->
+        <div id="laleenMobileDrawerBackdrop" class="laleen-mobile-drawer-backdrop" aria-hidden="true"></div>
     </div>
     <!-- / Layout wrapper -->
 
@@ -319,6 +322,82 @@
                 document.body.appendChild(e.target);
             }
         });
+    </script>
+
+    <script>
+        // Phase 1 Mobile-Only Off-Canvas Navigation Drawer (< 1024px)
+        (function () {
+            var root = document.documentElement;
+            var openBtn = document.getElementById('mobileMenuOpenBtn');
+            var closeBtn = document.getElementById('mobileSidebarCloseBtn');
+            var backdrop = document.getElementById('laleenMobileDrawerBackdrop');
+            var sidebar = document.getElementById('layout-menu');
+
+            if (!sidebar) return;
+
+            function isMobileViewport() {
+                return window.matchMedia('(max-width: 1023.98px)').matches;
+            }
+
+            function setDrawerOpen(isOpen) {
+                if (isOpen && !isMobileViewport()) return;
+                root.classList.toggle('laleen-mobile-drawer-open', isOpen);
+                if (!isOpen) {
+                    root.classList.remove('layout-menu-expanded');
+                }
+                if (openBtn) {
+                    openBtn.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+                }
+                if (backdrop) {
+                    backdrop.setAttribute('aria-hidden', isOpen ? 'false' : 'true');
+                }
+            }
+
+            if (openBtn) {
+                openBtn.addEventListener('click', function (e) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    var currentlyOpen = root.classList.contains('laleen-mobile-drawer-open');
+                    setDrawerOpen(!currentlyOpen);
+                });
+            }
+
+            if (closeBtn) {
+                closeBtn.addEventListener('click', function (e) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setDrawerOpen(false);
+                });
+            }
+
+            if (backdrop) {
+                backdrop.addEventListener('click', function () {
+                    setDrawerOpen(false);
+                });
+            }
+
+            document.addEventListener('keydown', function (e) {
+                if (e.key === 'Escape' && root.classList.contains('laleen-mobile-drawer-open')) {
+                    setDrawerOpen(false);
+                }
+            });
+
+            // Auto-close mobile drawer whenever a sidebar navigation link is tapped
+            sidebar.addEventListener('click', function (e) {
+                if (!isMobileViewport()) return;
+                var link = e.target.closest('a.menu-link, a.app-brand-link');
+                if (link && link.getAttribute('href') && link.getAttribute('href') !== '#') {
+                    setDrawerOpen(false);
+                }
+            });
+
+            // Clean up drawer state if viewport expands to desktop (>= 1024px)
+            window.addEventListener('resize', function () {
+                if (!isMobileViewport() && root.classList.contains('laleen-mobile-drawer-open')) {
+                    setDrawerOpen(false);
+                }
+            });
+        })();
     </script>
 
     @yield('scripts')

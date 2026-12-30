@@ -6,12 +6,12 @@
 <head>
     <meta charset="utf-8" />
     <meta name="viewport"
-          content="width=device-width, initial-scale=1.0, user-scalable=no, minimum-scale=1.0, maximum-scale=1.0" />
+          content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>Login - Laleen Ops </title>
 
-    <!-- Favicon -->
-    <link rel="icon" type="image/x-icon"
-          href="{{ asset('design/sneat-admin-template/assets/img/favicon/favicon.ico') }}" />
+    <!-- Favicon & PWA -->
+    <link rel="icon" type="image/png" href="{{ asset('images/laleen logo1.PNG') }}" />
+    @include('partials.pwa-head')
 
     <!-- Fonts -->
     <link rel="preconnect" href="https://fonts.googleapis.com" />

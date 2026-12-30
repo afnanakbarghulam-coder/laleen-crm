@@ -1,8 +1,33 @@
 <nav class="layout-navbar container-xxl navbar navbar-expand-xl navbar-detached align-items-center bg-navbar-theme"
     id="layout-navbar">
 
-    <!-- Menu toggle (mobile) -->
-    <div class="layout-menu-toggle navbar-nav align-items-xl-center me-3 me-xl-0 d-xl-none">
+    @php
+        $rawMobileTitle = trim((string) $__env->yieldContent('title', 'Laleen Ops'));
+        $mobilePageTitle = trim((string) preg_replace('/\s*[—–-]\s*(Laleen Ops|@Laleen_bot|Laleen CRM).*$/iu', '', $rawMobileTitle)) ?: 'Laleen Ops';
+    @endphp
+
+    <!-- Mobile-Only Hamburger + Brand/Title (< 1024px) -->
+    <div class="laleen-mobile-header-left laleen-mobile-only">
+        <button type="button"
+                id="mobileMenuOpenBtn"
+                class="laleen-mobile-hamburger"
+                aria-label="Open navigation menu"
+                aria-controls="layout-menu"
+                aria-expanded="false">
+            <i class="bx bx-menu"></i>
+        </button>
+
+        <a href="{{ auth()->user()?->defaultLandingUrl() ?? route('dashboard') }}"
+           id="mobileHeaderBrand"
+           class="laleen-mobile-brand"
+           title="{{ $mobilePageTitle }}">
+            <img src="{{ asset('images/laleen logo1.PNG') }}" alt="Laleen Ops" class="laleen-mobile-brand-logo">
+            <span class="laleen-mobile-brand-title">{{ $mobilePageTitle }}</span>
+        </a>
+    </div>
+
+    <!-- Tablet-Only Sneat Menu Toggle (1024px–1199px; hidden on desktop >=1200px and mobile <1024px) -->
+    <div class="layout-menu-toggle navbar-nav align-items-xl-center me-3 me-xl-0 d-none d-lg-flex d-xl-none">
         <a class="nav-item nav-link px-0 me-xl-4" href="#">
             <i class="bx bx-menu bx-sm"></i>
         </a>
@@ -108,18 +133,18 @@
                 @moduleView('guide')
                     <li class="nav-item me-2">
                         <a href="{{ route('guide.index') }}"
-                            class="btn btn-sm d-inline-flex align-items-center gap-1 px-2.5 py-1 {{ request()->routeIs('guide.*') ? 'active' : '' }}"
+                            class="btn btn-sm d-inline-flex align-items-center gap-1 px-2.5 py-1 laleen-header-guide-btn {{ request()->routeIs('guide.*') ? 'active' : '' }}"
                             style="border-radius: 999px; font-size: 12.5px; font-weight: 600; border: 1px solid rgba(217, 143, 131, 0.32); background: {{ request()->routeIs('guide.*') ? 'rgba(217, 143, 131, 0.22)' : 'rgba(36, 30, 28, 0.65)' }}; color: #f3d9d2;"
                             title="Open CRM Guide &amp; Role SOPs">
                             <i class="bx bx-help-circle"></i>
-                            <span>Guide</span>
+                            <span class="laleen-header-guide-label">Guide</span>
                         </a>
                     </li>
                 @endmoduleView
                 <li class="nav-item navbar-dropdown dropdown-user dropdown">
-                   <a class="nav-link dropdown-toggle hide-arrow d-flex align-items-center" data-bs-toggle="dropdown">
+                   <a class="nav-link dropdown-toggle hide-arrow d-flex align-items-center laleen-header-user-trigger" data-bs-toggle="dropdown">
                         {{-- User Name --}}
-                        <span class="me-2 fw-semibold"> {{ auth()->user()->name }}</span>
+                        <span class="me-2 fw-semibold laleen-header-username"> {{ auth()->user()->name }}</span>
 
                         <div class="avatar avatar-online">
                             @include('partials.avatar', [

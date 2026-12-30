@@ -1013,3 +1013,470 @@ select option {
 .kpi-history-row:hover .kpi-panel {
     border-color: var(--luxe-border-strong);
 }
+
+/* ============================================================================
+   PHASE 1: GLOBAL MOBILE SHELL, DRAWER, MODALS & TOUCH ERGONOMICS
+   Strictly scoped to mobile/tablet (< 1024px / < 768px) — Desktop (>= 1024px)
+   remains 100% untouched.
+   ============================================================================ */
+
+/* Hidden on desktop (>= 1024px) by default */
+.laleen-mobile-only,
+.laleen-mobile-drawer-backdrop {
+    display: none !important;
+}
+
+@media (max-width: 1023.98px) {
+    /* Zero accidental horizontal page overflow while preserving sticky positioning */
+    html,
+    body {
+        overflow-x: clip !important;
+        max-width: 100vw !important;
+    }
+
+    .layout-wrapper,
+    .layout-container,
+    .layout-page,
+    .content-wrapper {
+        overflow-x: clip !important;
+        max-width: 100% !important;
+        min-width: 0 !important;
+    }
+
+    /* Never apply desktop sidebar-collapsed offset on mobile */
+    html.sidebar-collapsed.layout-menu-fixed .layout-page,
+    .layout-menu-fixed .layout-page {
+        padding-inline-start: 0 !important;
+    }
+
+    .laleen-mobile-only {
+        display: inline-flex !important;
+    }
+
+    /* Sticky Slim Mobile Top Header (#140E0E dark espresso + subtle rose hairline) */
+    #layout-navbar.layout-navbar {
+        position: sticky !important;
+        top: 0 !important;
+        left: 0 !important;
+        right: 0 !important;
+        width: 100% !important;
+        max-width: 100% !important;
+        margin: 0 !important;
+        border-radius: 0 !important;
+        background: rgba(20, 14, 14, 0.94) !important;
+        backdrop-filter: blur(16px) !important;
+        -webkit-backdrop-filter: blur(16px) !important;
+        border-bottom: 1px solid rgba(217, 143, 131, 0.16) !important;
+        min-height: calc(56px + env(safe-area-inset-top, 0px)) !important;
+        height: auto !important;
+        padding: calc(env(safe-area-inset-top, 0px) + 6px) 12px 6px !important;
+        display: flex !important;
+        align-items: center !important;
+        justify-content: space-between !important;
+        gap: 8px !important;
+        flex-wrap: nowrap !important;
+    }
+
+    body:not(.modal-open) #layout-navbar.layout-navbar {
+        z-index: 1075 !important;
+    }
+
+    body.modal-open #layout-navbar.layout-navbar {
+        z-index: 1020 !important;
+    }
+
+    .laleen-mobile-header-left {
+        display: flex !important;
+        align-items: center;
+        gap: 8px;
+        min-width: 0;
+        flex: 1 1 auto;
+    }
+
+    /* 44x44px comfortable touch target for hamburger button */
+    .laleen-mobile-hamburger {
+        width: 44px;
+        height: 44px;
+        min-width: 44px;
+        min-height: 44px;
+        border-radius: 11px;
+        border: 1px solid rgba(217, 143, 131, 0.22);
+        background: rgba(217, 143, 131, 0.08);
+        color: #f3d9d2;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 22px;
+        line-height: 1;
+        padding: 0;
+        cursor: pointer;
+        flex-shrink: 0;
+        -webkit-tap-highlight-color: transparent;
+        transition: background 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+    }
+
+    .laleen-mobile-hamburger:hover,
+    .laleen-mobile-hamburger:active {
+        background: rgba(217, 143, 131, 0.18);
+        border-color: rgba(217, 143, 131, 0.44);
+        color: #ffffff;
+    }
+
+    .laleen-mobile-brand {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        min-width: 0;
+        flex: 1 1 auto;
+        text-decoration: none;
+    }
+
+    .laleen-mobile-brand-logo {
+        width: 28px;
+        height: 28px;
+        border-radius: 7px;
+        object-fit: cover;
+        flex-shrink: 0;
+    }
+
+    .laleen-mobile-brand-title {
+        font-family: var(--font-serif);
+        font-size: 15.5px;
+        font-weight: 700;
+        color: #e79a91;
+        line-height: 1.2;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        min-width: 0;
+    }
+
+    #layout-navbar .navbar-nav-right {
+        flex: 0 0 auto !important;
+        width: auto !important;
+        gap: 6px;
+    }
+
+    #layout-navbar .navbar-back-btn {
+        width: 38px;
+        height: 38px;
+        margin-right: 4px !important;
+    }
+
+    #layout-navbar .laleen-header-user-trigger {
+        min-height: 44px;
+        padding: 2px 2px !important;
+    }
+
+    /* Slide-Out Off-Canvas Sidebar Drawer (< 1024px) */
+    #layout-menu {
+        position: fixed !important;
+        top: 0 !important;
+        bottom: 0 !important;
+        left: 0 !important;
+        display: flex !important;
+        flex-direction: column !important;
+        width: min(286px, 84vw) !important;
+        height: 100dvh !important;
+        max-height: 100dvh !important;
+        z-index: 1110 !important;
+        background: #140E0E !important;
+        border-right: 1px solid rgba(217, 143, 131, 0.18) !important;
+        transform: translate3d(-105%, 0, 0) !important;
+        -webkit-transform: translate3d(-105%, 0, 0) !important;
+        transition: transform 0.26s cubic-bezier(0.22, 1, 0.36, 1) !important;
+        overflow: hidden !important;
+        padding-top: env(safe-area-inset-top, 0px);
+        padding-bottom: env(safe-area-inset-bottom, 0px);
+        box-shadow: none !important;
+    }
+
+    #layout-menu .menu-inner {
+        flex: 1 1 auto !important;
+        min-height: 0 !important;
+        overflow-y: auto !important;
+        overflow-x: hidden !important;
+        -webkit-overflow-scrolling: touch !important;
+        scrollbar-width: thin;
+        scrollbar-color: rgba(217, 143, 131, 0.25) transparent;
+        padding: 12px 12px calc(20px + env(safe-area-inset-bottom, 0px)) !important;
+    }
+
+    #layout-menu .menu-inner::-webkit-scrollbar {
+        width: 4px;
+    }
+
+    #layout-menu .menu-inner::-webkit-scrollbar-thumb {
+        background: rgba(217, 143, 131, 0.28);
+        border-radius: 999px;
+    }
+
+    #layout-menu .ps__rail-y,
+    #layout-menu .ps__rail-x {
+        display: none !important;
+    }
+
+    /* Ensure desktop collapsed state never shrinks the mobile slide-out drawer */
+    html.sidebar-collapsed #layout-menu {
+        width: min(286px, 84vw) !important;
+        overflow-y: auto !important;
+    }
+
+    html.sidebar-collapsed #layout-menu .app-brand-link,
+    html.sidebar-collapsed #layout-menu .menu-link > div,
+    html.sidebar-collapsed #layout-menu .menu-header-text {
+        display: flex !important;
+    }
+
+    html.sidebar-collapsed #layout-menu .app-brand {
+        justify-content: flex-start !important;
+        padding: 16px 14px !important;
+    }
+
+    html.sidebar-collapsed #layout-menu .menu-link {
+        justify-content: flex-start !important;
+        padding: 10px 14px !important;
+    }
+
+    html.sidebar-collapsed #layout-menu .menu-link i {
+        margin-right: 0.5rem !important;
+    }
+
+    /* Hide desktop collapse chevron on mobile; show 44x44 close (X) button */
+    #sidebarToggleBtn {
+        display: none !important;
+    }
+
+    .laleen-mobile-close-btn {
+        width: 44px;
+        height: 44px;
+        min-width: 44px;
+        min-height: 44px;
+        border-radius: 11px;
+        border: 1px solid rgba(217, 143, 131, 0.22);
+        background: rgba(217, 143, 131, 0.08);
+        color: #f3d9d2;
+        align-items: center;
+        justify-content: center;
+        font-size: 24px;
+        line-height: 1;
+        padding: 0;
+        cursor: pointer;
+        flex-shrink: 0;
+        -webkit-tap-highlight-color: transparent;
+    }
+
+    .laleen-mobile-close-btn:hover,
+    .laleen-mobile-close-btn:active {
+        background: rgba(217, 143, 131, 0.20);
+        color: #ffffff;
+    }
+
+    /* Mobile Drawer Open State + Backdrop Blur + Body Scroll Lock */
+    html.laleen-mobile-drawer-open #layout-menu {
+        transform: translate3d(0, 0, 0) !important;
+        -webkit-transform: translate3d(0, 0, 0) !important;
+        box-shadow: 12px 0 42px rgba(0, 0, 0, 0.68) !important;
+    }
+
+    .laleen-mobile-drawer-backdrop {
+        display: block !important;
+        position: fixed;
+        inset: 0;
+        z-index: 1105;
+        background: rgba(0, 0, 0, 0.60);
+        backdrop-filter: blur(4px);
+        -webkit-backdrop-filter: blur(4px);
+        opacity: 0;
+        pointer-events: none;
+        transition: opacity 0.24s ease;
+    }
+
+    html.laleen-mobile-drawer-open .laleen-mobile-drawer-backdrop {
+        opacity: 1 !important;
+        pointer-events: auto !important;
+    }
+
+    html.laleen-mobile-drawer-open,
+    html.laleen-mobile-drawer-open body {
+        overflow: hidden !important;
+        overscroll-behavior: none !important;
+    }
+
+    /* Comfortable touch targets in mobile drawer */
+    #layout-menu .menu-link {
+        min-height: 44px;
+        display: flex;
+        align-items: center;
+    }
+
+    /* Breathing room & safe-area bottom spacing on mobile content */
+    .container-xxl.container-p-y {
+        padding-left: 12px !important;
+        padding-right: 12px !important;
+        padding-top: 14px !important;
+        padding-bottom: calc(20px + env(safe-area-inset-bottom, 0px)) !important;
+    }
+
+    .content-footer {
+        padding-bottom: calc(14px + env(safe-area-inset-bottom, 0px)) !important;
+    }
+
+    /* Intentional horizontal scroll strictly inside wide data tables */
+    .table-responsive {
+        overflow-x: auto !important;
+        -webkit-overflow-scrolling: touch;
+        max-width: 100% !important;
+    }
+
+    img,
+    svg,
+    canvas,
+    video {
+        max-width: 100%;
+    }
+
+    /* Staff Portal safe-area topbar support */
+    .portal-topbar {
+        padding-top: env(safe-area-inset-top, 0px);
+    }
+
+    .portal-main {
+        padding-bottom: calc(48px + env(safe-area-inset-bottom, 0px)) !important;
+    }
+}
+
+@media (max-width: 767.98px) {
+    /* Compact header right cluster on phones so brand/title never cramps */
+    #layout-navbar .laleen-header-username,
+    #layout-navbar .laleen-header-guide-label {
+        display: none !important;
+    }
+
+    #layout-navbar .laleen-header-guide-btn {
+        min-width: 40px !important;
+        min-height: 40px !important;
+        padding: 0 10px !important;
+        justify-content: center;
+    }
+
+    /* Responsive Bootstrap & Custom Modals */
+    .modal-dialog {
+        width: auto !important;
+        max-width: calc(100vw - 1.5rem) !important;
+        margin: 0.75rem auto !important;
+    }
+
+    .modal-content {
+        max-height: calc(100dvh - 1.5rem - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)) !important;
+        display: flex !important;
+        flex-direction: column !important;
+        overflow: hidden !important;
+    }
+
+    .modal-header,
+    .modal-footer {
+        flex-shrink: 0 !important;
+    }
+
+    .modal-body {
+        max-height: 80vh !important;
+        overflow-y: auto !important;
+        -webkit-overflow-scrolling: touch;
+    }
+
+    .modal-footer {
+        flex-wrap: wrap !important;
+        gap: 8px !important;
+        padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px)) !important;
+    }
+
+    /* Touch-friendly controls (min 42px) on phones */
+    .btn:not(.btn-close):not(.crm-tooltip-trigger):not(.laleen-header-guide-btn),
+    .ea-p2-btn-primary,
+    .ea-p2-btn-ghost,
+    .ea-p2-btn-danger,
+    .ea-btn-ghost,
+    .ea-btn-primary {
+        min-height: 42px;
+    }
+
+    /* Prevent iOS Safari auto-zoom on form field tap (>= 16px) */
+    input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="hidden"]):not([type="file"]),
+    select,
+    textarea,
+    .form-control,
+    .form-select,
+    .select2-search__field {
+        font-size: 16px !important;
+    }
+
+    /* AI Chief of Staff / Command Center & Oversight mobile overflow safety */
+    .cc-top-controls {
+        width: 100% !important;
+        max-width: 100% !important;
+    }
+
+    .cc-tab-bar {
+        display: flex !important;
+        width: 100% !important;
+        max-width: 100% !important;
+        overflow-x: auto !important;
+        -webkit-overflow-scrolling: touch;
+        flex-wrap: nowrap !important;
+        scrollbar-width: none;
+    }
+
+    .cc-tab-bar::-webkit-scrollbar {
+        display: none;
+    }
+
+    .cc-tab-pill,
+    .cc-mode-btn {
+        white-space: nowrap !important;
+        flex-shrink: 0 !important;
+    }
+
+    .cc-header-actions {
+        flex-wrap: wrap !important;
+    }
+
+    .ea-p2-tabs,
+    .ov-subbar,
+    .ov-mode-pills,
+    .ov-rail-pills {
+        flex-wrap: wrap !important;
+    }
+
+    .ov-sim-bar,
+    .ov-sim-bar-left,
+    .ov-sim-launch-form {
+        flex-wrap: wrap !important;
+        width: 100% !important;
+    }
+
+    .ov-sim-select.is-staff,
+    .ov-sim-select.is-scenario {
+        width: 100% !important;
+        max-width: 100% !important;
+        height: 42px !important;
+        line-height: 40px !important;
+    }
+
+    .ea-input[style*="min-width: 260px"] {
+        min-width: 0 !important;
+        width: 100% !important;
+    }
+}
+
+@media (max-width: 479.98px) {
+    /* Stack modal footer buttons cleanly on narrow phones */
+    .modal-footer > .btn,
+    .modal-footer > form,
+    .modal-footer > form > .btn {
+        flex: 1 1 100% !important;
+        width: 100% !important;
+        margin: 0 !important;
+        justify-content: center;
+    }
+}

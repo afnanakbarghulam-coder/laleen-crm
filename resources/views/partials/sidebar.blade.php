@@ -239,6 +239,14 @@
          <button type="button" id="sidebarToggleBtn" class="sidebar-toggle-btn ms-auto" title="Collapse sidebar">
              <i class="bx bx-chevron-left"></i>
          </button>
+
+         <button type="button"
+                 id="mobileSidebarCloseBtn"
+                 class="laleen-mobile-close-btn laleen-mobile-only ms-auto"
+                 aria-label="Close navigation menu"
+                 title="Close menu">
+             <i class="bx bx-x"></i>
+         </button>
      </div>
 
      <div class="menu-divider mt-0"></div>
