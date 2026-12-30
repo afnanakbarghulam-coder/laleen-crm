@@ -123,25 +123,23 @@ class CommandCenterController extends Controller
             $simulatorStaffOptions = $activeRoster['crm_users'];
         }
 
-        // Live production threads
+        // Live production threads — mutually exclusive buckets:
+        // All = Action Required (within SLA) + Escalations (breached SLA / escalated) + Resolved
         $nowUtc = now();
         $allLive = EaManagementThread::query()->production()->get(['id', 'status', 'due_at']);
-        $escalationsCombinedCount = $allLive->filter(function (EaManagementThread $t) use ($nowUtc): bool {
-            return $t->status === EaManagementThread::STATUS_ESCALATED
-                || ($t->status !== EaManagementThread::STATUS_RESOLVED && $t->due_at !== null && $t->due_at->lte($nowUtc));
-        })->count();
-        $overdueOnlyCount = $allLive->filter(function (EaManagementThread $t) use ($nowUtc): bool {
-            return $t->status !== EaManagementThread::STATUS_RESOLVED && $t->due_at !== null && $t->due_at->lte($nowUtc);
-        })->count();
+        $escalationsCombinedCount = $allLive->filter(fn (EaManagementThread $t) => $t->isEffectivelyEscalated($nowUtc))->count();
+        $actionRequiredWithinSlaCount = $allLive->filter(fn (EaManagementThread $t) => $t->isPendingWithinSla($nowUtc))->count();
+        $overdueOnlyCount = $allLive->filter(fn (EaManagementThread $t) => $t->isOverdue($nowUtc))->count();
+        $resolvedCount = $allLive->where('status', EaManagementThread::STATUS_RESOLVED)->count();
 
         $liveStatusCounts = [
             'all' => $allLive->count(),
             'escalations' => $escalationsCombinedCount,
             'escalated' => $allLive->where('status', EaManagementThread::STATUS_ESCALATED)->count(),
             'overdue' => $overdueOnlyCount,
-            'action_required' => $allLive->where('status', EaManagementThread::STATUS_ACTION_REQUIRED)->count(),
+            'action_required' => $actionRequiredWithinSlaCount,
             'awaiting_verification' => $allLive->where('status', EaManagementThread::STATUS_AWAITING_VERIFICATION)->count(),
-            'resolved' => $allLive->where('status', EaManagementThread::STATUS_RESOLVED)->count(),
+            'resolved' => $resolvedCount,
         ];
 
         $liveQuery = EaManagementThread::query()
@@ -154,11 +152,14 @@ class CommandCenterController extends Controller
                 ->orderByRaw("CASE status WHEN 'escalated' THEN 0 ELSE 1 END ASC")
                 ->orderBy('due_at')
                 ->orderByDesc('updated_at');
+        } elseif ($statusFilter === EaManagementThread::STATUS_ACTION_REQUIRED) {
+            $liveQuery
+                ->pendingWithinSla()
+                ->inboxOrdered();
         } else {
             $liveQuery->inboxOrdered();
             if (in_array($statusFilter, [
                 EaManagementThread::STATUS_ESCALATED,
-                EaManagementThread::STATUS_ACTION_REQUIRED,
                 EaManagementThread::STATUS_AWAITING_VERIFICATION,
                 EaManagementThread::STATUS_RESOLVED,
             ], true)) {
@@ -170,7 +171,7 @@ class CommandCenterController extends Controller
             $liveQuery->where('staff_user_id', $staffFilter);
         }
 
-        $liveThreads = $liveQuery->limit(60)->get();
+        $liveThreads = $liveQuery->limit(200)->get();
         $selectedLiveId = (int) $request->query('thread', 0);
         $activeLiveThread = $selectedLiveId > 0
             ? EaManagementThread::query()->production()->with(['staffUser', 'messages.senderUser:id,name', 'relatedTask'])->find($selectedLiveId)

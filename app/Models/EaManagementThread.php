@@ -147,13 +147,51 @@ class EaManagementThread extends Model
         });
     }
 
-    public function isOverdue(): bool
+    /**
+     * Open threads that are NOT resolved, NOT formally escalated, and STILL within their SLA deadline.
+     * Mutually exclusive with `scopeEscalatedOrOverdue()` and `status = 'resolved'`.
+     */
+    public function scopePendingWithinSla(Builder $query): Builder
+    {
+        $now = now();
+
+        return $query
+            ->whereNotIn('status', [self::STATUS_RESOLVED, self::STATUS_ESCALATED])
+            ->where(function (Builder $q) use ($now) {
+                $q->whereNull('due_at')
+                    ->orWhere('due_at', '>', $now);
+            });
+    }
+
+    public function isOverdue(?\DateTimeInterface $now = null): bool
     {
         if ($this->status === self::STATUS_RESOLVED || ! $this->due_at) {
             return false;
         }
 
-        return $this->due_at->lte(now());
+        return $this->due_at->lte($now ?? now());
+    }
+
+    public function isEffectivelyEscalated(?\DateTimeInterface $now = null): bool
+    {
+        return $this->status === self::STATUS_ESCALATED || $this->isOverdue($now);
+    }
+
+    public function isPendingWithinSla(?\DateTimeInterface $now = null): bool
+    {
+        return $this->status !== self::STATUS_RESOLVED && ! $this->isEffectivelyEscalated($now);
+    }
+
+    public function effectiveStatus(?\DateTimeInterface $now = null): string
+    {
+        return $this->isEffectivelyEscalated($now) ? self::STATUS_ESCALATED : (string) $this->status;
+    }
+
+    public function effectiveStatusLabel(?\DateTimeInterface $now = null): string
+    {
+        $status = $this->effectiveStatus($now);
+
+        return self::STATUSES[$status] ?? ucwords(str_replace('_', ' ', $status));
     }
 
     public function scopeInboxOrdered(Builder $query): Builder

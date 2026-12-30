@@ -690,4 +690,113 @@ class EaOwnershipMonthlyPrepMemoryAndInboxRedesignTest extends TestCase
             ->assertSee('Monthly Sales & Marketing Prep (December 2026) — Sales & CS')
             ->assertSee('Due in 2d');
     }
+
+    public function test_oversight_tabs_are_mutually_exclusive_overdue_cards_show_escalated_badge_and_split_pane_scrolls(): void
+    {
+        $now = Carbon::create(2026, 12, 30, 14, 0, 0, 'Asia/Qatar');
+        Carbon::setTestNow($now);
+
+        // 1. Within-SLA Action Required thread (future due_at)
+        $withinSla = EaManagementThread::create([
+            'staff_user_id' => $this->laden->id,
+            'category' => EaManagementThread::CATEGORY_OPS_TASK,
+            'title' => 'Within SLA Thread — Prepare Offer Graphics',
+            'status' => EaManagementThread::STATUS_ACTION_REQUIRED,
+            'priority' => EaManagementThread::PRIORITY_HIGH,
+            'due_at' => $now->copy()->addHours(6),
+            'is_test' => false,
+        ]);
+
+        // 2. Overdue thread whose raw DB status is STILL `action_required` (breached SLA!)
+        $overdueRawAction = EaManagementThread::create([
+            'staff_user_id' => $this->ahana->id,
+            'category' => EaManagementThread::CATEGORY_POS_AUDIT,
+            'title' => 'Past SLA Breached Thread — Unpaid POS Gap',
+            'status' => EaManagementThread::STATUS_ACTION_REQUIRED,
+            'priority' => EaManagementThread::PRIORITY_CRITICAL,
+            'due_at' => $now->copy()->subHours(4),
+            'is_test' => false,
+        ]);
+
+        // 3. Formally escalated thread
+        $formalEsc = EaManagementThread::create([
+            'staff_user_id' => $this->rhea->id,
+            'category' => EaManagementThread::CATEGORY_LEAD_BACKLOG,
+            'title' => 'Formal Escalated Thread — Al Wakrah Review',
+            'status' => EaManagementThread::STATUS_ESCALATED,
+            'priority' => EaManagementThread::PRIORITY_CRITICAL,
+            'due_at' => $now->copy()->subHours(2),
+            'escalated_at' => $now->copy()->subMinutes(30),
+            'is_test' => false,
+        ]);
+
+        // 4. Resolved thread
+        $resolved = EaManagementThread::create([
+            'staff_user_id' => $this->ayan->id,
+            'category' => EaManagementThread::CATEGORY_MORNING_BRIEF,
+            'title' => 'Resolved Thread — Ads Check Complete',
+            'status' => EaManagementThread::STATUS_RESOLVED,
+            'priority' => EaManagementThread::PRIORITY_NORMAL,
+            'due_at' => $now->copy()->subHours(5),
+            'is_test' => false,
+        ]);
+
+        // A. `All` view counts are strictly mutually exclusive: Action Required (1) + Escalations (2) + Resolved (1) === All (4)
+        $allResp = $this->actingAs($this->admin)
+            ->get(route('command-center.index', ['tab' => 'oversight', 'view' => 'live', 'status' => 'all']))
+            ->assertOk();
+
+        $counts = $allResp->viewData('liveStatusCounts');
+        $this->assertSame(4, $counts['all']);
+        $this->assertSame(1, $counts['action_required']);
+        $this->assertSame(2, $counts['escalations']);
+        $this->assertSame(1, $counts['resolved']);
+        $this->assertSame($counts['all'], $counts['action_required'] + $counts['escalations'] + $counts['resolved']);
+
+        // Split-pane bounded viewport & min-height: 0 scrolling CSS present
+        $allResp->assertSee('grid-template-rows: minmax(0, 1fr);', false)
+            ->assertSee('id="ovLiveThreadList"', false)
+            ->assertSee('id="ovLiveMessages"', false);
+
+        // B. `Action Required` tab ONLY shows within-SLA thread (NEVER the overdue breached thread!)
+        $arResp = $this->actingAs($this->admin)
+            ->get(route('command-center.index', ['tab' => 'oversight', 'view' => 'live', 'status' => 'action_required']))
+            ->assertOk();
+
+        $arIds = $arResp->viewData('liveThreads')->pluck('id')->all();
+        $this->assertSame([$withinSla->id], $arIds);
+        $arResp->assertSee('Within SLA Thread — Prepare Offer Graphics')
+            ->assertDontSee('Past SLA Breached Thread — Unpaid POS Gap')
+            ->assertDontSee('Formal Escalated Thread — Al Wakrah Review')
+            ->assertDontSee('Resolved Thread — Ads Check Complete');
+
+        // C. `Escalations` tab ONLY shows breached + formally escalated threads AND renders crimson ESCALATED badge on the overdue raw-action card
+        $escResp = $this->actingAs($this->admin)
+            ->get(route('command-center.index', [
+                'tab' => 'oversight',
+                'view' => 'live',
+                'status' => 'escalations',
+                'thread' => $overdueRawAction->id,
+            ]))
+            ->assertOk();
+
+        $escIds = $escResp->viewData('liveThreads')->pluck('id')->all();
+        $this->assertEqualsCanonicalizing([$overdueRawAction->id, $formalEsc->id], $escIds);
+        $this->assertEmpty(array_intersect($arIds, $escIds));
+
+        $escResp->assertSee('Past SLA Breached Thread — Unpaid POS Gap')
+            ->assertSee('Formal Escalated Thread — Al Wakrah Review')
+            ->assertDontSee('Within SLA Thread — Prepare Offer Graphics')
+            ->assertDontSee('Resolved Thread — Ads Check Complete')
+            ->assertSee('data-ov-thread-id="' . $overdueRawAction->id . '"', false)
+            ->assertSee('data-ov-effective-status="escalated"', false)
+            ->assertSee('<span id="ovLiveStatusBadge" class="ov-status is-escalated">', false);
+
+        // D. `Resolved` tab ONLY shows closed threads
+        $resResp = $this->actingAs($this->admin)
+            ->get(route('command-center.index', ['tab' => 'oversight', 'view' => 'live', 'status' => 'resolved']))
+            ->assertOk();
+
+        $this->assertSame([$resolved->id], $resResp->viewData('liveThreads')->pluck('id')->all());
+    }
 }

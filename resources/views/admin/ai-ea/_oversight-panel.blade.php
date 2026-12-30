@@ -28,8 +28,9 @@
         return implode(' · ', $labels) ?: 'Staff';
     };
 
-    $ovActiveIsBreached = $ovActiveLive && ($ovActiveLive->status === 'escalated' || $ovActiveLive->isOverdue());
+    $ovActiveIsBreached = $ovActiveLive && $ovActiveLive->isEffectivelyEscalated();
     $ovActiveBreachLabel = $ovActiveLive?->slaBreachDurationLabel();
+    $ovCallerIdentity = \App\Services\Ea\GeminiLiveVoiceService::resolveCallerIdentity(auth()->user());
 @endphp
 
 <style>
@@ -108,12 +109,12 @@
         gap: 8px;
     }
 
-    /* Minimal Split-Pane Shell (#111111 canvas + #1b1615 rail) */
+    /* Minimal Split-Pane Shell (#111111 canvas + #1b1615 rail) — Bounded Viewport Height for Independent Scrolling */
     .ov-split {
         display: grid;
         grid-template-columns: 350px minmax(0, 1fr);
-        min-height: 560px;
-        max-height: 720px;
+        grid-template-rows: minmax(0, 1fr);
+        height: clamp(540px, calc(100vh - 220px), 780px);
         background: #111111;
         border: 1px solid rgba(221, 162, 158, 0.14);
         border-radius: 16px;
@@ -122,8 +123,8 @@
     .ov-sim-split {
         display: grid;
         grid-template-columns: minmax(0, 1.65fr) minmax(300px, 1fr);
-        min-height: 520px;
-        max-height: 690px;
+        grid-template-rows: minmax(0, 1fr);
+        height: clamp(520px, calc(100vh - 260px), 720px);
         background: #111111;
         border: 1px solid rgba(245, 158, 11, 0.28);
         border-radius: 16px;
@@ -136,14 +137,19 @@
         border-right: 1px solid rgba(255, 255, 255, 0.06);
         display: flex;
         flex-direction: column;
+        height: 100%;
+        min-height: 0;
         overflow: hidden;
     }
     .ov-rail-head {
+        flex-shrink: 0;
         padding: 12px 12px 10px;
         border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+        background: #1b1615;
         display: flex;
         flex-direction: column;
         gap: 9px;
+        z-index: 2;
     }
     .ov-rail-pills {
         display: flex;
@@ -190,15 +196,33 @@
     }
 
     .ov-col-scroll {
-        flex: 1;
+        flex: 1 1 0%;
+        min-height: 0;
         overflow-y: auto;
-        padding: 8px;
+        overscroll-behavior: contain;
+        padding: 8px 8px 16px;
         display: flex;
         flex-direction: column;
         gap: 4px;
+        scrollbar-width: thin;
+        scrollbar-color: rgba(221, 162, 158, 0.28) transparent;
+    }
+    .ov-col-scroll::-webkit-scrollbar,
+    .ov-messages::-webkit-scrollbar {
+        width: 6px;
+    }
+    .ov-col-scroll::-webkit-scrollbar-thumb,
+    .ov-messages::-webkit-scrollbar-thumb {
+        background: rgba(221, 162, 158, 0.26);
+        border-radius: 999px;
+    }
+    .ov-col-scroll::-webkit-scrollbar-track,
+    .ov-messages::-webkit-scrollbar-track {
+        background: transparent;
     }
     .ov-card {
         display: block;
+        flex-shrink: 0;
         padding: 12px 13px;
         border-radius: 11px;
         border-left: 3px solid transparent;
@@ -265,10 +289,26 @@
         letter-spacing: 0.04em;
         white-space: nowrap;
     }
-    .ov-status.is-action_required { background: rgba(221, 162, 158, 0.16); color: #f4ccc8; }
-    .ov-status.is-escalated { background: rgba(244, 63, 94, 0.20); color: #fda4af; }
-    .ov-status.is-awaiting_verification { background: rgba(212, 163, 115, 0.18); color: #f3cfa4; }
-    .ov-status.is-resolved { background: rgba(16, 185, 129, 0.15); color: #6ee7b7; }
+    .ov-status.is-action_required {
+        background: rgba(221, 162, 158, 0.16);
+        border: 1px solid rgba(221, 162, 158, 0.26);
+        color: #f4ccc8;
+    }
+    .ov-status.is-escalated {
+        background: rgba(225, 29, 72, 0.24);
+        border: 1px solid rgba(244, 63, 94, 0.52);
+        color: #fda4af;
+    }
+    .ov-status.is-awaiting_verification {
+        background: rgba(212, 163, 115, 0.18);
+        border: 1px solid rgba(212, 163, 115, 0.30);
+        color: #f3cfa4;
+    }
+    .ov-status.is-resolved {
+        background: rgba(16, 185, 129, 0.15);
+        border: 1px solid rgba(16, 185, 129, 0.28);
+        color: #6ee7b7;
+    }
     .ov-breach-tag {
         display: inline-flex;
         align-items: center;
@@ -285,11 +325,14 @@
     .ov-detail {
         display: flex;
         flex-direction: column;
+        height: 100%;
+        min-height: 0;
         overflow: hidden;
         min-width: 0;
         background: #111111;
     }
     .ov-detail-head {
+        flex-shrink: 0;
         padding: 18px 24px 15px;
         border-bottom: 1px solid rgba(255, 255, 255, 0.06);
         background: rgba(27, 22, 21, 0.55);
@@ -304,6 +347,7 @@
         background: linear-gradient(90deg, rgba(244, 63, 94, 0.08) 0%, rgba(27, 22, 21, 0.55) 45%);
     }
     .ov-esc-strip {
+        flex-shrink: 0;
         padding: 9px 24px;
         border-bottom: 1px solid rgba(244, 63, 94, 0.18);
         border-left: 3px solid #f43f5e;
@@ -312,6 +356,7 @@
         color: #fecdd3;
     }
     .ov-sim-banner {
+        flex-shrink: 0;
         padding: 10px 20px;
         border-bottom: 1px solid rgba(245, 158, 11, 0.22);
         background: rgba(245, 158, 11, 0.08);
@@ -324,12 +369,16 @@
         color: #fcd882;
     }
     .ov-messages {
-        flex: 1;
+        flex: 1 1 0%;
+        min-height: 0;
         overflow-y: auto;
+        overscroll-behavior: contain;
         padding: 22px 24px;
         display: flex;
         flex-direction: column;
         gap: 16px;
+        scrollbar-width: thin;
+        scrollbar-color: rgba(221, 162, 158, 0.28) transparent;
     }
     .ov-msg {
         display: flex;
@@ -383,8 +432,7 @@
         padding: 0 4px;
     }
     .ov-composer {
-        position: sticky;
-        bottom: 0;
+        flex-shrink: 0;
         padding: 13px 22px 14px;
         border-top: 1px solid rgba(255, 255, 255, 0.06);
         background: #161211;
@@ -488,6 +536,8 @@
         background: #161211;
         display: flex;
         flex-direction: column;
+        height: 100%;
+        min-height: 0;
         overflow-y: auto;
     }
     .ov-ins-section {
@@ -523,18 +573,24 @@
         .ov-split,
         .ov-sim-split {
             grid-template-columns: 1fr;
-            max-height: none;
+            grid-template-rows: auto auto;
+            height: auto;
         }
         .ov-rail {
             border-right: none;
             border-bottom: 1px solid rgba(255, 255, 255, 0.06);
-            max-height: 300px;
+            height: auto;
+            max-height: 360px;
+        }
+        .ov-detail {
+            height: auto;
         }
         .ov-inspector {
             border-left: none;
             border-top: 1px solid rgba(255, 255, 255, 0.08);
+            height: auto;
         }
-        .ov-messages { min-height: 260px; max-height: 420px; padding: 16px; }
+        .ov-messages { min-height: 260px; max-height: 440px; padding: 16px; }
         .ov-detail-head, .ov-composer { padding-left: 16px; padding-right: 16px; }
         .ov-msg { max-width: 92%; }
     }
@@ -596,6 +652,7 @@
                                 || ($fKey !== 'escalations' && $ovView !== 'escalations' && $ovStatus === $fKey);
                         @endphp
                         <a href="{{ route('command-center.index', array_filter(['tab' => 'oversight', 'view' => 'live', 'status' => $fKey, 'staff_id' => $ovStaff ?: null])) }}"
+                           data-ov-filter="{{ $fKey }}"
                            class="ov-fpill {{ $isActiveFilter ? 'active' : '' }} {{ $fMeta['esc'] ? 'is-esc' : '' }}">
                             <span>{{ $fMeta['label'] }}</span>
                             <span class="ea-num" style="opacity: 0.85;">{{ (int) ($ovCounts[$fKey] ?? 0) }}</span>
@@ -618,20 +675,24 @@
                 </form>
             </div>
 
-            <div class="ov-col-scroll">
+            <div class="ov-col-scroll" id="ovLiveThreadList">
                 @forelse ($ovLiveThreads as $lt)
                     @php
                         $isSel = $ovActiveLive && (int) $ovActiveLive->id === (int) $lt->id;
-                        $isBreached = $lt->status === 'escalated' || $lt->isOverdue();
+                        $isBreached = $lt->isEffectivelyEscalated();
+                        $effectiveStatus = $lt->effectiveStatus();
+                        $effectiveStatusLabel = $lt->effectiveStatusLabel();
                         $slaText = $isBreached
                             ? ($lt->slaBreachDurationLabel() ?: $lt->slaCountdownLabel())
                             : $lt->slaCountdownLabel();
                     @endphp
                     <a href="{{ route('command-center.index', array_filter(['tab' => 'oversight', 'view' => $ovView, 'status' => $ovStatus, 'staff_id' => $ovStaff ?: null, 'thread' => $lt->id])) }}"
+                       data-ov-thread-id="{{ $lt->id }}"
+                       data-ov-effective-status="{{ $effectiveStatus }}"
                        class="ov-card {{ $isSel ? 'is-active' : '' }} {{ $isBreached ? 'is-breached' : '' }}">
                         <div class="ov-card-top">
                             <span class="ov-card-staff">{{ $lt->staffUser?->name ?? 'Staff' }}</span>
-                            <span class="ov-status is-{{ $lt->status }}">{{ $lt->statusLabel() }}</span>
+                            <span class="ov-status is-{{ $effectiveStatus }}">{{ $effectiveStatusLabel }}</span>
                         </div>
                         <div class="ov-card-title">{{ $lt->title }}</div>
                         @if ($slaText)
@@ -652,6 +713,10 @@
         {{-- Right Pane: Active Thread Header, Airy Conversation & Sticky Owner Composer --}}
         <section class="ov-detail" aria-label="Active team thread">
             @if ($ovActiveLive)
+                @php
+                    $ovActiveEffStatus = $ovActiveLive->effectiveStatus();
+                    $ovActiveEffLabel = $ovActiveLive->effectiveStatusLabel();
+                @endphp
                 <div class="ov-detail-head {{ $ovActiveIsBreached ? 'is-breached' : '' }}">
                     <div>
                         <div class="d-flex align-items-center flex-wrap gap-2 mb-1">
@@ -661,8 +726,8 @@
                             <span style="font-size: 0.74rem; color: #9e8c85;">
                                 &middot; {{ $ovResolveRole($ovActiveLive->staffUser) }}
                             </span>
-                            <span id="ovLiveStatusBadge" class="ov-status is-{{ $ovActiveLive->status }}">
-                                {{ $ovActiveLive->statusLabel() }}
+                            <span id="ovLiveStatusBadge" class="ov-status is-{{ $ovActiveEffStatus }}">
+                                {{ $ovActiveEffLabel }}
                             </span>
                             @if ($ovActiveIsBreached && $ovActiveBreachLabel)
                                 <span class="ov-breach-tag ea-num">
@@ -720,7 +785,7 @@
                                 required
                                 class="form-control ea-p2-input"
                                 style="resize: none; background: #111111 !important;"
-                                placeholder="Jump in directly as Afnan (Owner)..."
+                                placeholder="Jump in directly as {{ $ovCallerIdentity['speaker_label'] }}..."
                             ></textarea>
                             <button type="submit" class="ea-p2-btn-primary" style="white-space: nowrap;">
                                 <i class="bx bx-send"></i> Reply as Owner
