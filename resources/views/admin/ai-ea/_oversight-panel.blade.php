@@ -31,6 +31,8 @@
     $ovActiveIsBreached = $ovActiveLive && $ovActiveLive->isEffectivelyEscalated();
     $ovActiveBreachLabel = $ovActiveLive?->slaBreachDurationLabel();
     $ovCallerIdentity = \App\Services\Ea\GeminiLiveVoiceService::resolveCallerIdentity(auth()->user());
+    $ovAutoEnabled = (bool) ($autonomousFollowupEnabled ?? \App\Models\TelegramConfig::isAutonomousFollowupEnabled());
+    $ovIsAdmin = (bool) auth()->user()?->isAdmin();
 @endphp
 
 <style>
@@ -90,6 +92,89 @@
         align-items: center;
         flex-wrap: wrap;
         gap: 7px;
+    }
+
+    /* Autonomous EA Follow-Ups Toggle Pill */
+    .ov-auto-toggle-form {
+        display: inline-flex;
+        align-items: center;
+        margin: 0;
+    }
+    .ov-auto-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 9px;
+        padding: 6px 13px 6px 12px;
+        border-radius: 999px;
+        background: #1b1615;
+        border: 1px solid rgba(221, 162, 158, 0.18);
+        color: #e5d5ce;
+        font-size: 0.76rem;
+        font-weight: 600;
+        cursor: pointer;
+        transition: border-color 0.16s ease, background 0.16s ease, color 0.16s ease;
+    }
+    .ov-auto-pill:hover:not(:disabled) {
+        border-color: rgba(221, 162, 158, 0.42);
+        color: #f8efe6;
+    }
+    .ov-auto-pill:disabled { opacity: 0.6; cursor: wait; }
+    .ov-auto-pill.is-on {
+        border-color: rgba(110, 231, 183, 0.34);
+        background: rgba(16, 185, 129, 0.08);
+    }
+    .ov-auto-pill.is-off {
+        border-color: rgba(245, 158, 11, 0.30);
+        background: rgba(245, 158, 11, 0.06);
+    }
+    .ov-auto-dot {
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        flex-shrink: 0;
+        background: #f59e0b;
+        transition: background 0.16s ease, box-shadow 0.16s ease;
+    }
+    .ov-auto-pill.is-on .ov-auto-dot {
+        background: #6ee7b7;
+        box-shadow: 0 0 8px rgba(110, 231, 183, 0.65);
+    }
+    .ov-auto-track {
+        position: relative;
+        width: 30px;
+        height: 17px;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.14);
+        transition: background 0.18s ease;
+        flex-shrink: 0;
+    }
+    .ov-auto-pill.is-on .ov-auto-track {
+        background: rgba(16, 185, 129, 0.55);
+    }
+    .ov-auto-knob {
+        position: absolute;
+        top: 2px;
+        left: 2px;
+        width: 13px;
+        height: 13px;
+        border-radius: 50%;
+        background: #f8efe6;
+        transition: transform 0.18s ease;
+    }
+    .ov-auto-pill.is-on .ov-auto-knob {
+        transform: translateX(13px);
+    }
+    .ov-auto-state {
+        font-size: 0.67rem;
+        font-weight: 700;
+        letter-spacing: 0.05em;
+        text-transform: uppercase;
+        color: #fcd882;
+        min-width: 44px;
+        text-align: left;
+    }
+    .ov-auto-pill.is-on .ov-auto-state {
+        color: #6ee7b7;
     }
 
     /* Escalations Banner (Compact Single Line) */
@@ -220,6 +305,10 @@
     .ov-messages::-webkit-scrollbar-track {
         background: transparent;
     }
+    .ov-card-wrap {
+        position: relative;
+        flex-shrink: 0;
+    }
     .ov-card {
         display: block;
         flex-shrink: 0;
@@ -229,6 +318,94 @@
         text-decoration: none;
         color: inherit;
         transition: background 0.14s ease, border-color 0.14s ease;
+    }
+    .ov-card-del {
+        position: absolute;
+        right: 9px;
+        bottom: 9px;
+        width: 26px;
+        height: 26px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        border-radius: 7px;
+        border: 1px solid rgba(244, 63, 94, 0.28);
+        background: rgba(24, 15, 17, 0.92);
+        color: #c8a2a8;
+        font-size: 0.85rem;
+        cursor: pointer;
+        opacity: 0;
+        pointer-events: none;
+        transition: opacity 0.15s ease, color 0.15s ease, border-color 0.15s ease, background 0.15s ease;
+        z-index: 3;
+    }
+    .ov-card-wrap:hover .ov-card-del,
+    .ov-card-wrap:focus-within .ov-card-del {
+        opacity: 1;
+        pointer-events: auto;
+    }
+    .ov-card-del:hover {
+        color: #fda4af;
+        border-color: rgba(244, 63, 94, 0.62);
+        background: rgba(225, 29, 72, 0.22);
+    }
+    @media (hover: none) {
+        .ov-card-del {
+            opacity: 0.72;
+            pointer-events: auto;
+        }
+    }
+
+    /* Admin Delete Confirmation Modal (Luxury Dark Theme) */
+    .ov-del-modal .modal-content {
+        background: #181214;
+        border: 1px solid rgba(244, 63, 94, 0.34);
+        border-radius: 16px;
+        color: #f8efe6;
+        box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
+    }
+    .ov-del-modal .modal-header {
+        border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+        padding: 16px 20px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+    }
+    .ov-del-close {
+        width: 30px;
+        height: 30px;
+        border-radius: 8px;
+        border: 1px solid rgba(255, 255, 255, 0.09);
+        background: rgba(255, 255, 255, 0.03);
+        color: #b8a29a;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 1.15rem;
+        cursor: pointer;
+        transition: color 0.15s ease, border-color 0.15s ease, background 0.15s ease;
+    }
+    .ov-del-close:hover {
+        color: #f8efe6;
+        border-color: rgba(221, 162, 158, 0.36);
+        background: rgba(221, 162, 158, 0.10);
+    }
+    .ov-del-modal .modal-body {
+        padding: 18px 20px;
+    }
+    .ov-del-modal .modal-footer {
+        border-top: 1px solid rgba(255, 255, 255, 0.07);
+        padding: 14px 20px;
+        gap: 8px;
+    }
+    .ov-del-context {
+        margin-top: 12px;
+        padding: 10px 13px;
+        border-radius: 10px;
+        background: rgba(255, 255, 255, 0.03);
+        border-left: 2px solid rgba(244, 63, 94, 0.55);
+        font-size: 0.78rem;
+        color: #dfc8bf;
     }
     .ov-card:hover { background: rgba(255, 255, 255, 0.035); color: inherit; }
     .ov-card.is-active {
@@ -603,7 +780,7 @@
     <div class="ea-flash is-error mb-3">{{ $errors->first() }}</div>
 @endif
 
-{{-- Sub-Mode Bar: Live Team Inbox | Simulator (Test Mode) --}}
+{{-- Sub-Mode Bar: Live Team Inbox | Simulator (Test Mode) + Autonomous EA Follow-Ups Toggle --}}
 <div class="ov-subbar">
     <div class="ov-mode-pills" role="tablist" aria-label="Team Oversight modes">
         <a href="{{ route('command-center.index', ['tab' => 'oversight', 'view' => 'live']) }}"
@@ -619,6 +796,32 @@
             <span class="ov-pill-badge is-amber">Test Mode</span>
         </a>
     </div>
+
+    @if ($ovIsAdmin)
+        <form id="ovAutoToggleForm"
+              action="{{ route('ai-ea.oversight.autonomous-toggle') }}"
+              method="POST"
+              class="ov-auto-toggle-form">
+            @csrf
+            <input type="hidden" name="return_tab" value="oversight">
+            <input type="hidden" name="view" value="{{ $ovView }}">
+            <input type="hidden" name="status" value="{{ $ovStatus }}">
+            <input type="hidden" name="staff_id" value="{{ $ovStaff }}">
+            <input type="hidden" name="enabled" id="ovAutoToggleInput" value="{{ $ovAutoEnabled ? '0' : '1' }}">
+            <button type="submit"
+                    id="ovAutoToggleBtn"
+                    class="ov-auto-pill {{ $ovAutoEnabled ? 'is-on' : 'is-off' }}"
+                    role="switch"
+                    aria-checked="{{ $ovAutoEnabled ? 'true' : 'false' }}"
+                    data-autonomous-enabled="{{ $ovAutoEnabled ? '1' : '0' }}"
+                    title="Pause or resume scheduled Autonomous EA KPI & Operational Ownership follow-ups (10:00 AM, 2:00 PM, 6:00 PM AST)">
+                <span class="ov-auto-dot" aria-hidden="true"></span>
+                <span>Autonomous EA Follow-Ups</span>
+                <span class="ov-auto-track" aria-hidden="true"><span class="ov-auto-knob"></span></span>
+                <span class="ov-auto-state" id="ovAutoToggleState">{{ $ovAutoEnabled ? 'ON' : 'Paused' }}</span>
+            </button>
+        </form>
+    @endif
 </div>
 
 @if ($ovView === 'live' || $ovView === 'escalations')
@@ -686,22 +889,36 @@
                             ? ($lt->slaBreachDurationLabel() ?: $lt->slaCountdownLabel())
                             : $lt->slaCountdownLabel();
                     @endphp
-                    <a href="{{ route('command-center.index', array_filter(['tab' => 'oversight', 'view' => $ovView, 'status' => $ovStatus, 'staff_id' => $ovStaff ?: null, 'thread' => $lt->id])) }}"
-                       data-ov-thread-id="{{ $lt->id }}"
-                       data-ov-effective-status="{{ $effectiveStatus }}"
-                       class="ov-card {{ $isSel ? 'is-active' : '' }} {{ $isBreached ? 'is-breached' : '' }}">
-                        <div class="ov-card-top">
-                            <span class="ov-card-staff">{{ $lt->staffUser?->name ?? 'Staff' }}</span>
-                            <span class="ov-status is-{{ $effectiveStatus }}">{{ $effectiveStatusLabel }}</span>
-                        </div>
-                        <div class="ov-card-title">{{ $lt->title }}</div>
-                        @if ($slaText)
-                            <div class="ov-card-sla ea-num {{ $isBreached ? 'is-breached' : '' }}">
-                                <i class="bx {{ $isBreached ? 'bx-error-circle' : 'bx-time-five' }}"></i>
-                                <span>{{ $slaText }}</span>
+                    <div class="ov-card-wrap">
+                        <a href="{{ route('command-center.index', array_filter(['tab' => 'oversight', 'view' => $ovView, 'status' => $ovStatus, 'staff_id' => $ovStaff ?: null, 'thread' => $lt->id])) }}"
+                           data-ov-thread-id="{{ $lt->id }}"
+                           data-ov-effective-status="{{ $effectiveStatus }}"
+                           class="ov-card {{ $isSel ? 'is-active' : '' }} {{ $isBreached ? 'is-breached' : '' }}">
+                            <div class="ov-card-top">
+                                <span class="ov-card-staff">{{ $lt->staffUser?->name ?? 'Staff' }}</span>
+                                <span class="ov-status is-{{ $effectiveStatus }}">{{ $effectiveStatusLabel }}</span>
                             </div>
+                            <div class="ov-card-title">{{ $lt->title }}</div>
+                            @if ($slaText)
+                                <div class="ov-card-sla ea-num {{ $isBreached ? 'is-breached' : '' }}">
+                                    <i class="bx {{ $isBreached ? 'bx-error-circle' : 'bx-time-five' }}"></i>
+                                    <span>{{ $slaText }}</span>
+                                </div>
+                            @endif
+                        </a>
+                        @if ($ovIsAdmin)
+                            <button type="button"
+                                    class="ov-card-del"
+                                    data-ov-delete-trigger
+                                    data-delete-url="{{ route('ai-ea.oversight.destroy', $lt) }}"
+                                    data-thread-title="{{ $lt->title }}"
+                                    data-thread-staff="{{ $lt->staffUser?->name ?? 'Staff' }}"
+                                    title="Delete thread permanently"
+                                    aria-label="Delete thread {{ $lt->title }}">
+                                <i class="bx bx-trash"></i>
+                            </button>
                         @endif
-                    </a>
+                    </div>
                 @empty
                     <div class="ea-p2-empty">
                         No live staff threads match this filter right now.
@@ -745,14 +962,28 @@
                         @endif
                     </div>
 
-                    @if ($ovActiveLive->status !== 'resolved')
-                        <form action="{{ route('ai-ea.oversight.resolve', $ovActiveLive) }}" method="POST" class="m-0">
-                            @csrf
-                            <button type="submit" class="ea-p2-btn-ghost ea-p2-btn-sm" style="border-color: rgba(110, 231, 183, 0.38); color: #6ee7b7;">
-                                <i class="bx bx-check-double"></i> Mark Resolved
+                    <div class="d-flex align-items-center flex-wrap gap-2">
+                        @if ($ovActiveLive->status !== 'resolved')
+                            <form action="{{ route('ai-ea.oversight.resolve', $ovActiveLive) }}" method="POST" class="m-0">
+                                @csrf
+                                <button type="submit" class="ea-p2-btn-ghost ea-p2-btn-sm" style="border-color: rgba(110, 231, 183, 0.38); color: #6ee7b7;">
+                                    <i class="bx bx-check-double"></i> Mark Resolved
+                                </button>
+                            </form>
+                        @endif
+
+                        @if ($ovIsAdmin)
+                            <button type="button"
+                                    id="ovHeaderDeleteBtn"
+                                    class="ea-p2-btn-danger ea-p2-btn-sm"
+                                    data-ov-delete-trigger
+                                    data-delete-url="{{ route('ai-ea.oversight.destroy', $ovActiveLive) }}"
+                                    data-thread-title="{{ $ovActiveLive->title }}"
+                                    data-thread-staff="{{ $ovActiveLive->staffUser?->name ?? 'Staff' }}">
+                                <i class="bx bx-trash"></i> Delete
                             </button>
-                        </form>
-                    @endif
+                        @endif
+                    </div>
                 </div>
 
                 @if ($ovActiveLive->escalation_reason)
@@ -1021,8 +1252,124 @@
     @endif
 @endif
 
+{{-- Admin-Only Permanent Thread Delete Confirmation Modal --}}
+@if ($ovIsAdmin)
+<div class="modal fade ov-del-modal" id="ovDeleteThreadModal" tabindex="-1" aria-labelledby="ovDeleteThreadModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title d-flex align-items-center gap-2" id="ovDeleteThreadModalLabel" style="font-family: 'Playfair Display', serif; font-size: 1.08rem; font-weight: 700; color: #ffe4e6;">
+                    <i class="bx bx-trash" style="color: #fb7185;"></i>
+                    <span>Delete Thread Permanently?</span>
+                </h5>
+                <button type="button" class="ov-del-close" data-bs-dismiss="modal" aria-label="Close">
+                    <i class="bx bx-x"></i>
+                </button>
+            </div>
+            <div class="modal-body">
+                <p class="mb-0" style="font-size: 0.85rem; line-height: 1.58; color: #e8d8d0;">
+                    Delete this thread permanently? This will remove it from both Oversight and the staff member's EA Inbox.
+                </p>
+                <div class="ov-del-context">
+                    <div id="ovDelModalStaff" style="font-weight: 700; color: #DDA29E;"></div>
+                    <div id="ovDelModalTitle" style="color: #f8efe6; margin-top: 2px;"></div>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="ea-p2-btn-ghost ea-p2-btn-sm" data-bs-dismiss="modal">Cancel</button>
+                <form id="ovDeleteThreadForm" action="#" method="POST" class="m-0">
+                    @csrf
+                    @method('DELETE')
+                    <input type="hidden" name="view" value="{{ $ovView }}">
+                    <input type="hidden" name="status" value="{{ $ovStatus }}">
+                    <input type="hidden" name="staff_id" value="{{ $ovStaff }}">
+                    <button type="submit" id="ovConfirmDeleteBtn" class="ea-p2-btn-danger ea-p2-btn-sm" style="background: rgba(225, 29, 72, 0.28); border-color: rgba(244, 63, 94, 0.65); color: #ffe4e6;">
+                        <i class="bx bx-trash"></i> Delete Permanently
+                    </button>
+                </form>
+            </div>
+        </div>
+    </div>
+</div>
+@endif
+
 <script>
 (function () {
+    // 1. Admin Autonomous EA Follow-Ups ON/OFF Toggle (async with graceful form fallback)
+    const autoForm = document.getElementById('ovAutoToggleForm');
+    const autoBtn = document.getElementById('ovAutoToggleBtn');
+    const autoInput = document.getElementById('ovAutoToggleInput');
+    const autoState = document.getElementById('ovAutoToggleState');
+
+    if (autoForm && autoBtn && autoInput && autoState) {
+        autoForm.addEventListener('submit', async function (e) {
+            e.preventDefault();
+            const desiredEnabled = autoInput.value === '1';
+            autoBtn.disabled = true;
+
+            try {
+                const resp = await fetch(autoForm.action, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'Accept': 'application/json',
+                        'X-CSRF-TOKEN': autoForm.querySelector('input[name="_token"]').value
+                    },
+                    body: JSON.stringify({ enabled: desiredEnabled })
+                });
+
+                if (!resp.ok) {
+                    autoForm.submit();
+                    return;
+                }
+
+                const data = await resp.json();
+                const isOn = Boolean(data.enabled);
+                autoBtn.classList.toggle('is-on', isOn);
+                autoBtn.classList.toggle('is-off', !isOn);
+                autoBtn.setAttribute('aria-checked', isOn ? 'true' : 'false');
+                autoBtn.setAttribute('data-autonomous-enabled', isOn ? '1' : '0');
+                autoState.textContent = isOn ? 'ON' : 'Paused';
+                autoInput.value = isOn ? '0' : '1';
+            } catch (err) {
+                autoForm.submit();
+                return;
+            } finally {
+                autoBtn.disabled = false;
+            }
+        });
+    }
+
+    // 2. Admin-Only Thread Delete Confirmation Modal
+    const delModalEl = document.getElementById('ovDeleteThreadModal');
+    const delFormEl = document.getElementById('ovDeleteThreadForm');
+    const delStaffEl = document.getElementById('ovDelModalStaff');
+    const delTitleEl = document.getElementById('ovDelModalTitle');
+
+    if (delModalEl && delFormEl) {
+        document.querySelectorAll('[data-ov-delete-trigger]').forEach((btn) => {
+            btn.addEventListener('click', (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                const url = btn.getAttribute('data-delete-url') || '#';
+                const staff = btn.getAttribute('data-thread-staff') || 'Staff';
+                const title = btn.getAttribute('data-thread-title') || 'Accountability Thread';
+
+                delFormEl.setAttribute('action', url);
+                if (delStaffEl) delStaffEl.textContent = staff;
+                if (delTitleEl) delTitleEl.textContent = title;
+
+                if (window.bootstrap && window.bootstrap.Modal) {
+                    window.bootstrap.Modal.getOrCreateInstance(delModalEl).show();
+                } else {
+                    if (window.confirm("Delete this thread permanently? This will remove it from both Oversight and the staff member's EA Inbox.")) {
+                        delFormEl.submit();
+                    }
+                }
+            });
+        });
+    }
+
     const picker = document.getElementById('ovSimStaffPicker');
     if (picker) {
         const syncStaff = () => {

@@ -223,6 +223,8 @@ Route::middleware(['auth', 'active', 'portal-isolated'])->group(function () {
         // Phase 3: Owner Team Oversight & Admin-Only Role Simulator (Test Mode)
         Route::post('/ai-ea/oversight/threads/{thread}/owner-reply', [EaOversightController::class, 'ownerReply'])->whereNumber('thread')->name('ai-ea.oversight.owner-reply');
         Route::post('/ai-ea/oversight/threads/{thread}/resolve', [EaOversightController::class, 'markResolved'])->whereNumber('thread')->name('ai-ea.oversight.resolve');
+        Route::delete('/ai-ea/oversight/threads/{thread}', [EaOversightController::class, 'destroy'])->whereNumber('thread')->name('ai-ea.oversight.destroy');
+        Route::post('/ai-ea/oversight/autonomous-toggle', [EaOversightController::class, 'toggleAutonomousFollowups'])->name('ai-ea.oversight.autonomous-toggle');
         Route::post('/ai-ea/oversight/triggers/{action}', [EaOversightController::class, 'runTrigger'])->name('ai-ea.oversight.run-trigger');
 
         Route::post('/ai-ea/simulator/launch', [EaOversightController::class, 'launchSimulator'])->name('ai-ea.simulator.launch');

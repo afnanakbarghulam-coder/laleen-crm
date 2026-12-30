@@ -7,6 +7,7 @@ use App\Models\AiEaMeeting;
 use App\Models\AiEaVoiceSession;
 use App\Models\EaExecutiveMemory;
 use App\Models\EaManagementThread;
+use App\Models\TelegramConfig;
 use App\Models\User;
 use App\Services\Ea\EaExecutiveMemoryService;
 use App\Services\Ea\EaManagementChatService;
@@ -80,6 +81,7 @@ class CommandCenterController extends Controller
             'meetStreamWebhookUrl' => $meetStreamService->webhookUrl(),
             'activeExecutiveMemories' => $activeExecutiveMemories,
             'executiveMemoryCategories' => EaExecutiveMemory::CATEGORIES,
+            'autonomousFollowupEnabled' => TelegramConfig::isAutonomousFollowupEnabled(),
         ]));
     }
 

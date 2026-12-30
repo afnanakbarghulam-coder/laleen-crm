@@ -61,3 +61,21 @@ Schedule::command('ea:google-reviews-checkin')
     ->at('10:00')
     ->timezone('Asia/Qatar')
     ->withoutOverlapping();
+
+// Autonomous KPI & Non-KPI Operational Ownership Follow-Up & Live CRM Verification Engine (Asia/Qatar)
+// Runs at 10:00 AM, 2:00 PM, and 6:00 PM AST daily (10:00 AM checkpoint also covers Mon & Thu Google Reviews
+// with shared date-scoped deduplication, plus live auto-verification & auto-resolution across all roles).
+Schedule::command('ea:autonomous-followup --checkpoint=morning')
+    ->dailyAt('10:00')
+    ->timezone('Asia/Qatar')
+    ->withoutOverlapping();
+
+Schedule::command('ea:autonomous-followup --checkpoint=midday')
+    ->dailyAt('14:00')
+    ->timezone('Asia/Qatar')
+    ->withoutOverlapping();
+
+Schedule::command('ea:autonomous-followup --checkpoint=evening')
+    ->dailyAt('18:00')
+    ->timezone('Asia/Qatar')
+    ->withoutOverlapping();

@@ -137,6 +137,7 @@ class AiEaAdminController extends Controller
             'owner_chat_id' => ['nullable', 'integer'],
             'hq_group_id' => ['nullable', 'integer'],
             'bot_enabled' => ['nullable', 'boolean'],
+            'autonomous_followup_enabled' => ['nullable', 'boolean'],
             'topic_ids' => ['nullable', 'array'],
             'topic_ids.*' => ['nullable', 'integer'],
         ]);
@@ -149,6 +150,12 @@ class AiEaAdminController extends Controller
             ? (int) $validated['hq_group_id']
             : null;
         $config->bot_enabled = $request->boolean('bot_enabled', false);
+        if (
+            $request->has('autonomous_followup_enabled')
+            && \Illuminate\Support\Facades\Schema::hasColumn('telegram_config', 'autonomous_followup_enabled')
+        ) {
+            $config->autonomous_followup_enabled = $request->boolean('autonomous_followup_enabled', true);
+        }
 
         $topicMap = TelegramConfig::emptyTopicMap();
         foreach (array_keys(TelegramConfig::TOPIC_KEYS) as $key) {

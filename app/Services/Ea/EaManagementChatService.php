@@ -392,6 +392,19 @@ class EaManagementChatService
     ): array {
         $now = ($nowQatar ? $nowQatar->copy()->timezone(OpsAuditService::TIMEZONE) : now(OpsAuditService::TIMEZONE));
         $checkedAt = $now->format('H:i') . ' AST';
+
+        // 0. Autonomous Live-Verified Check Keys (`auto:*`) — delegate directly to single source of truth
+        if (is_string($thread->idempotency_key) && str_starts_with($thread->idempotency_key, 'auto:')) {
+            $autoCheck = app(EaAutonomousFollowUpService::class)->verifyCheckByKey(
+                $thread->idempotency_key,
+                $staffUser,
+                $now
+            );
+            if ($autoCheck !== null) {
+                return $autoCheck;
+            }
+        }
+
         $telemetry = $this->buildRoleScopedTelemetry($staffUser, $now);
 
         // 1. POS Checkout Audit Verification
@@ -605,7 +618,7 @@ class EaManagementChatService
             EaManagementThread::CATEGORY_LEAD_BACKLOG,
             EaManagementThread::CATEGORY_OPS_TASK,
             EaManagementThread::CATEGORY_SLA_BREACH,
-        ], true);
+        ], true) || (is_string($thread->idempotency_key) && str_starts_with($thread->idempotency_key, 'auto:'));
 
         if ($isOffTopic) {
             $guardrailMode = 'anti_chatbot_redirect';

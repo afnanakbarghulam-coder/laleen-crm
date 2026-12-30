@@ -68,7 +68,10 @@
                     <span class="ea-dot {{ $escalatedNudgesCount > 0 ? 'is-rose' : ($config->bot_enabled ? 'is-emerald' : 'is-amber') }}"></span>
                     <span>{{ $openNudgesCount }} Open &middot; {{ $escalatedNudgesCount }} Escalated</span>
                 </div>
-                <span class="ea-stat-meta">Bot {{ $config->bot_enabled ? 'Enabled' : 'Paused' }}</span>
+                <span class="ea-stat-meta">
+                    Bot {{ $config->bot_enabled ? 'Enabled' : 'Paused' }} &middot;
+                    Autonomous Follow-Ups {{ \App\Models\TelegramConfig::isAutonomousFollowupEnabled() ? 'ON' : 'Paused' }}
+                </span>
             </div>
         </div>
     </section>
@@ -105,11 +108,16 @@
                     <input type="number" id="eaHqGroupId" name="hq_group_id" class="form-control ea-input ea-num"
                            value="{{ old('hq_group_id', $config->hq_group_id) }}" placeholder="e.g. -100...">
                 </div>
-                <div class="col-md-4 d-flex align-items-end">
-                    <label class="form-check form-switch d-inline-flex align-items-center gap-2 mb-2" style="cursor:pointer;">
+                <div class="col-md-4 d-flex flex-column justify-content-end gap-2">
+                    <label class="form-check form-switch d-inline-flex align-items-center gap-2 mb-0" style="cursor:pointer;">
                         <input type="hidden" name="bot_enabled" value="0">
                         <input type="checkbox" class="form-check-input m-0" name="bot_enabled" value="1" {{ $config->bot_enabled ? 'checked' : '' }}>
                         <span class="small fw-semibold" style="color: #f8efe6;">Enable @Laleen_bot automation &amp; webhook</span>
+                    </label>
+                    <label class="form-check form-switch d-inline-flex align-items-center gap-2 mb-1" style="cursor:pointer;">
+                        <input type="hidden" name="autonomous_followup_enabled" value="0">
+                        <input type="checkbox" class="form-check-input m-0" name="autonomous_followup_enabled" value="1" {{ \App\Models\TelegramConfig::isAutonomousFollowupEnabled() ? 'checked' : '' }}>
+                        <span class="small fw-semibold" style="color: #f8efe6;">Autonomous EA Follow-Ups (10:00 / 14:00 / 18:00 AST)</span>
                     </label>
                 </div>
             </div>

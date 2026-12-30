@@ -5,13 +5,17 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\EaManagementMessage;
 use App\Models\EaManagementThread;
+use App\Models\TelegramConfig;
 use App\Models\User;
 use App\Services\Ea\EaManagementChatService;
 use App\Services\Ea\EaManagementTriggerService;
+use App\Services\Ea\GeminiLiveVoiceService;
 use App\Services\OpsAuditService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 /**
  * Strictly Admin-Only Controller for:
@@ -52,6 +56,8 @@ class EaOversightController extends Controller
             $thread->touch();
         }
 
+        $callerLabel = GeminiLiveVoiceService::resolveCallerIdentity($owner)['speaker_label'];
+
         if ($request->expectsJson()) {
             return response()->json([
                 'ok' => true,
@@ -63,7 +69,7 @@ class EaOversightController extends Controller
                 'message' => [
                     'id' => $msg->id,
                     'sender_type' => $msg->sender_type,
-                    'sender_label' => 'Afnan (Owner)',
+                    'sender_label' => $callerLabel,
                     'body' => $msg->body,
                     'time_ast' => $now->format('H:i') . ' AST',
                 ],
@@ -84,11 +90,13 @@ class EaOversightController extends Controller
             'status' => EaManagementThread::STATUS_RESOLVED,
         ])->save();
 
+        $callerLabel = GeminiLiveVoiceService::resolveCallerIdentity($request->user())['speaker_label'];
+
         EaManagementMessage::create([
             'thread_id' => $thread->id,
             'sender_type' => EaManagementMessage::SENDER_OWNER,
             'sender_user_id' => $request->user()->id,
-            'body' => 'Marked resolved by Afnan (Owner).',
+            'body' => "Marked resolved by {$callerLabel}.",
             'metadata' => [
                 'sent_at_ast' => $now->format('H:i') . ' AST',
                 'marked_resolved_by_owner' => true,
@@ -114,6 +122,92 @@ class EaOversightController extends Controller
                 'sim_thread' => $thread->is_test ? $thread->id : null,
             ]))
             ->with('success', 'Thread marked resolved.');
+    }
+
+    /**
+     * Permanently delete an EA Management Inbox / Escalation thread and all of its messages
+     * (strictly Admin-only: Owners Afnan & Sundus). Removes the thread immediately from both
+     * Admin Oversight and the assigned staff member's EA Inbox.
+     */
+    public function destroy(Request $request, EaManagementThread $thread): JsonResponse|RedirectResponse
+    {
+        $this->ensureAdmin($request);
+
+        $threadId = (int) $thread->id;
+        $isTest = (bool) $thread->is_test;
+        $staffName = $thread->staffUser?->name ?? 'Staff';
+
+        DB::transaction(function () use ($thread): void {
+            $thread->messages()->delete();
+            $thread->delete();
+        });
+
+        if ($request->expectsJson()) {
+            return response()->json([
+                'ok' => true,
+                'deleted_thread_id' => $threadId,
+                'message' => 'Thread permanently deleted.',
+            ]);
+        }
+
+        $view = strtolower(trim((string) $request->input('view', $isTest ? 'simulator' : 'live')));
+        if (! in_array($view, ['live', 'escalations', 'simulator'], true)) {
+            $view = $isTest ? 'simulator' : 'live';
+        }
+        $status = strtolower(trim((string) $request->input('status', '')));
+        $staffId = (int) $request->input('staff_id', 0);
+
+        return redirect()
+            ->route('command-center.index', array_filter([
+                'tab' => 'oversight',
+                'view' => $view,
+                'status' => $status !== '' && $status !== 'all' ? $status : null,
+                'staff_id' => $staffId > 0 ? $staffId : null,
+            ]))
+            ->with('success', "Permanently deleted thread #{$threadId} ({$staffName}) from Oversight and EA Inbox.");
+    }
+
+    /**
+     * Admin-only ON/OFF toggle for Autonomous EA KPI & Non-KPI Operational Ownership follow-ups.
+     */
+    public function toggleAutonomousFollowups(Request $request): JsonResponse|RedirectResponse
+    {
+        $this->ensureAdmin($request);
+
+        $config = TelegramConfig::current();
+        $nextState = $request->has('enabled')
+            ? $request->boolean('enabled')
+            : ! TelegramConfig::isAutonomousFollowupEnabled();
+
+        if (Schema::hasColumn('telegram_config', 'autonomous_followup_enabled')) {
+            $config->autonomous_followup_enabled = $nextState;
+            $config->save();
+        }
+
+        $statusLabel = $nextState ? 'Autonomous EA Follow-Ups enabled.' : 'Autonomous EA Follow-Ups paused.';
+
+        if ($request->expectsJson()) {
+            return response()->json([
+                'ok' => true,
+                'enabled' => $nextState,
+                'label' => $nextState ? 'ON' : 'Paused',
+                'message' => $statusLabel,
+            ]);
+        }
+
+        $returnTab = strtolower(trim((string) $request->input('return_tab', 'oversight')));
+        if (! in_array($returnTab, ['oversight', 'bot', 'chat'], true)) {
+            $returnTab = 'oversight';
+        }
+
+        return redirect()
+            ->route('command-center.index', array_filter([
+                'tab' => $returnTab,
+                'view' => $returnTab === 'oversight' ? (string) $request->input('view', 'live') : null,
+                'status' => $returnTab === 'oversight' && $request->filled('status') ? (string) $request->input('status') : null,
+                'staff_id' => $returnTab === 'oversight' && (int) $request->input('staff_id', 0) > 0 ? (int) $request->input('staff_id') : null,
+            ]))
+            ->with('success', $statusLabel);
     }
 
     public function runTrigger(

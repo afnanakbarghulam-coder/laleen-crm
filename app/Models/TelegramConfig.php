@@ -21,6 +21,7 @@ class TelegramConfig extends Model
         'hq_group_id',
         'topic_ids',
         'bot_enabled',
+        'autonomous_followup_enabled',
     ];
 
     protected $casts = [
@@ -28,6 +29,7 @@ class TelegramConfig extends Model
         'hq_group_id' => 'integer',
         'topic_ids' => 'array',
         'bot_enabled' => 'boolean',
+        'autonomous_followup_enabled' => 'boolean',
     ];
 
     /**
@@ -37,15 +39,40 @@ class TelegramConfig extends Model
     {
         $config = static::query()->orderBy('id')->first();
         if (! $config) {
-            $config = static::create([
+            $attrs = [
                 'owner_chat_id' => null,
                 'hq_group_id' => null,
                 'topic_ids' => static::emptyTopicMap(),
                 'bot_enabled' => true,
-            ]);
+            ];
+            if (\Illuminate\Support\Facades\Schema::hasColumn('telegram_config', 'autonomous_followup_enabled')) {
+                $attrs['autonomous_followup_enabled'] = true;
+            }
+            $config = static::create($attrs);
         }
 
         return $config;
+    }
+
+    /**
+     * Whether Autonomous EA KPI & Non-KPI Operational Ownership follow-ups are enabled.
+     * Defaults cleanly to true when the column has not yet been migrated or explicitly paused.
+     */
+    public static function isAutonomousFollowupEnabled(): bool
+    {
+        if (! \Illuminate\Support\Facades\Schema::hasTable('telegram_config')) {
+            return true;
+        }
+
+        if (! \Illuminate\Support\Facades\Schema::hasColumn('telegram_config', 'autonomous_followup_enabled')) {
+            return true;
+        }
+
+        $config = static::current();
+
+        return $config->autonomous_followup_enabled === null
+            ? true
+            : (bool) $config->autonomous_followup_enabled;
     }
 
     /**
