@@ -238,6 +238,22 @@
         flex-shrink: 0;
     }
 
+    .bk-svc-group-label {
+        font-size: 10px;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+        color: #d4a373;
+        padding: 7px 9px 3px;
+        margin-top: 4px;
+        border-top: 1px solid rgba(255, 255, 255, 0.06);
+    }
+
+    .bk-svc-group-label:first-of-type {
+        border-top: none;
+        margin-top: 2px;
+    }
+
     .bk-svc-empty {
         padding: 10px 8px;
         text-align: center;
@@ -860,8 +876,12 @@
 @section('content')
     @php
         $activeTab = $activeTab ?? 'bookings';
+        $serviceFilter = $serviceFilter ?? null;
+        $selectedServiceFilterLabel = $selectedServiceFilterLabel ?? ($selectedService?->name ?? null);
         $serviceId = $serviceId ?? null;
         $selectedService = $selectedService ?? null;
+        $combos = $combos ?? collect();
+        $freebiePackages = $freebiePackages ?? collect();
         $sharedTabParams = array_filter([
             'period' => $period !== 'this_month' ? $period : null,
             'from' => $period === 'custom' ? $from->format('Y-m-d') : null,
@@ -875,7 +895,7 @@
             : route('appointments.index');
         $hasActiveFilters = $period !== 'this_month'
             || (bool) $branch
-            || ($activeTab === 'bookings' && ($search !== '' || $serviceId !== null));
+            || ($activeTab === 'bookings' && ($search !== '' || $serviceFilter !== null));
     @endphp
 
     <div class="bk-header">
@@ -937,49 +957,93 @@
                     <div class="bk-filter-divider"></div>
 
                     <div class="bk-svc-combobox" id="bkServiceCombobox">
-                        <input type="hidden" name="service_id" id="bkServiceIdInput" value="{{ $serviceId ?? '' }}">
+                        <input type="hidden" name="service_filter" id="bkServiceFilterInput" value="{{ $serviceFilter ?? '' }}">
                         <button type="button"
                                 class="bk-svc-trigger"
                                 id="bkServiceTrigger"
                                 aria-haspopup="listbox"
                                 aria-expanded="false"
-                                aria-label="Filter by service">
-                            <span class="bk-svc-trigger-label" id="bkServiceTriggerLabel">{{ $selectedService ? $selectedService->name : 'All Services' }}</span>
+                                aria-label="Filter by service, combo, or freebie offer">
+                            <span class="bk-svc-trigger-label" id="bkServiceTriggerLabel">{{ $selectedServiceFilterLabel ?: 'All Services' }}</span>
                         </button>
-                        @if ($selectedService)
+                        @if ($serviceFilter)
                             <button type="button" class="bk-svc-clear-btn" id="bkServiceClearBtn" title="Clear service filter" aria-label="Clear service filter">&times;</button>
                         @endif
                         <i class="bx bx-chevron-down bk-svc-chevron"></i>
 
-                        <div class="bk-svc-menu" id="bkServiceMenu" role="listbox" aria-label="Services">
+                        <div class="bk-svc-menu" id="bkServiceMenu" role="listbox" aria-label="Services, Combos &amp; Freebies">
                             <input type="text"
                                    class="bk-svc-search-input"
                                    id="bkServiceSearchInput"
-                                   placeholder="Search services..."
+                                   placeholder="Search services, combos, freebies..."
                                    autocomplete="off">
                             <div class="bk-svc-options" id="bkServiceOptions">
                                 <button type="button"
-                                        class="bk-svc-option {{ $serviceId === null ? 'is-selected' : '' }}"
-                                        data-service-id=""
+                                        class="bk-svc-option {{ $serviceFilter === null ? 'is-selected' : '' }}"
+                                        data-filter-value=""
                                         data-service-name="All Services"
+                                        data-group="all"
                                         data-search-text="all services">
                                     <span>All Services</span>
                                 </button>
-                                @foreach ($services as $svc)
-                                    @php $svcCat = $svc->category?->name ?? ''; @endphp
-                                    <button type="button"
-                                            class="bk-svc-option {{ $serviceId === (int) $svc->id ? 'is-selected' : '' }}"
-                                            data-service-id="{{ $svc->id }}"
-                                            data-service-name="{{ $svc->name }}"
-                                            data-search-text="{{ mb_strtolower($svc->name . ' ' . $svcCat) }}">
-                                        <span class="text-truncate">{{ $svc->name }}</span>
-                                        @if ($svcCat !== '')
-                                            <span class="bk-svc-option-cat">{{ $svcCat }}</span>
-                                        @endif
-                                    </button>
-                                @endforeach
+
+                                @if ($services->isNotEmpty())
+                                    <div class="bk-svc-group-label" data-group-header="service">Individual Services</div>
+                                    @foreach ($services as $svc)
+                                        @php
+                                            $svcCat = $svc->category?->name ?? '';
+                                            $svcVal = 'service:' . $svc->id;
+                                        @endphp
+                                        <button type="button"
+                                                class="bk-svc-option {{ $serviceFilter === $svcVal ? 'is-selected' : '' }}"
+                                                data-filter-value="{{ $svcVal }}"
+                                                data-service-name="{{ $svc->name }}"
+                                                data-group="service"
+                                                data-search-text="{{ mb_strtolower('individual service ' . $svc->name . ' ' . $svcCat) }}">
+                                            <span class="text-truncate">{{ $svc->name }}</span>
+                                            @if ($svcCat !== '')
+                                                <span class="bk-svc-option-cat">{{ $svcCat }}</span>
+                                            @endif
+                                        </button>
+                                    @endforeach
+                                @endif
+
+                                @if ($combos->isNotEmpty())
+                                    <div class="bk-svc-group-label" data-group-header="combo">Combo Offers</div>
+                                    @foreach ($combos as $combo)
+                                        @php $comboVal = 'combo:' . $combo->id; @endphp
+                                        <button type="button"
+                                                class="bk-svc-option {{ $serviceFilter === $comboVal ? 'is-selected' : '' }}"
+                                                data-filter-value="{{ $comboVal }}"
+                                                data-service-name="{{ $combo->name }}"
+                                                data-group="combo"
+                                                data-search-text="{{ mb_strtolower('combo offer ' . $combo->name) }}">
+                                            <span class="text-truncate">{{ $combo->name }}</span>
+                                            <span class="bk-svc-option-cat">Combo</span>
+                                        </button>
+                                    @endforeach
+                                @endif
+
+                                @if ($freebiePackages->isNotEmpty())
+                                    <div class="bk-svc-group-label" data-group-header="freebie">Services + Freebies</div>
+                                    @foreach ($freebiePackages as $pkg)
+                                        @php
+                                            $pkgVal = 'freebie:' . $pkg->id;
+                                            $anchorName = $pkg->anchorService?->name ?? '';
+                                        @endphp
+                                        <button type="button"
+                                                class="bk-svc-option {{ $serviceFilter === $pkgVal ? 'is-selected' : '' }}"
+                                                data-filter-value="{{ $pkgVal }}"
+                                                data-service-name="{{ $pkg->name }}"
+                                                data-group="freebie"
+                                                data-search-text="{{ mb_strtolower('service freebie offer ' . $pkg->name . ' ' . $anchorName) }}">
+                                            <span class="text-truncate">{{ $pkg->name }}</span>
+                                            <span class="bk-svc-option-cat">+ Freebies</span>
+                                        </button>
+                                    @endforeach
+                                @endif
                             </div>
-                            <div class="bk-svc-empty d-none" id="bkServiceEmpty">No matching services</div>
+                            <div class="bk-svc-empty d-none" id="bkServiceEmpty">No matching services or offers</div>
                         </div>
                     </div>
 
@@ -1664,12 +1728,12 @@
             });
         }
 
-        /* ---------------- SEARCHABLE SERVICE FILTER COMBOBOX ---------------- */
+        /* ---------------- SEARCHABLE SERVICE / COMBO / FREEBIE FILTER COMBOBOX ---------------- */
         (function initBkServiceCombobox() {
             const box = document.getElementById('bkServiceCombobox');
             const trigger = document.getElementById('bkServiceTrigger');
             const clearBtn = document.getElementById('bkServiceClearBtn');
-            const hiddenInput = document.getElementById('bkServiceIdInput');
+            const hiddenInput = document.getElementById('bkServiceFilterInput');
             const searchInput = document.getElementById('bkServiceSearchInput');
             const optionsWrap = document.getElementById('bkServiceOptions');
             const emptyState = document.getElementById('bkServiceEmpty');
@@ -1677,6 +1741,7 @@
             if (!box || !trigger || !hiddenInput || !searchInput || !optionsWrap || !form) return;
 
             const allOptions = Array.from(optionsWrap.querySelectorAll('.bk-svc-option'));
+            const groupHeaders = Array.from(optionsWrap.querySelectorAll('.bk-svc-group-label'));
             let highlightedIdx = -1;
 
             function visibleOptions() {
@@ -1698,11 +1763,22 @@
             function filterOptions(q) {
                 const needle = (q || '').trim().toLowerCase();
                 let count = 0;
+                const groupCounts = { service: 0, combo: 0, freebie: 0 };
                 allOptions.forEach(opt => {
                     const hay = opt.dataset.searchText || '';
                     const match = needle === '' || hay.includes(needle);
                     opt.classList.toggle('d-none', !match);
-                    if (match) count++;
+                    if (match) {
+                        count++;
+                        const grp = opt.dataset.group || '';
+                        if (Object.prototype.hasOwnProperty.call(groupCounts, grp)) {
+                            groupCounts[grp]++;
+                        }
+                    }
+                });
+                groupHeaders.forEach(hdr => {
+                    const grp = hdr.dataset.groupHeader || '';
+                    hdr.classList.toggle('d-none', (groupCounts[grp] || 0) === 0);
                 });
                 if (emptyState) emptyState.classList.toggle('d-none', count > 0);
                 setHighlight(count > 0 ? 0 : -1);
@@ -1754,7 +1830,7 @@
                 } else if (e.key === 'Enter') {
                     e.preventDefault();
                     if (highlightedIdx >= 0 && vis[highlightedIdx]) {
-                        selectService(vis[highlightedIdx].dataset.serviceId || '');
+                        selectService(vis[highlightedIdx].dataset.filterValue || '');
                     }
                 } else if (e.key === 'Escape') {
                     e.preventDefault();
@@ -1764,7 +1840,7 @@
             });
 
             allOptions.forEach(opt => {
-                opt.addEventListener('click', () => selectService(opt.dataset.serviceId || ''));
+                opt.addEventListener('click', () => selectService(opt.dataset.filterValue || ''));
             });
 
             document.addEventListener('click', (e) => {

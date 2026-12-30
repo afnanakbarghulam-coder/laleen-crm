@@ -407,6 +407,7 @@ Route::middleware(['auth', 'active', 'portal-isolated'])->group(function () {
         Route::put('/staff-overtime/{staffOvertimeEntry}', [StaffOvertimeController::class, 'update'])->name('staff-overtime.update');
         Route::delete('/staff-overtime/{staffOvertimeEntry}', [StaffOvertimeController::class, 'destroy'])->name('staff-overtime.destroy');
 
+        Route::get('/staff-complaints/lookup-bookings', [StaffComplaintController::class, 'lookupClientBookings'])->name('staff-complaints.lookup-bookings');
         Route::post('/staff-complaints', [StaffComplaintController::class, 'store'])->name('staff-complaints.store');
         Route::put('/staff-complaints/{staffComplaint}', [StaffComplaintController::class, 'update'])->name('staff-complaints.update');
         Route::delete('/staff-complaints/{staffComplaint}', [StaffComplaintController::class, 'destroy'])->name('staff-complaints.destroy');

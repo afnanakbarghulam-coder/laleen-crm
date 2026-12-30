@@ -304,11 +304,47 @@ class AppointmentController extends Controller
             ? $normalizedFilterBranch
             : null;
 
-        $rawServiceId = $request->input('service_id');
-        $selectedService = (is_numeric($rawServiceId) && (int) $rawServiceId > 0)
-            ? Service::query()->find((int) $rawServiceId, ['id', 'name'])
-            : null;
-        $serviceId = $selectedService ? (int) $selectedService->id : null;
+        $rawServiceFilter = trim((string) $request->input('service_filter', ''));
+        if ($rawServiceFilter === '' && is_numeric($request->input('service_id')) && (int) $request->input('service_id') > 0) {
+            $rawServiceFilter = 'service:' . (int) $request->input('service_id');
+        }
+
+        $serviceFilter = null;
+        $serviceFilterType = null;
+        $serviceId = null;
+        $selectedService = null;
+        $selectedCombo = null;
+        $selectedFreebiePackage = null;
+        $selectedServiceFilterLabel = null;
+
+        if (preg_match('/^(service|combo|freebie):(\d+)$/', $rawServiceFilter, $sfMatch)) {
+            $sfType = $sfMatch[1];
+            $sfId = (int) $sfMatch[2];
+
+            if ($sfType === 'service' && $sfId > 0) {
+                $selectedService = Service::query()->find($sfId, ['id', 'name']);
+                if ($selectedService) {
+                    $serviceFilter = 'service:' . $selectedService->id;
+                    $serviceFilterType = 'service';
+                    $serviceId = (int) $selectedService->id;
+                    $selectedServiceFilterLabel = $selectedService->name;
+                }
+            } elseif ($sfType === 'combo' && $sfId > 0) {
+                $selectedCombo = Combo::query()->find($sfId, ['id', 'name']);
+                if ($selectedCombo) {
+                    $serviceFilter = 'combo:' . $selectedCombo->id;
+                    $serviceFilterType = 'combo';
+                    $selectedServiceFilterLabel = $selectedCombo->name;
+                }
+            } elseif ($sfType === 'freebie' && $sfId > 0) {
+                $selectedFreebiePackage = ServiceFreebiePackage::query()->find($sfId, ['id', 'name']);
+                if ($selectedFreebiePackage) {
+                    $serviceFilter = 'freebie:' . $selectedFreebiePackage->id;
+                    $serviceFilterType = 'freebie';
+                    $selectedServiceFilterLabel = $selectedFreebiePackage->name;
+                }
+            }
+        }
 
         $query = Appointment::query()->with([
             'agent',
@@ -359,6 +395,43 @@ class AppointmentController extends Controller
                       ->orWhereRaw('LOWER(service_name) LIKE ?', ['%, ' . $svcNameLower])
                       ->orWhereRaw('LOWER(service_name) LIKE ?', ['%,' . $svcNameLower]);
                 }
+            });
+        } elseif ($selectedCombo) {
+            $comboId = (int) $selectedCombo->id;
+            $comboNameLower = mb_strtolower(trim((string) $selectedCombo->name));
+
+            $query->where(function ($q) use ($comboId, $comboNameLower) {
+                $q->where('combo_id', $comboId)
+                  ->orWhereHas('clientPackages', function ($pq) use ($comboId, $comboNameLower) {
+                      $pq->where('combo_id', $comboId);
+                      if ($comboNameLower !== '') {
+                          $pq->orWhereRaw('LOWER(TRIM(combo_name)) = ?', [$comboNameLower]);
+                      }
+                  })
+                  ->orWhereHas('appointmentServices', function ($sq) use ($comboId, $comboNameLower) {
+                      $sq->where('combo_id', $comboId);
+                      if ($comboNameLower !== '') {
+                          $sq->orWhereRaw('LOWER(TRIM(combo_name)) = ?', [$comboNameLower]);
+                      }
+                  });
+
+                if ($comboNameLower !== '') {
+                    $q->orWhereRaw('LOWER(TRIM(combo_name)) = ?', [$comboNameLower])
+                      ->orWhereRaw('LOWER(combo_name) LIKE ?', [$comboNameLower . ',%'])
+                      ->orWhereRaw('LOWER(combo_name) LIKE ?', ['%, ' . $comboNameLower . ',%'])
+                      ->orWhereRaw('LOWER(combo_name) LIKE ?', ['%,' . $comboNameLower . ',%'])
+                      ->orWhereRaw('LOWER(combo_name) LIKE ?', ['%, ' . $comboNameLower])
+                      ->orWhereRaw('LOWER(combo_name) LIKE ?', ['%,' . $comboNameLower]);
+                }
+            });
+        } elseif ($selectedFreebiePackage) {
+            $pkgId = (int) $selectedFreebiePackage->id;
+
+            $query->where(function ($q) use ($pkgId) {
+                $q->where('freebie_package_id', $pkgId)
+                  ->orWhereHas('appointmentServices', fn ($sq) => $sq->where('freebie_package_id', $pkgId))
+                  ->orWhereHas('anchoredFreebieCredits', fn ($cq) => $cq->where('package_id', $pkgId))
+                  ->orWhereHas('redeemedFreebieCredits', fn ($cq) => $cq->where('package_id', $pkgId));
             });
         }
 
@@ -434,6 +507,17 @@ class AppointmentController extends Controller
         $appointments = $query->orderBy('appointment_datetime', 'desc')->paginate(25)->withQueryString();
 
         $services = Service::with('category:id,name')->orderBy('name')->get(['id', 'name', 'category_id', 'price', 'duration']);
+        $combos = Combo::query()
+            ->where(function ($q) {
+                $q->where('status', 'active')->orWhereNull('status');
+            })
+            ->orderBy('name')
+            ->get(['id', 'name', 'price']);
+        $freebiePackages = ServiceFreebiePackage::query()
+            ->active()
+            ->with('anchorService:id,name')
+            ->orderBy('name')
+            ->get(['id', 'name', 'anchor_service_id', 'price', 'free_choices_count']);
         $activeStaffs = Staff::active()->orderBy('name')->get(['id', 'name', 'branch']);
 
         return view('appointments.index', compact(
@@ -441,10 +525,17 @@ class AppointmentController extends Controller
             'activeTab',
             'period',
             'branch',
+            'serviceFilter',
+            'serviceFilterType',
+            'selectedServiceFilterLabel',
             'serviceId',
             'selectedService',
+            'selectedCombo',
+            'selectedFreebiePackage',
             'search',
             'services',
+            'combos',
+            'freebiePackages',
             'activeStaffs',
             'from',
             'to',

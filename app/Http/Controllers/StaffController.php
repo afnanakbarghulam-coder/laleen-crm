@@ -124,11 +124,37 @@ class StaffController extends Controller
             'hourly_wage' => $isAdminViewer ? (float) ($s->hourly_wage ?? 0) : 0.0,
         ])->values();
 
-        // For the Complaints & Feedback "Service Received" dropdown.
+        // For the Complaints & Feedback "Services Received" searchable multi-select (Services + Combos + Freebies).
         $serviceOptions = $services->map(fn ($s) => [
             'id' => $s->id,
             'name' => $s->name,
         ])->values();
+
+        $complaintComboOptions = \App\Models\Combo::query()
+            ->where(function ($q) {
+                $q->where('status', 'active')->orWhereNull('status');
+            })
+            ->orderBy('name')
+            ->get(['id', 'name'])
+            ->map(fn ($c) => [
+                'id' => (int) $c->id,
+                'name' => (string) $c->name,
+            ])->values();
+
+        $complaintFreebieOptions = \App\Models\ServiceFreebiePackage::query()
+            ->active()
+            ->orderBy('name')
+            ->get(['id', 'name'])
+            ->map(fn ($p) => [
+                'id' => (int) $p->id,
+                'name' => (string) $p->name,
+            ])->values();
+
+        $complaintCatalogOptions = [
+            'services' => $serviceOptions,
+            'combos' => $complaintComboOptions,
+            'freebie_packages' => $complaintFreebieOptions,
+        ];
 
         // For the Staff Workspace tab's staff picker - each member's current
         // Services/Location/Settings, so the JS can populate the form
@@ -605,7 +631,7 @@ class StaffController extends Controller
             'staff', 'services', 'categories', 'activeTab',
             'directorySubView', 'payrollSubView', 'shiftsOpsSubView', 'hrSubView',
             'orgChartData',
-            'allStaff', 'allStaffOptions', 'serviceOptions',
+            'allStaff', 'allStaffOptions', 'serviceOptions', 'complaintCatalogOptions',
             'activeStaffForDeductions', 'canManageManualDeductions',
             'staffWorkspaceOptions', 'selectedWorkspaceStaffId',
             'payrollBranch', 'payrollFrom', 'payrollTo', 'payrollRows',

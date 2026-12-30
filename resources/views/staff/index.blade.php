@@ -613,6 +613,125 @@
         flex-shrink: 0;
     }
 
+    .svc-combobox-group-label {
+        font-size: 10px;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+        color: #d4a373;
+        padding: 7px 10px 3px;
+        margin-top: 3px;
+        border-top: 1px solid rgba(255, 255, 255, 0.06);
+    }
+
+    .svc-combobox-group-label:first-child {
+        border-top: none;
+        margin-top: 0;
+    }
+
+    .svc-combobox-opt-meta {
+        font-size: 11px;
+        color: #a7928b;
+        white-space: nowrap;
+        flex-shrink: 0;
+    }
+
+    .svc-multi-chips {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        margin-bottom: 6px;
+    }
+
+    .svc-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        padding: 3px 9px;
+        border-radius: 999px;
+        font-size: 12px;
+        font-weight: 600;
+        color: #f8efe6;
+        background: rgba(217, 143, 131, 0.16);
+        border: 1px solid rgba(229, 184, 168, 0.34);
+    }
+
+    .svc-chip-combo {
+        background: rgba(212, 163, 115, 0.16);
+        border-color: rgba(212, 163, 115, 0.38);
+        color: #f4dfc4;
+    }
+
+    .svc-chip-freebie {
+        background: rgba(110, 231, 183, 0.12);
+        border-color: rgba(110, 231, 183, 0.36);
+        color: #a7f3d0;
+    }
+
+    .svc-chip-tag {
+        font-size: 10px;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        opacity: 0.85;
+    }
+
+    .svc-chip-remove {
+        border: none;
+        background: transparent;
+        color: inherit;
+        opacity: 0.72;
+        padding: 0 2px;
+        line-height: 1;
+        font-size: 14px;
+        cursor: pointer;
+    }
+
+    .svc-chip-remove:hover {
+        opacity: 1;
+    }
+
+    .svc-freebie-section {
+        margin-top: 6px;
+        padding-top: 6px;
+        border-top: 1px dashed rgba(110, 231, 183, 0.24);
+    }
+
+    .svc-freebie-heading {
+        font-size: 10.5px;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+        color: #6ee7b7;
+        margin-bottom: 4px;
+    }
+
+    .cmp-autopull-banner {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 8px 12px;
+        border-radius: 8px;
+        font-size: 12.5px;
+        line-height: 1.4;
+        margin-bottom: 12px;
+        border: 1px solid rgba(229, 184, 168, 0.22);
+        background: rgba(255, 255, 255, 0.03);
+        color: #e9dfda;
+    }
+
+    .cmp-autopull-banner.is-found {
+        border-color: rgba(110, 231, 183, 0.34);
+        background: rgba(110, 231, 183, 0.08);
+        color: #bbf7d0;
+    }
+
+    .cmp-autopull-banner.is-empty {
+        border-color: rgba(212, 163, 115, 0.28);
+        background: rgba(212, 163, 115, 0.07);
+        color: #e8c7a1;
+    }
+
     .svc-combobox-empty {
         padding: 14px 12px;
         text-align: center;
@@ -2389,7 +2508,9 @@
                                 $isResolved = $complaint->is_staff_mistake !== null || $incidentNotices->count() > 0;
                                 $whatHappenedText = $complaint->what_happened ?: $complaint->description;
                                 $clientDisplayName = $complaint->customer->name ?? $complaint->customer_name ?: '—';
-                                $serviceDisplayName = $complaint->service->name ?? '—';
+                                $paidServices = $complaint->paidServicesReceived();
+                                $freebieServices = $complaint->freebieServicesReceived();
+                                $serviceDisplayName = $complaint->servicesReceivedSummary();
                                 $apptDateDisplay = $complaint->complaint_date->format('d M Y');
                                 $noticePayloads = $incidentNotices->map(fn ($n) => array_merge($n->toEditPayload(), [
                                     'client_name' => $clientDisplayName,
@@ -2415,7 +2536,22 @@
                                 <td>{{ $complaint->complaint_date->format('d M Y') }}<div class="text-muted small">{{ $complaint->timeLabel() }}</div></td>
                                 <td>{{ \App\Models\StaffComplaint::BRANCHES[$complaint->branch] ?? $complaint->branch }}</td>
                                 <td>{{ $complaint->customer_name }}<div class="text-muted small">{{ $complaint->customer_phone ?: '—' }}</div></td>
-                                <td>{{ $complaint->service->name ?? '—' }}</td>
+                                <td>
+                                    @if (empty($paidServices) && empty($freebieServices))
+                                        —
+                                    @else
+                                        <div class="d-flex flex-wrap gap-1 align-items-center">
+                                            @foreach ($paidServices as $ps)
+                                                <span>{{ $ps['name'] }}@if (!$loop->last || !empty($freebieServices)),@endif</span>
+                                            @endforeach
+                                            @foreach ($freebieServices as $fs)
+                                                <span class="svc-chip svc-chip-freebie" style="padding: 1px 7px; font-size: 11px;">
+                                                    {{ $fs['name'] }} <span class="svc-chip-tag">Freebie</span>
+                                                </span>
+                                            @endforeach
+                                        </div>
+                                    @endif
+                                </td>
                                 <td>{{ $complaint->category }}</td>
                                 <td class="fw-semibold">{{ $complaint->staffMembers->pluck('name')->implode(', ') ?: '—' }}</td>
                                 <td>
@@ -2429,7 +2565,7 @@
                                 <td class="text-end" onclick="event.stopPropagation();">
                                     @moduleEdit('staff_management')
                                         <div class="d-flex gap-1 justify-content-end">
-                                            <button type="button" class="btn btn-sm btn-outline-warning" onclick="event.stopPropagation(); openEditComplaintModal({{ $complaint->id }})" title="Edit What Happened &amp; Corrective Action"><i class="bi bi-pencil-square"></i></button>
+                                            <button type="button" class="btn btn-sm btn-outline-warning" onclick="event.stopPropagation(); openEditComplaintModal({{ $complaint->id }})" title="Edit Incident Details"><i class="bi bi-pencil-square"></i></button>
                                             <button type="button" class="btn btn-sm btn-outline-danger" onclick="event.stopPropagation(); deleteCo({{ $complaint->id }})" title="Delete"><i class="bi bi-trash"></i></button>
                                         </div>
                                     @endmoduleEdit
@@ -2438,23 +2574,56 @@
                             <tr class="collapse payroll-detail-row" id="complaint-details-{{ $complaint->id }}">
                                 <td colspan="10" class="p-3">
                                     <div class="row g-3">
-                                        <!-- Section 1 (Left): Full Incident Detail (static meta-data) -->
+                                        <!-- Section 1 (Left): Full Incident Detail -->
                                         <div class="col-lg-3">
                                             <div class="payroll-subcard">
-                                                <div class="d-flex justify-content-between align-items-center mb-3">
+                                                <div class="d-flex justify-content-between align-items-center mb-3 gap-2">
                                                     <span class="fw-bold small text-uppercase text-muted">
                                                         <i class="bx bx-info-circle me-1"></i> Full Incident Detail
                                                     </span>
-                                                    <span class="ref-badge">{{ $complaint->reference_number }}</span>
+                                                    <div class="d-flex align-items-center gap-2">
+                                                        <span class="ref-badge">{{ $complaint->reference_number }}</span>
+                                                        @moduleEdit('staff_management')
+                                                            <button type="button" class="btn btn-sm btn-link text-warning p-0"
+                                                                onclick="openEditComplaintModal({{ $complaint->id }})" title="Edit Incident Details">
+                                                                <i class="bi bi-pencil-square"></i>
+                                                            </button>
+                                                        @endmoduleEdit
+                                                    </div>
                                                 </div>
                                                 <div class="small d-flex flex-column gap-2">
                                                     <div class="d-flex justify-content-between border-bottom border-secondary border-opacity-25 pb-1">
                                                         <span class="text-muted">Client</span>
                                                         <span class="fw-semibold text-end">{{ $complaint->customer_name }} <span class="text-muted">({{ $complaint->customer_phone ?: '—' }})</span></span>
                                                     </div>
-                                                    <div class="d-flex justify-content-between border-bottom border-secondary border-opacity-25 pb-1">
-                                                        <span class="text-muted">Service</span>
-                                                        <span class="fw-semibold text-end">{{ $complaint->service->name ?? '—' }}</span>
+                                                    <div class="border-bottom border-secondary border-opacity-25 pb-2">
+                                                        <div class="text-muted mb-1">Services Received</div>
+                                                        @if (!empty($paidServices))
+                                                            <div class="d-flex flex-wrap gap-1">
+                                                                @foreach ($paidServices as $ps)
+                                                                    <span class="svc-chip {{ ($ps['type'] ?? '') === 'combo' ? 'svc-chip-combo' : '' }}" style="padding: 2px 8px; font-size: 11.5px;">
+                                                                        {{ $ps['name'] }}
+                                                                        @if (!empty($ps['source_label']))
+                                                                            <span class="svc-chip-tag">&middot; {{ $ps['source_label'] }}</span>
+                                                                        @endif
+                                                                    </span>
+                                                                @endforeach
+                                                            </div>
+                                                        @elseif (empty($freebieServices))
+                                                            <span class="fw-semibold">—</span>
+                                                        @endif
+                                                        @if (!empty($freebieServices))
+                                                            <div class="svc-freebie-section">
+                                                                <div class="svc-freebie-heading">Freebies Included</div>
+                                                                <div class="d-flex flex-wrap gap-1">
+                                                                    @foreach ($freebieServices as $fs)
+                                                                        <span class="svc-chip svc-chip-freebie" style="padding: 2px 8px; font-size: 11.5px;">
+                                                                            {{ $fs['name'] }} <span class="svc-chip-tag">Freebie</span>
+                                                                        </span>
+                                                                    @endforeach
+                                                                </div>
+                                                            </div>
+                                                        @endif
                                                     </div>
                                                     <div class="d-flex justify-content-between border-bottom border-secondary border-opacity-25 pb-1">
                                                         <span class="text-muted">Category</span>
@@ -2462,7 +2631,7 @@
                                                     </div>
                                                     <div class="d-flex justify-content-between border-bottom border-secondary border-opacity-25 pb-1">
                                                         <span class="text-muted">Branch &amp; Date</span>
-                                                        <span class="text-end">{{ \App\Models\StaffComplaint::BRANCHES[$complaint->branch] ?? $complaint->branch }} &bull; {{ $complaint->complaint_date->format('d M Y') }}</span>
+                                                        <span class="text-end">{{ \App\Models\StaffComplaint::BRANCHES[$complaint->branch] ?? $complaint->branch }} &bull; {{ $complaint->complaint_date->format('d M Y') }}@if ($complaint->complaint_time) &bull; {{ $complaint->timeLabel() }}@endif</span>
                                                     </div>
                                                     <div class="d-flex justify-content-between">
                                                         <span class="text-muted">Staff Involved</span>
@@ -3023,16 +3192,34 @@
                         <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
                     </div>
                     <div class="modal-body">
+                        <!-- Step 1: Client + Appointment Date at top (auto-pulls Branch & Services from that exact date) -->
                         <div class="row g-3 mb-3">
-                            <div class="col-md-4">
-                                <label class="form-label">Date *</label>
-                                <input type="date" class="form-control" id="coQaDate" value="{{ now()->format('Y-m-d') }}">
+                            <div class="col-md-5">
+                                <label class="form-label">Client *</label>
+                                <div class="client-picker">
+                                    <input type="text" class="form-control" id="coQaClientQuery" placeholder="Search client (name/phone)" autocomplete="off">
+                                    <input type="hidden" id="coQaClientId">
+                                    <input type="hidden" id="coQaClientName">
+                                    <input type="hidden" id="coQaClientPhone">
+                                    <input type="hidden" id="coQaAppointmentId">
+                                    <div class="client-picker-results d-none" id="coQaClientResults"></div>
+                                </div>
+                                <button type="button" class="btn btn-link btn-sm p-0 mt-1" onclick="openQuickAddClientModal('coQa')">+ Add new client</button>
                             </div>
                             <div class="col-md-4">
+                                <label class="form-label">Appointment Date *</label>
+                                <input type="date" class="form-control" id="coQaDate" value="{{ now()->format('Y-m-d') }}">
+                            </div>
+                            <div class="col-md-3">
                                 <label class="form-label">Time</label>
                                 <input type="time" class="form-control" id="coQaTime" value="{{ now()->format('H:i') }}">
                             </div>
-                            <div class="col-md-4">
+                        </div>
+
+                        <div class="cmp-autopull-banner d-none" id="coQaBookingLookupStatus" role="status" aria-live="polite"></div>
+
+                        <div class="row g-3 mb-3">
+                            <div class="col-md-6">
                                 <label class="form-label">Branch *</label>
                                 <select class="form-select" id="coQaBranch">
                                     <option value="">Select branch</option>
@@ -3041,54 +3228,6 @@
                                     @endforeach
                                 </select>
                             </div>
-                        </div>
-
-                        <div class="row g-3 mb-3">
-                            <div class="col-md-6">
-                                <label class="form-label">Client *</label>
-                                <div class="client-picker">
-                                    <input type="text" class="form-control" id="coQaClientQuery" placeholder="Search client (name/phone)" autocomplete="off">
-                                    <input type="hidden" id="coQaClientName">
-                                    <input type="hidden" id="coQaClientPhone">
-                                    <div class="client-picker-results d-none" id="coQaClientResults"></div>
-                                </div>
-                                <button type="button" class="btn btn-link btn-sm p-0 mt-1" onclick="openQuickAddClientModal('coQa')">+ Add new client</button>
-                            </div>
-                            <div class="col-md-6">
-                                <label class="form-label" for="coQaServiceInput">Service Received *</label>
-                                <div class="svc-combobox" id="coQaServiceWrap">
-                                    <div class="svc-combobox-control">
-                                        <input type="text"
-                                               class="svc-combobox-input"
-                                               id="coQaServiceInput"
-                                               placeholder="Search &amp; select service..."
-                                               autocomplete="off"
-                                               role="combobox"
-                                               aria-autocomplete="list"
-                                               aria-expanded="false"
-                                               aria-controls="coQaServiceMenu">
-                                        <div class="svc-combobox-actions">
-                                            <button type="button"
-                                                    class="svc-combobox-clear d-none"
-                                                    id="coQaServiceClear"
-                                                    title="Clear selected service"
-                                                    aria-label="Clear selected service">&times;</button>
-                                            <button type="button"
-                                                    class="svc-combobox-toggle"
-                                                    id="coQaServiceToggle"
-                                                    tabindex="-1"
-                                                    aria-label="Toggle service list">
-                                                <i class="bx bx-chevron-down"></i>
-                                            </button>
-                                        </div>
-                                    </div>
-                                    <div class="svc-combobox-menu d-none" id="coQaServiceMenu" role="listbox"></div>
-                                    <input type="hidden" name="service_id" id="coQaService" value="" required>
-                                </div>
-                            </div>
-                        </div>
-
-                        <div class="row g-3 mb-3">
                             <div class="col-md-6">
                                 <label class="form-label">Category *</label>
                                 <select class="form-select" id="coQaCategory">
@@ -3097,21 +3236,61 @@
                                     @endforeach
                                 </select>
                             </div>
-                            <div class="col-md-6">
-                                <label class="form-label">Staff Involved *</label>
-                                <div class="staff-tagselect" id="coQaStaffWrap">
-                                    <div class="staff-tagselect-control" onclick="toggleStaffDropdown('coQa')">
-                                        <div class="staff-tagselect-chips" id="coQaStaffChips">
-                                            <span class="staff-tagselect-placeholder">Select staff...</span>
-                                        </div>
-                                        <i class="bx bx-chevron-down"></i>
-                                    </div>
-                                    <div class="staff-tagselect-dropdown d-none" id="coQaStaffDropdown">
-                                        <input type="text" class="form-control form-control-sm" placeholder="Search staff..." id="coQaStaffSearch" oninput="filterStaffOptions('coQa')">
-                                        <div class="staff-tagselect-options" id="coQaStaffOptions"></div>
-                                    </div>
-                                    <input type="hidden" data-field="staff_ids" data-multi="1" id="coQaStaffValue" value="">
+                        </div>
+
+                        <div class="mb-3">
+                            <label class="form-label" for="coQaServiceInput">Services Received *</label>
+                            <div class="svc-combobox" id="coQaServiceWrap">
+                                <div class="svc-multi-chips d-none" id="coQaServiceChips"></div>
+                                <div class="svc-freebie-section d-none" id="coQaFreebieChipsWrap">
+                                    <div class="svc-freebie-heading">Freebies Included</div>
+                                    <div class="svc-multi-chips mb-1" id="coQaFreebieChips"></div>
                                 </div>
+                                <div class="svc-combobox-control">
+                                    <input type="text"
+                                           class="svc-combobox-input"
+                                           id="coQaServiceInput"
+                                           placeholder="Search &amp; add Individual Services, Combo Offers, or Services + Freebies..."
+                                           autocomplete="off"
+                                           role="combobox"
+                                           aria-autocomplete="list"
+                                           aria-expanded="false"
+                                           aria-controls="coQaServiceMenu">
+                                    <div class="svc-combobox-actions">
+                                        <button type="button"
+                                                class="svc-combobox-clear d-none"
+                                                id="coQaServiceClear"
+                                                title="Clear all selected services"
+                                                aria-label="Clear all selected services">&times;</button>
+                                        <button type="button"
+                                                class="svc-combobox-toggle"
+                                                id="coQaServiceToggle"
+                                                tabindex="-1"
+                                                aria-label="Toggle service list">
+                                            <i class="bx bx-chevron-down"></i>
+                                        </button>
+                                    </div>
+                                </div>
+                                <div class="svc-combobox-menu d-none" id="coQaServiceMenu" role="listbox"></div>
+                                <input type="hidden" name="service_id" id="coQaService" value="">
+                                <input type="hidden" name="services_received" id="coQaServicesReceivedJson" value="[]">
+                            </div>
+                        </div>
+
+                        <div class="mb-3">
+                            <label class="form-label">Staff Involved *</label>
+                            <div class="staff-tagselect" id="coQaStaffWrap">
+                                <div class="staff-tagselect-control" onclick="toggleStaffDropdown('coQa')">
+                                    <div class="staff-tagselect-chips" id="coQaStaffChips">
+                                        <span class="staff-tagselect-placeholder">Select staff...</span>
+                                    </div>
+                                    <i class="bx bx-chevron-down"></i>
+                                </div>
+                                <div class="staff-tagselect-dropdown d-none" id="coQaStaffDropdown">
+                                    <input type="text" class="form-control form-control-sm" placeholder="Search staff..." id="coQaStaffSearch" oninput="filterStaffOptions('coQa')">
+                                    <div class="staff-tagselect-options" id="coQaStaffOptions"></div>
+                                </div>
+                                <input type="hidden" data-field="staff_ids" data-multi="1" id="coQaStaffValue" value="">
                             </div>
                         </div>
 
@@ -3133,7 +3312,7 @@
             </div>
         </div>
 
-        <!-- Edit Complaint Modal (What Happened, Corrective Action & Manager Feedback) -->
+        <!-- Edit Incident Details Modal (Metadata, Services Received, Staff Involved, What Happened, Corrective Action & Manager Feedback) -->
         <div class="modal fade" id="editComplaintModal" tabindex="-1">
             <div class="modal-dialog modal-dialog-centered modal-lg">
                 <form method="POST" id="editComplaintForm" class="modal-content">
@@ -3144,14 +3323,66 @@
                         <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
                     </div>
                     <div class="modal-body">
+                        <div class="row g-3 mb-3">
+                            <div class="col-md-4">
+                                <label class="form-label" for="editCoDate">Date *</label>
+                                <input type="date" class="form-control" name="complaint_date" id="editCoDate" required>
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label" for="editCoTime">Time</label>
+                                <input type="time" class="form-control" name="complaint_time" id="editCoTime">
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label" for="editCoBranch">Branch *</label>
+                                <select class="form-select" name="branch" id="editCoBranch" required>
+                                    @foreach (\App\Models\StaffComplaint::BRANCHES as $val => $label)
+                                        <option value="{{ $val }}">{{ $label }}</option>
+                                    @endforeach
+                                </select>
+                            </div>
+                        </div>
+
+                        <div class="row g-3 mb-3">
+                            <div class="col-md-6">
+                                <label class="form-label" for="editCoCategory">Category *</label>
+                                <select class="form-select" name="category" id="editCoCategory" required>
+                                    @foreach (\App\Models\StaffComplaint::CATEGORIES as $cat)
+                                        <option value="{{ $cat }}">{{ $cat }}</option>
+                                    @endforeach
+                                </select>
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label">Staff Involved *</label>
+                                <div class="staff-tagselect" id="editCoStaffWrap">
+                                    <div class="staff-tagselect-control" onclick="toggleStaffDropdown('editCo')">
+                                        <div class="staff-tagselect-chips" id="editCoStaffChips">
+                                            <span class="staff-tagselect-placeholder">Select staff...</span>
+                                        </div>
+                                        <i class="bx bx-chevron-down"></i>
+                                    </div>
+                                    <div class="staff-tagselect-dropdown d-none" id="editCoStaffDropdown">
+                                        <input type="text" class="form-control form-control-sm" placeholder="Search staff..." id="editCoStaffSearch" oninput="filterStaffOptions('editCo')">
+                                        <div class="staff-tagselect-options" id="editCoStaffOptions"></div>
+                                    </div>
+                                    <input type="hidden" id="editCoStaffValue" value="">
+                                    <div id="editCoStaffHiddenInputs"></div>
+                                </div>
+                            </div>
+                        </div>
+
                         <div class="mb-3">
-                            <label class="form-label" for="editCoServiceInput">Service Received *</label>
+                            <label class="form-label" for="editCoServiceInput">Services Received *</label>
                             <div class="svc-combobox" id="editCoServiceWrap">
+                                <div class="svc-multi-chips d-none" id="editCoServiceChips"></div>
+                                <div class="svc-freebie-section d-none" id="editCoFreebieChipsWrap">
+                                    <div class="svc-freebie-heading">Freebies Included</div>
+                                    <div class="svc-multi-chips mb-1" id="editCoFreebieChips"></div>
+                                </div>
                                 <div class="svc-combobox-control">
                                     <input type="text"
                                            class="svc-combobox-input"
                                            id="editCoServiceInput"
-                                           placeholder="Search &amp; select service..."
+                                           placeholder="Search &amp; add Individual Services, Combo Offers, or Services + Freebies..."
                                            autocomplete="off"
                                            role="combobox"
                                            aria-autocomplete="list"
@@ -3161,8 +3392,8 @@
                                         <button type="button"
                                                 class="svc-combobox-clear d-none"
                                                 id="editCoServiceClear"
-                                                title="Clear selected service"
-                                                aria-label="Clear selected service">&times;</button>
+                                                title="Clear all selected services"
+                                                aria-label="Clear all selected services">&times;</button>
                                         <button type="button"
                                                 class="svc-combobox-toggle"
                                                 id="editCoServiceToggle"
@@ -3173,9 +3404,11 @@
                                     </div>
                                 </div>
                                 <div class="svc-combobox-menu d-none" id="editCoServiceMenu" role="listbox"></div>
-                                <input type="hidden" name="service_id" id="editCoService" value="" required>
+                                <input type="hidden" name="service_id" id="editCoService" value="">
+                                <input type="hidden" name="services_received" id="editCoServicesReceivedJson" value="[]">
                             </div>
                         </div>
+
                         <div class="mb-3">
                             <label class="form-label">What Happened *</label>
                             <textarea class="form-control" name="what_happened" id="editCoWhatHappened" rows="4" required placeholder="Describe what happened..."></textarea>
@@ -3720,6 +3953,8 @@
         const CSRF_TOKEN = '{{ csrf_token() }}';
         const ALL_STAFF = @json($allStaffOptions);
         const ALL_SERVICES = @json($serviceOptions);
+        const COMPLAINT_CATALOG = @json($complaintCatalogOptions ?? ['services' => $serviceOptions, 'combos' => [], 'freebie_packages' => []]);
+        const COMPLAINT_LOOKUP_URL = "{{ route('staff-complaints.lookup-bookings') }}";
         const OPEN_COMPLAINTS = @json($openComplaintOptions);
         const COMPLAINT_CATEGORIES = @json(\App\Models\StaffComplaint::CATEGORIES);
         const COMPLAINT_BRANCHES = @json(\App\Models\StaffComplaint::BRANCHES);
@@ -3884,6 +4119,405 @@
                     <input type="hidden" data-field="service_id" name="service_id" id="${prefix}Service" value="${selectedId ? Number(selectedId) : ''}" required>
                 </div>
             `;
+        }
+
+        const complaintMultiServiceState = {};
+
+        function buildComplaintCatalogList() {
+            const list = [];
+            (COMPLAINT_CATALOG.services || ALL_SERVICES || []).forEach(s => {
+                list.push({
+                    key: `service:${s.id}`,
+                    type: 'service',
+                    id: Number(s.id),
+                    name: String(s.name || ''),
+                    group: 'Individual Services',
+                    meta: 'Service',
+                    is_freebie: false,
+                    source_label: null,
+                });
+            });
+            (COMPLAINT_CATALOG.combos || []).forEach(c => {
+                list.push({
+                    key: `combo:${c.id}`,
+                    type: 'combo',
+                    id: Number(c.id),
+                    name: String(c.name || ''),
+                    group: 'Combo Offers',
+                    meta: 'Combo Offer',
+                    is_freebie: false,
+                    source_label: null,
+                });
+            });
+            (COMPLAINT_CATALOG.freebie_packages || []).forEach(p => {
+                list.push({
+                    key: `freebie_package:${p.id}`,
+                    type: 'freebie_package',
+                    id: Number(p.id),
+                    name: String(p.name || ''),
+                    group: 'Services + Freebies',
+                    meta: '+ Freebies',
+                    is_freebie: false,
+                    source_label: null,
+                });
+            });
+            return list;
+        }
+
+        function syncMultiServiceHiddenFields(prefix) {
+            const st = complaintMultiServiceState[prefix];
+            if (!st) return;
+            const items = st.selected || [];
+            if (st.jsonInput) {
+                st.jsonInput.value = JSON.stringify(items);
+            }
+            const firstSvc = items.find(i => i.type === 'service' && i.id && !i.is_freebie)
+                || items.find(i => i.type === 'service' && i.id);
+            if (st.hidden) {
+                st.hidden.value = firstSvc ? String(firstSvc.id) : '';
+            }
+            st.clearBtn?.classList.toggle('d-none', items.length === 0);
+            if (items.length > 0) {
+                st.wrap?.classList.remove('is-invalid');
+            }
+        }
+
+        function renderMultiServiceChips(prefix) {
+            const st = complaintMultiServiceState[prefix];
+            if (!st) return;
+            const paid = (st.selected || []).filter(i => !i.is_freebie);
+            const freebies = (st.selected || []).filter(i => i.is_freebie);
+
+            if (st.chipsEl) {
+                st.chipsEl.classList.toggle('d-none', paid.length === 0);
+                st.chipsEl.innerHTML = paid.map(item => {
+                    const cls = item.type === 'combo' ? 'svc-chip svc-chip-combo' : 'svc-chip';
+                    const tag = item.source_label
+                        ? `<span class="svc-chip-tag">&middot; ${escapeHtml(item.source_label)}</span>`
+                        : (item.type === 'combo'
+                            ? '<span class="svc-chip-tag">Combo</span>'
+                            : (item.type === 'freebie_package' ? '<span class="svc-chip-tag">+ Freebies</span>' : ''));
+                    return `
+                        <span class="${cls}">
+                            <span>${escapeHtml(item.name)}</span>
+                            ${tag}
+                            <button type="button" class="svc-chip-remove" data-remove-key="${escapeHtml(item.key)}" aria-label="Remove ${escapeHtml(item.name)}">&times;</button>
+                        </span>
+                    `;
+                }).join('');
+            }
+
+            if (st.freebieWrapEl && st.freebieChipsEl) {
+                st.freebieWrapEl.classList.toggle('d-none', freebies.length === 0);
+                st.freebieChipsEl.innerHTML = freebies.map(item => `
+                    <span class="svc-chip svc-chip-freebie">
+                        <span>${escapeHtml(item.name)}</span>
+                        <span class="svc-chip-tag">Freebie</span>
+                        <button type="button" class="svc-chip-remove" data-remove-key="${escapeHtml(item.key)}" aria-label="Remove freebie ${escapeHtml(item.name)}">&times;</button>
+                    </span>
+                `).join('');
+            }
+
+            syncMultiServiceHiddenFields(prefix);
+        }
+
+        function closeMultiServiceCombobox(prefix) {
+            const st = complaintMultiServiceState[prefix];
+            if (!st) return;
+            st.isOpen = false;
+            st.highlightedIdx = -1;
+            st.wrap.classList.remove('is-open');
+            st.menu.classList.add('d-none');
+            st.input.setAttribute('aria-expanded', 'false');
+        }
+
+        function renderMultiServiceMenu(prefix, queryText) {
+            const st = complaintMultiServiceState[prefix];
+            if (!st) return;
+            const q = String(queryText || '').trim().toLowerCase();
+            const catalog = buildComplaintCatalogList();
+            const filtered = q === ''
+                ? catalog
+                : catalog.filter(item => item.name.toLowerCase().includes(q) || item.group.toLowerCase().includes(q));
+            st.filtered = filtered;
+
+            if (!filtered.length) {
+                st.highlightedIdx = -1;
+                st.menu.innerHTML = '<div class="svc-combobox-empty">No matching services or offers</div>';
+                return;
+            }
+
+            const selectedKeys = new Set((st.selected || []).map(i => i.key));
+            let html = '';
+            let lastGroup = '';
+            filtered.forEach((item, idx) => {
+                if (item.group !== lastGroup) {
+                    lastGroup = item.group;
+                    html += `<div class="svc-combobox-group-label">${escapeHtml(lastGroup)}</div>`;
+                }
+                const isSelected = selectedKeys.has(item.key);
+                const isHi = idx === st.highlightedIdx;
+                html += `
+                    <div class="svc-combobox-option ${isSelected ? 'is-selected' : ''} ${isHi ? 'is-highlighted' : ''}"
+                         role="option"
+                         aria-selected="${isSelected ? 'true' : 'false'}"
+                         data-multi-idx="${idx}">
+                        <span class="text-truncate">${escapeHtml(item.name)}</span>
+                        <span class="d-inline-flex align-items-center gap-2">
+                            <span class="svc-combobox-opt-meta">${escapeHtml(item.meta)}</span>
+                            ${isSelected ? '<i class="bx bx-check svc-combobox-check" aria-hidden="true"></i>' : ''}
+                        </span>
+                    </div>
+                `;
+            });
+            st.menu.innerHTML = html;
+        }
+
+        function openMultiServiceCombobox(prefix, showAll = false) {
+            const st = complaintMultiServiceState[prefix];
+            if (!st) return;
+            Object.keys(complaintMultiServiceState).forEach(k => {
+                if (k !== prefix) closeMultiServiceCombobox(k);
+            });
+            st.isOpen = true;
+            st.wrap.classList.add('is-open');
+            st.menu.classList.remove('d-none');
+            st.input.setAttribute('aria-expanded', 'true');
+            renderMultiServiceMenu(prefix, showAll ? '' : st.input.value);
+        }
+
+        window.setMultiServiceSelection = function (prefix, items) {
+            const st = complaintMultiServiceState[prefix];
+            if (!st) return;
+            const clean = [];
+            const seen = new Set();
+            (Array.isArray(items) ? items : []).forEach(raw => {
+                if (!raw || !raw.name) return;
+                const type = raw.type || 'service';
+                const id = raw.id ? Number(raw.id) : null;
+                const isFreebie = Boolean(raw.is_freebie);
+                const baseKey = id ? `${type}:${id}` : `${type}:${String(raw.name).toLowerCase()}`;
+                const key = raw.key || (isFreebie ? `${baseKey}:freebie` : baseKey);
+                if (seen.has(key)) return;
+                seen.add(key);
+                clean.push({
+                    key,
+                    type,
+                    id,
+                    name: String(raw.name),
+                    is_freebie: isFreebie,
+                    source_label: raw.source_label || null,
+                });
+            });
+            st.selected = clean;
+            st.input.value = '';
+            renderMultiServiceChips(prefix);
+            if (st.isOpen) {
+                renderMultiServiceMenu(prefix, '');
+            }
+        };
+
+        window.getMultiServiceSelection = function (prefix) {
+            return (complaintMultiServiceState[prefix]?.selected || []).slice();
+        };
+
+        function wireMultiServiceCombobox(prefix) {
+            const wrap = document.getElementById(`${prefix}ServiceWrap`);
+            const input = document.getElementById(`${prefix}ServiceInput`);
+            const menu = document.getElementById(`${prefix}ServiceMenu`);
+            const hidden = document.getElementById(`${prefix}Service`);
+            const jsonInput = document.getElementById(`${prefix}ServicesReceivedJson`);
+            const chipsEl = document.getElementById(`${prefix}ServiceChips`);
+            const freebieWrapEl = document.getElementById(`${prefix}FreebieChipsWrap`);
+            const freebieChipsEl = document.getElementById(`${prefix}FreebieChips`);
+            const clearBtn = document.getElementById(`${prefix}ServiceClear`);
+            const toggleBtn = document.getElementById(`${prefix}ServiceToggle`);
+            if (!wrap || !input || !menu) return;
+            if (wrap.dataset.multiWired === '1') return;
+            wrap.dataset.multiWired = '1';
+
+            complaintMultiServiceState[prefix] = {
+                wrap, input, menu, hidden, jsonInput, chipsEl, freebieWrapEl, freebieChipsEl, clearBtn, toggleBtn,
+                isOpen: false,
+                highlightedIdx: -1,
+                filtered: [],
+                selected: [],
+            };
+
+            const toggleItem = (item) => {
+                const st = complaintMultiServiceState[prefix];
+                const exists = st.selected.some(s => s.key === item.key);
+                if (exists) {
+                    st.selected = st.selected.filter(s => s.key !== item.key);
+                } else {
+                    st.selected.push({
+                        key: item.key,
+                        type: item.type,
+                        id: item.id,
+                        name: item.name,
+                        is_freebie: Boolean(item.is_freebie),
+                        source_label: item.source_label || null,
+                    });
+                }
+                input.value = '';
+                renderMultiServiceChips(prefix);
+                renderMultiServiceMenu(prefix, '');
+                input.focus();
+            };
+
+            input.addEventListener('focus', () => openMultiServiceCombobox(prefix, true));
+            input.addEventListener('click', () => {
+                if (!complaintMultiServiceState[prefix].isOpen) openMultiServiceCombobox(prefix, true);
+            });
+            input.addEventListener('input', () => {
+                complaintMultiServiceState[prefix].highlightedIdx = 0;
+                openMultiServiceCombobox(prefix, false);
+            });
+            input.addEventListener('keydown', (e) => {
+                const st = complaintMultiServiceState[prefix];
+                if (e.key === 'ArrowDown') {
+                    e.preventDefault();
+                    if (!st.isOpen) openMultiServiceCombobox(prefix, true);
+                    if (!st.filtered.length) return;
+                    st.highlightedIdx = (st.highlightedIdx + 1) % st.filtered.length;
+                    renderMultiServiceMenu(prefix, input.value);
+                } else if (e.key === 'ArrowUp') {
+                    e.preventDefault();
+                    if (!st.isOpen) openMultiServiceCombobox(prefix, true);
+                    if (!st.filtered.length) return;
+                    st.highlightedIdx = st.highlightedIdx <= 0 ? st.filtered.length - 1 : st.highlightedIdx - 1;
+                    renderMultiServiceMenu(prefix, input.value);
+                } else if (e.key === 'Enter' && st.isOpen) {
+                    e.preventDefault();
+                    const pick = st.filtered[st.highlightedIdx] || (st.filtered.length === 1 ? st.filtered[0] : null);
+                    if (pick) toggleItem(pick);
+                } else if (e.key === 'Escape' && st.isOpen) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    closeMultiServiceCombobox(prefix);
+                }
+            });
+
+            menu.addEventListener('mousedown', (e) => {
+                const opt = e.target.closest('.svc-combobox-option');
+                if (!opt) return;
+                e.preventDefault();
+                const idx = Number(opt.dataset.multiIdx);
+                const pick = complaintMultiServiceState[prefix].filtered[idx];
+                if (pick) toggleItem(pick);
+            });
+
+            const onChipRemoveClick = (e) => {
+                const btn = e.target.closest('.svc-chip-remove');
+                if (!btn) return;
+                e.preventDefault();
+                const key = btn.dataset.removeKey;
+                const st = complaintMultiServiceState[prefix];
+                st.selected = st.selected.filter(i => i.key !== key);
+                renderMultiServiceChips(prefix);
+                if (st.isOpen) renderMultiServiceMenu(prefix, input.value);
+            };
+            chipsEl?.addEventListener('click', onChipRemoveClick);
+            freebieChipsEl?.addEventListener('click', onChipRemoveClick);
+
+            clearBtn?.addEventListener('click', (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                setMultiServiceSelection(prefix, []);
+                input.focus();
+                openMultiServiceCombobox(prefix, true);
+            });
+
+            toggleBtn?.addEventListener('mousedown', (e) => {
+                e.preventDefault();
+                const st = complaintMultiServiceState[prefix];
+                if (st.isOpen) closeMultiServiceCombobox(prefix);
+                else {
+                    input.focus();
+                    openMultiServiceCombobox(prefix, true);
+                }
+            });
+
+            document.addEventListener('mousedown', (e) => {
+                if (!wrap.contains(e.target)) closeMultiServiceCombobox(prefix);
+            });
+        }
+
+        function triggerComplaintBookingAutoPull() {
+            const dateVal = document.getElementById('coQaDate')?.value || '';
+            const customerId = document.getElementById('coQaClientId')?.value || '';
+            const customerName = document.getElementById('coQaClientName')?.value || '';
+            const customerPhone = document.getElementById('coQaClientPhone')?.value || '';
+            const banner = document.getElementById('coQaBookingLookupStatus');
+            const apptIdInput = document.getElementById('coQaAppointmentId');
+
+            if (!dateVal || (!customerId && !customerPhone && !customerName)) {
+                if (banner) {
+                    banner.classList.add('d-none');
+                    banner.textContent = '';
+                }
+                if (apptIdInput) apptIdInput.value = '';
+                return;
+            }
+
+            if (banner) {
+                banner.className = 'cmp-autopull-banner';
+                banner.innerHTML = '<span class="spinner-border spinner-border-sm"></span><span>Checking bookings for this client on ' + escapeHtml(dateVal) + '...</span>';
+            }
+
+            const params = new URLSearchParams({ date: dateVal });
+            if (customerId) params.set('customer_id', customerId);
+            if (customerPhone) params.set('customer_phone', customerPhone);
+            if (customerName) params.set('customer_name', customerName);
+
+            fetch(`${COMPLAINT_LOOKUP_URL}?${params.toString()}`, {
+                headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+            })
+                .then(r => r.json())
+                .then(data => {
+                    if (!data || !data.found) {
+                        if (apptIdInput) apptIdInput.value = '';
+                        if (banner) {
+                            banner.className = 'cmp-autopull-banner is-empty';
+                            banner.innerHTML = '<i class="bx bx-info-circle"></i><span>No booking found for this client on <strong>' + escapeHtml(dateVal) + '</strong> — select Branch and Services Received manually.</span>';
+                        }
+                        return;
+                    }
+
+                    if (apptIdInput) apptIdInput.value = data.appointment_id ? String(data.appointment_id) : '';
+                    const branchSel = document.getElementById('coQaBranch');
+                    if (branchSel && data.branch) branchSel.value = data.branch;
+                    const timeEl = document.getElementById('coQaTime');
+                    if (timeEl && data.time) timeEl.value = data.time;
+
+                    if (Array.isArray(data.services_received) && data.services_received.length) {
+                        setMultiServiceSelection('coQa', data.services_received);
+                    }
+
+                    if (Array.isArray(data.staff_ids) && data.staff_ids.length) {
+                        const staffValInput = document.getElementById('coQaStaffValue');
+                        if (staffValInput && !staffValInput.value) {
+                            staffValInput.value = data.staff_ids.join(',');
+                            renderStaffTagSelect('coQa');
+                        }
+                    }
+
+                    const paidCount = (data.paid_services || []).length;
+                    const freebieCount = (data.freebie_services || []).length;
+                    const parts = [];
+                    if (paidCount > 0) parts.push(`${paidCount} ${paidCount === 1 ? 'service' : 'services'}`);
+                    if (freebieCount > 0) parts.push(`${freebieCount} ${freebieCount === 1 ? 'freebie' : 'freebies'}`);
+                    const countText = parts.length ? ` (${parts.join(' + ')})` : '';
+                    const branchText = data.branch_label ? ` at ${data.branch_label}` : '';
+
+                    if (banner) {
+                        banner.className = 'cmp-autopull-banner is-found';
+                        banner.innerHTML = `<i class="bx bx-check-circle"></i><span>Auto-pulled from ${data.bookings_count > 1 ? data.bookings_count + ' bookings' : 'booking'} on <strong>${escapeHtml(dateVal)}</strong>${escapeHtml(branchText)}${escapeHtml(countText)}. You can edit Services Received below if needed.</span>`;
+                    }
+                })
+                .catch(() => {
+                    if (banner) banner.classList.add('d-none');
+                });
         }
 
         function findServiceById(serviceId) {
@@ -4201,8 +4835,13 @@
             input.addEventListener('input', function () {
                 const nameField = document.getElementById(prefix + 'ClientName');
                 const phoneField = document.getElementById(prefix + 'ClientPhone');
+                const idField = document.getElementById(prefix + 'ClientId');
                 if (nameField) nameField.value = '';
                 if (phoneField) phoneField.value = '';
+                if (idField) idField.value = '';
+                if (prefix === 'coQa') {
+                    document.getElementById('coQaBookingLookupStatus')?.classList.add('d-none');
+                }
 
                 clearTimeout(clientPickerTimers[prefix]);
                 const q = this.value.trim();
@@ -4237,7 +4876,7 @@
                         box.querySelectorAll('.client-picker-result').forEach(row => {
                             row.addEventListener('mousedown', function (e) {
                                 e.preventDefault();
-                                selectClient(prefix, this.dataset.name, this.dataset.phone);
+                                selectClient(prefix, this.dataset.name, this.dataset.phone, this.dataset.id);
                             });
                         });
                     }
@@ -4245,14 +4884,19 @@
                 });
         }
 
-        function selectClient(prefix, name, phone) {
+        function selectClient(prefix, name, phone, customerId = '') {
             const query = document.getElementById(prefix + 'ClientQuery');
             const nameField = document.getElementById(prefix + 'ClientName');
             const phoneField = document.getElementById(prefix + 'ClientPhone');
+            const idField = document.getElementById(prefix + 'ClientId');
             if (query) query.value = phone ? `${name} (${phone})` : name;
             if (nameField) nameField.value = name || '';
             if (phoneField) phoneField.value = phone || '';
+            if (idField) idField.value = customerId || '';
             document.getElementById(prefix + 'ClientResults')?.classList.add('d-none');
+            if (prefix === 'coQa') {
+                triggerComplaintBookingAutoPull();
+            }
         }
 
         let activeClientPrefix = null;
@@ -4706,25 +5350,60 @@
             }
         };
 
+        function updateEditManagerFeedbackLabel(branchVal) {
+            const labelEl = document.getElementById('editCoManagerFeedbackLabel');
+            if (!labelEl) return;
+            const branchNorm = String(branchVal || '').toLowerCase();
+            if (branchNorm === 'wakrah' || branchNorm === 'al wakrah') {
+                labelEl.textContent = 'MANAGER FEEDBACK: RHEA';
+            } else if (branchNorm === 'old_airport' || branchNorm === 'old airport') {
+                labelEl.textContent = 'MANAGER FEEDBACK: AHANA';
+            } else {
+                labelEl.textContent = 'MANAGER FEEDBACK';
+            }
+        }
+
+        function syncEditCoStaffHiddenInputs() {
+            const wrap = document.getElementById('editCoStaffHiddenInputs');
+            if (!wrap) return;
+            const ids = staffTagSelectedIds('editCo');
+            wrap.innerHTML = ids.map(id => `<input type="hidden" name="staff_ids[]" value="${id}">`).join('');
+        }
+
         window.openEditComplaintModal = function (id) {
             const e = coEntries[id];
             if (!e) return;
             const modalEl = document.getElementById('editComplaintModal');
             const formEl = document.getElementById('editComplaintForm');
             const titleEl = document.getElementById('editComplaintModalTitle');
+            const dateEl = document.getElementById('editCoDate');
+            const timeEl = document.getElementById('editCoTime');
+            const branchEl = document.getElementById('editCoBranch');
+            const categoryEl = document.getElementById('editCoCategory');
+            const staffValEl = document.getElementById('editCoStaffValue');
             const whatHappenedEl = document.getElementById('editCoWhatHappened');
             const correctiveActionEl = document.getElementById('editCoCorrectiveAction');
             const managerFeedbackEl = document.getElementById('editCoManagerFeedback');
-            const managerFeedbackLabelEl = document.getElementById('editCoManagerFeedbackLabel');
             if (!modalEl || !formEl) return;
 
             formEl.action = `/staff-complaints/${id}`;
-            wireServiceCombobox('editCo');
-            setServiceComboboxValue('editCo', e.service_id || '', e.service_name || '');
-            const editCoHiddenSvc = document.getElementById('editCoService');
-            if (editCoHiddenSvc) {
-                editCoHiddenSvc.required = Boolean(e.service_id);
+            wireMultiServiceCombobox('editCo');
+            if (dateEl) dateEl.value = e.complaint_date || '';
+            if (timeEl) timeEl.value = e.complaint_time || '';
+            if (branchEl) branchEl.value = e.branch || 'old_airport';
+            if (categoryEl) categoryEl.value = e.category || COMPLAINT_CATEGORIES[0] || 'Other';
+
+            if (staffValEl) {
+                staffValEl.value = Array.isArray(e.staff_ids) ? e.staff_ids.join(',') : '';
+                renderStaffTagSelect('editCo');
+                syncEditCoStaffHiddenInputs();
             }
+
+            const existingServices = Array.isArray(e.services_received) && e.services_received.length
+                ? e.services_received
+                : (e.service_id ? [{ key: `service:${e.service_id}`, type: 'service', id: Number(e.service_id), name: e.service_name || '', is_freebie: false, source_label: null }] : []);
+            setMultiServiceSelection('editCo', existingServices);
+
             if (titleEl) {
                 titleEl.textContent = `Edit Incident Details — ${e.reference_number || ''}`;
             }
@@ -4737,33 +5416,34 @@
             if (managerFeedbackEl) {
                 managerFeedbackEl.value = e.manager_feedback || '';
             }
-            if (managerFeedbackLabelEl) {
-                const branchNorm = (e.branch || '').toLowerCase();
-                if (branchNorm === 'wakrah' || branchNorm === 'al wakrah') {
-                    managerFeedbackLabelEl.textContent = 'MANAGER FEEDBACK: RHEA';
-                } else if (branchNorm === 'old_airport' || branchNorm === 'old airport') {
-                    managerFeedbackLabelEl.textContent = 'MANAGER FEEDBACK: AHANA';
-                } else {
-                    managerFeedbackLabelEl.textContent = 'MANAGER FEEDBACK';
-                }
-            }
+            updateEditManagerFeedbackLabel(e.branch || '');
 
             bootstrap.Modal.getOrCreateInstance(modalEl).show();
         };
 
+        document.getElementById('editCoBranch')?.addEventListener('change', function () {
+            updateEditManagerFeedbackLabel(this.value);
+        });
+
         const editComplaintFormEl = document.getElementById('editComplaintForm');
         if (editComplaintFormEl) {
-            wireServiceCombobox('editCo');
+            wireMultiServiceCombobox('editCo');
+            renderStaffTagSelect('editCo');
             editComplaintFormEl.addEventListener('submit', function (ev) {
-                const svcHidden = document.getElementById('editCoService');
-                const svcWrap = document.getElementById('editCoServiceWrap');
-                const svcInput = document.getElementById('editCoServiceInput');
-                if (svcHidden && svcHidden.required && !svcHidden.value) {
+                syncEditCoStaffHiddenInputs();
+                const staffIds = staffTagSelectedIds('editCo');
+                if (!staffIds.length) {
                     ev.preventDefault();
-                    svcWrap?.classList.add('is-invalid');
-                    svcInput?.focus();
-                    openServiceCombobox('editCo', true);
-                    showStaffToast('Please select a Service Received from the list.', 'error');
+                    showStaffToast('Please select at least one Staff Involved member.', 'error');
+                    return;
+                }
+                const selectedSvcs = getMultiServiceSelection('editCo');
+                if (!selectedSvcs.length) {
+                    ev.preventDefault();
+                    document.getElementById('editCoServiceWrap')?.classList.add('is-invalid');
+                    document.getElementById('editCoServiceInput')?.focus();
+                    openMultiServiceCombobox('editCo', true);
+                    showStaffToast('Please select at least one Service Received.', 'error');
                 }
             });
         }
@@ -4771,20 +5451,28 @@
         const editComplaintModalEl = document.getElementById('editComplaintModal');
         if (editComplaintModalEl) {
             editComplaintModalEl.addEventListener('hidden.bs.modal', function () {
-                closeServiceCombobox('editCo', false);
+                closeMultiServiceCombobox('editCo');
             });
         }
 
         const logComplaintModalEl = document.getElementById('logComplaintModal');
         if (logComplaintModalEl) {
-            wireServiceCombobox('coQa');
+            wireMultiServiceCombobox('coQa');
+            document.getElementById('coQaDate')?.addEventListener('change', triggerComplaintBookingAutoPull);
             logComplaintModalEl.addEventListener('show.bs.modal', function () {
                 const ca = document.getElementById('coQaCorrectiveAction');
                 if (ca) ca.value = '';
-                setServiceComboboxValue('coQa', '');
+                const apptId = document.getElementById('coQaAppointmentId');
+                if (apptId) apptId.value = '';
+                const banner = document.getElementById('coQaBookingLookupStatus');
+                if (banner) {
+                    banner.classList.add('d-none');
+                    banner.textContent = '';
+                }
+                setMultiServiceSelection('coQa', []);
             });
             logComplaintModalEl.addEventListener('hidden.bs.modal', function () {
-                closeServiceCombobox('coQa', false);
+                closeMultiServiceCombobox('coQa');
             });
         }
 
@@ -4957,11 +5645,13 @@
         const coQaSaveBtn = document.getElementById('coQaSaveBtn');
         if (coQaSaveBtn) {
             wireClientPicker('coQa');
-            wireServiceCombobox('coQa');
+            wireMultiServiceCombobox('coQa');
             renderStaffTagSelect('coQa');
             coQaSaveBtn.addEventListener('click', function () {
                 const whatHappened = document.getElementById('coQaWhatHappened')?.value || '';
                 const correctiveAction = document.getElementById('coQaCorrectiveAction')?.value || '';
+                const selectedServices = getMultiServiceSelection('coQa');
+                const apptIdRaw = document.getElementById('coQaAppointmentId')?.value || '';
                 const fields = {
                     complaint_date: document.getElementById('coQaDate').value,
                     complaint_time: document.getElementById('coQaTime').value,
@@ -4969,18 +5659,20 @@
                     staff_ids: staffTagSelectedIds('coQa'),
                     customer_name: document.getElementById('coQaClientName').value,
                     customer_phone: document.getElementById('coQaClientPhone').value,
-                    service_id: document.getElementById('coQaService').value,
+                    appointment_id: apptIdRaw ? Number(apptIdRaw) : null,
+                    service_id: document.getElementById('coQaService').value || null,
+                    services_received: selectedServices,
                     category: document.getElementById('coQaCategory').value,
                     what_happened: whatHappened,
                     description: whatHappened,
                     corrective_action: correctiveAction,
                 };
-                if (!fields.service_id) {
+                if (!selectedServices.length) {
                     document.getElementById('coQaServiceWrap')?.classList.add('is-invalid');
                 }
-                if (!fields.complaint_date || !fields.branch || !fields.staff_ids.length || !fields.customer_name.trim() || !fields.service_id || !fields.category || !fields.what_happened.trim()) {
-                    showStaffToast('Date, branch, staff involved, client name, service received, category, and What Happened are required.', 'error');
-                    if (!fields.service_id) {
+                if (!fields.complaint_date || !fields.branch || !fields.staff_ids.length || !fields.customer_name.trim() || !selectedServices.length || !fields.category || !fields.what_happened.trim()) {
+                    showStaffToast('Client, appointment date, branch, staff involved, services received, category, and What Happened are required.', 'error');
+                    if (!selectedServices.length) {
                         document.getElementById('coQaServiceInput')?.focus();
                     }
                     return;
