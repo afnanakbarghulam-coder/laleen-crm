@@ -30,15 +30,24 @@ class EaRosterAndKpiTelemetryService
 {
     /**
      * Retired / legacy staff names excluded from dynamic active EA roster summaries.
+     * Note: Sundus is Executive Leadership / Co-Owner (handled via `isCoOwnerName()`), NEVER retired.
      *
      * @var list<string>
      */
     public const LEGACY_RETIRED_NAMES = [
         'arbab',
         'sana',
+        'faye',
+    ];
+
+    /**
+     * Co-Owner identity tokens recognized as Executive Leadership (never retired, never a subordinate).
+     *
+     * @var list<string>
+     */
+    public const CO_OWNER_NAMES = [
         'sundus',
         'sundas',
-        'faye',
     ];
 
     /**
@@ -74,6 +83,22 @@ class EaRosterAndKpiTelemetryService
         }
 
         return null;
+    }
+
+    public static function isCoOwnerName(string $name): bool
+    {
+        $clean = strtolower(trim($name));
+        if ($clean === '') {
+            return false;
+        }
+
+        foreach (self::CO_OWNER_NAMES as $token) {
+            if (preg_match('/\b' . preg_quote($token, '/') . '\b/i', $clean) === 1) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     public static function isLegacyRetiredName(string $name): bool
@@ -155,6 +180,7 @@ class EaRosterAndKpiTelemetryService
         $todayStr = $now->toDateString();
 
         $crmUsers = [];
+        $coOwners = [];
         $activeRoles = [];
         $chatAgents = [];
         $linkedStaffByUserId = collect();
@@ -189,6 +215,24 @@ class EaRosterAndKpiTelemetryService
 
             foreach ($users as $user) {
                 if (self::isLegacyRetiredName((string) $user->name)) {
+                    continue;
+                }
+
+                // Handle Sundus cleanly as Co-Owner (Executive Leadership): never retired, never a subordinate staff member
+                if (self::isCoOwnerName((string) $user->name)) {
+                    $coOwners[] = [
+                        'user_id' => (int) $user->id,
+                        'name' => trim((string) $user->name),
+                        'pronouns' => self::resolvePronouns((string) $user->name) ?: 'she/her',
+                        'primary_role' => 'co_owner',
+                        'roles' => ['co_owner'],
+                        'role_labels' => ['Co-Owner'],
+                        'branch_key' => 'all',
+                        'branch_label' => 'All Branches',
+                        'responsibilities' => 'Co-Owner — executive leadership, brand standards, content direction, and strategic approvals.',
+                        'is_co_owner' => true,
+                    ];
+
                     continue;
                 }
                 $roles = $user->allRoles();
@@ -240,7 +284,11 @@ class EaRosterAndKpiTelemetryService
         $floorWkCount = 0;
 
         foreach ($allActiveStaff as $s) {
-            if ($s->isRemote()) {
+            if (
+                $s->isRemote()
+                || self::isLegacyRetiredName((string) $s->name)
+                || self::isCoOwnerName((string) $s->name)
+            ) {
                 continue;
             }
 
@@ -301,6 +349,7 @@ class EaRosterAndKpiTelemetryService
 
         return [
             'crm_users' => $crmUsers,
+            'co_owners' => $coOwners,
             'salon_floor_staff' => $salonFloorStaff,
             'branch_managers' => $branchManagers,
             'chat_agents' => $chatAgents,
@@ -505,6 +554,11 @@ class EaRosterAndKpiTelemetryService
         $roster = $this->activeRoster($asOfQatar);
         $lines = [];
 
+        foreach ((array) ($roster['co_owners'] ?? []) as $co) {
+            $pronounSuffix = ! empty($co['pronouns']) ? " ({$co['pronouns']})" : '';
+            $lines[] = "- {$co['name']} — Co-Owner [Executive Leadership]{$pronounSuffix}";
+        }
+
         foreach ($roster['crm_users'] as $u) {
             $rolesStr = implode(' + ', $u['role_labels']);
             $pronounSuffix = ! empty($u['pronouns']) ? " ({$u['pronouns']})" : '';
@@ -596,7 +650,16 @@ class EaRosterAndKpiTelemetryService
             return $row;
         }, $roster['crm_users']);
 
+        $coOwnersCompact = array_map(static fn (array $co): array => [
+            'name' => $co['name'],
+            'roles' => ['Co-Owner'],
+            'branch' => 'All Branches',
+            'pronouns' => $co['pronouns'] ?? 'she/her',
+            'is_co_owner' => true,
+        ], (array) ($roster['co_owners'] ?? []));
+
         return [
+            'co_owners' => $coOwnersCompact,
             'branch_managers' => $roster['branch_managers'],
             'active_team' => $compactUsers,
             'salon_floor_counts' => $roster['salon_floor_counts'],
@@ -617,7 +680,34 @@ class EaRosterAndKpiTelemetryService
 
         $roster = $this->activeRoster($asOfQatar);
 
+        // 0. Co-Owner / Executive Leadership match (e.g. Sundus — never retired, never subordinate)
+        foreach ((array) ($roster['co_owners'] ?? []) as $co) {
+            $nameLower = strtolower($co['name']);
+            $firstWord = explode(' ', $nameLower)[0] ?? '';
+            if ($nameLower === $needle || str_contains($nameLower, $needle) || (strlen($firstWord) >= 3 && str_contains($needle, $firstWord)) || str_contains($needle, 'co-owner')) {
+                return [
+                    'source' => 'user',
+                    'user_id' => $co['user_id'],
+                    'staff_id' => null,
+                    'name' => $co['name'],
+                    'pronouns' => $co['pronouns'] ?? 'she/her',
+                    'roles' => ['co_owner'],
+                    'role_labels' => ['Co-Owner'],
+                    'branch_key' => 'all',
+                    'branch_label' => 'All Branches',
+                    'responsibilities' => $co['responsibilities'],
+                    'is_co_owner' => true,
+                    'kpi_structures' => [],
+                ];
+            }
+        }
+
         // 1. Exact or partial match on active CRM users
+        foreach ((array) ($roster['co_owners'] ?? []) as $co) {
+            $pronounSuffix = ! empty($co['pronouns']) ? " ({$co['pronouns']})" : '';
+            $lines[] = "- {$co['name']} — Co-Owner [Executive Leadership]{$pronounSuffix}";
+        }
+
         foreach ($roster['crm_users'] as $u) {
             $nameLower = strtolower($u['name']);
             $firstWord = explode(' ', $nameLower)[0] ?? '';
@@ -658,6 +748,25 @@ class EaRosterAndKpiTelemetryService
         }
 
         // 3. Role-label match (e.g. "Old Airport Manager", "Paid Ads", "Legal")
+        foreach ((array) ($roster['co_owners'] ?? []) as $co) {
+            if (str_contains(strtolower($co['name'] . ' co-owner co_owner executive'), $needle)) {
+                return [
+                    'source' => 'user',
+                    'user_id' => $co['user_id'],
+                    'staff_id' => null,
+                    'name' => $co['name'],
+                    'pronouns' => $co['pronouns'] ?? 'she/her',
+                    'roles' => ['co_owner'],
+                    'role_labels' => ['Co-Owner'],
+                    'branch_key' => 'all',
+                    'branch_label' => 'All Branches',
+                    'responsibilities' => $co['responsibilities'],
+                    'kpi_structures' => [],
+                    'is_co_owner' => true,
+                ];
+            }
+        }
+
         foreach ($roster['crm_users'] as $u) {
             $hay = strtolower(implode(' ', $u['role_labels']) . ' ' . $u['branch_label']);
             if (str_contains($hay, $needle)) {
@@ -681,8 +790,55 @@ class EaRosterAndKpiTelemetryService
     }
 
     /**
+     * Resolve a requested month string (`YYYY-MM`, `'last_month'`, `'previous'`, or current default)
+     * into Asia/Qatar month bounds.
+     *
+     * @return array{month: string, month_start: Carbon, month_end: Carbon, is_current_month: bool, reference_carbon: Carbon}
+     */
+    public function resolveTargetMonth(?string $month, ?Carbon $asOfQatar = null): array
+    {
+        $now = ($asOfQatar ? $asOfQatar->copy()->timezone(OpsAuditService::TIMEZONE) : now(OpsAuditService::TIMEZONE));
+        $currentMonthKey = $now->format('Y-m');
+        $raw = strtolower(trim((string) ($month ?? '')));
+
+        if ($raw === '' || in_array($raw, ['current', 'this_month', 'mtd'], true)) {
+            $target = $now->copy()->startOfMonth();
+        } elseif (in_array($raw, ['last_month', 'last month', 'previous', 'previous_month', 'prev'], true)) {
+            $target = $now->copy()->startOfMonth()->subMonth();
+        } elseif (preg_match('/^(\d{4})-(\d{2})$/', $raw, $m)) {
+            try {
+                $target = Carbon::createFromDate((int) $m[1], (int) $m[2], 1, OpsAuditService::TIMEZONE)->startOfMonth();
+            } catch (\Throwable) {
+                $target = $now->copy()->startOfMonth();
+            }
+        } else {
+            try {
+                $target = Carbon::parse($raw, OpsAuditService::TIMEZONE)->startOfMonth();
+            } catch (\Throwable) {
+                $target = $now->copy()->startOfMonth();
+            }
+        }
+
+        $selectedMonth = $target->format('Y-m');
+        $isCurrentMonth = $selectedMonth === $currentMonthKey;
+        $monthStart = $target->copy()->startOfMonth()->startOfDay();
+        $monthEnd = $target->copy()->endOfMonth()->endOfDay();
+        $referenceCarbon = $isCurrentMonth ? $now->copy() : $monthEnd->copy();
+
+        return [
+            'month' => $selectedMonth,
+            'month_start' => $monthStart,
+            'month_end' => $monthEnd,
+            'is_current_month' => $isCurrentMonth,
+            'reference_carbon' => $referenceCarbon,
+        ];
+    }
+
+    /**
      * Build dynamic, DB-backed Staff KPI telemetry + exact role KPI structures (metrics, targets,
      * frequency, pass/fail rules & scoring calculation) for In-CRM Voice, MeetStream, and CRM Chat.
+     *
+     * Supports historical monthly lookups via optional `$month` (`YYYY-MM` or `'last_month'`).
      *
      * Keeps payload compact:
      * - When `$staffName` is empty: returns active team KPI summaries + a single deduplicated
@@ -691,21 +847,24 @@ class EaRosterAndKpiTelemetryService
      *
      * @return array<string, mixed>
      */
-    public function buildStaffKpiResponse(?string $staffName = null, ?Carbon $asOfQatar = null): array
+    public function buildStaffKpiResponse(?string $staffName = null, ?Carbon $asOfQatar = null, ?string $month = null): array
     {
         $now = ($asOfQatar ? $asOfQatar->copy()->timezone(OpsAuditService::TIMEZONE) : now(OpsAuditService::TIMEZONE));
-        $selectedMonth = $now->format('Y-m');
-        $monthStart = $now->copy()->startOfMonth()->startOfDay();
-        $monthEnd = $now->copy()->endOfMonth()->endOfDay();
+        $resolved = $this->resolveTargetMonth($month, $now);
+        $selectedMonth = $resolved['month'];
+        $monthStart = $resolved['month_start'];
+        $monthEnd = $resolved['month_end'];
+        $isCurrentMonth = $resolved['is_current_month'];
+        $refCarbon = $resolved['reference_carbon'];
 
         $scorecard = app(StaffKpiScorecardService::class)->buildExecutiveScorecard(
             selectedMonth: $selectedMonth,
             monthStart: $monthStart,
             monthEnd: $monthEnd,
-            isCurrentMonth: true
+            isCurrentMonth: $isCurrentMonth
         );
 
-        $audit = app(OpsAuditService::class)->runFullAudit($now);
+        $audit = app(OpsAuditService::class)->runFullAudit($refCarbon);
         $roster = $this->activeRoster($now);
         $needle = strtolower(trim((string) ($staffName ?? '')));
 
@@ -715,7 +874,7 @@ class EaRosterAndKpiTelemetryService
         // 1. Build dynamic KPI entries for EVERY active CRM user from DB
         foreach ($roster['crm_users'] as $u) {
             $coveredUserIds[$u['user_id']] = true;
-            $kpi = $this->extractKpiForCrmUser($u, $scorecard, $now);
+            $kpi = $this->extractKpiForCrmUser($u, $scorecard, $refCarbon);
             $entry = [
                 'name' => $u['name'],
                 'pronouns' => $u['pronouns'] ?? self::resolvePronouns($u['name']),
@@ -793,13 +952,14 @@ class EaRosterAndKpiTelemetryService
         $response = [
             'ok' => true,
             'month' => $selectedMonth,
+            'is_current_month' => $isCurrentMonth,
             'period_label' => $scorecard['period_range_label'] ?? $selectedMonth,
             'roster_source' => 'live_database',
             'active_team_count' => count($entries),
             'staff_kpis' => array_values($matched),
             'non_kpi_operational_ownership' => $this->nonKpiOperationalOwnershipMap($now),
             'lead_queue_by_agent' => $audit['chat_leads']['by_agent'] ?? [],
-            'spoken_summary' => 'Loaded live KPI status and role KPI definitions for ' . ($needle !== '' ? $staffName : (count($entries) . ' active team members')) . '.',
+            'spoken_summary' => 'Loaded ' . ($isCurrentMonth ? 'live' : "historical ({$selectedMonth})") . ' KPI status and role KPI definitions for ' . ($needle !== '' ? $staffName : (count($entries) . ' active team members')) . '.',
         ];
 
         // Deduplicated KPI definitions map when returning multiple staff so voice/chat payloads stay compact

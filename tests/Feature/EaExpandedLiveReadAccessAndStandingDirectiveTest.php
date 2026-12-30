@@ -2,27 +2,56 @@
 
 namespace Tests\Feature;
 
+use App\Models\AdCampaignMetric;
 use App\Models\AdLeadEntry;
+use App\Models\AgentShiftLog;
 use App\Models\Appointment;
+use App\Models\BranchEvaluation;
+use App\Models\ClientFreebieCredit;
+use App\Models\Combo;
+use App\Models\Customer;
+use App\Models\DailyBranchClose;
 use App\Models\EaExecutiveMemory;
+use App\Models\EcommerceAbandonedCheckout;
+use App\Models\EcommerceProduct;
+use App\Models\EcommerceSale;
+use App\Models\Expense;
+use App\Models\KpiChatEvaluation;
 use App\Models\Lead;
+use App\Models\LegalDocument;
 use App\Models\LegalTask;
+use App\Models\MonthlyOffer;
+use App\Models\MonthlyReelItem;
+use App\Models\MonthlyStoryDay;
+use App\Models\MonthlyStorySlot;
+use App\Models\Sale;
+use App\Models\SalePayment;
+use App\Models\Service;
+use App\Models\ServiceCategory;
+use App\Models\ServiceFreebiePackage;
 use App\Models\ShiftBlock;
 use App\Models\ShiftPattern;
+use App\Models\SocialMediaDmSpotCheck;
 use App\Models\Staff;
+use App\Models\StaffAttendance;
 use App\Models\StaffBlock;
+use App\Models\StaffDocument;
 use App\Models\StaffLeave;
+use App\Models\StaffNotice;
 use App\Models\StockItem;
 use App\Models\StockWeek;
 use App\Models\StockWeekEntry;
 use App\Models\User;
 use App\Services\Ea\CrmOperationalBible;
+use App\Services\Ea\EaChainOfCommandResolver;
 use App\Services\Ea\EaExecutiveMemoryService;
 use App\Services\Ea\EaLiveCrmReadService;
 use App\Services\Ea\EaManagementChatService;
+use App\Services\Ea\EaRosterAndKpiTelemetryService;
 use App\Services\Ea\GeminiLiveVoiceService;
 use App\Services\LaleenCommandCenterService;
 use App\Services\OpsAuditService;
+use App\Support\ContentCalendarBrand;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request as HttpClientRequest;
 use Illuminate\Support\Carbon;
@@ -826,5 +855,778 @@ class EaExpandedLiveReadAccessAndStandingDirectiveTest extends TestCase
 
         $this->assertNotEmpty($capturedSysPrompts);
         $this->assertStringContainsString('NEVER ASK STAFF TO SELF-REPORT KPIS', $capturedSysPrompts[0]);
+    }
+
+    public function test_tier_1_tools_finance_eod_ad_campaign_metrics_attendance_upsells_and_offers_services(): void
+    {
+        $now = Carbon::create(2026, 12, 30, 14, 0, 0, 'Asia/Qatar'); // Wednesday (dayOfWeek = 3)
+        Carbon::setTestNow($now);
+        $todayStr = $now->toDateString();
+        $yesterdayStr = $now->copy()->subDay()->toDateString();
+
+        // -----------------------------------------------------------------
+        // 1. Finance, Expenses & Blind EOD Close (`read_finance_and_eod`)
+        // -----------------------------------------------------------------
+        $oaSale = Sale::create([
+            'branch' => 'old_airport',
+            'services_total' => 1000,
+            'products_total' => 200,
+            'packages_total' => 0,
+            'discount_amount' => 50,
+            'tip_amount' => 50,
+            'total_amount' => 1200, // net = 1150
+        ]);
+        SalePayment::create(['sale_id' => $oaSale->id, 'method' => 'cash', 'amount' => 500]);
+        SalePayment::create(['sale_id' => $oaSale->id, 'method' => 'card', 'amount' => 700]);
+
+        Expense::create([
+            'branch' => 'old_airport',
+            'category' => 'Supplies',
+            'description' => 'Hair supplies',
+            'amount' => 300,
+            'expense_date' => $todayStr,
+        ]);
+        // Payroll / salary expense MUST be masked under General Overhead
+        Expense::create([
+            'branch' => 'old_airport',
+            'category' => 'Staff Salaries',
+            'description' => 'Monthly payroll',
+            'amount' => 400,
+            'expense_date' => $todayStr,
+        ]);
+
+        // Old Airport submitted yesterday Blind EOD with a -150 QAR cash shortage; Wakrah missing yesterday EOD!
+        DailyBranchClose::create([
+            'branch' => 'old_airport',
+            'close_date' => $yesterdayStr,
+            'opening_float_qar' => 500,
+            'entered_cash_qar' => 350,
+            'entered_card_qar' => 700,
+            'entered_transfer_qar' => 0,
+            'expected_cash_qar' => 500,
+            'expected_card_qar' => 700,
+            'expected_transfer_qar' => 0,
+            'cash_variance_qar' => -150,
+            'card_variance_qar' => 0,
+            'transfer_variance_qar' => 0,
+            'total_variance_qar' => -150,
+            'status' => DailyBranchClose::STATUS_SHORTAGE,
+            'variance_note' => 'Missing cash receipt at close',
+            'submitted_by' => $this->ahana->id,
+            'submitted_at' => $now->copy()->subHours(16),
+        ]);
+
+        $voice = app(GeminiLiveVoiceService::class);
+        $finRes = $voice->executeTool('read_finance_and_eod', ['branch' => 'all', 'date' => 'today']);
+        $this->assertTrue($finRes['ok']);
+        $this->assertSame(1150.0, $finRes['totals']['today_net_sales_qar']);
+        $this->assertSame(700.0, $finRes['totals']['mtd_expenses_qar']);
+        $this->assertSame(450.0, $finRes['totals']['mtd_net_profit_qar']);
+        $this->assertSame(500.0, $finRes['totals']['payment_split_today']['cash']);
+        $this->assertSame(700.0, $finRes['totals']['payment_split_today']['card']);
+        $this->assertArrayHasKey('General Overhead', $finRes['expenses_by_category']);
+        $this->assertArrayNotHasKey('Staff Salaries', $finRes['expenses_by_category']);
+        $this->assertSame(1, $finRes['blind_eod']['shortage_count_7d']);
+        $this->assertContains('Al Wakrah', $finRes['blind_eod']['missing_yesterday_branches']);
+        $this->assertSame(-150.0, $finRes['blind_eod']['by_branch']['old_airport']['yesterday_close']['total_variance_qar']);
+
+        // Ahana's Oversight telemetry includes branch-scoped Blind EOD status
+        $ahanaScope = app(EaManagementChatService::class)->buildRoleScopedTelemetry($this->ahana, $now);
+        $this->assertTrue($ahanaScope['metrics']['branch_ops']['blind_eod']['yesterday_submitted']);
+        $this->assertSame(1, $ahanaScope['metrics']['branch_ops']['blind_eod']['last_7d_shortage_count']);
+
+        // -----------------------------------------------------------------
+        // 2. Imported Meta Ad Campaign Metrics (`read_ad_campaign_metrics`)
+        // -----------------------------------------------------------------
+        AdCampaignMetric::create([
+            'workspace' => 'salon',
+            'region' => 'qa',
+            'branch' => 'old_airport',
+            'campaign_name' => 'December Protein Hero QA',
+            'normalized_campaign_key' => 'december-protein-hero-qa',
+            'delivery_status' => 'active',
+            'date_from' => '2026-12-20',
+            'date_to' => '2026-12-30',
+            'account_currency' => 'USD',
+            'local_currency' => 'QAR',
+            'fx_rate_to_local' => 3.64,
+            'amount_spent' => 200,
+            'amount_spent_qar' => 728,
+            'leads_count' => 40,
+            'cpl' => 5.0,
+            'ctr' => 2.45,
+            'cpc' => 0.85,
+            'cpm' => 14.2,
+            'roas' => 4.2,
+            'frequency' => 1.8,
+            'revenue_qar' => 3057.6,
+        ]);
+        // Meta summary footer row MUST be ignored!
+        AdCampaignMetric::create([
+            'workspace' => 'salon',
+            'region' => 'qa',
+            'campaign_name' => 'Results from 1 campaigns',
+            'normalized_campaign_key' => 'results-from-1-campaigns',
+            'amount_spent_qar' => 728,
+            'leads_count' => 40,
+        ]);
+
+        $adCampRes = $voice->executeTool('read_ad_campaign_metrics', ['workspace' => 'salon']);
+        $this->assertTrue($adCampRes['ok']);
+        $this->assertSame(1, $adCampRes['totals']['campaigns_count']);
+        $this->assertSame(728.0, $adCampRes['totals']['total_spent_qar']);
+        $this->assertSame(40, $adCampRes['totals']['total_leads']);
+        $this->assertSame(18.2, $adCampRes['totals']['blended_cpl_qar']);
+        $this->assertSame(2.45, $adCampRes['totals']['avg_ctr_pct']);
+        $this->assertSame(4.2, $adCampRes['totals']['blended_roas']);
+        $this->assertSame(1.8, $adCampRes['totals']['avg_frequency']);
+
+        // Also verified via Assistant Chat + Ayan Oversight telemetry
+        $ccAdCamp = app(LaleenCommandCenterService::class)->executeTool('read_ad_campaign_metrics', ['workspace' => 'salon']);
+        $this->assertSame(728.0, $ccAdCamp['totals']['total_spent_qar']);
+        $ayanScope = app(EaManagementChatService::class)->buildRoleScopedTelemetry($this->ayan, $now);
+        $this->assertSame(728.0, $ayanScope['metrics']['paid_ads']['imported_campaign_metrics']['total_spent_qar']);
+
+        // -----------------------------------------------------------------
+        // 3. Daily Attendance, Stylist Upsells & Notices (`read_daily_attendance_and_upsells`)
+        // -----------------------------------------------------------------
+        $st1 = Staff::create(['name' => 'Amira Late Stylist', 'branch' => 'old_airport', 'is_remote' => false, 'bookable' => true]);
+        $st2 = Staff::create(['name' => 'Lina Absent Tech', 'branch' => 'old_airport', 'is_remote' => false, 'bookable' => true]);
+        $st3 = Staff::create(['name' => 'Nora Unchecked Stylist', 'branch' => 'old_airport', 'is_remote' => false, 'bookable' => true]);
+
+        $patNora = ShiftPattern::create(['staff_id' => $st3->id, 'start_date' => '2026-12-01']);
+        ShiftBlock::create(['shift_pattern_id' => $patNora->id, 'day_of_week' => 3, 'start_time' => '10:00:00', 'end_time' => '18:00:00']);
+
+        StaffAttendance::create([
+            'staff_id' => $st1->id,
+            'attendance_date' => $todayStr,
+            'status' => StaffAttendance::STATUS_LATE,
+            'scheduled_start_time' => '10:00:00',
+            'checked_in_at' => Carbon::parse("{$todayStr} 10:25:00", 'Asia/Qatar'),
+            'late_minutes' => 25,
+        ]);
+        StaffAttendance::create([
+            'staff_id' => $st2->id,
+            'attendance_date' => $todayStr,
+            'status' => StaffAttendance::STATUS_ABSENT,
+            'notes' => 'Unexcused absence',
+        ]);
+        StaffNotice::create([
+            'staff_id' => $st1->id,
+            'notice_date' => $todayStr,
+            'type' => 'Written Warning',
+            'subject' => 'Repeated late check-ins',
+            'description' => 'Third late arrival this week.',
+        ]);
+
+        $attRes = $voice->executeTool('read_daily_attendance_and_upsells', ['date' => 'today', 'branch' => 'old_airport']);
+        $this->assertTrue($attRes['ok']);
+        $this->assertSame(1, $attRes['attendance_totals']['late_count']);
+        $this->assertSame(1, $attRes['attendance_totals']['absent_count']);
+        $this->assertSame(1, $attRes['attendance_totals']['not_checked_in_yet_count']);
+        $this->assertSame(25, $attRes['attendance_by_branch']['old_airport']['late'][0]['late_minutes']);
+        $this->assertSame('Nora Unchecked Stylist', $attRes['attendance_by_branch']['old_airport']['not_checked_in_yet'][0]['name']);
+        $this->assertSame(1, $attRes['staff_notices']['mtd_count']);
+
+        // -----------------------------------------------------------------
+        // 4. Active Offers, Services, Combos & Freebies (`read_offers_and_services`)
+        // -----------------------------------------------------------------
+        $catHair = ServiceCategory::create(['name' => 'Hair Treatments']);
+        $svcKeratin = Service::create(['name' => 'Diamond Keratin', 'category_id' => $catHair->id, 'price' => 550, 'duration' => 120]);
+        $svcBlowout = Service::create(['name' => 'Signature Blowout', 'category_id' => $catHair->id, 'price' => 120, 'duration' => 45]);
+
+        Combo::create([
+            'name' => 'Keratin + Glow Combo',
+            'price' => 620,
+            'quantity_included' => 2,
+            'validity_days' => 30,
+            'status' => 'active',
+        ]);
+        $fbPkg = ServiceFreebiePackage::create([
+            'name' => 'Keratin + 1 Free Add-on',
+            'anchor_service_id' => $svcKeratin->id,
+            'price' => 550,
+            'free_choices_count' => 1,
+            'validity_days' => 7,
+            'is_active' => true,
+        ]);
+        $fbPkg->eligibleServices()->attach($svcBlowout->id);
+
+        MonthlyOffer::create([
+            'title' => '230 QAR Winter Keratin Glow Promo',
+            'offer_type' => MonthlyOffer::TYPE_STANDALONE,
+            'category' => MonthlyOffer::CATEGORY_HAIR,
+            'promo_price_qar' => 230,
+            'valid_from' => '2026-12-01',
+            'valid_until' => '2026-12-31',
+            'branch_scope' => 'all',
+            'channels' => [MonthlyOffer::CHANNEL_PAID_ADS],
+            'terms_and_conditions' => 'Valid Sun–Thu before 4 PM at Old Airport and Al Wakrah.',
+            'dream_outcome' => 'Mirror-smooth frizz-free hair for 10 weeks.',
+            'flyer_status' => MonthlyOffer::FLYER_READY,
+            'workflow_status' => MonthlyOffer::WORKFLOW_LIVE,
+            'is_active' => true,
+        ]);
+
+        $offerRes = $voice->executeTool('read_offers_and_services', ['query' => 'Keratin']);
+        $this->assertTrue($offerRes['ok']);
+        $this->assertSame(1, $offerRes['active_offers_count']);
+        $this->assertSame(230.0, $offerRes['active_offers'][0]['promo_price_qar']);
+        $this->assertStringContainsString('Sun–Thu', (string) $offerRes['active_offers'][0]['terms_and_conditions']);
+        $this->assertSame('Diamond Keratin', $offerRes['services'][0]['name']);
+        $this->assertSame(550.0, $offerRes['services'][0]['price_qar']);
+        $this->assertSame('Keratin + Glow Combo', $offerRes['combos'][0]['name']);
+        $this->assertSame('Keratin + 1 Free Add-on', $offerRes['service_freebie_packages'][0]['name']);
+        $this->assertContains('Signature Blowout', $offerRes['service_freebie_packages'][0]['eligible_freebies']);
+    }
+
+    public function test_tier_2_tools_client_retention_rituals_ecommerce_content_schedule_lead_drilldown_and_sundus_co_owner(): void
+    {
+        $now = Carbon::create(2026, 12, 30, 14, 0, 0, 'Asia/Qatar');
+        Carbon::setTestNow($now);
+        $todayStr = $now->toDateString();
+
+        // -----------------------------------------------------------------
+        // 1. Client Lookup + Expiring Freebie Credits + Retention Radar in Live Voice
+        // -----------------------------------------------------------------
+        $client = Customer::create([
+            'name' => 'Maryam Al-Kuwari',
+            'phone' => '+97450991122',
+            'loyalty_points' => 350,
+        ]);
+        $cat = ServiceCategory::create(['name' => 'Hair']);
+        $svc = Service::create(['name' => 'Hair Spa', 'category_id' => $cat->id, 'price' => 250, 'duration' => 60]);
+        $fbPkg = ServiceFreebiePackage::create([
+            'name' => 'Spa + Freebie Deal',
+            'anchor_service_id' => $svc->id,
+            'price' => 250,
+            'free_choices_count' => 1,
+            'validity_days' => 7,
+            'is_active' => true,
+        ]);
+        $anchorAppt = Appointment::create([
+            'customer_id' => $client->id,
+            'customer_name' => $client->name,
+            'phone' => $client->phone,
+            'branch' => 'old_airport',
+            'booking_date' => $todayStr,
+            'start_time' => '11:00:00',
+            'appointment_datetime' => Carbon::parse("{$todayStr} 11:00:00", 'Asia/Qatar'),
+            'service_name' => 'Hair Spa',
+            'price' => 250,
+            'status' => 'completed',
+            'paid_at' => $now,
+        ]);
+        ClientFreebieCredit::create([
+            'customer_id' => $client->id,
+            'package_id' => $fbPkg->id,
+            'anchor_appointment_id' => $anchorAppt->id,
+            'slot_number' => 1,
+            'status' => ClientFreebieCredit::STATUS_AVAILABLE,
+            'unlocked_at' => $now,
+            'expires_at' => $now->copy()->addDays(3)->endOfDay(),
+        ]);
+
+        $voice = app(GeminiLiveVoiceService::class);
+        $clientRes = $voice->executeTool('lookup_client', ['query' => 'Maryam Al-Kuwari']);
+        $this->assertTrue($clientRes['ok']);
+        $this->assertSame(1, $clientRes['clients_count']);
+        $this->assertSame(1, $clientRes['clients'][0]['available_freebie_credits_count']);
+
+        $retRes = $voice->executeTool('read_retention_and_cancellations', ['cancellation_days' => 14, 'freebie_window_days' => 7]);
+        $this->assertTrue($retRes['ok']);
+        $this->assertSame(1, $retRes['expiring_freebie_credits']['expiring_soon_count']);
+        $this->assertSame('Maryam Al-Kuwari', $retRes['expiring_freebie_credits']['expiring_credits'][0]['client_name']);
+
+        // -----------------------------------------------------------------
+        // 2. Laleen Rituals Ecommerce (`read_rituals_ecommerce` in Live Voice)
+        // -----------------------------------------------------------------
+        $ritProd = EcommerceProduct::create([
+            'name' => 'Hunza Apricot Hair Oil',
+            'sku' => 'LR-OIL-01',
+            'selling_price' => 4500,
+            'selling_price_qar' => 145,
+            'unit_cogs' => 1200,
+            'stock_qatar' => 3, // low stock <= 5
+            'stock_pakistan' => 12,
+        ]);
+        EcommerceSale::create([
+            'ecommerce_product_id' => $ritProd->id,
+            'order_group_id' => 'ORD-QA-001',
+            'channel' => 'Qatar',
+            'quantity' => 2,
+            'unit_price' => 145,
+            'total_price' => 290,
+            'sale_date' => $todayStr,
+        ]);
+        EcommerceAbandonedCheckout::create([
+            'shopify_checkout_id' => 'chk_001',
+            'customer_name' => 'Hessa Shopper',
+            'phone' => '+97450887766',
+            'region' => 'qa',
+            'currency' => 'QAR',
+            'subtotal_price' => 290,
+            'status' => 'abandoned',
+            'abandoned_at' => $now->copy()->subHours(2),
+        ]);
+
+        $ritRes = $voice->executeTool('read_rituals_ecommerce', ['region' => 'all']);
+        $this->assertTrue($ritRes['ok']);
+        $this->assertSame(1, $ritRes['qatar_qar']['orders_count']);
+        $this->assertSame(290.0, $ritRes['qatar_qar']['revenue_qar']);
+        $this->assertSame(1, $ritRes['low_stock']['qatar_count']);
+        $this->assertSame(1, $ritRes['abandoned_checkouts']['open_abandoned_count']);
+        $this->assertSame(290.0, $ritRes['abandoned_checkouts']['open_value_qar']);
+
+        // -----------------------------------------------------------------
+        // 3. Upcoming 7-Day Content Schedule (`read_content_schedule`) & Lead Drill-Down (`read_lead_queue_details`)
+        // -----------------------------------------------------------------
+        MonthlyReelItem::create([
+            'brand' => ContentCalendarBrand::SALON,
+            'scheduled_date' => $now->copy()->addDays(2)->toDateString(),
+            'service_or_topic' => 'Bridal Hair Trial Transformation',
+            'pillar' => 'Transformations & Proof',
+            'status' => MonthlyReelItem::STATUS_EDITED,
+            'cover_ready' => false,
+        ]);
+        $storyDay = MonthlyStoryDay::create([
+            'brand' => ContentCalendarBrand::RITUALS,
+            'day_number' => 1,
+            'scheduled_date' => $now->copy()->addDay()->toDateString(),
+            'theme' => 'Hunza Oil Frizz Ritual',
+        ]);
+        MonthlyStorySlot::create([
+            'monthly_story_day_id' => $storyDay->id,
+            'brand' => ContentCalendarBrand::RITUALS,
+            'scheduled_date' => $now->copy()->addDay()->toDateString(),
+            'slot_number' => 1,
+            'status' => MonthlyStorySlot::STATUS_PENDING,
+        ]);
+
+        $contentRes = $voice->executeTool('read_content_schedule', ['days' => 7, 'brand' => 'all']);
+        $this->assertTrue($contentRes['ok']);
+        $this->assertSame(1, $contentRes['brands'][ContentCalendarBrand::SALON]['upcoming_reels_count']);
+        $this->assertSame(1, $contentRes['brands'][ContentCalendarBrand::SALON]['missing_covers_count']);
+        $this->assertSame('Bridal Hair Trial Transformation', $contentRes['brands'][ContentCalendarBrand::SALON]['missing_cover_reels'][0]['topic']);
+        $this->assertCount(1, $contentRes['brands'][ContentCalendarBrand::RITUALS]['upcoming_story_days']);
+
+        Lead::create([
+            'phone' => '+97450998877',
+            'assigned_agent_id' => $this->zoya->id,
+            'category' => 'follow_up',
+            'source' => 'WhatsApp',
+            'service_interest' => ['Keratin'],
+            'needful_done' => null,
+            'next_followup_date' => $now->copy()->subDays(2)->toDateString(),
+            'customer_remarks' => 'Asked for weekend slot',
+        ]);
+        Lead::create([
+            'phone' => '+97450998878',
+            'assigned_agent_id' => $this->areeba->id,
+            'category' => 'inquiry',
+            'source' => 'WhatsApp',
+            'needful_done' => 'no',
+            'lost_reason' => 'Too expensive',
+        ]);
+
+        $leadDrill = $voice->executeTool('read_lead_queue_details', ['bucket' => 'overdue', 'agent_name' => 'Zoya']);
+        $this->assertTrue($leadDrill['ok']);
+        $this->assertSame(1, $leadDrill['queue_counts']['crm_overdue']);
+        $this->assertSame(1, $leadDrill['matched_count']);
+        $this->assertSame('Zoya', $leadDrill['leads'][0]['agent']);
+        $this->assertSame(1, $leadDrill['lost_reasons_mtd']['Too expensive']);
+
+        // -----------------------------------------------------------------
+        // 4. Sundus Co-Owner Handling (Never Retired, Never Subordinate!)
+        // -----------------------------------------------------------------
+        $sundus = User::factory()->create([
+            'name' => 'Sundus',
+            'role' => 'admin',
+            'is_active' => true,
+        ]);
+
+        $this->assertFalse(EaRosterAndKpiTelemetryService::isLegacyRetiredName('Sundus'));
+        $this->assertTrue(EaRosterAndKpiTelemetryService::isCoOwnerName('Sundus'));
+
+        $rosterSvc = app(EaRosterAndKpiTelemetryService::class);
+        $roster = $rosterSvc->activeRoster($now);
+        $compact = $rosterSvc->compactRosterSnapshot($now);
+
+        // Sundus appears cleanly in `co_owners` (Executive Leadership), NEVER in subordinate `crm_users` / `active_team`
+        $this->assertNotEmpty($roster['co_owners']);
+        $this->assertSame('Sundus', $roster['co_owners'][0]['name']);
+        $this->assertSame(['Co-Owner'], $roster['co_owners'][0]['role_labels']);
+        $this->assertSame('Sundus', $compact['co_owners'][0]['name']);
+        $this->assertNotContains('Sundus', array_column($compact['active_team'], 'name'));
+
+        // `findActiveMember('Sundus')` finds her as Co-Owner, and Chain of Command NEVER treats her as a subordinate direct report
+        $foundSundus = $rosterSvc->findActiveMember('Sundus', $now);
+        $this->assertNotNull($foundSundus);
+        $this->assertTrue((bool) ($foundSundus['is_co_owner'] ?? false));
+        $this->assertSame(['Co-Owner'], $foundSundus['role_labels']);
+        $this->assertFalse(app(EaChainOfCommandResolver::class)->isDirectReport($sundus));
+    }
+
+    public function test_tier_3_compliance_docs_historical_kpis_qa_fail_reasons_branch_evals_stock_audits_remote_shifts_and_lost_reasons(): void
+    {
+        $now = Carbon::create(2026, 12, 30, 14, 0, 0, 'Asia/Qatar');
+        Carbon::setTestNow($now);
+        $todayStr = $now->toDateString();
+
+        $voice = app(GeminiLiveVoiceService::class);
+        $cc = app(LaleenCommandCenterService::class);
+        $oversight = app(EaManagementChatService::class);
+
+        // -----------------------------------------------------------------
+        // 1. Expiring Staff & Legal Documents (`read_expiring_documents`)
+        // -----------------------------------------------------------------
+        $oaStylist = Staff::create(['name' => 'Farah OA Stylist', 'branch' => 'old_airport', 'is_remote' => false, 'bookable' => true]);
+        $wkStylist = Staff::create(['name' => 'Huda WK Stylist', 'branch' => 'wakrah', 'is_remote' => false, 'bookable' => true]);
+
+        // Expired QID (-5 days) at Old Airport
+        StaffDocument::create([
+            'staff_id' => $oaStylist->id,
+            'category' => 'qid',
+            'title' => 'Farah QID',
+            'expiry_date' => $now->copy()->subDays(5)->toDateString(),
+            'file_path' => 'private/staff/farah_qid.pdf',
+            'original_filename' => 'farah_qid.pdf',
+            'mime_type' => 'application/pdf',
+            'file_size' => 12000,
+            'verification_status' => StaffDocument::STATUS_VERIFIED,
+        ]);
+        // Expiring within 30d (+18 days) Passport at Al Wakrah
+        StaffDocument::create([
+            'staff_id' => $wkStylist->id,
+            'category' => 'passport',
+            'title' => 'Huda Passport',
+            'expiry_date' => $now->copy()->addDays(18)->toDateString(),
+            'file_path' => 'private/staff/huda_pass.pdf',
+            'original_filename' => 'huda_pass.pdf',
+            'mime_type' => 'application/pdf',
+            'file_size' => 14000,
+            'verification_status' => StaffDocument::STATUS_VERIFIED,
+        ]);
+        // Expiring in 31–60d (+45 days) Legal CR for Old Airport
+        LegalDocument::create([
+            'scope' => 'old_airport',
+            'category' => 'commercial_registration',
+            'title' => 'Old Airport Commercial Registration',
+            'expiry_date' => $now->copy()->addDays(45)->toDateString(),
+            'file_path' => 'private/legal/oa_cr.pdf',
+            'original_filename' => 'oa_cr.pdf',
+            'mime_type' => 'application/pdf',
+            'file_size' => 18000,
+        ]);
+        // Valid > 60d (+95 days) Trade License — MUST NOT be flagged inside 60d window!
+        LegalDocument::create([
+            'scope' => 'company',
+            'category' => 'trade_license',
+            'title' => 'HQ Trade License Valid',
+            'expiry_date' => $now->copy()->addDays(95)->toDateString(),
+            'file_path' => 'private/legal/hq_tl.pdf',
+            'original_filename' => 'hq_tl.pdf',
+            'mime_type' => 'application/pdf',
+            'file_size' => 18000,
+        ]);
+
+        $docRes = $voice->executeTool('read_expiring_documents', ['horizon_days' => 60, 'scope' => 'all']);
+        $this->assertTrue($docRes['ok']);
+        $this->assertSame(1, $docRes['totals']['expired_count']);
+        $this->assertSame(1, $docRes['totals']['expiring_30d_count']);
+        $this->assertSame(1, $docRes['totals']['expiring_31_60d_count']);
+        $this->assertSame(3, $docRes['totals']['total_flagged_count']);
+        $this->assertSame(2, $docRes['totals']['staff_flagged_count']);
+        $this->assertSame(1, $docRes['totals']['legal_flagged_count']);
+
+        // Assistant Chat tool parity
+        $ccDocs = $cc->executeTool('read_expiring_documents', ['horizon_days' => 30]);
+        $this->assertSame(2, $ccDocs['totals']['total_flagged_count']);
+
+        // Shaukat Oversight scope receives full expiring compliance docs
+        $shaukatScope = $oversight->buildRoleScopedTelemetry($this->shaukat, $now);
+        $this->assertSame(1, $shaukatScope['metrics']['legal']['expiring_documents']['expired_count']);
+        $this->assertSame(1, $shaukatScope['metrics']['legal']['expiring_documents']['expiring_30d_count']);
+        $this->assertSame(1, $shaukatScope['metrics']['legal']['expiring_documents']['expiring_31_60d_count']);
+
+        // Ahana Oversight scope sees ONLY Old Airport's expired staff doc (NOT Al Wakrah's Huda!)
+        $ahanaScope = $oversight->buildRoleScopedTelemetry($this->ahana, $now);
+        $this->assertSame(1, $ahanaScope['metrics']['branch_ops']['expiring_staff_documents']['expired_count']);
+        $this->assertSame(0, $ahanaScope['metrics']['branch_ops']['expiring_staff_documents']['expiring_30d_count']);
+        $this->assertSame('Farah OA Stylist', $ahanaScope['metrics']['branch_ops']['expiring_staff_documents']['flagged_items'][0]['staff_name']);
+
+        // -----------------------------------------------------------------
+        // 2. Historical Monthly KPIs + QA Fail Reasons (`read_historical_kpis_and_qa`)
+        // -----------------------------------------------------------------
+        $allPass = [];
+        foreach (array_keys(KpiChatEvaluation::QUESTIONS) as $qNum) {
+            $allPass["q{$qNum}"] = 'pass';
+        }
+        $answersFailTwo = $allPass;
+        $answersFailTwo['q2'] = 'fail'; // Asked for booking directly? (15 pts)
+        $answersFailTwo['q4'] = 'fail'; // Followed up if client went quiet? (15 pts)
+
+        // Last-month (Nov 2026) Chat QA evaluation for Areeba
+        KpiChatEvaluation::create([
+            'agent_id' => $this->areeba->id,
+            'agent_ids' => [$this->areeba->id],
+            'agent_names' => [$this->areeba->name],
+            'evaluator_id' => $this->laden->id,
+            'evaluation_date' => '2026-11-18',
+            'answers' => $answersFailTwo,
+            'total_score' => 140,
+            'percentage' => 82.35,
+            'notes' => 'Did not ask directly for a booking slot and let lead go cold.',
+        ]);
+        // Current-month (Dec 2026) Chat QA evaluation for Zoya
+        KpiChatEvaluation::create([
+            'agent_id' => $this->zoya->id,
+            'agent_ids' => [$this->zoya->id],
+            'agent_names' => [$this->zoya->name],
+            'evaluator_id' => $this->laden->id,
+            'evaluation_date' => '2026-12-22',
+            'answers' => $answersFailTwo,
+            'total_score' => 140,
+            'percentage' => 82.35,
+            'notes' => 'Missed booking close CTA on keratin inquiry.',
+        ]);
+
+        // Minal DM spot check failure in Dec 2026
+        SocialMediaDmSpotCheck::create([
+            'check_date' => '2026-12-24',
+            'month_key' => '2026-12',
+            'specialist_id' => $this->minal->id,
+            'platforms_checked' => ['instagram', 'tiktok'],
+            'replied_within_15_min' => false,
+            'routed_to_whatsapp_100' => true,
+            'notes' => 'Two Instagram DMs waited 38 minutes before response.',
+        ]);
+
+        // Historical month lookup (`2026-11` / `last_month`) via both Live Voice tools
+        $histVoice = $voice->executeTool('read_historical_kpis_and_qa', [
+            'staff_name' => 'Areeba',
+            'month' => 'last_month',
+            'compare_previous_month' => true,
+        ]);
+        $this->assertTrue($histVoice['ok']);
+        $this->assertSame('2026-11', $histVoice['month']);
+        $this->assertFalse($histVoice['is_current_month']);
+        $this->assertSame(1, $histVoice['chat_qa_details']['evaluations_count']);
+        $this->assertArrayHasKey('Asked for booking directly?', $histVoice['chat_qa_details']['top_failed_questions']);
+        $this->assertArrayHasKey('Followed up if client went quiet?', $histVoice['chat_qa_details']['top_failed_questions']);
+        $this->assertStringContainsString('booking slot', (string) $histVoice['chat_qa_details']['recent_evaluations'][0]['notes']);
+
+        // Also test direct `month` arg on `get_staff_kpi_status` (Live Voice) & `read_team_roster_and_kpis` (Assistant Chat)
+        $novKpi = $voice->executeTool('get_staff_kpi_status', ['staff_name' => 'Areeba', 'month' => '2026-11']);
+        $this->assertSame('2026-11', $novKpi['month']);
+        $this->assertFalse($novKpi['is_current_month']);
+        $ccNovKpi = $cc->executeTool('read_team_roster_and_kpis', ['staff_name' => 'Areeba', 'month' => '2026-11']);
+        $this->assertSame('2026-11', $ccNovKpi['month']);
+
+        // Minal DM Spot Check fail reasons via Assistant Chat & Minal Oversight scope
+        $minalQa = $cc->executeTool('read_historical_kpis_and_qa', ['staff_name' => 'Minal', 'month' => '2026-12']);
+        $this->assertSame(1, $minalQa['social_dm_spot_checks']['failed_checks']);
+        $this->assertSame(1, $minalQa['social_dm_spot_checks']['fail_reasons_breakdown']['Failed <=15 min Reply SLA']);
+        $this->assertStringContainsString('38 minutes', (string) $minalQa['social_dm_spot_checks']['recent_checks'][0]['notes']);
+
+        $minalScope = $oversight->buildRoleScopedTelemetry($this->minal, $now);
+        $this->assertSame(1, $minalScope['metrics']['social_media_agent']['dm_spot_check_fail_reasons']['Failed <=15 min Reply SLA']);
+
+        // -----------------------------------------------------------------
+        // 3. Branch Evaluation Findings & Stock Shrinkage / Negative Usage / Pending Sheets
+        // -----------------------------------------------------------------
+        $beAnswers = [];
+        foreach (BranchEvaluation::questionFields() as $qf) {
+            $beAnswers[$qf] = 5;
+        }
+        $beAnswers['q5'] = 1; // Dress Code & Hygiene: spotless salon
+        $beAnswers['q7'] = 1; // Customer Care: offered tea/coffee/water within 2 mins
+
+        BranchEvaluation::create([
+            'branch' => 'old_airport',
+            'manager' => 'Ahana',
+            'evaluation_date' => '2026-12-28',
+            'answers' => $beAnswers,
+            'remarks' => [
+                'q5' => 'Hair clippings left near station 3 mirror.',
+                'q7' => 'Reception did not offer water on arrival.',
+            ],
+            'total_score' => 127,
+            'percentage' => 94.07,
+            'grade' => 'Excellent',
+            'action_plan' => 'Enforce 2-minute hospitality tray and immediate sweep between clients.',
+        ]);
+
+        $cmpEvalVoice = $voice->executeTool('read_branch_complaints_and_evals', ['branch' => 'old_airport']);
+        $this->assertTrue($cmpEvalVoice['ok']);
+        $this->assertNotEmpty($cmpEvalVoice['recent_branch_evaluations']);
+        $latestBe = $cmpEvalVoice['branches']['old_airport']['branch_evaluations']['latest_evaluation'];
+        $this->assertSame(94.1, $latestBe['percentage']);
+        $this->assertSame(2, $latestBe['failed_findings_count']);
+        $this->assertStringContainsString('station 3 mirror', (string) $latestBe['failed_findings'][0]['remark']);
+
+        // Assistant Chat `read_staff_upsells_and_evaluations` also surfaces branch evaluation findings
+        $ccStaffEval = $cc->executeTool('read_staff_upsells_and_evaluations', ['branch' => 'old_airport']);
+        $this->assertSame(2, $ccStaffEval['branch_evaluations']['old_airport']['latest_evaluation']['failed_findings_count']);
+
+        // Stock Shrinkage (`hasRetailShrinkage`), Negative Usage (`hasNegativeUsage`), and Pending Approval Sheet
+        $bounds = StockWeek::weekBoundsFor($now);
+        $stockWeek = StockWeek::create([
+            'branch' => 'old_airport',
+            'week_start_date' => $bounds['start_str'],
+            'week_end_date' => $bounds['end_str'],
+            'status' => StockWeek::STATUS_SUBMITTED,
+            'submitted_by' => $this->ahana->id,
+            'submitted_at' => $now->copy()->subHours(2),
+        ]);
+        $retailItem = StockItem::create([
+            'name' => 'Laleen Gloss Serum Retail 100ml',
+            'item_type' => StockItem::TYPE_RETAIL,
+            'category' => 'retail',
+            'unit' => 'Bottle',
+            'par_old_airport' => 10,
+            'par_al_wakrah' => 10,
+            'is_active' => true,
+        ]);
+        $backbarItem = StockItem::create([
+            'name' => 'Olaplex No.2 Backbar 500ml',
+            'item_type' => StockItem::TYPE_BACKBAR,
+            'category' => 'treatments',
+            'unit' => 'Bottle',
+            'par_old_airport' => 5,
+            'par_al_wakrah' => 5,
+            'is_active' => true,
+        ]);
+        // Retail Shrinkage: used_qty (4) > retail_sold_qty (1) -> unexplained gap of 3!
+        StockWeekEntry::create([
+            'stock_week_id' => $stockWeek->id,
+            'stock_item_id' => $retailItem->id,
+            'opening_qty' => 10,
+            'received_qty' => 0,
+            'transfer_net_qty' => 0,
+            'closing_qty' => 6,
+            'used_qty' => 4,
+            'retail_sold_qty' => 1,
+        ]);
+        // Negative Usage: used_qty = -2
+        StockWeekEntry::create([
+            'stock_week_id' => $stockWeek->id,
+            'stock_item_id' => $backbarItem->id,
+            'opening_qty' => 4,
+            'received_qty' => 0,
+            'transfer_net_qty' => 0,
+            'closing_qty' => 6,
+            'used_qty' => -2,
+            'retail_sold_qty' => 0,
+        ]);
+
+        $stockRes = $voice->executeTool('read_branch_stock', ['branch' => 'old_airport']);
+        $this->assertTrue($stockRes['ok']);
+        $this->assertSame(1, $stockRes['totals']['retail_shrinkage_count']);
+        $this->assertSame(1, $stockRes['totals']['negative_usage_count']);
+        $this->assertSame(1, $stockRes['totals']['pending_approval_sheets_count']);
+        $this->assertSame(3.0, $stockRes['branches']['old_airport']['retail_shrinkage_items'][0]['unexplained_gap_qty']);
+        $this->assertSame(-2.0, $stockRes['branches']['old_airport']['negative_usage_items'][0]['used_qty']);
+        $this->assertSame('Pending Approval', $stockRes['branches']['old_airport']['pending_approval_sheets'][0]['status_label']);
+
+        // Ahana Oversight telemetry also reflects both branch evaluation findings AND stock audit flags
+        $ahanaScope2 = $oversight->buildRoleScopedTelemetry($this->ahana, $now);
+        $this->assertSame(2, $ahanaScope2['metrics']['branch_ops']['latest_branch_evaluation']['failed_findings_count']);
+        $this->assertSame(1, $ahanaScope2['metrics']['branch_ops']['branch_stock']['retail_shrinkage_count']);
+        $this->assertSame(1, $ahanaScope2['metrics']['branch_ops']['branch_stock']['negative_usage_count']);
+        $this->assertSame(1, $ahanaScope2['metrics']['branch_ops']['branch_stock']['pending_approval_sheets_count']);
+
+        // -----------------------------------------------------------------
+        // 4. Remote Agent Shift Logs (`agent_shift_logs`) & Lost/Disqualified Lead Breakdown (today / 7d / 30d)
+        // -----------------------------------------------------------------
+        AgentShiftLog::create([
+            'user_id' => $this->areeba->id,
+            'date' => $todayStr,
+            'shift' => 'morning',
+            'check_in_time' => '08:00:00',
+            'check_out_time' => '16:00:00', // 480m >= 450m => full
+        ]);
+        AgentShiftLog::create([
+            'user_id' => $this->zoya->id,
+            'date' => $todayStr,
+            'shift' => 'evening',
+            'check_in_time' => '14:30:00',
+            'check_out_time' => '18:30:00', // 240m < 450m => short
+        ]);
+
+        $attWithRemote = $voice->executeTool('read_daily_attendance_and_upsells', ['date' => 'today']);
+        $this->assertSame(2, $attWithRemote['remote_agent_shift_logs']['logged_count']);
+        $this->assertSame(1, $attWithRemote['remote_agent_shift_logs']['full_shift_count']);
+        $this->assertSame(1, $attWithRemote['remote_agent_shift_logs']['short_shift_count']);
+
+        $shiftsWithRemote = $cc->executeTool('read_shift_schedules', ['date' => 'today']);
+        $this->assertSame(1, $shiftsWithRemote['remote_agent_shift_logs']['full_shift_count']);
+        $this->assertSame(1, $shiftsWithRemote['remote_agent_shift_logs']['short_shift_count']);
+
+        // Lost leads & disqualified social leads across today, 7d, and 30d
+        Lead::create([
+            'phone' => '+97455001101',
+            'assigned_agent_id' => $this->areeba->id,
+            'category' => 'inquiry',
+            'source' => 'WhatsApp',
+            'needful_done' => 'no',
+            'lost_reason' => 'Too expensive',
+        ]);
+        $lost3d = Lead::create([
+            'phone' => '+97455001102',
+            'assigned_agent_id' => $this->zoya->id,
+            'category' => 'inquiry',
+            'source' => 'WhatsApp',
+            'needful_done' => 'no',
+            'lost_reason' => 'Too expensive',
+        ]);
+        Lead::withoutTimestamps(fn () => $lost3d->forceFill([
+            'created_at' => $now->copy()->subDays(3),
+            'updated_at' => $now->copy()->subDays(3),
+        ])->save());
+
+        $lost18d = Lead::create([
+            'phone' => '+97455001103',
+            'assigned_agent_id' => $this->zoya->id,
+            'category' => 'inquiry',
+            'source' => 'WhatsApp',
+            'needful_done' => 'no',
+            'lost_reason' => 'No slot available',
+        ]);
+        Lead::withoutTimestamps(fn () => $lost18d->forceFill([
+            'created_at' => $now->copy()->subDays(18),
+            'updated_at' => $now->copy()->subDays(18),
+        ])->save());
+
+        $disq2d = Lead::create([
+            'phone' => '+97455001104',
+            'logged_by_user_id' => $this->minal->id,
+            'category' => 'inquiry',
+            'source' => 'Instagram',
+            'inbound_qualification_status' => Lead::INBOUND_QUAL_DISQUALIFIED,
+            'disqualification_reason' => 'Spam / Fake',
+        ]);
+        Lead::withoutTimestamps(fn () => $disq2d->forceFill([
+            'created_at' => $now->copy()->subDays(2),
+            'updated_at' => $now->copy()->subDays(2),
+        ])->save());
+
+        $leadInsights = $voice->executeTool('read_lead_queue_details', ['bucket' => 'lost']);
+        $this->assertTrue($leadInsights['ok']);
+        $this->assertSame(1, $leadInsights['lost_and_disqualification_insights']['today']['lost_count']);
+        $this->assertSame(2, $leadInsights['lost_and_disqualification_insights']['7d']['lost_count']);
+        $this->assertSame('Too expensive', $leadInsights['lost_and_disqualification_insights']['7d']['top_lost_reason']);
+        $this->assertSame(3, $leadInsights['lost_and_disqualification_insights']['30d']['lost_count']);
+        $this->assertSame(1, $leadInsights['lost_and_disqualification_insights']['30d']['lost_reasons']['No slot available']);
+        $this->assertSame(1, $leadInsights['lost_and_disqualification_insights']['7d']['disqualified_count']);
+        $this->assertSame('Spam / Fake', $leadInsights['lost_and_disqualification_insights']['7d']['top_disqualification_reason']);
+        $this->assertSame(3, $leadInsights['matched_count']);
+
+        // Laden's Oversight telemetry gets remote agent shift logs + Chat QA fail reasons + 7d lost reasons!
+        $ladenScope = $oversight->buildRoleScopedTelemetry($this->laden, $now);
+        $this->assertSame(1, $ladenScope['metrics']['coordinator']['remote_agent_shift_logs_today']['full_shift_count']);
+        $this->assertSame(1, $ladenScope['metrics']['coordinator']['remote_agent_shift_logs_today']['short_shift_count']);
+        $this->assertArrayHasKey('Asked for booking directly?', $ladenScope['metrics']['coordinator']['chat_qa_top_fail_reasons']);
+        $this->assertSame(2, $ladenScope['metrics']['coordinator']['lost_reasons_7d']['Too expensive']);
     }
 }

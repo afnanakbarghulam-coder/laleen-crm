@@ -69,7 +69,10 @@ class EaChainOfCommandResolver
             return false;
         }
 
-        if (EaRosterAndKpiTelemetryService::isLegacyRetiredName((string) $user->name)) {
+        if (
+            EaRosterAndKpiTelemetryService::isLegacyRetiredName((string) $user->name)
+            || EaRosterAndKpiTelemetryService::isCoOwnerName((string) $user->name)
+        ) {
             return false;
         }
 

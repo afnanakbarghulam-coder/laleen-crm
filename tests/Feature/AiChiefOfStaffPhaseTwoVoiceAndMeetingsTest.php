@@ -2441,6 +2441,17 @@ class AiChiefOfStaffPhaseTwoVoiceAndMeetingsTest extends TestCase
             'read_branch_stock',
             'read_shift_schedules',
             'read_legal_tasks',
+            'read_finance_and_eod',
+            'read_ad_campaign_metrics',
+            'read_daily_attendance_and_upsells',
+            'read_offers_and_services',
+            'lookup_client',
+            'read_retention_and_cancellations',
+            'read_rituals_ecommerce',
+            'read_content_schedule',
+            'read_lead_queue_details',
+            'read_expiring_documents',
+            'read_historical_kpis_and_qa',
             'create_ea_management_thread',
         ], $declaredNames);
 

@@ -40,14 +40,13 @@ class GeminiLiveVoiceService
 
     /**
      * Retired / legacy staff names excluded from Live Voice active roster summaries.
+     * Note: Sundus is Co-Owner (Executive Leadership), NEVER retired.
      *
      * @var list<string>
      */
     private const LEGACY_RETIRED_NAMES = [
         'arbab',
         'sana',
-        'sundus',
-        'sundas',
         'faye',
     ];
 
@@ -207,13 +206,17 @@ class GeminiLiveVoiceService
             [
                 'type' => 'function',
                 'name' => 'get_staff_kpi_status',
-                'description' => 'Dynamically fetch active CRM team members (from the live database), their roles, branches, exact role KPI structure (metrics, targets, frequency, pass/fail rules, scoring formula), live current-month KPI scores, AND each member\'s active/overdue EA Management Inbox thread counts without any confidential salary or PIN data.',
+                'description' => 'Dynamically fetch active CRM team members (from the live database), their roles, branches, exact role KPI structure (metrics, targets, frequency, pass/fail rules, scoring formula), live current-month or historical monthly KPI scores (`month` = YYYY-MM or last_month), AND each member\'s active/overdue EA Management Inbox thread counts without any confidential salary or PIN data.',
                 'parameters' => [
                     'type' => 'object',
                     'properties' => [
                         'staff_name' => [
                             'type' => 'string',
                             'description' => 'Optional active team member name, role, or branch. Leave empty for all active DB team members + deduplicated role KPI structures.',
+                        ],
+                        'month' => [
+                            'type' => 'string',
+                            'description' => 'Optional month in YYYY-MM format (e.g. 2026-11) or "last_month" to inspect historical monthly KPI scores. Defaults to current month.',
                         ],
                     ],
                 ],
@@ -240,7 +243,7 @@ class GeminiLiveVoiceService
             [
                 'type' => 'function',
                 'name' => 'read_branch_complaints_and_evals',
-                'description' => 'Read live branch-scoped open client complaints (with ticket age in hours, carried-over flags, 48h SLA compliance, and the top 5 oldest open complaint summaries including branch, category, days_open, what_happened, and corrective_action so you can explain why complaints are pending) AND current-week Mon–Tue staff evaluation completion status (including missing staff names) for Old Airport, Al Wakrah, or both branches.',
+                'description' => 'Read live branch-scoped open client complaints (with ticket age in hours, carried-over flags, 48h SLA compliance, and top 5 oldest open complaint summaries), current-week Mon–Tue staff evaluation completion status (including missing staff names), AND recent Branch Mystery-Shopper Evaluations (`branch_evaluations`: exact scores, grades, weak sections, failed checklist findings, and action plans) for Old Airport, Al Wakrah, or both branches.',
                 'parameters' => [
                     'type' => 'object',
                     'properties' => [
@@ -322,7 +325,7 @@ class GeminiLiveVoiceService
             [
                 'type' => 'function',
                 'name' => 'read_branch_stock',
-                'description' => 'Read live Branch Stock (`/stock`) low-stock and out-of-stock alerts by branch (Old Airport, Al Wakrah) and item category (hair_color, treatments, nails, facials, consumables, retail, etc.) with current qty vs par level and reorder quantity.',
+                'description' => 'Read live Branch Stock (`/stock`) low-stock and out-of-stock alerts, retail shrinkage flags (`hasRetailShrinkage`), negative usage audit flags (`hasNegativeUsage`), and pending-approval stock sheets by branch (Old Airport, Al Wakrah) and item category.',
                 'parameters' => [
                     'type' => 'object',
                     'properties' => [
@@ -341,7 +344,7 @@ class GeminiLiveVoiceService
             [
                 'type' => 'function',
                 'name' => 'read_shift_schedules',
-                'description' => 'Read live salon branch Shift Schedules (`/staffs?tab=shifts`, physical branch staff only — never remote team) for today, tomorrow, or any YYYY-MM-DD date: who is on shift (with shift hours), off-duty, on leave, or unscheduled at Old Airport and Al Wakrah.',
+                'description' => 'Read live salon branch Shift Schedules (`/staffs?tab=shifts`, physical branch staff only) AND remote chat agent shift logs (`agent_shift_logs`: whether Areeba/Zoya logged full 7.5h shifts) for today, tomorrow, or any YYYY-MM-DD date.',
                 'parameters' => [
                     'type' => 'object',
                     'properties' => [
@@ -368,6 +371,215 @@ class GeminiLiveVoiceService
                             'type' => 'string',
                             'enum' => ['open', 'overdue', 'upcoming', 'undated', 'completed', 'all'],
                             'description' => 'Status filter (default open).',
+                        ],
+                    ],
+                ],
+            ],
+            [
+                'type' => 'function',
+                'name' => 'read_finance_and_eod',
+                'description' => 'Read live Finance, Expenses, Net Profit, Cash/Card/Transfer payment split, AND Blind EOD Close (`daily_branch_closes`) submission status, cash/card/transfer variances, shortages, and overages for Old Airport, Al Wakrah, or both branches.',
+                'parameters' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'branch' => [
+                            'type' => 'string',
+                            'enum' => ['all', 'old_airport', 'wakrah'],
+                            'description' => 'Branch filter (default all).',
+                        ],
+                        'date' => [
+                            'type' => 'string',
+                            'description' => 'Target date: today (default), yesterday, or YYYY-MM-DD.',
+                        ],
+                    ],
+                ],
+            ],
+            [
+                'type' => 'function',
+                'name' => 'read_ad_campaign_metrics',
+                'description' => 'Read imported Meta Ads Manager campaign metrics (`ad_campaign_metrics`) stored in Laleen-CRM: exact Spend, CPL, CTR, CPC, CPM, ROAS, Reach, Impressions, and Frequency across Salon or Laleen Rituals campaigns.',
+                'parameters' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'workspace' => [
+                            'type' => 'string',
+                            'enum' => ['all', 'salon', 'ecommerce'],
+                            'description' => 'Workspace filter: all (default), salon, or ecommerce (Laleen Rituals).',
+                        ],
+                        'branch' => [
+                            'type' => 'string',
+                            'enum' => ['all', 'old_airport', 'wakrah'],
+                            'description' => 'Optional branch filter.',
+                        ],
+                        'region' => [
+                            'type' => 'string',
+                            'enum' => ['all', 'qa', 'pk'],
+                            'description' => 'Optional region filter (qa for Qatar, pk for Pakistan).',
+                        ],
+                    ],
+                ],
+            ],
+            [
+                'type' => 'function',
+                'name' => 'read_daily_attendance_and_upsells',
+                'description' => 'Read live daily branch staff attendance (`staff_attendances`: on-time, late with late_minutes, absent, not checked in yet), remote chat agent shift logs (`agent_shift_logs` for Areeba/Zoya), live MTD stylist upsells leaderboard vs 1,700 QAR target, and recent staff disciplinary notices.',
+                'parameters' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'date' => [
+                            'type' => 'string',
+                            'description' => 'Target date: today (default), yesterday, or YYYY-MM-DD.',
+                        ],
+                        'branch' => [
+                            'type' => 'string',
+                            'enum' => ['all', 'old_airport', 'wakrah'],
+                            'description' => 'Branch filter (default all).',
+                        ],
+                    ],
+                ],
+            ],
+            [
+                'type' => 'function',
+                'name' => 'read_offers_and_services',
+                'description' => 'Read all active/upcoming Monthly Offers (readiness, pricing, branch scope, T&Cs, Sales Playbook pillars) PLUS searchable salon Services menu, Combos, and Services + Freebies packages.',
+                'parameters' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'query' => [
+                            'type' => 'string',
+                            'description' => 'Optional search term (e.g. Keratin, Facial, Bridal, 230, Nails). Omit to list active offers and catalog overview.',
+                        ],
+                        'branch' => [
+                            'type' => 'string',
+                            'enum' => ['all', 'old_airport', 'wakrah'],
+                            'description' => 'Optional branch scope filter.',
+                        ],
+                    ],
+                ],
+            ],
+            [
+                'type' => 'function',
+                'name' => 'lookup_client',
+                'description' => 'Look up a specific salon client by name or phone number (read-only): completed visits, lifetime spend QAR, loyalty points, last visit date, active packages, and available freebie credits.',
+                'parameters' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'query' => [
+                            'type' => 'string',
+                            'description' => 'Client name or phone number to search.',
+                        ],
+                    ],
+                    'required' => ['query'],
+                ],
+            ],
+            [
+                'type' => 'function',
+                'name' => 'read_retention_and_cancellations',
+                'description' => 'Read Client Retention Radar (Due for Refill, Packages Ending, Missing VIPs), unrecovered cancellations/no-shows with trapped QAR revenue, and client freebie credits expiring soon.',
+                'parameters' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'cancellation_days' => [
+                            'type' => 'integer',
+                            'description' => 'Lookback days for unrecovered cancellations (default 14).',
+                        ],
+                        'freebie_window_days' => [
+                            'type' => 'integer',
+                            'description' => 'Days ahead to check expiring client freebie credits (default 7).',
+                        ],
+                    ],
+                ],
+            ],
+            [
+                'type' => 'function',
+                'name' => 'read_rituals_ecommerce',
+                'description' => 'Read Laleen Rituals (`laleenrituals.com`) ecommerce performance across Qatar (QAR) and Pakistan (PKR): orders, revenue, COGS, expenses, net profit, low-stock products, and open/recovered abandoned checkouts.',
+                'parameters' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'region' => [
+                            'type' => 'string',
+                            'enum' => ['all', 'qa', 'pk'],
+                            'description' => 'Region filter: all (default), qa (Qatar QAR), or pk (Pakistan PKR).',
+                        ],
+                    ],
+                ],
+            ],
+            [
+                'type' => 'function',
+                'name' => 'read_content_schedule',
+                'description' => 'Inspect the upcoming 7-day (or N-day) Content Calendar schedule across Laleen Beauty Salon and Laleen Rituals: scheduled Reels, Story days, and reels still missing covers (`cover_ready = false`).',
+                'parameters' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'days' => [
+                            'type' => 'integer',
+                            'description' => 'Number of upcoming days to inspect (default 7).',
+                        ],
+                        'brand' => [
+                            'type' => 'string',
+                            'enum' => ['all', 'laleen_beauty_salon', 'laleen_rituals'],
+                            'description' => 'Brand filter: all (default), laleen_beauty_salon, or laleen_rituals.',
+                        ],
+                    ],
+                ],
+            ],
+            [
+                'type' => 'function',
+                'name' => 'read_lead_queue_details',
+                'description' => 'Drill down into individual CRM leads matching `/leads` 1:1 (`overdue`, `due_today`, `unassigned_today`, `unscheduled` cancel/no-show, `recent_meta_ads`, `lost`, or `disqualified`) with optional agent filter AND today/7d/30d lost_reason and disqualification_reason breakdowns.',
+                'parameters' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'bucket' => [
+                            'type' => 'string',
+                            'enum' => ['overdue', 'due_today', 'unassigned_today', 'unscheduled', 'recent_meta_ads', 'lost', 'disqualified', 'all'],
+                            'description' => 'Lead queue bucket to inspect (default overdue).',
+                        ],
+                        'agent_name' => [
+                            'type' => 'string',
+                            'description' => 'Optional agent filter (e.g. Zoya, Areeba, Unassigned).',
+                        ],
+                    ],
+                ],
+            ],
+            [
+                'type' => 'function',
+                'name' => 'read_expiring_documents',
+                'description' => 'Read expired and soon-expiring Staff Documents (`staff_documents`: QIDs, passports, visas, health cards) and Legal/Branch Licenses (`legal_documents`: CRs, trade licenses, civil defense, permits) within the next 30 / 60 days, grouped by branch/staff and document type.',
+                'parameters' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'horizon_days' => [
+                            'type' => 'integer',
+                            'description' => 'Days ahead to scan (default 60; always separates expired, <=30d, and 31-60d).',
+                        ],
+                        'scope' => [
+                            'type' => 'string',
+                            'enum' => ['all', 'old_airport', 'al_wakrah', 'company', 'staff'],
+                            'description' => 'Optional scope filter (default all).',
+                        ],
+                    ],
+                ],
+            ],
+            [
+                'type' => 'function',
+                'name' => 'read_historical_kpis_and_qa',
+                'description' => 'Read historical monthly staff KPIs (e.g. last_month or YYYY-MM) with month-over-month trend comparison PLUS exact QA failure reasons & evaluator notes from Chat QA evaluations (`kpi_chat_evaluations` for Areeba/Zoya) and Social Media DM spot checks (`social_media_dm_spot_checks` for Minal).',
+                'parameters' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'staff_name' => [
+                            'type' => 'string',
+                            'description' => 'Optional staff member name filter (e.g. Areeba, Zoya, Minal, Ahana, Rhea, Laden, Ayan, Shaukat).',
+                        ],
+                        'month' => [
+                            'type' => 'string',
+                            'description' => 'Target month in YYYY-MM format (e.g. 2026-11) or "last_month". Defaults to current month.',
+                        ],
+                        'compare_previous_month' => [
+                            'type' => 'boolean',
+                            'description' => 'Whether to include month-over-month delta against the prior month (default true).',
                         ],
                     ],
                 ],
@@ -450,13 +662,20 @@ IN-CRM CALLING / VOICE DELIVERY RULES (Voice: {$voiceName}):
 - If {$callerFirst} interrupts you mid-sentence, stop immediately and answer the new question directly.
 - MANDATORY TOOL-FIRST RULE: NEVER say "I don't have live access to that yet" BEFORE checking your snapshot and calling your live CRM tools! Always invoke the matching live tool FIRST and read its response before answering:
   - Social Leads logged (today / week / month / by Minal), booked conversions, conversion %, or pending social leads -> call `read_social_leads`.
-  - Single-day or windowed Meta Ad Leads & attribution (`today`, `yesterday`, `7d`, `14d`) -> call `read_ad_leads`.
+  - Single-day or windowed Meta Ad Leads & attribution (`today`, `yesterday`, `7d`, `14d`) -> call `read_ad_leads`; imported Meta Ads Manager Spend, CPL, CTR, CPC, ROAS, and Frequency -> call `read_ad_campaign_metrics`.
+  - Finance, Expenses, Net Profit, Cash/Card/Transfer split, or Blind EOD Close submission & shortages/overages -> call `read_finance_and_eod`.
   - Specific Bookings & Enhanced Calendar drill-down (today/tomorrow client list, services, stylists, payment status, or stylist open slots) -> call `read_bookings_and_calendar`.
-  - Branch Stock low-stock / out-of-stock alerts (Old Airport / Al Wakrah) -> call `read_branch_stock`.
-  - Salon Shift Schedules (who is on shift today/tomorrow, off-duty, or on leave by branch) -> call `read_shift_schedules`.
-  - Legal & Compliance tasks (Shaukat's open, overdue, upcoming, or undated tasks) -> call `read_legal_tasks`.
+  - Daily staff attendance (on-time, late minutes, absent), MTD stylist upsells, or recent disciplinary notices -> call `read_daily_attendance_and_upsells`.
+  - Active Monthly Offers (readiness, pricing, T&Cs, Sales Playbook), salon Services menu, Combos, or Services + Freebies -> call `read_offers_and_services`.
+  - Client profile lookup (LTV, visits, loyalty, packages, freebie credits) -> call `lookup_client`; Retention Radar (Due for Refill, Packages Ending, Missing VIPs), unrecovered cancellations, or expiring freebie credits -> call `read_retention_and_cancellations`.
+  - Laleen Rituals (`laleenrituals.com`) Qatar/Pakistan ecommerce orders, revenue, net profit, low stock, or abandoned checkouts -> call `read_rituals_ecommerce`.
+  - Upcoming 7-day Content Calendar Reels/Stories & missing covers -> call `read_content_schedule`; individual overdue/due-today/unassigned/unscheduled CRM leads & today/7d/30d lost/disqualification reasons -> call `read_lead_queue_details`.
+  - Branch Stock low-stock/out-of-stock alerts, retail shrinkage flags, negative usage flags, and pending-approval sheets -> call `read_branch_stock`.
+  - Salon Shift Schedules & remote chat agent shift logs (`agent_shift_logs` for Areeba/Zoya) -> call `read_shift_schedules` or `read_daily_attendance_and_upsells`.
+  - Legal & Compliance tasks (Shaukat's open, overdue, upcoming, or undated tasks) -> call `read_legal_tasks`; expired or expiring QIDs, passports, visas, health cards, CRs & trade licenses (30/60d) -> call `read_expiring_documents`.
+  - Historical monthly KPIs ("How did X score last month?", MoM trends) & Chat QA / Social DM spot-check failure reasons -> call `read_historical_kpis_and_qa` or `get_staff_kpi_status(month=...)`.
   - What a team member (Laden, Ahana, Rhea, Zoya, Areeba, Ayan, Minal, Shaukat) is working on right now, active deliverables, awaiting-verification items, or escalations -> call `read_ea_management_threads`.
-  - Open branch complaints, ticket ages, or weekly Mon–Tue staff evaluations -> call `read_branch_complaints_and_evals`.
+  - Open branch complaints, ticket ages, weekly Mon–Tue staff evaluations, AND Branch Mystery-Shopper evaluation scores/deductions -> call `read_branch_complaints_and_evals`.
   - Staff KPI scorecards & active/overdue EA Inbox counts -> call `get_staff_kpi_status` (Afnan's 50/50 Dual-Brand Social Media Editor scorecard is already pre-loaded in `owner_editor_scorecard` below).
   - Live branch pulse, POS paid gaps, or full ops audit -> call `get_branch_pulse` or `get_live_ops_audit`.
 - STANDING OWNER DIRECTIVE — NEVER ASK STAFF TO SELF-REPORT KPIS: NEVER ask any staff member (or suggest opening a thread asking them) to self-report their own CRM KPIs, lead counts, or booking conversions (e.g., never ask Minal how many social leads she logged or converted). Always pull those numbers directly via your live CRM tools first. Only state that a metric is external when it genuinely lives outside Laleen-CRM (such as external Meta Ads Manager spend or Google Business Profile review reply times).
@@ -643,7 +862,10 @@ SYS;
                 (string) ($arguments['branch'] ?? 'all'),
                 isset($arguments['range']) ? (string) $arguments['range'] : 'today'
             ),
-            'get_staff_kpi_status' => $this->toolGetStaffKpiStatus(isset($arguments['staff_name']) ? (string) $arguments['staff_name'] : null),
+            'get_staff_kpi_status' => $this->toolGetStaffKpiStatus(
+                isset($arguments['staff_name']) ? (string) $arguments['staff_name'] : null,
+                isset($arguments['month']) ? (string) $arguments['month'] : null
+            ),
             'read_ea_management_threads' => $this->toolReadEaManagementThreads($arguments),
             'read_branch_complaints_and_evals' => $this->toolReadBranchComplaintsAndEvals((string) ($arguments['branch'] ?? 'all')),
             'read_social_leads' => app(EaLiveCrmReadService::class)->readSocialLeads(
@@ -670,6 +892,52 @@ SYS;
             ),
             'read_legal_tasks' => app(EaLiveCrmReadService::class)->readLegalTasks(
                 status: (string) ($arguments['status'] ?? 'open')
+            ),
+            'read_finance_and_eod' => app(EaLiveCrmReadService::class)->readFinanceAndEod(
+                branch: (string) ($arguments['branch'] ?? 'all'),
+                date: isset($arguments['date']) ? (string) $arguments['date'] : 'today'
+            ),
+            'read_ad_campaign_metrics' => app(EaLiveCrmReadService::class)->readAdCampaignMetrics(
+                workspace: (string) ($arguments['workspace'] ?? 'all'),
+                branch: (string) ($arguments['branch'] ?? 'all'),
+                region: (string) ($arguments['region'] ?? 'all')
+            ),
+            'read_daily_attendance_and_upsells' => app(EaLiveCrmReadService::class)->readDailyAttendanceAndUpsells(
+                date: isset($arguments['date']) ? (string) $arguments['date'] : 'today',
+                branch: (string) ($arguments['branch'] ?? 'all')
+            ),
+            'read_offers_and_services' => app(EaLiveCrmReadService::class)->readOffersAndServices(
+                query: isset($arguments['query']) ? (string) $arguments['query'] : null,
+                branch: (string) ($arguments['branch'] ?? 'all')
+            ),
+            'lookup_client' => app(EaLiveCrmReadService::class)->lookupClient(
+                query: (string) ($arguments['query'] ?? '')
+            ),
+            'read_retention_and_cancellations' => app(EaLiveCrmReadService::class)->readRetentionAndCancellations(
+                cancellationDays: isset($arguments['cancellation_days']) ? (int) $arguments['cancellation_days'] : 14,
+                freebieWindowDays: isset($arguments['freebie_window_days']) ? (int) $arguments['freebie_window_days'] : 7
+            ),
+            'read_rituals_ecommerce' => app(EaLiveCrmReadService::class)->readRitualsEcommerce(
+                region: (string) ($arguments['region'] ?? 'all')
+            ),
+            'read_content_schedule' => app(EaLiveCrmReadService::class)->readContentSchedule(
+                days: isset($arguments['days']) ? (int) $arguments['days'] : 7,
+                brand: (string) ($arguments['brand'] ?? 'all')
+            ),
+            'read_lead_queue_details' => app(EaLiveCrmReadService::class)->readLeadQueueDetails(
+                bucket: (string) ($arguments['bucket'] ?? 'overdue'),
+                agentName: isset($arguments['agent_name']) ? (string) $arguments['agent_name'] : null
+            ),
+            'read_expiring_documents' => app(EaLiveCrmReadService::class)->readExpiringDocuments(
+                horizonDays: isset($arguments['horizon_days']) ? (int) $arguments['horizon_days'] : 60,
+                scope: (string) ($arguments['scope'] ?? 'all')
+            ),
+            'read_historical_kpis_and_qa' => app(EaLiveCrmReadService::class)->readHistoricalKpisAndQa(
+                staffName: isset($arguments['staff_name']) ? (string) $arguments['staff_name'] : null,
+                month: isset($arguments['month']) ? (string) $arguments['month'] : null,
+                comparePreviousMonth: isset($arguments['compare_previous_month'])
+                    ? filter_var($arguments['compare_previous_month'], FILTER_VALIDATE_BOOLEAN)
+                    : true
             ),
             'create_ea_management_thread' => $this->toolCreateEaManagementThread($arguments, $actor),
             default => [
@@ -927,6 +1195,8 @@ SYS;
             }
         }
 
+        $branchEvalFindings = app(EaLiveCrmReadService::class)->readBranchEvaluationFindings($norm, 4);
+
         return [
             'ok' => true,
             'branch_filter' => $norm,
@@ -937,20 +1207,22 @@ SYS;
             'ad_leads_today' => $adLeadsData['today'] ?? [],
             'ad_attribution_14d' => $adLeadsData['rolling_14d'] ?? ($pipe['ad_attribution_14d'] ?? []),
             'evaluations_recent_7d' => $pipe['evaluations_recent_7d'] ?? [],
+            'branch_evaluation_findings' => $branchEvalFindings['by_branch'] ?? [],
             'diagnostics' => $diagnosticNotes,
-            'spoken_summary' => 'Loaded live branch bookings, paid checkout status, and ad leads (' . ($adLeadsData['range'] ?? 'today') . ' + 14d) for ' . ($norm === 'all' ? 'both branches' : $norm) . '.',
+            'spoken_summary' => 'Loaded live branch bookings, paid checkout status, branch evaluation findings, and ad leads (' . ($adLeadsData['range'] ?? 'today') . ' + 14d) for ' . ($norm === 'all' ? 'both branches' : $norm) . '.',
         ];
     }
 
     /**
      * @return array<string, mixed>
      */
-    protected function toolGetStaffKpiStatus(?string $staffName = null): array
+    protected function toolGetStaffKpiStatus(?string $staffName = null, ?string $month = null): array
     {
         $nowQatar = Carbon::now(OpsAuditService::TIMEZONE);
         $response = app(EaRosterAndKpiTelemetryService::class)->buildStaffKpiResponse(
             staffName: $staffName,
-            asOfQatar: $nowQatar
+            asOfQatar: $nowQatar,
+            month: $month
         );
 
         $allThreads = Schema::hasTable('ea_management_threads')
@@ -1264,13 +1536,21 @@ SYS;
             array_slice($allOpenSummaries, 0, 5)
         );
 
+        $branchEvalFindings = app(EaLiveCrmReadService::class)->readBranchEvaluationFindings($norm, 6, $nowQatar);
+        foreach ($targetBranches as $bKey) {
+            if (isset($branchesOut[$bKey])) {
+                $branchesOut[$bKey]['branch_evaluations'] = $branchEvalFindings['by_branch'][$bKey] ?? null;
+            }
+        }
+
         return [
             'ok' => true,
             'branch_filter' => $norm,
             'as_of' => $nowQatar->format('D, j M Y · g:i A') . ' AST',
             'branches' => $branchesOut,
             'oldest_open_complaints' => $oldestOpenComplaints,
-            'spoken_summary' => "Loaded live branch complaints ({$totalOpenComplaints} open) and weekly Mon–Tue staff evaluation progress for " . ($norm === 'all' ? 'both branches' : $norm) . '.',
+            'recent_branch_evaluations' => $branchEvalFindings['recent_evaluations'] ?? [],
+            'spoken_summary' => "Loaded live branch complaints ({$totalOpenComplaints} open), weekly Mon–Tue staff evaluations, and " . count($branchEvalFindings['recent_evaluations'] ?? []) . ' branch mystery-shopper evaluation findings for ' . ($norm === 'all' ? 'both branches' : $norm) . '.',
         ];
     }
 

@@ -2,17 +2,46 @@
 
 namespace App\Services\Ea;
 
+use App\Models\AdCampaignMetric;
 use App\Models\AdLeadEntry;
+use App\Models\AgentShiftLog;
 use App\Models\Appointment;
+use App\Models\BranchEvaluation;
+use App\Models\ClientFreebieCredit;
+use App\Models\Combo;
+use App\Models\DailyBranchClose;
+use App\Models\EcommerceAbandonedCheckout;
+use App\Models\EcommerceProduct;
+use App\Models\Expense;
+use App\Models\KpiChatEvaluation;
 use App\Models\Lead;
+use App\Models\LegalDocument;
 use App\Models\LegalTask;
+use App\Models\MonthlyOffer;
+use App\Models\MonthlyReelItem;
+use App\Models\MonthlyStoryDay;
+use App\Models\MonthlyStorySlot;
 use App\Models\Product;
+use App\Models\Sale;
+use App\Models\SalePayment;
+use App\Models\Service;
+use App\Models\ServiceCategory;
+use App\Models\ServiceFreebiePackage;
+use App\Models\SocialMediaDmSpotCheck;
 use App\Models\Staff;
+use App\Models\StaffAttendance;
 use App\Models\StaffBlock;
+use App\Models\StaffDocument;
 use App\Models\StaffLeave;
+use App\Models\StaffNotice;
 use App\Models\StockItem;
 use App\Models\StockWeek;
+use App\Models\StockWeekEntry;
+use App\Models\User;
+use App\Services\LaleenCommandCenterService;
 use App\Services\OpsAuditService;
+use App\Support\ContentCalendarBrand;
+use App\Support\StaffSalesAnalytics;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Schema;
@@ -324,6 +353,8 @@ class EaLiveCrmReadService
             number_format($todaySummary['total_attributed_revenue_qar'], 0)
         );
 
+        $campaignMetrics = $this->readAdCampaignMetrics('all', $branchFilter, 'all', $now);
+
         return [
             'ok' => true,
             'as_of' => $now->format('D, j M Y · g:i A') . ' AST',
@@ -332,6 +363,7 @@ class EaLiveCrmReadService
             'selected' => $selectedSummary,
             'today' => $todaySummary,
             'rolling_14d' => $rolling14d,
+            'imported_campaign_metrics' => $campaignMetrics['totals'] ?? [],
             'spoken_summary' => $spoken,
         ];
     }
@@ -655,6 +687,9 @@ class EaLiveCrmReadService
             'out_of_stock_count' => 0,
             'low_stock_count' => 0,
             'healthy_count' => 0,
+            'retail_shrinkage_count' => 0,
+            'negative_usage_count' => 0,
+            'pending_approval_sheets_count' => 0,
         ];
 
         $activeItems = $hasStockTables
@@ -668,26 +703,51 @@ class EaLiveCrmReadService
         foreach ($targetBranches as $bKey) {
             $branchLabel = StockWeek::branchLabel($bKey);
             $week = null;
+            $pendingApprovalSheets = [];
 
             if ($hasStockTables) {
                 $week = StockWeek::query()
                     ->where('branch', $bKey)
                     ->whereDate('week_start_date', $bounds['start_str'])
-                    ->with('entries')
+                    ->with('entries.item')
                     ->first();
 
                 if (! $week) {
                     $week = StockWeek::query()
                         ->where('branch', $bKey)
                         ->orderByDesc('week_start_date')
-                        ->with('entries')
+                        ->with('entries.item')
                         ->first();
+                }
+
+                $pendingWeeks = StockWeek::query()
+                    ->where('branch', $bKey)
+                    ->whereIn('status', [StockWeek::STATUS_SUBMITTED, StockWeek::STATUS_REVISION_REQUESTED])
+                    ->orderByDesc('week_start_date')
+                    ->limit(5)
+                    ->get();
+
+                foreach ($pendingWeeks as $pw) {
+                    $pendingApprovalSheets[] = [
+                        'stock_week_id' => (int) $pw->id,
+                        'branch' => $bKey,
+                        'branch_label' => $branchLabel,
+                        'week_range' => $pw->rangeLabel(),
+                        'status' => (string) $pw->status,
+                        'status_label' => $pw->statusBadge()['label'],
+                        'submitted_at' => $pw->submitted_at
+                            ? $pw->submitted_at->copy()->timezone(OpsAuditService::TIMEZONE)->format('d M, g:i A') . ' AST'
+                            : null,
+                        'admin_note' => $pw->admin_note ? Str::limit(trim((string) $pw->admin_note), 120) : null,
+                    ];
                 }
             }
 
             $entriesByItemId = $week ? $week->entries->keyBy('stock_item_id') : collect();
             $outOfStock = [];
             $lowStock = [];
+            $retailShrinkageItems = [];
+            $negativeUsageItems = [];
             $healthyCount = 0;
             $trackedCount = 0;
             $alertsByCategory = [];
@@ -704,15 +764,46 @@ class EaLiveCrmReadService
                     }
                 }
 
+                /** @var StockWeekEntry|null $entry */
                 $entry = $entriesByItemId->get($item->id);
                 if (! $entry) {
                     continue;
                 }
 
+                // Ensure item relation is attached so hasRetailShrinkage() evaluates item_type reliably
+                $entry->setRelation('item', $item);
+
                 $trackedCount++;
                 $par = $item->parForBranch($bKey);
                 $currentQty = $entry->currentEffectiveQty();
                 $needToOrder = $entry->needToOrderQty($par);
+
+                if ($entry->hasRetailShrinkage()) {
+                    $usedQty = round((float) ($entry->used_qty ?? 0), 2);
+                    $soldQty = round((float) ($entry->retail_sold_qty ?? 0), 2);
+                    $retailShrinkageItems[] = [
+                        'stock_item_id' => (int) $item->id,
+                        'name' => (string) $item->name,
+                        'category_label' => $catLabel,
+                        'used_qty' => $usedQty,
+                        'retail_sold_qty' => $soldQty,
+                        'unexplained_gap_qty' => round($usedQty - $soldQty, 2),
+                        'unit' => (string) ($item->unit ?: 'Piece'),
+                    ];
+                }
+
+                if ($entry->hasNegativeUsage()) {
+                    $negativeUsageItems[] = [
+                        'stock_item_id' => (int) $item->id,
+                        'name' => (string) $item->name,
+                        'category_label' => $catLabel,
+                        'opening_qty' => round((float) ($entry->opening_qty ?? 0), 2),
+                        'received_qty' => round((float) ($entry->received_qty ?? 0), 2),
+                        'closing_qty' => $entry->closing_qty !== null ? round((float) $entry->closing_qty, 2) : null,
+                        'used_qty' => round((float) ($entry->used_qty ?? 0), 2),
+                        'unit' => (string) ($item->unit ?: 'Piece'),
+                    ];
+                }
 
                 $row = [
                     'stock_item_id' => (int) $item->id,
@@ -724,6 +815,8 @@ class EaLiveCrmReadService
                     'current_qty' => $currentQty,
                     'par_level' => $par,
                     'need_to_order_qty' => $needToOrder,
+                    'has_retail_shrinkage' => $entry->hasRetailShrinkage(),
+                    'has_negative_usage' => $entry->hasNegativeUsage(),
                 ];
 
                 if ($currentQty <= 0.0) {
@@ -763,15 +856,24 @@ class EaLiveCrmReadService
                 'out_of_stock_count' => count($outOfStock),
                 'low_stock_count' => count($lowStock),
                 'healthy_count' => $healthyCount,
+                'retail_shrinkage_count' => count($retailShrinkageItems),
+                'negative_usage_count' => count($negativeUsageItems),
+                'pending_approval_sheets_count' => count($pendingApprovalSheets),
                 'alerts_by_category' => array_values($alertsByCategory),
                 'out_of_stock_items' => array_slice($outOfStock, 0, 20),
                 'low_stock_items' => array_slice($lowStock, 0, 20),
+                'retail_shrinkage_items' => array_slice($retailShrinkageItems, 0, 15),
+                'negative_usage_items' => array_slice($negativeUsageItems, 0, 15),
+                'pending_approval_sheets' => $pendingApprovalSheets,
             ];
 
             $totals['tracked_items'] += $trackedCount;
             $totals['out_of_stock_count'] += count($outOfStock);
             $totals['low_stock_count'] += count($lowStock);
             $totals['healthy_count'] += $healthyCount;
+            $totals['retail_shrinkage_count'] += count($retailShrinkageItems);
+            $totals['negative_usage_count'] += count($negativeUsageItems);
+            $totals['pending_approval_sheets_count'] += count($pendingApprovalSheets);
         }
 
         // Secondary retail Product catalog low/out check (if any retail products track stock_quantity directly)
@@ -789,12 +891,24 @@ class EaLiveCrmReadService
             }
         }
 
+        $auditParts = [];
+        if ($totals['retail_shrinkage_count'] > 0) {
+            $auditParts[] = "{$totals['retail_shrinkage_count']} retail shrinkage " . Str::plural('flag', $totals['retail_shrinkage_count']);
+        }
+        if ($totals['negative_usage_count'] > 0) {
+            $auditParts[] = "{$totals['negative_usage_count']} negative usage " . Str::plural('flag', $totals['negative_usage_count']);
+        }
+        if ($totals['pending_approval_sheets_count'] > 0) {
+            $auditParts[] = "{$totals['pending_approval_sheets_count']} stock " . Str::plural('sheet', $totals['pending_approval_sheets_count']) . ' pending approval';
+        }
+
         $spoken = sprintf(
-            'Branch stock (%s): %d out-of-stock and %d low-stock alerts across %d tracked items.',
+            'Branch stock (%s): %d out-of-stock and %d low-stock alerts across %d tracked items%s.',
             $stockBranchFilter === 'all' ? 'Old Airport & Al Wakrah' : StockWeek::branchLabel($stockBranchFilter),
             $totals['out_of_stock_count'],
             $totals['low_stock_count'],
-            $totals['tracked_items']
+            $totals['tracked_items'],
+            ! empty($auditParts) ? ' — Audit alerts: ' . implode(', ', $auditParts) : ''
         );
 
         return [
@@ -931,14 +1045,21 @@ class EaLiveCrmReadService
             $totals['unscheduled_count'] += count($unscheduled);
         }
 
+        $remoteAgentShifts = $this->readRemoteAgentShiftLogs($dateStr, $now);
+
         $spoken = sprintf(
-            'Shift schedules for %s (%s): %d on shift, %d off-duty, %d on leave%s.',
+            'Shift schedules for %s (%s): %d on shift, %d off-duty, %d on leave%s. Remote chat agent shifts: %d/%d logged (%d full, %d short, %d in progress).',
             $targetDate->format('D, j M Y'),
             $branchFilter === 'all' ? 'both branches' : ($branchFilter === 'wakrah' ? 'Al Wakrah' : 'Old Airport'),
             $totals['on_shift_count'],
             $totals['off_duty_count'],
             $totals['on_leave_count'],
-            $totals['unscheduled_count'] > 0 ? ", and {$totals['unscheduled_count']} unscheduled" : ''
+            $totals['unscheduled_count'] > 0 ? ", and {$totals['unscheduled_count']} unscheduled" : '',
+            $remoteAgentShifts['logged_count'],
+            $remoteAgentShifts['expected_agents_count'],
+            $remoteAgentShifts['full_shift_count'],
+            $remoteAgentShifts['short_shift_count'],
+            $remoteAgentShifts['in_progress_count']
         );
 
         return [
@@ -948,6 +1069,7 @@ class EaLiveCrmReadService
             'branch_filter' => $branchFilter,
             'totals' => $totals,
             'branches' => $branchesOut,
+            'remote_agent_shift_logs' => $remoteAgentShifts,
             'spoken_summary' => $spoken,
         ];
     }
@@ -1110,7 +1232,2429 @@ class EaLiveCrmReadService
     }
 
     /**
-     * Compact digest across all 6 modules suitable for embedding inside Live Voice / Command Center snapshots
+     * 7. TIER 1 — Finance, Expenses, Net Profit & Blind EOD Close (`daily_branch_closes`, `sales`, `sale_payments`, `expenses`).
+     *
+     * Exposes Blind EOD Close submission status and cash/card/transfer variances alongside today/MTD net sales,
+     * payment split, expenses by category/branch (masking payroll lines under General Overhead), and net profit.
+     *
+     * @return array<string, mixed>
+     */
+    public function readFinanceAndEod(
+        string $branch = 'all',
+        ?string $date = 'today',
+        ?Carbon $nowQatar = null
+    ): array {
+        $now = $this->resolveNow($nowQatar);
+        $targetDate = $this->resolveTargetDate($date, $now);
+        $targetDateStr = $targetDate->toDateString();
+        $yesterdayStr = $now->copy()->subDay()->toDateString();
+        $monthStart = $now->copy()->startOfMonth()->startOfDay();
+        $monthEnd = $now->copy()->endOfMonth()->endOfDay();
+        $sevenDaysAgoStr = $now->copy()->subDays(6)->toDateString();
+
+        $branchFilter = $this->normalizeBranchKey($branch);
+        $targetBranches = $branchFilter === 'all' ? ['old_airport', 'wakrah'] : [$branchFilter];
+
+        // 1. Blind EOD Close (`daily_branch_closes`) per branch
+        $eodByBranch = [];
+        $eodShortageCount7d = 0;
+        $eodOverageCount7d = 0;
+        $eodMissingYesterday = [];
+
+        foreach ($targetBranches as $bKey) {
+            $eodBranch = $bKey === 'wakrah' ? 'al_wakrah' : 'old_airport';
+            $branchLabel = $bKey === 'wakrah' ? 'Al Wakrah' : 'Old Airport';
+
+            $latestClose = null;
+            $targetClose = null;
+            $yesterdayClose = null;
+            $recentCloses = collect();
+
+            if (Schema::hasTable('daily_branch_closes')) {
+                $recentCloses = DailyBranchClose::query()
+                    ->where('branch', $eodBranch)
+                    ->whereDate('close_date', '>=', $sevenDaysAgoStr)
+                    ->orderByDesc('close_date')
+                    ->get();
+
+                $latestClose = $recentCloses->first()
+                    ?: DailyBranchClose::query()->where('branch', $eodBranch)->orderByDesc('close_date')->first();
+
+                $targetClose = $recentCloses->first(fn (DailyBranchClose $c) => $c->close_date && $c->close_date->toDateString() === $targetDateStr)
+                    ?: DailyBranchClose::query()->where('branch', $eodBranch)->whereDate('close_date', $targetDateStr)->first();
+
+                $yesterdayClose = $recentCloses->first(fn (DailyBranchClose $c) => $c->close_date && $c->close_date->toDateString() === $yesterdayStr);
+            }
+
+            if (! $yesterdayClose) {
+                $eodMissingYesterday[] = $branchLabel;
+            }
+
+            $shortages = $recentCloses->where('status', DailyBranchClose::STATUS_SHORTAGE)->count();
+            $overages = $recentCloses->where('status', DailyBranchClose::STATUS_OVERAGE)->count();
+            $eodShortageCount7d += $shortages;
+            $eodOverageCount7d += $overages;
+
+            $formatClose = static function (?DailyBranchClose $c): ?array {
+                if (! $c) {
+                    return null;
+                }
+
+                return [
+                    'close_date' => $c->close_date ? $c->close_date->toDateString() : null,
+                    'status' => (string) ($c->status ?: DailyBranchClose::STATUS_BALANCED),
+                    'total_variance_qar' => round((float) ($c->total_variance_qar ?? 0), 2),
+                    'cash_variance_qar' => round((float) ($c->cash_variance_qar ?? 0), 2),
+                    'card_variance_qar' => round((float) ($c->card_variance_qar ?? 0), 2),
+                    'transfer_variance_qar' => round((float) ($c->transfer_variance_qar ?? 0), 2),
+                    'entered_total_qar' => round((float) $c->entered_cash_qar + (float) $c->entered_card_qar + (float) $c->entered_transfer_qar, 2),
+                    'expected_total_qar' => round((float) $c->expected_cash_qar + (float) $c->expected_card_qar + (float) $c->expected_transfer_qar, 2),
+                    'variance_note' => $c->variance_note ? Str::limit(trim((string) $c->variance_note), 140) : null,
+                    'submitted_at' => $c->submitted_at ? $c->submitted_at->copy()->timezone(OpsAuditService::TIMEZONE)->format('d M, g:i A') . ' AST' : null,
+                    'verified' => $c->verified_at !== null,
+                ];
+            };
+
+            $eodByBranch[$bKey] = [
+                'branch' => $bKey,
+                'branch_label' => $branchLabel,
+                'target_date_submitted' => $targetClose !== null,
+                'target_date_close' => $formatClose($targetClose),
+                'yesterday_submitted' => $yesterdayClose !== null,
+                'yesterday_close' => $formatClose($yesterdayClose),
+                'latest_close' => $formatClose($latestClose),
+                'last_7d_submitted_count' => $recentCloses->count(),
+                'last_7d_shortage_count' => $shortages,
+                'last_7d_overage_count' => $overages,
+                'last_7d_net_variance_qar' => round((float) $recentCloses->sum('total_variance_qar'), 2),
+            ];
+        }
+
+        // 2. Sales, Payment Split, Expenses & Net Profit per branch
+        $financeByBranch = [];
+        $totals = [
+            'today_net_sales_qar' => 0.0,
+            'mtd_gross_sales_qar' => 0.0,
+            'mtd_net_sales_qar' => 0.0,
+            'mtd_tips_qar' => 0.0,
+            'mtd_discounts_qar' => 0.0,
+            'mtd_services_rev_qar' => 0.0,
+            'mtd_products_rev_qar' => 0.0,
+            'mtd_packages_rev_qar' => 0.0,
+            'today_expenses_qar' => 0.0,
+            'mtd_expenses_qar' => 0.0,
+            'mtd_net_profit_qar' => 0.0,
+            'payment_split_today' => ['cash' => 0.0, 'card' => 0.0, 'online_transfer' => 0.0],
+            'payment_split_mtd' => ['cash' => 0.0, 'card' => 0.0, 'online_transfer' => 0.0],
+        ];
+        $expensesByCategory = [];
+
+        $hasSales = Schema::hasTable('sales');
+        $hasSalePayments = Schema::hasTable('sale_payments');
+        $hasExpenses = Schema::hasTable('expenses');
+
+        foreach ($targetBranches as $bKey) {
+            $branchLabel = $bKey === 'wakrah' ? 'Al Wakrah' : 'Old Airport';
+            $branchAliases = $bKey === 'wakrah' ? ['wakrah', 'al_wakrah', 'Al Wakrah'] : ['old_airport', 'Old Airport'];
+
+            $todaySales = $hasSales
+                ? Sale::query()
+                    ->whereIn('branch', $branchAliases)
+                    ->whereDate('created_at', $targetDateStr)
+                    ->get(['id', 'total_amount', 'tip_amount'])
+                : collect();
+
+            $mtdSales = $hasSales
+                ? Sale::query()
+                    ->whereIn('branch', $branchAliases)
+                    ->whereBetween('created_at', [$monthStart, $monthEnd])
+                    ->get(['id', 'services_total', 'products_total', 'packages_total', 'discount_amount', 'tip_amount', 'total_amount'])
+                : collect();
+
+            $todayNet = round((float) $todaySales->sum(fn (Sale $s) => max(0.0, (float) $s->total_amount - (float) $s->tip_amount)), 2);
+            $mtdGross = round((float) $mtdSales->sum('total_amount'), 2);
+            $mtdTips = round((float) $mtdSales->sum('tip_amount'), 2);
+            $mtdNet = round(max(0.0, $mtdGross - $mtdTips), 2);
+            $mtdServ = round((float) $mtdSales->sum('services_total'), 2);
+            $mtdProd = round((float) $mtdSales->sum('products_total'), 2);
+            $mtdPkg = round((float) $mtdSales->sum('packages_total'), 2);
+            $mtdDisc = round((float) $mtdSales->sum('discount_amount'), 2);
+
+            $todaySplit = ['cash' => 0.0, 'card' => 0.0, 'online_transfer' => 0.0];
+            $mtdSplit = ['cash' => 0.0, 'card' => 0.0, 'online_transfer' => 0.0];
+
+            if ($hasSalePayments) {
+                $todayIds = $todaySales->pluck('id');
+                if ($todayIds->isNotEmpty()) {
+                    foreach (['cash', 'card', 'online_transfer'] as $method) {
+                        $todaySplit[$method] = round((float) SalePayment::whereIn('sale_id', $todayIds)->where('method', $method)->sum('amount'), 2);
+                    }
+                }
+                $mtdIds = $mtdSales->pluck('id');
+                if ($mtdIds->isNotEmpty()) {
+                    foreach (['cash', 'card', 'online_transfer'] as $method) {
+                        $mtdSplit[$method] = round((float) SalePayment::whereIn('sale_id', $mtdIds)->where('method', $method)->sum('amount'), 2);
+                    }
+                }
+            }
+
+            $todayExp = 0.0;
+            $mtdExp = 0.0;
+            if ($hasExpenses) {
+                $todayExp = round((float) Expense::query()
+                    ->whereIn('branch', $branchAliases)
+                    ->whereDate('expense_date', $targetDateStr)
+                    ->sum('amount'), 2);
+
+                $mtdExpRows = Expense::query()
+                    ->whereIn('branch', $branchAliases)
+                    ->whereDate('expense_date', '>=', $monthStart->toDateString())
+                    ->whereDate('expense_date', '<=', $monthEnd->toDateString())
+                    ->get(['category', 'amount']);
+
+                $mtdExp = round((float) $mtdExpRows->sum('amount'), 2);
+                foreach ($mtdExpRows as $expRow) {
+                    $rawCat = trim((string) ($expRow->category ?: 'Other'));
+                    $safeCat = preg_match('/salary|salaries|wage|payroll|compensation/i', $rawCat) ? 'General Overhead' : $rawCat;
+                    $expensesByCategory[$safeCat] = round(($expensesByCategory[$safeCat] ?? 0.0) + (float) $expRow->amount, 2);
+                }
+            }
+
+            $branchProfit = round($mtdNet - $mtdExp, 2);
+
+            $financeByBranch[$bKey] = [
+                'branch' => $bKey,
+                'branch_label' => $branchLabel,
+                'today_net_sales_qar' => $todayNet,
+                'mtd_net_sales_qar' => $mtdNet,
+                'mtd_tips_qar' => $mtdTips,
+                'mtd_discounts_qar' => $mtdDisc,
+                'today_expenses_qar' => $todayExp,
+                'mtd_expenses_qar' => $mtdExp,
+                'mtd_net_profit_qar' => $branchProfit,
+                'payment_split_today' => $todaySplit,
+                'payment_split_mtd' => $mtdSplit,
+            ];
+
+            $totals['today_net_sales_qar'] = round($totals['today_net_sales_qar'] + $todayNet, 2);
+            $totals['mtd_gross_sales_qar'] = round($totals['mtd_gross_sales_qar'] + $mtdGross, 2);
+            $totals['mtd_net_sales_qar'] = round($totals['mtd_net_sales_qar'] + $mtdNet, 2);
+            $totals['mtd_tips_qar'] = round($totals['mtd_tips_qar'] + $mtdTips, 2);
+            $totals['mtd_discounts_qar'] = round($totals['mtd_discounts_qar'] + $mtdDisc, 2);
+            $totals['mtd_services_rev_qar'] = round($totals['mtd_services_rev_qar'] + $mtdServ, 2);
+            $totals['mtd_products_rev_qar'] = round($totals['mtd_products_rev_qar'] + $mtdProd, 2);
+            $totals['mtd_packages_rev_qar'] = round($totals['mtd_packages_rev_qar'] + $mtdPkg, 2);
+            $totals['today_expenses_qar'] = round($totals['today_expenses_qar'] + $todayExp, 2);
+            $totals['mtd_expenses_qar'] = round($totals['mtd_expenses_qar'] + $mtdExp, 2);
+            $totals['mtd_net_profit_qar'] = round($totals['mtd_net_profit_qar'] + $branchProfit, 2);
+
+            foreach (['cash', 'card', 'online_transfer'] as $method) {
+                $totals['payment_split_today'][$method] = round($totals['payment_split_today'][$method] + $todaySplit[$method], 2);
+                $totals['payment_split_mtd'][$method] = round($totals['payment_split_mtd'][$method] + $mtdSplit[$method], 2);
+            }
+        }
+
+        // Also count unbranched company-wide expenses when branchFilter === 'all'
+        if ($branchFilter === 'all' && $hasExpenses) {
+            $unbranchedToday = round((float) Expense::query()
+                ->where(function ($q) {
+                    $q->whereNull('branch')->orWhereNotIn('branch', ['old_airport', 'Old Airport', 'wakrah', 'al_wakrah', 'Al Wakrah']);
+                })
+                ->whereDate('expense_date', $targetDateStr)
+                ->sum('amount'), 2);
+
+            $unbranchedMtdRows = Expense::query()
+                ->where(function ($q) {
+                    $q->whereNull('branch')->orWhereNotIn('branch', ['old_airport', 'Old Airport', 'wakrah', 'al_wakrah', 'Al Wakrah']);
+                })
+                ->whereDate('expense_date', '>=', $monthStart->toDateString())
+                ->whereDate('expense_date', '<=', $monthEnd->toDateString())
+                ->get(['category', 'amount']);
+
+            $unbranchedMtd = round((float) $unbranchedMtdRows->sum('amount'), 2);
+            foreach ($unbranchedMtdRows as $expRow) {
+                $rawCat = trim((string) ($expRow->category ?: 'Other'));
+                $safeCat = preg_match('/salary|salaries|wage|payroll|compensation/i', $rawCat) ? 'General Overhead' : $rawCat;
+                $expensesByCategory[$safeCat] = round(($expensesByCategory[$safeCat] ?? 0.0) + (float) $expRow->amount, 2);
+            }
+
+            $totals['today_expenses_qar'] = round($totals['today_expenses_qar'] + $unbranchedToday, 2);
+            $totals['mtd_expenses_qar'] = round($totals['mtd_expenses_qar'] + $unbranchedMtd, 2);
+            $totals['mtd_net_profit_qar'] = round($totals['mtd_net_sales_qar'] - $totals['mtd_expenses_qar'], 2);
+        }
+
+        arsort($expensesByCategory);
+
+        $spoken = sprintf(
+            'Finance & Blind EOD (%s): %s QAR net sales today, %s QAR MTD net sales vs %s QAR MTD expenses (%s QAR net profit). Blind EOD last 7d: %d shortage, %d overage%s.',
+            $targetDate->format('d M Y'),
+            number_format($totals['today_net_sales_qar'], 0),
+            number_format($totals['mtd_net_sales_qar'], 0),
+            number_format($totals['mtd_expenses_qar'], 0),
+            number_format($totals['mtd_net_profit_qar'], 0),
+            $eodShortageCount7d,
+            $eodOverageCount7d,
+            ! empty($eodMissingYesterday) ? '; missing yesterday EOD for ' . implode(' & ', $eodMissingYesterday) : ''
+        );
+
+        return [
+            'ok' => true,
+            'as_of' => $now->format('D, j M Y · g:i A') . ' AST',
+            'date' => $targetDateStr,
+            'branch_filter' => $branchFilter,
+            'totals' => $totals,
+            'branches' => $financeByBranch,
+            'expenses_by_category' => array_slice($expensesByCategory, 0, 10, true),
+            'blind_eod' => [
+                'shortage_count_7d' => $eodShortageCount7d,
+                'overage_count_7d' => $eodOverageCount7d,
+                'missing_yesterday_branches' => $eodMissingYesterday,
+                'by_branch' => $eodByBranch,
+            ],
+            'spoken_summary' => $spoken,
+        ];
+    }
+
+    /**
+     * 8. TIER 1 — Imported Meta Ad Campaign Metrics (`ad_campaign_metrics`).
+     *
+     * Reads imported Spend, CPL, CTR, CPC, CPM, ROAS, Reach, Impressions, and Frequency directly
+     * from the CRM database so EA reports exact Meta campaign performance instead of calling it external.
+     *
+     * @return array<string, mixed>
+     */
+    public function readAdCampaignMetrics(
+        string $workspace = 'all',
+        string $branch = 'all',
+        string $region = 'all',
+        ?Carbon $nowQatar = null
+    ): array {
+        $now = $this->resolveNow($nowQatar);
+        $wsFilter = strtolower(trim($workspace));
+        if (! in_array($wsFilter, ['all', 'salon', 'ecommerce', 'rituals'], true)) {
+            $wsFilter = 'all';
+        }
+        if ($wsFilter === 'rituals') {
+            $wsFilter = 'ecommerce';
+        }
+
+        $branchFilter = $this->normalizeBranchKey($branch);
+        $regionFilter = strtolower(trim($region));
+        if (! in_array($regionFilter, ['all', 'qa', 'pk', 'qatar', 'pakistan'], true)) {
+            $regionFilter = 'all';
+        }
+        if ($regionFilter === 'qatar') {
+            $regionFilter = 'qa';
+        } elseif ($regionFilter === 'pakistan') {
+            $regionFilter = 'pk';
+        }
+
+        if (! Schema::hasTable('ad_campaign_metrics')) {
+            return [
+                'ok' => true,
+                'as_of' => $now->format('D, j M Y · g:i A') . ' AST',
+                'filters' => ['workspace' => $wsFilter, 'branch' => $branchFilter, 'region' => $regionFilter],
+                'totals' => [
+                    'campaigns_count' => 0,
+                    'total_spent_qar' => 0.0,
+                    'total_spent_account' => 0.0,
+                    'total_leads' => 0,
+                    'total_purchases' => 0,
+                    'total_revenue_qar' => 0.0,
+                    'blended_cpl_qar' => null,
+                    'blended_roas' => null,
+                    'avg_ctr_pct' => null,
+                    'avg_cpc' => null,
+                    'avg_frequency' => null,
+                ],
+                'campaigns' => [],
+                'spoken_summary' => 'No imported Meta Ad Campaign Metrics table is available right now.',
+            ];
+        }
+
+        $query = AdCampaignMetric::query()
+            ->orderByDesc('date_to')
+            ->orderByDesc('amount_spent_qar')
+            ->orderByDesc('amount_spent');
+
+        if ($wsFilter !== 'all') {
+            $query->where('workspace', $wsFilter);
+        }
+        if ($branchFilter !== 'all') {
+            $aliases = $branchFilter === 'wakrah' ? ['wakrah', 'al_wakrah', 'Al Wakrah'] : ['old_airport', 'Old Airport'];
+            $query->whereIn('branch', $aliases);
+        }
+        if ($regionFilter !== 'all') {
+            $query->whereRaw('LOWER(COALESCE(region, ?)) = ?', ['qa', $regionFilter]);
+        }
+
+        $rows = $query->limit(60)->get()->reject(
+            fn (AdCampaignMetric $m) => AdCampaignMetric::isSummaryTotalRow((string) $m->campaign_name)
+        )->values();
+
+        $totalSpentQar = 0.0;
+        $totalSpentAccount = 0.0;
+        $totalLeads = 0;
+        $totalPurchases = 0;
+        $totalRevenueQar = 0.0;
+        $ctrVals = [];
+        $cpcVals = [];
+        $freqVals = [];
+        $campaigns = [];
+
+        foreach ($rows as $row) {
+            $spentAcct = round(max(0.0, (float) ($row->amount_spent ?? 0)), 2);
+            $fx = (float) ($row->fx_rate_to_local ?: AdCampaignMetric::DEFAULT_USD_TO_QAR);
+            $spentQar = $row->amount_spent_qar !== null
+                ? round(max(0.0, (float) $row->amount_spent_qar), 2)
+                : (strtoupper((string) ($row->local_currency ?: 'QAR')) === 'QAR' && $row->amount_spent_local !== null
+                    ? round(max(0.0, (float) $row->amount_spent_local), 2)
+                    : round($spentAcct * (strtoupper((string) ($row->account_currency ?: 'USD')) === 'QAR' ? 1.0 : $fx), 2));
+
+            $revQar = $row->revenue_qar !== null
+                ? round(max(0.0, (float) $row->revenue_qar), 2)
+                : round(max(0.0, (float) ($row->revenue ?? 0)), 2);
+
+            $leads = (int) ($row->leads_count ?? ($row->results_count ?? 0));
+            $purchases = (int) ($row->purchases ?? 0);
+
+            $totalSpentQar += $spentQar;
+            $totalSpentAccount += $spentAcct;
+            $totalLeads += $leads;
+            $totalPurchases += $purchases;
+            $totalRevenueQar += $revQar;
+
+            if ($row->ctr !== null) {
+                $ctrVals[] = (float) $row->ctr;
+            }
+            if ($row->cpc !== null) {
+                $cpcVals[] = (float) $row->cpc;
+            }
+            if ($row->frequency !== null) {
+                $freqVals[] = (float) $row->frequency;
+            }
+
+            if (count($campaigns) < 15) {
+                $campaigns[] = [
+                    'id' => (int) $row->id,
+                    'campaign_name' => (string) $row->campaign_name,
+                    'workspace' => (string) ($row->workspace ?: 'salon'),
+                    'region' => (string) ($row->region ?: 'qa'),
+                    'branch' => $row->branch ?: 'all',
+                    'delivery_status' => $row->delivery_status ?: null,
+                    'date_from' => $row->date_from ? $row->date_from->toDateString() : null,
+                    'date_to' => $row->date_to ? $row->date_to->toDateString() : null,
+                    'account_currency' => (string) ($row->account_currency ?: 'USD'),
+                    'amount_spent' => $spentAcct,
+                    'amount_spent_qar' => $spentQar,
+                    'leads_count' => $leads,
+                    'purchases' => $purchases,
+                    'cpl' => $row->cpl !== null ? round((float) $row->cpl, 2) : ($leads > 0 && $spentAcct > 0 ? round($spentAcct / $leads, 2) : null),
+                    'ctr' => $row->ctr !== null ? round((float) $row->ctr, 2) : null,
+                    'cpc' => $row->cpc !== null ? round((float) $row->cpc, 2) : null,
+                    'cpm' => $row->cpm !== null ? round((float) $row->cpm, 2) : null,
+                    'roas' => $row->roas !== null ? round((float) $row->roas, 2) : ($spentQar > 0 && $revQar > 0 ? round($revQar / $spentQar, 2) : null),
+                    'frequency' => $row->frequency !== null ? round((float) $row->frequency, 2) : null,
+                    'reach' => $row->reach !== null ? (int) $row->reach : null,
+                    'impressions' => $row->impressions !== null ? (int) $row->impressions : null,
+                    'revenue_qar' => $revQar,
+                ];
+            }
+        }
+
+        $totalSpentQar = round($totalSpentQar, 2);
+        $totalSpentAccount = round($totalSpentAccount, 2);
+        $totalRevenueQar = round($totalRevenueQar, 2);
+
+        $blendedCplQar = ($totalLeads > 0 && $totalSpentQar > 0) ? round($totalSpentQar / $totalLeads, 2) : null;
+        $blendedRoas = ($totalSpentQar > 0 && $totalRevenueQar > 0) ? round($totalRevenueQar / $totalSpentQar, 2) : null;
+        $avgCtr = ! empty($ctrVals) ? round(array_sum($ctrVals) / count($ctrVals), 2) : null;
+        $avgCpc = ! empty($cpcVals) ? round(array_sum($cpcVals) / count($cpcVals), 2) : null;
+        $avgFreq = ! empty($freqVals) ? round(array_sum($freqVals) / count($freqVals), 2) : null;
+
+        $spoken = $rows->isEmpty()
+            ? 'No imported Meta Ad Campaign Metrics records are currently saved in the CRM.'
+            : sprintf(
+                'Imported Meta Ads Metrics (%d campaigns): %s QAR spent, %d leads%s%s%s.',
+                $rows->count(),
+                number_format($totalSpentQar, 0),
+                $totalLeads,
+                $blendedCplQar !== null ? ", {$blendedCplQar} QAR blended CPL" : '',
+                $avgCtr !== null ? ", {$avgCtr}% avg CTR" : '',
+                $blendedRoas !== null ? ", {$blendedRoas}x ROAS" : ''
+            );
+
+        return [
+            'ok' => true,
+            'as_of' => $now->format('D, j M Y · g:i A') . ' AST',
+            'filters' => [
+                'workspace' => $wsFilter,
+                'branch' => $branchFilter,
+                'region' => $regionFilter,
+            ],
+            'totals' => [
+                'campaigns_count' => $rows->count(),
+                'total_spent_qar' => $totalSpentQar,
+                'total_spent_account' => $totalSpentAccount,
+                'total_leads' => $totalLeads,
+                'total_purchases' => $totalPurchases,
+                'total_revenue_qar' => $totalRevenueQar,
+                'blended_cpl_qar' => $blendedCplQar,
+                'blended_roas' => $blendedRoas,
+                'avg_ctr_pct' => $avgCtr,
+                'avg_cpc' => $avgCpc,
+                'avg_frequency' => $avgFreq,
+            ],
+            'campaigns' => $campaigns,
+            'spoken_summary' => $spoken,
+        ];
+    }
+
+    /**
+     * 9. TIER 1 — Daily Staff Attendance, Live MTD Stylist Upsells & Recent Notices.
+     *
+     * Reads `staff_attendances` (on-time, late with `late_minutes`, absent, plus scheduled on-shift staff
+     * not checked in yet), live MTD stylist upsells (`StaffSalesAnalytics`), and recent `staff_notices`.
+     * Strictly excludes salary/wage/commission/PIN data.
+     *
+     * @return array<string, mixed>
+     */
+    public function readDailyAttendanceAndUpsells(
+        ?string $date = 'today',
+        string $branch = 'all',
+        ?Carbon $nowQatar = null
+    ): array {
+        $now = $this->resolveNow($nowQatar);
+        $targetDate = $this->resolveTargetDate($date, $now);
+        $dateStr = $targetDate->toDateString();
+        $monthStart = $now->copy()->startOfMonth()->startOfDay();
+        $branchFilter = $this->normalizeBranchKey($branch);
+        $targetBranches = $branchFilter === 'all' ? ['old_airport', 'wakrah'] : [$branchFilter];
+
+        $shifts = $this->readShiftSchedules($dateStr, $branchFilter, $now);
+
+        $attRows = Schema::hasTable('staff_attendances')
+            ? StaffAttendance::query()
+                ->with('staff:id,name,branch,is_remote')
+                ->whereDate('attendance_date', $dateStr)
+                ->orderBy('id')
+                ->get()
+            : collect();
+
+        $attendanceByBranch = [];
+        $attTotals = [
+            'present_on_time_count' => 0,
+            'late_count' => 0,
+            'absent_count' => 0,
+            'not_checked_in_yet_count' => 0,
+        ];
+
+        foreach ($targetBranches as $bKey) {
+            $branchLabel = $bKey === 'wakrah' ? 'Al Wakrah' : 'Old Airport';
+            $presentOnTime = [];
+            $late = [];
+            $absent = [];
+            $loggedStaffIds = [];
+
+            foreach ($attRows as $row) {
+                $s = $row->staff;
+                if (! $s || $s->isRemote()) {
+                    continue;
+                }
+                $sBranch = $s->branch_key;
+                if ($sBranch !== $bKey && $sBranch !== 'both') {
+                    continue;
+                }
+
+                $loggedStaffIds[(int) $s->id] = true;
+                $status = strtolower(trim((string) ($row->status ?: StaffAttendance::STATUS_PRESENT)));
+                $entry = [
+                    'staff_id' => (int) $s->id,
+                    'name' => (string) $s->name,
+                    'status' => $status,
+                    'scheduled_start_time' => $row->scheduled_start_time ? substr((string) $row->scheduled_start_time, 0, 5) : null,
+                    'checked_in_at' => $row->checked_in_at ? $row->checked_in_at->copy()->timezone(OpsAuditService::TIMEZONE)->format('g:i A') : null,
+                    'late_minutes' => (int) ($row->late_minutes ?? 0),
+                    'notes' => $row->notes ? Str::limit(trim((string) $row->notes), 100) : null,
+                ];
+
+                if ($status === StaffAttendance::STATUS_ABSENT) {
+                    $absent[] = $entry;
+                } elseif ($status === StaffAttendance::STATUS_LATE || (int) ($row->late_minutes ?? 0) > 0) {
+                    $late[] = $entry;
+                } elseif ($status === StaffAttendance::STATUS_PRESENT) {
+                    $presentOnTime[] = $entry;
+                }
+            }
+
+            $onShiftScheduled = (array) ($shifts['branches'][$bKey]['on_shift'] ?? []);
+            $notCheckedIn = [];
+            foreach ($onShiftScheduled as $scheduledMember) {
+                $sid = (int) ($scheduledMember['staff_id'] ?? 0);
+                if ($sid > 0 && ! isset($loggedStaffIds[$sid])) {
+                    $notCheckedIn[] = [
+                        'staff_id' => $sid,
+                        'name' => (string) ($scheduledMember['name'] ?? 'Staff'),
+                        'shift_hours' => (string) ($scheduledMember['shift_hours'] ?? ''),
+                    ];
+                }
+            }
+
+            $attendanceByBranch[$bKey] = [
+                'branch' => $bKey,
+                'branch_label' => $branchLabel,
+                'present_on_time_count' => count($presentOnTime),
+                'late_count' => count($late),
+                'absent_count' => count($absent),
+                'not_checked_in_yet_count' => count($notCheckedIn),
+                'present_on_time' => $presentOnTime,
+                'late' => $late,
+                'absent' => $absent,
+                'not_checked_in_yet' => $notCheckedIn,
+            ];
+
+            $attTotals['present_on_time_count'] += count($presentOnTime);
+            $attTotals['late_count'] += count($late);
+            $attTotals['absent_count'] += count($absent);
+            $attTotals['not_checked_in_yet_count'] += count($notCheckedIn);
+        }
+
+        // Live MTD Stylist Upsells (`StaffSalesAnalytics`)
+        $upsellsData = [
+            'monthly_target_per_stylist_qar' => StaffSalesAnalytics::DEFAULT_MONTHLY_TARGET,
+            'prorated_target_qar' => 0.0,
+            'branch_comparison' => [],
+            'top_stylists' => [],
+            'bottom_stylists' => [],
+        ];
+
+        try {
+            $analytics = new StaffSalesAnalytics($monthStart, $now, StaffSalesAnalytics::DEFAULT_MONTHLY_TARGET);
+            $upsellsData['prorated_target_qar'] = round((float) $analytics->proratedTarget(), 2);
+            $upsellsData['branch_comparison'] = $analytics->branchComparison();
+
+            $computed = $branchFilter === 'all'
+                ? $analytics->allStaffComputed()
+                : $analytics->computedStaff($branchFilter);
+
+            $cleanRows = $computed->sortByDesc('upsell')->map(static fn (array $r): array => [
+                'name' => (string) ($r['name'] ?? 'Stylist'),
+                'branch' => (string) ($r['branch'] ?? ''),
+                'upsell_qar' => round((float) ($r['upsell'] ?? 0), 2),
+                'target_pct' => round((float) ($r['pct'] ?? ($r['prorated_pct'] ?? 0)), 1),
+                'services_count' => (int) ($r['services_count'] ?? ($r['appointments_count'] ?? 0)),
+            ])->values()->all();
+
+            $upsellsData['top_stylists'] = array_slice($cleanRows, 0, 8);
+            $upsellsData['bottom_stylists'] = array_slice(array_reverse($cleanRows), 0, 4);
+        } catch (Throwable) {
+            // Non-blocking if sales tables are empty
+        }
+
+        // Recent Staff Notices (`staff_notices`, MTD / last 30 days)
+        $noticesList = [];
+        $mtdNoticesCount = 0;
+        if (Schema::hasTable('staff_notices')) {
+            $since30d = $now->copy()->subDays(30)->toDateString();
+            $noticeQuery = StaffNotice::query()
+                ->with('staff:id,name,branch')
+                ->whereDate('notice_date', '>=', $since30d)
+                ->orderByDesc('notice_date')
+                ->orderByDesc('id');
+
+            $noticeRows = $noticeQuery->limit(25)->get()->filter(function (StaffNotice $n) use ($branchFilter): bool {
+                if ($branchFilter === 'all') {
+                    return true;
+                }
+                $sBranch = $n->staff?->branch_key;
+
+                return $sBranch === $branchFilter || $sBranch === 'both';
+            })->values();
+
+            $mtdNoticesCount = $noticeRows->filter(
+                fn (StaffNotice $n) => $n->notice_date && $n->notice_date->toDateString() >= $monthStart->toDateString()
+            )->count();
+
+            $noticesList = $noticeRows->take(8)->map(static fn (StaffNotice $n): array => [
+                'id' => (int) $n->id,
+                'staff_name' => (string) ($n->staff?->name ?: 'Staff'),
+                'branch' => (string) ($n->staff?->location_label ?: 'Branch'),
+                'notice_date' => $n->notice_date ? $n->notice_date->toDateString() : null,
+                'type' => (string) ($n->type ?: 'Notice'),
+                'subject' => Str::limit(trim((string) ($n->subject ?: 'Disciplinary Notice')), 100),
+                'acknowledged' => (bool) $n->acknowledged,
+            ])->values()->all();
+        }
+
+        $remoteAgentShifts = $shifts['remote_agent_shift_logs'] ?? $this->readRemoteAgentShiftLogs($dateStr, $now);
+
+        $spoken = sprintf(
+            'Attendance (%s): %d on time, %d late, %d absent%s. Remote chat agents: %d/%d shifts logged (%d full, %d short). MTD stylist upsells target: %s QAR prorated; %d staff notices logged MTD.',
+            $targetDate->format('D, j M'),
+            $attTotals['present_on_time_count'],
+            $attTotals['late_count'],
+            $attTotals['absent_count'],
+            $attTotals['not_checked_in_yet_count'] > 0 ? ", {$attTotals['not_checked_in_yet_count']} scheduled not checked in yet" : '',
+            $remoteAgentShifts['logged_count'],
+            $remoteAgentShifts['expected_agents_count'],
+            $remoteAgentShifts['full_shift_count'],
+            $remoteAgentShifts['short_shift_count'],
+            number_format($upsellsData['prorated_target_qar'], 0),
+            $mtdNoticesCount
+        );
+
+        return [
+            'ok' => true,
+            'as_of' => $now->format('D, j M Y · g:i A') . ' AST',
+            'date' => $dateStr,
+            'branch_filter' => $branchFilter,
+            'attendance_totals' => $attTotals,
+            'attendance_by_branch' => $attendanceByBranch,
+            'remote_agent_shift_logs' => $remoteAgentShifts,
+            'stylist_upsells_mtd' => $upsellsData,
+            'staff_notices' => [
+                'mtd_count' => $mtdNoticesCount,
+                'recent_30d' => $noticesList,
+            ],
+            'spoken_summary' => $spoken,
+        ];
+    }
+
+    /**
+     * 10. TIER 1 — Active Monthly Offers, Searchable Services Catalog, Combos & Services + Freebies.
+     *
+     * @return array<string, mixed>
+     */
+    public function readOffersAndServices(
+        ?string $query = null,
+        string $branch = 'all',
+        ?Carbon $nowQatar = null
+    ): array {
+        $now = $this->resolveNow($nowQatar);
+        $todayStart = $now->copy()->startOfDay();
+        $needle = strtolower(trim((string) ($query ?? '')));
+        $branchFilter = $this->normalizeBranchKey($branch);
+
+        // 1. Active / Upcoming Monthly Offers (`monthly_offers`)
+        $offersOut = [];
+        if (Schema::hasTable('monthly_offers')) {
+            $offerRows = MonthlyOffer::query()
+                ->where('is_active', true)
+                ->orderBy('id')
+                ->get();
+
+            foreach ($offerRows as $offer) {
+                $scopeRaw = strtolower((string) ($offer->branch_scope ?: 'all'));
+                if ($branchFilter !== 'all' && $scopeRaw !== 'all') {
+                    $matchesBranch = ($branchFilter === 'wakrah' && str_contains($scopeRaw, 'wakrah'))
+                        || ($branchFilter === 'old_airport' && str_contains($scopeRaw, 'airport'));
+                    if (! $matchesBranch) {
+                        continue;
+                    }
+                }
+
+                if ($needle !== '') {
+                    $hay = strtolower(
+                        (string) $offer->title . ' ' . (string) $offer->category . ' '
+                        . (string) $offer->price_label . ' ' . (string) $offer->terms_and_conditions
+                    );
+                    if (! str_contains($hay, $needle)) {
+                        continue;
+                    }
+                }
+
+                $readiness = $offer->readinessSummary($todayStart);
+                $pillars = [];
+                foreach (MonthlyOffer::PILLAR_DEFINITIONS as $pDef) {
+                    $key = $pDef['key'];
+                    $val = trim((string) ($offer->{$key} ?? ''));
+                    if ($val !== '') {
+                        $pillars[$pDef['short_label']] = Str::limit(preg_replace('/\s+/', ' ', $val) ?? $val, 140);
+                    }
+                }
+
+                $offersOut[] = [
+                    'id' => (int) $offer->id,
+                    'title' => (string) $offer->title,
+                    'offer_type' => MonthlyOffer::TYPE_BADGES[$offer->offer_type] ?? (string) $offer->offer_type,
+                    'category' => MonthlyOffer::CATEGORIES[$offer->category] ?? (string) ($offer->category ?: 'General'),
+                    'branch_scope' => $offer->branchScopeLabel(),
+                    'promo_price_qar' => $offer->promo_price_qar !== null ? round((float) $offer->promo_price_qar, 2) : null,
+                    'price_label' => $offer->price_label ?: ($offer->promo_price_qar !== null ? number_format((float) $offer->promo_price_qar, 0) . ' QAR' : null),
+                    'valid_from' => $offer->valid_from ? $offer->valid_from->toDateString() : null,
+                    'valid_until' => $offer->valid_until ? $offer->valid_until->toDateString() : null,
+                    'channels' => is_array($offer->channels) ? $offer->channels : [],
+                    'includes_paid_ads' => $offer->includesPaidAds(),
+                    'readiness_level' => (string) ($readiness['level'] ?? 'green'),
+                    'missing_items' => (array) ($readiness['missing_items'] ?? []),
+                    'terms_and_conditions' => $offer->terms_and_conditions
+                        ? Str::limit(preg_replace('/\s+/', ' ', trim((string) $offer->terms_and_conditions)) ?? '', 240)
+                        : null,
+                    'sales_playbook_pillars_completed' => count($pillars),
+                    'sales_playbook_pillars' => $pillars,
+                ];
+            }
+        }
+
+        // 2. Searchable Services Catalog (`services` + `service_categories`)
+        $servicesTotal = 0;
+        $categoriesTotal = Schema::hasTable('service_categories') ? ServiceCategory::count() : 0;
+        $matchedServices = [];
+        if (Schema::hasTable('services')) {
+            $servicesTotal = Service::count();
+            $svcQuery = Service::query()->with('category:id,name')->orderBy('name');
+            if ($needle !== '') {
+                $svcQuery->where(function ($q) use ($needle) {
+                    $q->whereRaw('LOWER(name) LIKE ?', ["%{$needle}%"])
+                        ->orWhereHas('category', fn ($cq) => $cq->whereRaw('LOWER(name) LIKE ?', ["%{$needle}%"]));
+                });
+            }
+            $matchedServices = $svcQuery->limit($needle !== '' ? 20 : 12)->get(['id', 'name', 'category_id', 'price', 'duration'])
+                ->map(static fn (Service $s): array => [
+                    'id' => (int) $s->id,
+                    'name' => (string) $s->name,
+                    'category' => (string) ($s->category?->name ?: 'General'),
+                    'price_qar' => round((float) $s->price, 2),
+                    'duration_mins' => (int) ($s->duration ?? 0),
+                ])
+                ->values()
+                ->all();
+        }
+
+        // 3. Active Combos (`combos`)
+        $combosOut = [];
+        if (Schema::hasTable('combos')) {
+            $comboQuery = Combo::query()
+                ->with('services:id,name')
+                ->where(function ($q) {
+                    $q->whereNull('status')->orWhere('status', 'active');
+                })
+                ->orderBy('name');
+            if ($needle !== '') {
+                $comboQuery->where(function ($q) use ($needle) {
+                    $q->whereRaw('LOWER(name) LIKE ?', ["%{$needle}%"])
+                        ->orWhereHas('services', fn ($sq) => $sq->whereRaw('LOWER(name) LIKE ?', ["%{$needle}%"]));
+                });
+            }
+            $combosOut = $comboQuery->limit(15)->get()
+                ->map(static fn (Combo $c): array => [
+                    'id' => (int) $c->id,
+                    'name' => (string) $c->name,
+                    'price_qar' => round((float) $c->price, 2),
+                    'sessions' => (int) ($c->quantity_included ?? 0),
+                    'validity_days' => $c->validity_days !== null ? (int) $c->validity_days : null,
+                    'services' => $c->services->pluck('name')->values()->all(),
+                ])
+                ->values()
+                ->all();
+        }
+
+        // 4. Active Services + Freebies (`service_freebie_packages`)
+        $freebiePackagesOut = [];
+        if (Schema::hasTable('service_freebie_packages')) {
+            $fbQuery = ServiceFreebiePackage::query()
+                ->active()
+                ->with(['anchorService:id,name,price', 'eligibleServices:id,name'])
+                ->orderBy('name');
+            if ($needle !== '') {
+                $fbQuery->where(function ($q) use ($needle) {
+                    $q->whereRaw('LOWER(name) LIKE ?', ["%{$needle}%"])
+                        ->orWhereHas('anchorService', fn ($aq) => $aq->whereRaw('LOWER(name) LIKE ?', ["%{$needle}%"]))
+                        ->orWhereHas('eligibleServices', fn ($eq) => $eq->whereRaw('LOWER(name) LIKE ?', ["%{$needle}%"]));
+                });
+            }
+            $freebiePackagesOut = $fbQuery->limit(15)->get()
+                ->map(static fn (ServiceFreebiePackage $fp): array => [
+                    'id' => (int) $fp->id,
+                    'name' => (string) $fp->name,
+                    'anchor_service' => (string) ($fp->anchorService?->name ?: 'Anchor Service'),
+                    'price_qar' => round((float) $fp->price, 2),
+                    'free_choices_count' => $fp->effective_choices_count,
+                    'validity_days' => $fp->effective_validity_days,
+                    'eligible_freebies' => $fp->eligibleServices->pluck('name')->values()->all(),
+                ])
+                ->values()
+                ->all();
+        }
+
+        $spoken = sprintf(
+            'Loaded %d active offers, %d matching services (of %d total), %d active combos, and %d Service + Freebie packages%s.',
+            count($offersOut),
+            count($matchedServices),
+            $servicesTotal,
+            count($combosOut),
+            count($freebiePackagesOut),
+            $needle !== '' ? " matching \"{$query}\"" : ''
+        );
+
+        return [
+            'ok' => true,
+            'as_of' => $now->format('D, j M Y · g:i A') . ' AST',
+            'query' => $needle !== '' ? $query : null,
+            'branch_filter' => $branchFilter,
+            'active_offers_count' => count($offersOut),
+            'active_offers' => array_slice($offersOut, 0, 15),
+            'catalog_totals' => [
+                'services_count' => $servicesTotal,
+                'categories_count' => $categoriesTotal,
+                'active_combos_count' => count($combosOut),
+                'active_freebie_packages_count' => count($freebiePackagesOut),
+            ],
+            'services' => $matchedServices,
+            'combos' => $combosOut,
+            'service_freebie_packages' => $freebiePackagesOut,
+            'spoken_summary' => $spoken,
+        ];
+    }
+
+    /**
+     * 11. TIER 2 — Client Lookup (with active `client_freebie_credits`) for Live Voice parity.
+     * Strictly non-payroll & non-PIN.
+     *
+     * @return array<string, mixed>
+     */
+    public function lookupClient(string $query, ?Carbon $nowQatar = null): array
+    {
+        $now = $this->resolveNow($nowQatar);
+        $clean = trim($query);
+        $base = app(LaleenCommandCenterService::class)->lookup_client_or_staff($clean);
+
+        $clients = (array) ($base['clients'] ?? []);
+        if (! empty($clients) && Schema::hasTable('client_freebie_credits')) {
+            $cIds = array_values(array_filter(array_map(static fn (array $c) => (int) ($c['id'] ?? 0), $clients)));
+            if (! empty($cIds)) {
+                $creditsByClient = ClientFreebieCredit::query()
+                    ->with('package:id,name')
+                    ->whereIn('customer_id', $cIds)
+                    ->where('status', ClientFreebieCredit::STATUS_AVAILABLE)
+                    ->where('expires_at', '>=', $now)
+                    ->orderBy('expires_at')
+                    ->get()
+                    ->groupBy('customer_id');
+
+                foreach ($clients as &$c) {
+                    $cid = (int) ($c['id'] ?? 0);
+                    $cCredits = $creditsByClient->get($cid, collect());
+                    $c['available_freebie_credits_count'] = $cCredits->count();
+                    $c['nearest_freebie_expiry'] = $cCredits->first()?->expires_at
+                        ? $cCredits->first()->expires_at->copy()->timezone(OpsAuditService::TIMEZONE)->format('d M Y')
+                        : null;
+                }
+                unset($c);
+            }
+        }
+
+        return [
+            'ok' => true,
+            'query' => $clean,
+            'clients_count' => count($clients),
+            'clients' => $clients,
+            'staff' => (array) ($base['staff'] ?? []),
+            'spoken_summary' => count($clients) > 0
+                ? 'Found ' . count($clients) . ' matching ' . Str::plural('client', count($clients)) . " for \"{$clean}\"."
+                : "No client profiles matched \"{$clean}\".",
+        ];
+    }
+
+    /**
+     * 12. TIER 2 — Expiring Client Freebie Credits (`client_freebie_credits`).
+     *
+     * @return array<string, mixed>
+     */
+    public function readExpiringFreebieCredits(int $withinDays = 7, ?Carbon $nowQatar = null): array
+    {
+        $now = $this->resolveNow($nowQatar);
+        $days = max(1, min(60, $withinDays));
+        $cutoff = $now->copy()->addDays($days)->endOfDay();
+
+        if (! Schema::hasTable('client_freebie_credits')) {
+            return [
+                'total_available_count' => 0,
+                'expiring_soon_count' => 0,
+                'within_days' => $days,
+                'expiring_credits' => [],
+            ];
+        }
+
+        $totalAvailable = ClientFreebieCredit::query()
+            ->where('status', ClientFreebieCredit::STATUS_AVAILABLE)
+            ->where('expires_at', '>=', $now)
+            ->count();
+
+        $expiring = ClientFreebieCredit::query()
+            ->with(['customer:id,name', 'package:id,name'])
+            ->where('status', ClientFreebieCredit::STATUS_AVAILABLE)
+            ->where('expires_at', '>=', $now)
+            ->where('expires_at', '<=', $cutoff)
+            ->orderBy('expires_at')
+            ->limit(12)
+            ->get();
+
+        return [
+            'total_available_count' => $totalAvailable,
+            'expiring_soon_count' => $expiring->count(),
+            'within_days' => $days,
+            'expiring_credits' => $expiring->map(static function (ClientFreebieCredit $cr) use ($now): array {
+                $exp = $cr->expires_at ? $cr->expires_at->copy()->timezone(OpsAuditService::TIMEZONE) : null;
+
+                return [
+                    'credit_id' => (int) $cr->id,
+                    'client_name' => (string) ($cr->customer?->name ?: 'Client'),
+                    'package_name' => (string) ($cr->package?->name ?: 'Freebie Package'),
+                    'expires_at' => $exp ? $exp->format('d M Y') : null,
+                    'days_remaining' => $exp ? max(0, (int) $now->copy()->startOfDay()->diffInDays($exp->copy()->startOfDay(), false)) : 0,
+                ];
+            })->values()->all(),
+        ];
+    }
+
+    /**
+     * 13. TIER 2 — Retention Radar, Unrecovered Cancellations & Expiring Freebie Credits (shared with Live Voice).
+     *
+     * @return array<string, mixed>
+     */
+    public function readRetentionAndCancellations(
+        int $cancellationDays = 14,
+        int $freebieWindowDays = 7,
+        ?Carbon $nowQatar = null
+    ): array {
+        $now = $this->resolveNow($nowQatar);
+        $cc = app(LaleenCommandCenterService::class);
+        $retention = $cc->read_retention_radar();
+        $unrecovered = $cc->read_unrecovered_cancellations($cancellationDays);
+        $freebies = $this->readExpiringFreebieCredits($freebieWindowDays, $now);
+
+        $spoken = sprintf(
+            'Retention & Recovery: %d Due for Refill, %d Packages Ending, %d Missing VIPs, %d unrecovered cancellations (%s QAR trapped over %dd), and %d freebie credits expiring within %d days.',
+            (int) ($retention['due_for_refill_count'] ?? 0),
+            (int) ($retention['package_renewal_count'] ?? 0),
+            (int) ($retention['bleeding_vips_count'] ?? 0),
+            (int) ($unrecovered['unrecovered_count'] ?? 0),
+            number_format((float) ($unrecovered['trapped_revenue_qar'] ?? 0), 0),
+            max(1, min(90, $cancellationDays)),
+            (int) ($freebies['expiring_soon_count'] ?? 0),
+            max(1, min(60, $freebieWindowDays))
+        );
+
+        return [
+            'ok' => true,
+            'as_of' => $now->format('D, j M Y · g:i A') . ' AST',
+            'retention_radar' => $retention,
+            'unrecovered_cancellations' => $unrecovered,
+            'expiring_freebie_credits' => $freebies,
+            'spoken_summary' => $spoken,
+        ];
+    }
+
+    /**
+     * 14. TIER 2 — Laleen Rituals Ecommerce (`laleenrituals.com` Qatar QAR & Pakistan PKR + Abandoned Checkouts).
+     *
+     * @return array<string, mixed>
+     */
+    public function readRitualsEcommerce(
+        string $region = 'all',
+        ?Carbon $nowQatar = null
+    ): array {
+        $now = $this->resolveNow($nowQatar);
+        $regFilter = strtolower(trim($region));
+        if ($regFilter === 'qatar') {
+            $regFilter = 'qa';
+        } elseif ($regFilter === 'pakistan') {
+            $regFilter = 'pk';
+        }
+        if (! in_array($regFilter, ['all', 'qa', 'pk'], true)) {
+            $regFilter = 'all';
+        }
+
+        $ecomBase = app(LaleenCommandCenterService::class)
+            ->read_full_crm_catalog_inventory_finance_and_ecommerce('ecommerce')['ecommerce'] ?? [];
+
+        // Low-stock Rituals products (Qatar & Pakistan)
+        $lowStockQatar = [];
+        $lowStockPakistan = [];
+        if (Schema::hasTable('ecommerce_products')) {
+            $allEcomProducts = EcommerceProduct::query()->orderBy('name')->get(['id', 'name', 'sku', 'stock_qatar', 'stock_pakistan']);
+            foreach ($allEcomProducts as $ep) {
+                if ((int) $ep->stock_qatar <= 5) {
+                    $lowStockQatar[] = ['name' => (string) $ep->name, 'sku' => (string) $ep->sku, 'stock_qatar' => (int) $ep->stock_qatar];
+                }
+                if ((int) $ep->stock_pakistan <= 5) {
+                    $lowStockPakistan[] = ['name' => (string) $ep->name, 'sku' => (string) $ep->sku, 'stock_pakistan' => (int) $ep->stock_pakistan];
+                }
+            }
+        }
+
+        // Abandoned Checkouts (`ecommerce_abandoned_checkouts`)
+        $abandonedSummary = [
+            'open_abandoned_count' => 0,
+            'outreach_sent_count' => 0,
+            'recovered_count' => 0,
+            'open_value_qar' => 0.0,
+            'open_value_pkr' => 0.0,
+            'recent_open' => [],
+        ];
+
+        if (Schema::hasTable('ecommerce_abandoned_checkouts')) {
+            $acQuery = EcommerceAbandonedCheckout::query()->orderByDesc('abandoned_at')->orderByDesc('id');
+            if ($regFilter !== 'all') {
+                $acQuery->whereRaw('LOWER(COALESCE(region, ?)) = ?', ['qa', $regFilter]);
+            }
+            $allAc = $acQuery->limit(100)->get();
+
+            $openList = [];
+            foreach ($allAc as $ac) {
+                $st = strtolower(trim((string) ($ac->status ?: 'abandoned')));
+                if ($st === 'recovered') {
+                    $abandonedSummary['recovered_count']++;
+                    continue;
+                }
+                if ($st === 'expired') {
+                    continue;
+                }
+                if ($st === 'outreach_sent') {
+                    $abandonedSummary['outreach_sent_count']++;
+                } else {
+                    $abandonedSummary['open_abandoned_count']++;
+                }
+
+                $acCurr = strtoupper(trim((string) ($ac->currency ?: (strtolower((string) $ac->region) === 'pk' ? 'PKR' : 'QAR'))));
+                $subtotal = round(max(0.0, (float) ($ac->subtotal_price ?? 0)), 2);
+                if ($acCurr === 'PKR') {
+                    $abandonedSummary['open_value_pkr'] = round($abandonedSummary['open_value_pkr'] + $subtotal, 2);
+                } else {
+                    $abandonedSummary['open_value_qar'] = round($abandonedSummary['open_value_qar'] + $subtotal, 2);
+                }
+
+                if (count($openList) < 8) {
+                    $openList[] = [
+                        'id' => (int) $ac->id,
+                        'customer_name' => (string) ($ac->customer_name ?: 'Shopper'),
+                        'region' => (string) ($ac->region ?: 'qa'),
+                        'currency' => $acCurr,
+                        'subtotal' => $subtotal,
+                        'status' => $st,
+                        'abandoned_at' => $ac->abandoned_at ? $ac->abandoned_at->copy()->timezone(OpsAuditService::TIMEZONE)->format('d M, g:i A') . ' AST' : null,
+                    ];
+                }
+            }
+            $abandonedSummary['recent_open'] = $openList;
+        }
+
+        $qa = (array) ($ecomBase['qatar_qar'] ?? []);
+        $pk = (array) ($ecomBase['pakistan_pkr'] ?? []);
+        $openAbandonedTotal = $abandonedSummary['open_abandoned_count'] + $abandonedSummary['outreach_sent_count'];
+
+        $spoken = sprintf(
+            'Laleen Rituals Ecommerce: Qatar has %d orders (%s QAR revenue, %s QAR net profit); Pakistan has %d orders (%s PKR revenue, %s PKR net profit). %d open abandoned checkouts (%s QAR / %s PKR).',
+            (int) ($qa['orders_count'] ?? 0),
+            number_format((float) ($qa['revenue_qar'] ?? 0), 0),
+            number_format((float) ($qa['net_profit_qar'] ?? 0), 0),
+            (int) ($pk['orders_count'] ?? 0),
+            number_format((float) ($pk['revenue_pkr'] ?? 0), 0),
+            number_format((float) ($pk['net_profit_pkr'] ?? 0), 0),
+            $openAbandonedTotal,
+            number_format($abandonedSummary['open_value_qar'], 0),
+            number_format($abandonedSummary['open_value_pkr'], 0)
+        );
+
+        return [
+            'ok' => true,
+            'as_of' => $now->format('D, j M Y · g:i A') . ' AST',
+            'region_filter' => $regFilter,
+            'qatar_qar' => $qa,
+            'pakistan_pkr' => $pk,
+            'low_stock' => [
+                'qatar_count' => count($lowStockQatar),
+                'pakistan_count' => count($lowStockPakistan),
+                'qatar_items' => array_slice($lowStockQatar, 0, 10),
+                'pakistan_items' => array_slice($lowStockPakistan, 0, 10),
+            ],
+            'abandoned_checkouts' => $abandonedSummary,
+            'spoken_summary' => $spoken,
+        ];
+    }
+
+    /**
+     * 15. TIER 2 — Upcoming 7-Day Content Calendar Schedule & Missing Covers (Dual-Brand).
+     *
+     * @return array<string, mixed>
+     */
+    public function readContentSchedule(
+        int $days = 7,
+        string $brand = 'all',
+        ?Carbon $nowQatar = null
+    ): array {
+        $now = $this->resolveNow($nowQatar);
+        $horizonDays = max(1, min(30, $days));
+
+        $rawBrand = strtolower(trim($brand));
+        $targetBrands = match (true) {
+            str_contains($rawBrand, 'ritual') => [ContentCalendarBrand::RITUALS],
+            str_contains($rawBrand, 'salon') || str_contains($rawBrand, 'beauty') => [ContentCalendarBrand::SALON],
+            default => ContentCalendarBrand::keys(),
+        };
+
+        $opsAudit = app(OpsAuditService::class);
+        $brandsOut = [];
+        $totalUpcomingReels = 0;
+        $totalMissingCovers = 0;
+
+        foreach ($targetBrands as $brandKey) {
+            $tz = ContentCalendarBrand::timezone($brandKey);
+            $brandToday = $now->copy()->timezone($tz)->startOfDay();
+            $todayStr = $brandToday->toDateString();
+            $endStr = $brandToday->copy()->addDays($horizonDays - 1)->toDateString();
+
+            $exec = $opsAudit->auditBrandContentExecution($brandKey, $now);
+
+            $upcomingReels = [];
+            $missingCoverReels = [];
+            if (Schema::hasTable('monthly_reel_items')) {
+                $hasCoverCol = Schema::hasColumn('monthly_reel_items', 'cover_ready');
+                $reelRows = MonthlyReelItem::query()
+                    ->where('brand', $brandKey)
+                    ->whereDate('scheduled_date', '>=', $todayStr)
+                    ->whereDate('scheduled_date', '<=', $endStr)
+                    ->orderBy('scheduled_date')
+                    ->orderBy('id')
+                    ->get();
+
+                foreach ($reelRows as $r) {
+                    $coverReady = $hasCoverCol ? (bool) ($r->cover_ready ?? false) : false;
+                    $upcomingReels[] = [
+                        'id' => (int) $r->id,
+                        'scheduled_date' => $r->dateString(),
+                        'topic' => (string) ($r->service_or_topic ?: 'Reel'),
+                        'pillar' => (string) ($r->pillar ?? ''),
+                        'status' => (string) ($r->status ?: MonthlyReelItem::STATUS_PENDING),
+                        'cover_ready' => $coverReady,
+                    ];
+                }
+
+                if ($hasCoverCol) {
+                    $missingCoverRows = MonthlyReelItem::query()
+                        ->where('brand', $brandKey)
+                        ->where('cover_ready', false)
+                        ->whereDate('scheduled_date', '<=', $endStr)
+                        ->orderBy('scheduled_date')
+                        ->limit(15)
+                        ->get();
+
+                    foreach ($missingCoverRows as $mr) {
+                        $missingCoverReels[] = [
+                            'id' => (int) $mr->id,
+                            'scheduled_date' => $mr->dateString(),
+                            'topic' => (string) ($mr->service_or_topic ?: 'Reel'),
+                            'status' => (string) ($mr->status ?: MonthlyReelItem::STATUS_PENDING),
+                        ];
+                    }
+                }
+            }
+
+            $upcomingStories = [];
+            if (Schema::hasTable('monthly_story_days') && Schema::hasTable('monthly_story_slots')) {
+                $storyDays = MonthlyStoryDay::query()
+                    ->with('slots')
+                    ->where('brand', $brandKey)
+                    ->whereDate('scheduled_date', '>=', $todayStr)
+                    ->whereDate('scheduled_date', '<=', $endStr)
+                    ->orderBy('scheduled_date')
+                    ->get();
+
+                foreach ($storyDays as $sd) {
+                    $slots = $sd->slots;
+                    $pub = $slots->where('status', MonthlyStorySlot::STATUS_PUBLISHED)->count();
+                    $upcomingStories[] = [
+                        'scheduled_date' => $sd->scheduled_date ? Carbon::parse($sd->scheduled_date)->toDateString() : null,
+                        'theme' => (string) ($sd->theme ?: 'Daily Stories'),
+                        'total_slots' => $slots->count(),
+                        'published_count' => $pub,
+                        'remaining_count' => max(0, $slots->count() - $pub),
+                    ];
+                }
+            }
+
+            $totalUpcomingReels += count($upcomingReels);
+            $totalMissingCovers += count($missingCoverReels);
+
+            $brandsOut[$brandKey] = [
+                'brand' => $brandKey,
+                'brand_label' => ContentCalendarBrand::label($brandKey),
+                'timezone' => $tz,
+                'window' => ['from' => $todayStr, 'to' => $endStr],
+                'execution_to_date' => [
+                    'execution_pct' => $exec['execution_pct'] ?? null,
+                    'status_label' => $exec['status_label'] ?? 'Scheduled',
+                    'overdue_reels_count' => (int) ($exec['overdue_reels_count'] ?? 0),
+                    'overdue_stories_count' => (int) ($exec['overdue_stories_count'] ?? 0),
+                ],
+                'upcoming_reels_count' => count($upcomingReels),
+                'upcoming_reels' => array_slice($upcomingReels, 0, 15),
+                'missing_covers_count' => count($missingCoverReels),
+                'missing_cover_reels' => $missingCoverReels,
+                'upcoming_story_days' => array_slice($upcomingStories, 0, 10),
+            ];
+        }
+
+        $spoken = sprintf(
+            'Upcoming %d-day Content Schedule: %d scheduled reels across %s, with %d reels still missing covers (red toggle).',
+            $horizonDays,
+            $totalUpcomingReels,
+            count($targetBrands) === 1 ? ContentCalendarBrand::label($targetBrands[0]) : 'Salon & Rituals',
+            $totalMissingCovers
+        );
+
+        return [
+            'ok' => true,
+            'as_of' => $now->format('D, j M Y · g:i A') . ' AST',
+            'days' => $horizonDays,
+            'brands' => $brandsOut,
+            'spoken_summary' => $spoken,
+        ];
+    }
+
+    /**
+     * 16. TIER 2 — Individual Lead Queue Drill-Down (`overdue`, `due_today`, `unassigned_today`, `unscheduled`, `recent_meta_ads`).
+     *
+     * Matches `/leads` 1:1 and lets Live Voice inspect individual leads by agent plus MTD lost reasons.
+     *
+     * @return array<string, mixed>
+     */
+    public function readLeadQueueDetails(
+        string $bucket = 'overdue',
+        ?string $agentName = null,
+        int $limit = 15,
+        ?Carbon $nowQatar = null
+    ): array {
+        $now = $this->resolveNow($nowQatar);
+        $todayStart = $now->copy()->startOfDay();
+        $todayStr = $todayStart->toDateString();
+        $monthStart = $now->copy()->startOfMonth()->startOfDay();
+        $maxItems = max(1, min(25, $limit));
+
+        $normBucket = strtolower(trim($bucket));
+        if (! in_array($normBucket, ['overdue', 'due_today', 'unassigned_today', 'unscheduled', 'recent_meta_ads', 'lost', 'disqualified', 'all'], true)) {
+            $normBucket = 'overdue';
+        }
+
+        $agentNeedle = strtolower(trim((string) ($agentName ?? '')));
+        $queue = app(EaAutonomousFollowUpService::class)->inspectChatTeamLeadQueue($now);
+
+        $items = [];
+        $unscheduledCancelNoshowCount = 0;
+        $lostReasonsMtd = [];
+
+        if (Schema::hasTable('leads')) {
+            $unscheduledQuery = Lead::query()
+                ->with(['agent:id,name', 'customer:id,name'])
+                ->whereHasCategory(['no_show', 'cancel'])
+                ->whereNull('next_followup_date')
+                ->open();
+            $unscheduledCancelNoshowCount = (clone $unscheduledQuery)->count();
+
+            $lostRows = Lead::query()
+                ->where('needful_done', 'no')
+                ->whereNotNull('lost_reason')
+                ->where('lost_reason', '!=', '')
+                ->where('updated_at', '>=', $monthStart)
+                ->pluck('lost_reason');
+            foreach ($lostRows as $reason) {
+                $rKey = trim((string) $reason);
+                if ($rKey !== '') {
+                    $lostReasonsMtd[$rKey] = ($lostReasonsMtd[$rKey] ?? 0) + 1;
+                }
+            }
+            arsort($lostReasonsMtd);
+
+            $formatLead = static function (Lead $l, string $tag): array {
+                $services = is_array($l->service_interest)
+                    ? implode(', ', array_filter($l->service_interest))
+                    : trim((string) ($l->service_interest ?? ''));
+
+                return [
+                    'id' => (int) $l->id,
+                    'bucket' => $tag,
+                    'client_name' => trim((string) ($l->customer?->name ?: 'Client')),
+                    'agent' => trim((string) ($l->agent?->name ?: 'Unassigned')),
+                    'branch' => (string) ($l->branch ?: 'unspecified'),
+                    'source' => (string) ($l->source ?: 'WhatsApp'),
+                    'category' => (string) ($l->category ?: 'inquiry'),
+                    'service_interest' => $services !== '' ? Str::limit($services, 70) : 'Salon inquiry',
+                    'status' => (string) ($l->needful_done ?: 'pending'),
+                    'next_followup_date' => $l->next_followup_date ? Carbon::parse($l->next_followup_date)->toDateString() : null,
+                    'remarks' => $l->customer_remarks ? Str::limit(trim((string) $l->customer_remarks), 120) : null,
+                ];
+            };
+
+            $matchesAgent = static function (?string $name) use ($agentNeedle): bool {
+                if ($agentNeedle === '') {
+                    return true;
+                }
+                $resolved = strtolower(trim((string) ($name ?: 'unassigned')));
+
+                return str_contains($resolved, $agentNeedle);
+            };
+
+            if (in_array($normBucket, ['overdue', 'all'], true)) {
+                $ovRows = Lead::query()
+                    ->with(['agent:id,name', 'customer:id,name'])
+                    ->overdue($todayStart)
+                    ->orderBy('next_followup_date')
+                    ->orderBy('id')
+                    ->limit(50)
+                    ->get();
+                foreach ($ovRows as $l) {
+                    if ($matchesAgent($l->agent?->name) && count($items) < $maxItems) {
+                        $items[] = $formatLead($l, 'overdue');
+                    }
+                }
+            }
+
+            if (in_array($normBucket, ['due_today', 'unassigned_today', 'all'], true)) {
+                $dtQuery = Lead::query()
+                    ->with(['agent:id,name', 'customer:id,name'])
+                    ->whereNotNull('next_followup_date')
+                    ->whereDate('next_followup_date', $todayStr)
+                    ->open()
+                    ->orderByRaw('CASE WHEN assigned_agent_id IS NULL THEN 0 ELSE 1 END ASC')
+                    ->orderBy('id');
+                if ($normBucket === 'unassigned_today') {
+                    $dtQuery->whereNull('assigned_agent_id');
+                }
+                foreach ($dtQuery->limit(50)->get() as $l) {
+                    if ($matchesAgent($l->agent?->name) && count($items) < $maxItems) {
+                        $items[] = $formatLead($l, $l->assigned_agent_id === null ? 'unassigned_today' : 'due_today');
+                    }
+                }
+            }
+
+            if ($normBucket === 'unscheduled') {
+                foreach ($unscheduledQuery->orderByDesc('created_at')->limit(50)->get() as $l) {
+                    if ($matchesAgent($l->agent?->name) && count($items) < $maxItems) {
+                        $items[] = $formatLead($l, 'unscheduled');
+                    }
+                }
+            }
+
+            if ($normBucket === 'lost') {
+                $lostDetailRows = Lead::query()
+                    ->with(['agent:id,name', 'customer:id,name'])
+                    ->where(function ($q) {
+                        $q->where('needful_done', 'no')
+                            ->orWhere(function ($sub) {
+                                $sub->whereNotNull('lost_reason')->where('lost_reason', '!=', '');
+                            });
+                    })
+                    ->where('updated_at', '>=', $now->copy()->subDays(30)->startOfDay())
+                    ->orderByDesc('updated_at')
+                    ->limit(50)
+                    ->get();
+                foreach ($lostDetailRows as $l) {
+                    if ($matchesAgent($l->agent?->name) && count($items) < $maxItems) {
+                        $row = $formatLead($l, 'lost');
+                        $row['lost_reason'] = trim((string) ($l->lost_reason ?: 'Unspecified'));
+                        $items[] = $row;
+                    }
+                }
+            }
+
+            if ($normBucket === 'disqualified') {
+                $disqDetailRows = Lead::query()
+                    ->with(['agent:id,name', 'customer:id,name'])
+                    ->where(function ($q) {
+                        $q->where('inbound_qualification_status', Lead::INBOUND_QUAL_DISQUALIFIED)
+                            ->orWhere(function ($sub) {
+                                $sub->whereNotNull('disqualification_reason')->where('disqualification_reason', '!=', '');
+                            });
+                    })
+                    ->where('updated_at', '>=', $now->copy()->subDays(30)->startOfDay())
+                    ->orderByDesc('updated_at')
+                    ->limit(50)
+                    ->get();
+                foreach ($disqDetailRows as $l) {
+                    if ($matchesAgent($l->agent?->name) && count($items) < $maxItems) {
+                        $row = $formatLead($l, 'disqualified');
+                        $row['disqualification_reason'] = trim((string) ($l->disqualification_reason ?: 'Unspecified'));
+                        $items[] = $row;
+                    }
+                }
+            }
+        }
+
+        if ($normBucket === 'recent_meta_ads' && Schema::hasTable('ad_lead_entries')) {
+            $metaCutoff = $now->copy()->subHours(EaAutonomousFollowUpService::META_ADS_RECENT_WINDOW_HOURS);
+            $metaCutoffDateStr = $metaCutoff->toDateString();
+
+            $metaRows = AdLeadEntry::query()
+                ->with(['assignedAgent:id,name', 'lead:id,needful_done'])
+                ->where(function ($q) {
+                    $q->whereNull('branch')->orWhereNotIn('branch', array_keys(AdLeadEntry::BRANCHES));
+                })
+                ->where(function ($q) {
+                    $q->whereNull('status')->orWhereIn('status', ['pending', 'follow_up', 'will_let_you_know']);
+                })
+                ->where(function ($q) use ($metaCutoff, $metaCutoffDateStr) {
+                    $q->where('created_at', '>=', $metaCutoff)
+                        ->orWhere(function ($sub) use ($metaCutoffDateStr) {
+                            $sub->whereNull('created_at')->whereNotNull('date')->whereDate('date', '>=', $metaCutoffDateStr);
+                        });
+                })
+                ->orderByDesc('created_at')
+                ->limit(40)
+                ->get()
+                ->filter(fn (AdLeadEntry $e) => ! in_array($e->effectiveStatusKey(), ['booked', 'lost', 'contacted'], true));
+
+            foreach ($metaRows as $entry) {
+                $agName = trim((string) ($entry->assignedAgent?->name ?: 'Unassigned'));
+                if ($agentNeedle !== '' && ! str_contains(strtolower($agName), $agentNeedle)) {
+                    continue;
+                }
+                if (count($items) >= $maxItems) {
+                    break;
+                }
+                $items[] = [
+                    'id' => (int) $entry->id,
+                    'bucket' => 'recent_meta_ads',
+                    'client_name' => trim((string) ($entry->customer_name ?: 'Ad Lead')),
+                    'agent' => $agName,
+                    'branch' => 'unbooked',
+                    'source' => 'Meta Ads',
+                    'category' => (string) ($entry->category ?: 'Ad Campaign'),
+                    'service_interest' => (string) ($entry->category ?: 'Ad Campaign'),
+                    'status' => (string) ($entry->effectiveStatusKey() ?: 'pending'),
+                    'next_followup_date' => $entry->follow_up_date ? $entry->follow_up_date->toDateString() : null,
+                    'remarks' => $entry->remarks ? Str::limit(trim((string) $entry->remarks), 120) : null,
+                ];
+            }
+        }
+
+        $lostAndDisqInsights = $this->summarizeLostAndDisqualifiedLeads($now);
+
+        $crmOverdue = (int) ($queue['crm_overdue'] ?? 0);
+        $crmDueToday = (int) ($queue['crm_due_today'] ?? 0);
+        $unassignedToday = (int) ($queue['unassigned_today'] ?? 0);
+        $recentMetaAds = (int) ($queue['recent_meta_ads_uncontacted'] ?? 0);
+
+        $lost7dCount = (int) ($lostAndDisqInsights['7d']['lost_count'] ?? 0);
+        $topLost7d = $lostAndDisqInsights['7d']['top_lost_reason'] ?? null;
+        $lostNote = $lost7dCount > 0
+            ? sprintf(' Last 7d: %d lost leads%s.', $lost7dCount, $topLost7d ? " (top reason: {$topLost7d})" : '')
+            : '';
+
+        $spoken = $crmOverdue > 0
+            ? sprintf(
+                'Lead Queue (%s): showing %d leads. Live totals: %d overdue CRM leads, %d due today (%d unassigned), %d unscheduled cancel/no-show, plus %d uncontacted Meta Ads leads (last 48h).%s',
+                $normBucket,
+                count($items),
+                $crmOverdue,
+                $crmDueToday,
+                $unassignedToday,
+                $unscheduledCancelNoshowCount,
+                $recentMetaAds,
+                $lostNote
+            )
+            : sprintf(
+                'Lead Queue (%s): showing %d leads. Live totals: %d due today (%d unassigned), %d unscheduled cancel/no-show, plus %d uncontacted Meta Ads leads (last 48h).%s',
+                $normBucket,
+                count($items),
+                $crmDueToday,
+                $unassignedToday,
+                $unscheduledCancelNoshowCount,
+                $recentMetaAds,
+                $lostNote
+            );
+
+        return [
+            'ok' => true,
+            'as_of' => $now->format('D, j M Y · g:i A') . ' AST',
+            'filters' => [
+                'bucket' => $normBucket,
+                'agent_name' => $agentNeedle !== '' ? $agentName : null,
+            ],
+            'queue_counts' => [
+                'crm_overdue' => $crmOverdue,
+                'crm_due_today' => $crmDueToday,
+                'unassigned_today' => $unassignedToday,
+                'crm_unassigned' => (int) ($queue['crm_unassigned'] ?? 0),
+                'recent_meta_ads_uncontacted' => $recentMetaAds,
+                'unscheduled_cancel_noshow' => $unscheduledCancelNoshowCount,
+                'breakdown_text' => (string) ($queue['breakdown_text'] ?? ''),
+            ],
+            'matched_count' => count($items),
+            'leads' => $items,
+            'lost_reasons_mtd' => array_slice($lostReasonsMtd, 0, 6, true),
+            'lost_and_disqualification_insights' => $lostAndDisqInsights,
+            'spoken_summary' => $spoken,
+        ];
+    }
+
+    /**
+     * 17. TIER 3 — Expiring Documents & Licenses (`staff_documents` & `legal_documents`).
+     *
+     * Queries QIDs, passports, visas, health cards, CRs, commercial permits, and trade licenses
+     * already expired or expiring within the next 30 / 60 days, grouped by branch/staff and document type.
+     * Strictly read-only and never exposes salaries, PINs, or raw storage paths.
+     *
+     * @return array<string, mixed>
+     */
+    public function readExpiringDocuments(
+        int $horizonDays = 60,
+        string $scope = 'all',
+        ?Carbon $nowQatar = null
+    ): array {
+        $now = $this->resolveNow($nowQatar);
+        $today = $now->copy()->startOfDay();
+        $todayStr = $today->toDateString();
+        $horizon = max(7, min(180, $horizonDays));
+        $cutoffDateStr = $today->copy()->addDays($horizon)->toDateString();
+
+        $rawScope = strtolower(trim($scope));
+        $scopeFilter = match (true) {
+            str_contains($rawScope, 'wakrah') => 'al_wakrah',
+            str_contains($rawScope, 'airport') => 'old_airport',
+            in_array($rawScope, ['company', 'legal'], true) => 'company',
+            $rawScope === 'staff' => 'staff',
+            default => 'all',
+        };
+
+        $staffFlagged = [];
+        $legalFlagged = [];
+        $byBranch = [];
+        $byDocType = [];
+
+        $totals = [
+            'expired_count' => 0,
+            'expiring_30d_count' => 0,
+            'expiring_31_60d_count' => 0,
+            'expiring_beyond_60d_count' => 0,
+            'total_flagged_count' => 0,
+            'staff_flagged_count' => 0,
+            'legal_flagged_count' => 0,
+        ];
+
+        $registerGrouping = static function (
+            array &$byBranch,
+            array &$byDocType,
+            string $branchKey,
+            string $branchLabel,
+            string $docTypeLabel,
+            string $bucket
+        ): void {
+            if (! isset($byBranch[$branchKey])) {
+                $byBranch[$branchKey] = [
+                    'scope' => $branchKey,
+                    'label' => $branchLabel,
+                    'expired' => 0,
+                    'expiring_30d' => 0,
+                    'expiring_31_60d' => 0,
+                    'total_flagged' => 0,
+                ];
+            }
+            $byBranch[$branchKey]['total_flagged']++;
+            if (isset($byBranch[$branchKey][$bucket])) {
+                $byBranch[$branchKey][$bucket]++;
+            }
+
+            if (! isset($byDocType[$docTypeLabel])) {
+                $byDocType[$docTypeLabel] = [
+                    'document_type' => $docTypeLabel,
+                    'expired' => 0,
+                    'expiring_30d' => 0,
+                    'expiring_31_60d' => 0,
+                    'total_flagged' => 0,
+                ];
+            }
+            $byDocType[$docTypeLabel]['total_flagged']++;
+            if (isset($byDocType[$docTypeLabel][$bucket])) {
+                $byDocType[$docTypeLabel][$bucket]++;
+            }
+        };
+
+        // 1. Staff Documents (`staff_documents`: QIDs, passports, visas, health cards, agreements)
+        if ($scopeFilter !== 'company' && Schema::hasTable('staff_documents')) {
+            $docs = StaffDocument::query()
+                ->with('staff:id,name,branch,is_remote,end_date')
+                ->whereNotNull('expiry_date')
+                ->whereDate('expiry_date', '<=', $cutoffDateStr)
+                ->orderBy('expiry_date')
+                ->orderBy('id')
+                ->get();
+
+            foreach ($docs as $doc) {
+                $staff = $doc->staff;
+                if (! $staff) {
+                    continue;
+                }
+                if (EaRosterAndKpiTelemetryService::isLegacyRetiredName((string) $staff->name)) {
+                    continue;
+                }
+                if ($staff->end_date && Carbon::parse($staff->end_date, OpsAuditService::TIMEZONE)->lt($today)) {
+                    continue;
+                }
+
+                $rawBranch = strtolower(trim((string) ($staff->branch ?? '')));
+                $bKey = match (true) {
+                    $staff->isRemote() => 'remote',
+                    str_contains($rawBranch, 'wakrah') => 'al_wakrah',
+                    str_contains($rawBranch, 'airport') => 'old_airport',
+                    $rawBranch === 'both' => 'both_branches',
+                    default => 'old_airport',
+                };
+                $bLabel = match ($bKey) {
+                    'al_wakrah' => 'Al Wakrah Branch',
+                    'old_airport' => 'Old Airport Branch',
+                    'both_branches' => 'Both Branches',
+                    default => 'Remote Team',
+                };
+
+                if (in_array($scopeFilter, ['old_airport', 'al_wakrah'], true) && $bKey !== $scopeFilter && $bKey !== 'both_branches') {
+                    continue;
+                }
+
+                $status = $doc->expiryStatus($today);
+                $days = (int) ($status['days_remaining'] ?? 0);
+                if ($days > $horizon) {
+                    continue;
+                }
+
+                $bucket = match (true) {
+                    $days < 0 => 'expired',
+                    $days <= 30 => 'expiring_30d',
+                    $days <= 60 => 'expiring_31_60d',
+                    default => 'expiring_beyond_60d',
+                };
+
+                $typeLabel = $doc->categoryLabel();
+
+                $staffFlagged[] = [
+                    'source' => 'staff_document',
+                    'id' => (int) $doc->id,
+                    'staff_id' => (int) $staff->id,
+                    'staff_name' => (string) $staff->name,
+                    'branch' => $bKey,
+                    'branch_label' => $bLabel,
+                    'category' => (string) ($doc->category ?: 'other'),
+                    'document_type' => $typeLabel,
+                    'title' => (string) ($doc->title ?: $typeLabel),
+                    'expiry_date' => $doc->expiry_date ? $doc->expiry_date->toDateString() : null,
+                    'days_remaining' => $days,
+                    'bucket' => $bucket,
+                    'status_label' => $days < 0 ? ('Expired ' . abs($days) . 'd ago') : ("Expires in {$days}d"),
+                    'verification_status' => (string) ($doc->verification_status ?: StaffDocument::STATUS_VERIFIED),
+                ];
+
+                $totals['total_flagged_count']++;
+                $totals['staff_flagged_count']++;
+                $totals[$bucket . '_count']++;
+                $registerGrouping($byBranch, $byDocType, $bKey, $bLabel, $typeLabel, $bucket);
+            }
+        }
+
+        // 2. Legal Documents (`legal_documents`: CRs, Trade Licenses, Civil Defense, Permits, Leases)
+        if ($scopeFilter !== 'staff' && Schema::hasTable('legal_documents')) {
+            $legalDocs = LegalDocument::query()
+                ->whereNotNull('expiry_date')
+                ->whereDate('expiry_date', '<=', $cutoffDateStr)
+                ->orderBy('expiry_date')
+                ->orderBy('id')
+                ->get();
+
+            foreach ($legalDocs as $ld) {
+                $lScope = strtolower(trim((string) ($ld->scope ?: 'company')));
+                if ($lScope === 'wakrah') {
+                    $lScope = 'al_wakrah';
+                }
+                if (in_array($scopeFilter, ['old_airport', 'al_wakrah', 'company'], true) && $lScope !== $scopeFilter) {
+                    continue;
+                }
+
+                $status = $ld->expiryStatus($today);
+                $days = (int) ($status['days_remaining'] ?? 0);
+                if ($days > $horizon) {
+                    continue;
+                }
+
+                $bucket = match (true) {
+                    $days < 0 => 'expired',
+                    $days <= 30 => 'expiring_30d',
+                    $days <= 60 => 'expiring_31_60d',
+                    default => 'expiring_beyond_60d',
+                };
+
+                $typeLabel = $ld->categoryLabel();
+                $scopeLabel = $ld->scopeLabel();
+
+                $legalFlagged[] = [
+                    'source' => 'legal_document',
+                    'id' => (int) $ld->id,
+                    'scope' => $lScope,
+                    'scope_label' => $scopeLabel,
+                    'category' => (string) ($ld->category ?: 'other'),
+                    'document_type' => $typeLabel,
+                    'title' => (string) ($ld->title ?: $typeLabel),
+                    'expiry_date' => $ld->expiry_date ? $ld->expiry_date->toDateString() : null,
+                    'days_remaining' => $days,
+                    'bucket' => $bucket,
+                    'status_label' => $days < 0 ? ('Expired ' . abs($days) . 'd ago') : ("Expires in {$days}d"),
+                    'notes' => $ld->notes ? Str::limit(trim((string) $ld->notes), 120) : null,
+                ];
+
+                $totals['total_flagged_count']++;
+                $totals['legal_flagged_count']++;
+                $totals[$bucket . '_count']++;
+                $registerGrouping($byBranch, $byDocType, $lScope, $scopeLabel, $typeLabel, $bucket);
+            }
+        }
+
+        usort($byDocType, static fn (array $a, array $b): int => ($b['total_flagged'] <=> $a['total_flagged']) ?: strcmp($a['document_type'], $b['document_type']));
+
+        $spoken = $totals['total_flagged_count'] === 0
+            ? "Compliance documents ({$horizon}d horizon): 0 expired or expiring staff documents or business licenses."
+            : sprintf(
+                'Compliance documents (%dd horizon): %d flagged (%d expired, %d expiring within 30d, %d expiring in 31–60d) — %d staff docs and %d legal/branch licenses.',
+                $horizon,
+                $totals['total_flagged_count'],
+                $totals['expired_count'],
+                $totals['expiring_30d_count'],
+                $totals['expiring_31_60d_count'],
+                $totals['staff_flagged_count'],
+                $totals['legal_flagged_count']
+            );
+
+        return [
+            'ok' => true,
+            'as_of' => $now->format('D, j M Y · g:i A') . ' AST',
+            'today' => $todayStr,
+            'horizon_days' => $horizon,
+            'scope_filter' => $scopeFilter,
+            'totals' => $totals,
+            'by_branch' => array_values($byBranch),
+            'by_document_type' => array_values($byDocType),
+            'staff_documents' => array_slice($staffFlagged, 0, 25),
+            'legal_documents' => array_slice($legalFlagged, 0, 25),
+            'spoken_summary' => $spoken,
+        ];
+    }
+
+    /**
+     * 18. TIER 3 — Historical Monthly KPIs (with MoM Comparison) & Detailed QA Fail Reasons.
+     *
+     * Supports querying any past month (`YYYY-MM` or `'last_month'`) and surfaces exact
+     * failure reasons/notes from `kpi_chat_evaluations` (Areeba & Zoya) and
+     * `social_media_dm_spot_checks` (Minal) so Laleen EA explains WHY scores moved.
+     *
+     * @return array<string, mixed>
+     */
+    public function readHistoricalKpisAndQa(
+        ?string $staffName = null,
+        ?string $month = null,
+        bool $comparePreviousMonth = true,
+        ?Carbon $nowQatar = null
+    ): array {
+        $now = $this->resolveNow($nowQatar);
+        $rosterSvc = app(EaRosterAndKpiTelemetryService::class);
+        $resolved = $rosterSvc->resolveTargetMonth($month, $now);
+        $targetMonth = $resolved['month'];
+        $monthStart = $resolved['month_start'];
+        $monthEnd = $resolved['month_end'];
+        $isCurrentMonth = $resolved['is_current_month'];
+        $prevMonth = $monthStart->copy()->subMonth()->format('Y-m');
+
+        $currentData = $rosterSvc->buildStaffKpiResponse($staffName, $now, $targetMonth);
+        $previousData = $comparePreviousMonth
+            ? $rosterSvc->buildStaffKpiResponse($staffName, $now, $prevMonth)
+            : null;
+
+        $extractNumericScore = static function (array $kpi): ?float {
+            foreach (['overall_score_pct', 'overall_score', 'score_pct', 'mtd_attainment_pct'] as $k) {
+                if (isset($kpi[$k]) && is_numeric($kpi[$k])) {
+                    return round((float) $kpi[$k], 1);
+                }
+            }
+
+            return null;
+        };
+
+        $prevScoreByName = [];
+        if ($previousData !== null) {
+            foreach ((array) ($previousData['staff_kpis'] ?? []) as $pRow) {
+                $pName = strtolower(trim((string) ($pRow['name'] ?? '')));
+                if ($pName !== '') {
+                    $prevScoreByName[$pName] = $extractNumericScore((array) ($pRow['kpi'] ?? []));
+                }
+            }
+        }
+
+        $momComparison = [];
+        foreach ((array) ($currentData['staff_kpis'] ?? []) as $cRow) {
+            $name = trim((string) ($cRow['name'] ?? ''));
+            $currScore = $extractNumericScore((array) ($cRow['kpi'] ?? []));
+            $prevScore = $prevScoreByName[strtolower($name)] ?? null;
+            $delta = ($currScore !== null && $prevScore !== null) ? round($currScore - $prevScore, 1) : null;
+            $momComparison[] = [
+                'name' => $name,
+                'role' => (string) ($cRow['role'] ?? ''),
+                'branch' => (string) ($cRow['branch'] ?? ''),
+                'target_month' => $targetMonth,
+                'target_month_score' => $currScore,
+                'previous_month' => $prevMonth,
+                'previous_month_score' => $prevScore,
+                'delta_pct' => $delta,
+                'trend' => $delta === null ? 'n/a' : ($delta > 0.5 ? 'up' : ($delta < -0.5 ? 'down' : 'flat')),
+            ];
+        }
+
+        $needle = strtolower(trim((string) ($staffName ?? '')));
+
+        // 1. Chat QA Evaluation Fail Reasons & Notes (`kpi_chat_evaluations`)
+        $chatQaEvaluations = [];
+        $failedQuestionCounts = [];
+        $chatPctSum = 0.0;
+        $chatPctCount = 0;
+
+        if (Schema::hasTable('kpi_chat_evaluations')) {
+            $qaRows = KpiChatEvaluation::query()
+                ->with(['agent:id,name', 'agents:id,name'])
+                ->whereDate('evaluation_date', '>=', $monthStart->toDateString())
+                ->whereDate('evaluation_date', '<=', $monthEnd->toDateString())
+                ->orderByDesc('evaluation_date')
+                ->orderByDesc('id')
+                ->limit(40)
+                ->get();
+
+            foreach ($qaRows as $ev) {
+                $agentNames = $ev->evaluatedAgentNames();
+                $agentsLabel = $ev->formattedAgentsLabel();
+                if ($needle !== '' && ! str_contains(strtolower($agentsLabel), $needle) && ! str_contains($needle, 'laden') && ! str_contains($needle, 'chat')) {
+                    continue;
+                }
+
+                $answers = is_array($ev->answers) ? $ev->answers : [];
+                $failedCriteria = [];
+                foreach (KpiChatEvaluation::QUESTIONS as $qNum => $qMeta) {
+                    $qKey = KpiChatEvaluation::answerKey($qNum);
+                    if (! array_key_exists($qKey, $answers)) {
+                        continue;
+                    }
+                    $ans = $answers[$qKey];
+                    $passed = ($ans === 'pass' || $ans === true || $ans === 1 || $ans === '1');
+                    if (! $passed) {
+                        $label = (string) $qMeta['text'];
+                        $failedCriteria[] = [
+                            'question' => $label,
+                            'weight' => (int) $qMeta['weight'],
+                        ];
+                        $failedQuestionCounts[$label] = ($failedQuestionCounts[$label] ?? 0) + 1;
+                    }
+                }
+
+                $pct = round((float) ($ev->percentage ?? 0), 1);
+                $chatPctSum += $pct;
+                $chatPctCount++;
+
+                if (count($chatQaEvaluations) < 12) {
+                    $chatQaEvaluations[] = [
+                        'id' => (int) $ev->id,
+                        'evaluation_date' => $ev->evaluation_date ? $ev->evaluation_date->toDateString() : null,
+                        'agents' => $agentNames,
+                        'agents_label' => $agentsLabel,
+                        'percentage' => $pct,
+                        'passing' => $pct >= 85.0,
+                        'failed_criteria_count' => count($failedCriteria),
+                        'failed_criteria' => array_slice($failedCriteria, 0, 8),
+                        'notes' => $ev->notes ? Str::limit(trim((string) $ev->notes), 180) : null,
+                    ];
+                }
+            }
+        }
+        arsort($failedQuestionCounts);
+
+        // 2. Social Media DM Spot-Check Fail Reasons & Notes (`social_media_dm_spot_checks`)
+        $dmChecksList = [];
+        $dmTotal = 0;
+        $dmPassed = 0;
+        $dmFailed = 0;
+        $dmFailReasons = [
+            'Failed <=15 min Reply SLA' => 0,
+            'Failed 100% WhatsApp Routing' => 0,
+        ];
+
+        if (Schema::hasTable('social_media_dm_spot_checks')) {
+            $dmRows = SocialMediaDmSpotCheck::query()
+                ->with('specialist:id,name')
+                ->where(function ($q) use ($targetMonth, $monthStart, $monthEnd) {
+                    $q->where('month_key', $targetMonth)
+                        ->orWhere(function ($sub) use ($monthStart, $monthEnd) {
+                            $sub->whereDate('check_date', '>=', $monthStart->toDateString())
+                                ->whereDate('check_date', '<=', $monthEnd->toDateString());
+                        });
+                })
+                ->orderByDesc('check_date')
+                ->orderByDesc('id')
+                ->limit(30)
+                ->get();
+
+            foreach ($dmRows as $chk) {
+                $specName = trim((string) ($chk->specialist?->name ?: 'Minal Abid Hussain'));
+                if ($needle !== '' && ! str_contains(strtolower($specName), $needle) && ! str_contains($needle, 'minal') && ! str_contains($needle, 'social')) {
+                    continue;
+                }
+
+                $dmTotal++;
+                if ($chk->passed) {
+                    $dmPassed++;
+                } else {
+                    $dmFailed++;
+                }
+
+                $reasons = [];
+                if (! $chk->replied_within_15_min) {
+                    $reasons[] = 'Failed <=15 min Reply SLA';
+                    $dmFailReasons['Failed <=15 min Reply SLA']++;
+                }
+                if (! $chk->routed_to_whatsapp_100) {
+                    $reasons[] = 'Failed 100% WhatsApp Routing';
+                    $dmFailReasons['Failed 100% WhatsApp Routing']++;
+                }
+
+                if (count($dmChecksList) < 12) {
+                    $dmChecksList[] = [
+                        'id' => (int) $chk->id,
+                        'check_date' => $chk->check_date ? $chk->check_date->toDateString() : null,
+                        'specialist' => $specName,
+                        'platforms' => $chk->normalizedPlatforms(),
+                        'replied_within_15_min' => (bool) $chk->replied_within_15_min,
+                        'routed_to_whatsapp_100' => (bool) $chk->routed_to_whatsapp_100,
+                        'passed' => (bool) $chk->passed,
+                        'fail_reasons' => $reasons,
+                        'notes' => $chk->notes ? Str::limit(trim((string) $chk->notes), 180) : null,
+                    ];
+                }
+            }
+        }
+        $dmFailReasons = array_filter($dmFailReasons, static fn (int $cnt): bool => $cnt > 0);
+        arsort($dmFailReasons);
+
+        $chatAvgPct = $chatPctCount > 0 ? round($chatPctSum / $chatPctCount, 1) : null;
+        $dmPassRatePct = $dmTotal > 0 ? round(($dmPassed / $dmTotal) * 100, 1) : null;
+        $topChatFail = array_key_first($failedQuestionCounts);
+
+        $spoken = sprintf(
+            'KPIs & QA History (%s%s): loaded %d staff scorecards%s. Chat QA: %d evals%s%s. Social DM Spot Checks: %d/%d passed%s.',
+            $targetMonth,
+            $isCurrentMonth ? ' MTD' : ' final',
+            count($momComparison),
+            $comparePreviousMonth ? " vs {$prevMonth}" : '',
+            $chatPctCount,
+            $chatAvgPct !== null ? " ({$chatAvgPct}% avg)" : '',
+            $topChatFail ? "; top fail criterion: {$topChatFail}" : '',
+            $dmPassed,
+            $dmTotal,
+            $dmPassRatePct !== null ? " ({$dmPassRatePct}%)" : ''
+        );
+
+        return [
+            'ok' => true,
+            'as_of' => $now->format('D, j M Y · g:i A') . ' AST',
+            'month' => $targetMonth,
+            'previous_month' => $prevMonth,
+            'is_current_month' => $isCurrentMonth,
+            'staff_filter' => $needle !== '' ? $staffName : null,
+            'staff_kpis' => $currentData['staff_kpis'] ?? [],
+            'mom_comparison' => $momComparison,
+            'chat_qa_details' => [
+                'evaluations_count' => $chatPctCount,
+                'avg_percentage' => $chatAvgPct,
+                'top_failed_questions' => array_slice($failedQuestionCounts, 0, 6, true),
+                'recent_evaluations' => $chatQaEvaluations,
+            ],
+            'social_dm_spot_checks' => [
+                'total_checks' => $dmTotal,
+                'passed_checks' => $dmPassed,
+                'failed_checks' => $dmFailed,
+                'pass_rate_pct' => $dmPassRatePct,
+                'fail_reasons_breakdown' => $dmFailReasons,
+                'recent_checks' => $dmChecksList,
+            ],
+            'spoken_summary' => $spoken,
+        ];
+    }
+
+    /**
+     * 19. TIER 3 — Branch Evaluation Findings (`branch_evaluations`: scores, grades, weak sections & deductions).
+     *
+     * @return array<string, mixed>
+     */
+    public function readBranchEvaluationFindings(
+        string $branch = 'all',
+        int $limit = 6,
+        ?Carbon $nowQatar = null
+    ): array {
+        $now = $this->resolveNow($nowQatar);
+        $branchFilter = $this->normalizeBranchKey($branch);
+        $maxRows = max(1, min(12, $limit));
+
+        if (! Schema::hasTable('branch_evaluations')) {
+            return [
+                'ok' => true,
+                'branch_filter' => $branchFilter,
+                'evaluations_count' => 0,
+                'by_branch' => [],
+                'recent_evaluations' => [],
+                'spoken_summary' => 'No branch evaluations recorded yet.',
+            ];
+        }
+
+        $query = BranchEvaluation::query()
+            ->orderByDesc('evaluation_date')
+            ->orderByDesc('id');
+
+        if ($branchFilter === 'wakrah') {
+            $query->whereIn('branch', ['wakrah', 'al_wakrah', 'Al Wakrah']);
+        } elseif ($branchFilter === 'old_airport') {
+            $query->whereIn('branch', ['old_airport', 'Old Airport']);
+        }
+
+        $rows = $query->limit($maxRows)->get();
+        $maxScore = BranchEvaluation::maxScore();
+
+        $formatted = [];
+        $byBranch = [];
+
+        foreach ($rows as $ev) {
+            $bKey = str_contains(strtolower((string) $ev->branch), 'wakrah') ? 'wakrah' : 'old_airport';
+            $bLabel = $bKey === 'wakrah' ? 'Al Wakrah' : 'Old Airport';
+
+            $weakSections = $ev->sectionResults()
+                ->filter(fn (array $s) => (float) $s['percentage'] < 100.0)
+                ->sortBy('percentage')
+                ->take(4)
+                ->map(static fn (array $s): array => [
+                    'section' => (string) $s['title'],
+                    'score' => (int) $s['score'],
+                    'max' => (int) $s['max'],
+                    'percentage' => (float) $s['percentage'],
+                ])
+                ->values()
+                ->all();
+
+            $failedFindings = $ev->questionResults()
+                ->filter(fn (array $q) => $q['status'] === 'fail')
+                ->take(8)
+                ->map(static fn (array $q): array => [
+                    'section' => (string) $q['section'],
+                    'question' => (string) $q['question'],
+                    'remark' => $q['remark'] ? Str::limit((string) $q['remark'], 140) : null,
+                ])
+                ->values()
+                ->all();
+
+            $pct = round((float) ($ev->percentage ?? 0), 1);
+            $item = [
+                'id' => (int) $ev->id,
+                'branch' => $bKey,
+                'branch_label' => $bLabel,
+                'manager' => (string) ($ev->manager ?: ($bKey === 'wakrah' ? 'Rhea' : 'Ahana')),
+                'evaluation_date' => $ev->evaluation_date ? $ev->evaluation_date->toDateString() : null,
+                'total_score' => (int) ($ev->total_score ?? 0),
+                'max_score' => $maxScore,
+                'percentage' => $pct,
+                'grade' => (string) ($ev->grade ?: BranchEvaluation::gradeFor($pct)),
+                'action_plan' => $ev->action_plan ? Str::limit(trim((string) $ev->action_plan), 180) : null,
+                'weak_sections' => $weakSections,
+                'failed_findings_count' => $ev->questionResults()->where('status', 'fail')->count(),
+                'failed_findings' => $failedFindings,
+            ];
+
+            $formatted[] = $item;
+            if (! isset($byBranch[$bKey])) {
+                $byBranch[$bKey] = [
+                    'branch' => $bKey,
+                    'branch_label' => $bLabel,
+                    'latest_evaluation' => $item,
+                    'recent_count' => 0,
+                    '_pct_sum' => 0.0,
+                ];
+            }
+            $byBranch[$bKey]['recent_count']++;
+            $byBranch[$bKey]['_pct_sum'] += $pct;
+        }
+
+        foreach ($byBranch as $k => $bData) {
+            $cnt = max(1, (int) $bData['recent_count']);
+            $byBranch[$k]['avg_percentage'] = round($bData['_pct_sum'] / $cnt, 1);
+            unset($byBranch[$k]['_pct_sum']);
+        }
+
+        $spoken = empty($formatted)
+            ? 'No branch mystery-shopper evaluations have been logged yet.'
+            : sprintf(
+                'Branch evaluations: %d recent visits. Latest: %s (%s) scored %.1f%% (%s) with %d failed checklist findings.',
+                count($formatted),
+                $formatted[0]['branch_label'],
+                $formatted[0]['evaluation_date'] ?? 'recent',
+                $formatted[0]['percentage'],
+                $formatted[0]['grade'],
+                $formatted[0]['failed_findings_count']
+            );
+
+        return [
+            'ok' => true,
+            'as_of' => $now->format('D, j M Y · g:i A') . ' AST',
+            'branch_filter' => $branchFilter,
+            'evaluations_count' => count($formatted),
+            'by_branch' => $byBranch,
+            'recent_evaluations' => $formatted,
+            'spoken_summary' => $spoken,
+        ];
+    }
+
+    /**
+     * 20. TIER 3 — Remote Chat Agent Shift Logs (`agent_shift_logs`: Areeba, Zoya, etc.).
+     *
+     * Verifies whether remote chat agents logged their shifts today and met the standard 7.5h (450m) shift.
+     *
+     * @return array<string, mixed>
+     */
+    public function readRemoteAgentShiftLogs(
+        ?string $date = 'today',
+        ?Carbon $nowQatar = null
+    ): array {
+        $now = $this->resolveNow($nowQatar);
+        $targetDate = $this->resolveTargetDate($date, $now);
+        $dateStr = $targetDate->toDateString();
+
+        $expectedAgents = app(EaChainOfCommandResolver::class)->activeChatAgents($now);
+        $logs = Schema::hasTable('agent_shift_logs')
+            ? AgentShiftLog::query()
+                ->with('agent:id,name')
+                ->whereDate('date', $dateStr)
+                ->orderBy('check_in_time')
+                ->orderBy('id')
+                ->get()
+            : collect();
+
+        $logsByUserId = $logs->groupBy('user_id');
+        $seenUserIds = [];
+
+        $agentsOut = [];
+        $loggedCount = 0;
+        $fullShiftCount = 0;
+        $shortShiftCount = 0;
+        $inProgressCount = 0;
+        $missingNames = [];
+
+        $buildAgentEntry = static function (int $userId, string $name, Collection $userLogs) use ($now, &$loggedCount, &$fullShiftCount, &$shortShiftCount, &$inProgressCount, &$missingNames): array {
+            if ($userLogs->isEmpty()) {
+                $missingNames[] = $name;
+
+                return [
+                    'user_id' => $userId,
+                    'agent_name' => $name,
+                    'logged_today' => false,
+                    'hours_status' => 'not_logged',
+                    'shifts_count' => 0,
+                    'total_worked_minutes' => 0,
+                    'total_worked_formatted' => null,
+                    'shifts' => [],
+                ];
+            }
+
+            $loggedCount++;
+            $totalWorkedMin = 0;
+            $hasOpenShift = false;
+            $shiftRows = [];
+
+            foreach ($userLogs as $log) {
+                $workedMin = $log->workedMinutes();
+                $status = $log->hoursStatus();
+                if ($workedMin !== null) {
+                    $totalWorkedMin += $workedMin;
+                } elseif (! empty($log->check_in_time) && empty($log->check_out_time)) {
+                    $hasOpenShift = true;
+                    $status = 'in_progress';
+                }
+
+                $shiftRows[] = [
+                    'id' => (int) $log->id,
+                    'shift' => (string) ($log->shift ?: 'morning'),
+                    'shift_label' => AgentShiftLog::SHIFTS[$log->shift] ?? ucfirst((string) $log->shift),
+                    'check_in_time' => $log->check_in_time ? substr((string) $log->check_in_time, 0, 5) : null,
+                    'check_out_time' => $log->check_out_time ? substr((string) $log->check_out_time, 0, 5) : null,
+                    'worked_minutes' => $workedMin,
+                    'worked_formatted' => $log->workedHoursFormatted(),
+                    'elapsed_minutes' => $log->elapsedMinutes($now),
+                    'hours_status' => $status ?? 'in_progress',
+                ];
+            }
+
+            if ($hasOpenShift && $totalWorkedMin === 0) {
+                $overallStatus = 'in_progress';
+                $inProgressCount++;
+            } elseif ($totalWorkedMin >= AgentShiftLog::STANDARD_SHIFT_MINUTES) {
+                $overallStatus = 'full';
+                $fullShiftCount++;
+            } else {
+                $overallStatus = 'short';
+                $shortShiftCount++;
+            }
+
+            return [
+                'user_id' => $userId,
+                'agent_name' => $name,
+                'logged_today' => true,
+                'hours_status' => $overallStatus,
+                'shifts_count' => count($shiftRows),
+                'total_worked_minutes' => $totalWorkedMin,
+                'total_worked_formatted' => $totalWorkedMin > 0 ? AgentShiftLog::formatDurationMinutes($totalWorkedMin) : null,
+                'shifts' => $shiftRows,
+            ];
+        };
+
+        foreach ($expectedAgents as $agent) {
+            $uid = (int) $agent->id;
+            $seenUserIds[$uid] = true;
+            $agentsOut[] = $buildAgentEntry($uid, trim((string) $agent->name), $logsByUserId->get($uid, collect()));
+        }
+
+        // Include any additional user who logged an AgentShiftLog today even if not in activeChatAgents()
+        foreach ($logsByUserId as $uid => $userLogs) {
+            $intUid = (int) $uid;
+            if (isset($seenUserIds[$intUid])) {
+                continue;
+            }
+            $uName = trim((string) ($userLogs->first()?->agent?->name ?: "Agent #{$intUid}"));
+            if (EaRosterAndKpiTelemetryService::isLegacyRetiredName($uName)) {
+                continue;
+            }
+            $agentsOut[] = $buildAgentEntry($intUid, $uName, $userLogs);
+        }
+
+        return [
+            'date' => $dateStr,
+            'standard_shift_minutes' => AgentShiftLog::STANDARD_SHIFT_MINUTES,
+            'expected_agents_count' => count($agentsOut),
+            'logged_count' => $loggedCount,
+            'full_shift_count' => $fullShiftCount,
+            'short_shift_count' => $shortShiftCount,
+            'in_progress_count' => $inProgressCount,
+            'missing_shift_log_count' => count($missingNames),
+            'missing_agent_names' => $missingNames,
+            'agents' => $agentsOut,
+        ];
+    }
+
+    /**
+     * Compute `lost_reason` and `disqualification_reason` breakdowns across `today`, `7d`, and `30d`.
+     *
+     * @return array<string, array<string, mixed>>
+     */
+    protected function summarizeLostAndDisqualifiedLeads(Carbon $now): array
+    {
+        $windows = [
+            'today' => $now->copy()->startOfDay(),
+            '7d' => $now->copy()->subDays(6)->startOfDay(),
+            '30d' => $now->copy()->subDays(29)->startOfDay(),
+        ];
+
+        $emptyWindow = static fn (): array => [
+            'lost_count' => 0,
+            'top_lost_reason' => null,
+            'lost_reasons' => [],
+            'disqualified_count' => 0,
+            'top_disqualification_reason' => null,
+            'disqualification_reasons' => [],
+        ];
+
+        $out = [
+            'today' => $emptyWindow(),
+            '7d' => $emptyWindow(),
+            '30d' => $emptyWindow(),
+        ];
+
+        if (! Schema::hasTable('leads')) {
+            return $out;
+        }
+
+        $hasDisqCol = Schema::hasColumn('leads', 'disqualification_reason');
+        $hasLostCol = Schema::hasColumn('leads', 'lost_reason');
+        $since30d = $windows['30d'];
+
+        $cols = ['id', 'needful_done', 'inbound_qualification_status', 'created_at', 'updated_at'];
+        if ($hasLostCol) {
+            $cols[] = 'lost_reason';
+        }
+        if ($hasDisqCol) {
+            $cols[] = 'disqualification_reason';
+        }
+
+        $rows = Lead::query()
+            ->where(function ($q) use ($hasLostCol, $hasDisqCol) {
+                $q->where('needful_done', 'no')
+                    ->orWhere('inbound_qualification_status', Lead::INBOUND_QUAL_DISQUALIFIED);
+                if ($hasLostCol) {
+                    $q->orWhere(function ($sub) {
+                        $sub->whereNotNull('lost_reason')->where('lost_reason', '!=', '');
+                    });
+                }
+                if ($hasDisqCol) {
+                    $q->orWhere(function ($sub) {
+                        $sub->whereNotNull('disqualification_reason')->where('disqualification_reason', '!=', '');
+                    });
+                }
+            })
+            ->where(function ($q) use ($since30d) {
+                $q->where('updated_at', '>=', $since30d)
+                    ->orWhere('created_at', '>=', $since30d);
+            })
+            ->get($cols);
+
+        foreach ($rows as $lead) {
+            $ts = $lead->updated_at
+                ? $lead->updated_at->copy()->timezone(OpsAuditService::TIMEZONE)
+                : ($lead->created_at ? $lead->created_at->copy()->timezone(OpsAuditService::TIMEZONE) : null);
+
+            if (! $ts) {
+                continue;
+            }
+
+            $lostReasonRaw = $hasLostCol ? trim((string) ($lead->lost_reason ?? '')) : '';
+            $isLost = ($lead->needful_done === 'no') || $lostReasonRaw !== '';
+            $lostLabel = $lostReasonRaw !== '' ? $lostReasonRaw : 'Unspecified';
+
+            $disqReasonRaw = $hasDisqCol ? trim((string) ($lead->disqualification_reason ?? '')) : '';
+            $isDisq = ($lead->inbound_qualification_status === Lead::INBOUND_QUAL_DISQUALIFIED) || $disqReasonRaw !== '';
+            $disqLabel = $disqReasonRaw !== '' ? $disqReasonRaw : 'Unspecified';
+
+            foreach ($windows as $wKey => $startBound) {
+                if ($ts->lt($startBound)) {
+                    continue;
+                }
+                if ($isLost) {
+                    $out[$wKey]['lost_count']++;
+                    $out[$wKey]['lost_reasons'][$lostLabel] = ($out[$wKey]['lost_reasons'][$lostLabel] ?? 0) + 1;
+                }
+                if ($isDisq) {
+                    $out[$wKey]['disqualified_count']++;
+                    $out[$wKey]['disqualification_reasons'][$disqLabel] = ($out[$wKey]['disqualification_reasons'][$disqLabel] ?? 0) + 1;
+                }
+            }
+        }
+
+        foreach (array_keys($out) as $wKey) {
+            arsort($out[$wKey]['lost_reasons']);
+            arsort($out[$wKey]['disqualification_reasons']);
+            $out[$wKey]['lost_reasons'] = array_slice($out[$wKey]['lost_reasons'], 0, 8, true);
+            $out[$wKey]['disqualification_reasons'] = array_slice($out[$wKey]['disqualification_reasons'], 0, 8, true);
+            $out[$wKey]['top_lost_reason'] = array_key_first($out[$wKey]['lost_reasons']);
+            $out[$wKey]['top_disqualification_reason'] = array_key_first($out[$wKey]['disqualification_reasons']);
+        }
+
+        return $out;
+    }
+
+    /**
+     * Compact digest across core operational modules suitable for embedding inside Live Voice / Command Center snapshots
      * without bloating prompt tokens.
      *
      * @return array<string, mixed>
@@ -1123,6 +3667,9 @@ class EaLiveCrmReadService
         $stock = $this->readBranchStock('all', null, $now);
         $shifts = $this->readShiftSchedules('today', 'all', $now);
         $legal = $this->readLegalTasks('open', $now);
+        $expiringDocs = $this->readExpiringDocuments(60, 'all', $now);
+        $financeEod = $this->readFinanceAndEod('all', 'today', $now);
+        $attendance = $this->readDailyAttendanceAndUpsells('today', 'all', $now);
 
         return [
             'social_leads_mtd' => [
@@ -1138,10 +3685,29 @@ class EaLiveCrmReadService
                 'booked' => $ads['today']['booked_ad_leads'] ?? 0,
                 'uncontacted_pending' => $ads['today']['uncontacted_pending_ad_leads'] ?? 0,
                 'attributed_revenue_qar' => $ads['today']['total_attributed_revenue_qar'] ?? 0.0,
+                'imported_campaigns_spent_qar' => $ads['imported_campaign_metrics']['total_spent_qar'] ?? 0.0,
+            ],
+            'finance_and_eod' => [
+                'today_net_sales_qar' => $financeEod['totals']['today_net_sales_qar'] ?? 0.0,
+                'mtd_net_sales_qar' => $financeEod['totals']['mtd_net_sales_qar'] ?? 0.0,
+                'mtd_expenses_qar' => $financeEod['totals']['mtd_expenses_qar'] ?? 0.0,
+                'mtd_net_profit_qar' => $financeEod['totals']['mtd_net_profit_qar'] ?? 0.0,
+                'eod_shortages_7d' => $financeEod['blind_eod']['shortage_count_7d'] ?? 0,
+                'eod_missing_yesterday' => $financeEod['blind_eod']['missing_yesterday_branches'] ?? [],
+            ],
+            'attendance_today' => [
+                'present_on_time' => $attendance['attendance_totals']['present_on_time_count'] ?? 0,
+                'late' => $attendance['attendance_totals']['late_count'] ?? 0,
+                'absent' => $attendance['attendance_totals']['absent_count'] ?? 0,
+                'remote_agents_logged' => $attendance['remote_agent_shift_logs']['logged_count'] ?? 0,
+                'remote_agents_expected' => $attendance['remote_agent_shift_logs']['expected_agents_count'] ?? 0,
             ],
             'branch_stock_alerts' => [
                 'out_of_stock_count' => $stock['totals']['out_of_stock_count'] ?? 0,
                 'low_stock_count' => $stock['totals']['low_stock_count'] ?? 0,
+                'retail_shrinkage_count' => $stock['totals']['retail_shrinkage_count'] ?? 0,
+                'negative_usage_count' => $stock['totals']['negative_usage_count'] ?? 0,
+                'pending_approval_sheets_count' => $stock['totals']['pending_approval_sheets_count'] ?? 0,
                 'old_airport_out' => $stock['branches']['old_airport']['out_of_stock_count'] ?? 0,
                 'old_airport_low' => $stock['branches']['old_airport']['low_stock_count'] ?? 0,
                 'al_wakrah_out' => $stock['branches']['al_wakrah']['out_of_stock_count'] ?? 0,
@@ -1159,6 +3725,13 @@ class EaLiveCrmReadService
                 'overdue_count' => $legal['counts']['overdue'] ?? 0,
                 'due_this_week_count' => $legal['counts']['due_this_week'] ?? 0,
                 'undated_count' => $legal['counts']['undated'] ?? 0,
+            ],
+            'expiring_documents' => [
+                'expired_count' => $expiringDocs['totals']['expired_count'] ?? 0,
+                'expiring_30d_count' => $expiringDocs['totals']['expiring_30d_count'] ?? 0,
+                'expiring_31_60d_count' => $expiringDocs['totals']['expiring_31_60d_count'] ?? 0,
+                'staff_flagged_count' => $expiringDocs['totals']['staff_flagged_count'] ?? 0,
+                'legal_flagged_count' => $expiringDocs['totals']['legal_flagged_count'] ?? 0,
             ],
         ];
     }

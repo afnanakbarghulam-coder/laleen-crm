@@ -70,6 +70,16 @@ class LaleenCommandCenterService
         'read_branch_stock' => 'Branch Stock Alerts',
         'read_shift_schedules' => 'Branch Shift Schedules',
         'read_legal_tasks' => 'Legal & Compliance Tasks',
+        'read_finance_and_eod' => 'Finance, Expenses & Blind EOD Close',
+        'read_ad_campaign_metrics' => 'Imported Meta Ad Campaign Metrics',
+        'read_daily_attendance_and_upsells' => 'Daily Attendance, Upsells & Notices',
+        'read_offers_and_services' => 'Active Offers, Services, Combos & Freebies',
+        'read_retention_and_cancellations' => 'Retention, Cancellations & Freebie Credits',
+        'read_rituals_ecommerce' => 'Laleen Rituals Ecommerce & Abandoned Carts',
+        'read_content_schedule' => '7-Day Content Schedule & Covers',
+        'read_lead_queue_details' => 'Individual Lead Queue & Lost Reasons',
+        'read_expiring_documents' => 'Expiring Staff & Legal Compliance Docs',
+        'read_historical_kpis_and_qa' => 'Historical Monthly KPIs & QA Fail Reasons',
         'lookup_client_or_staff' => 'Client & Staff Directory',
         'read_calendar_gaps_and_idle_capacity' => 'Chair-Gap & Idle Capacity',
         'read_unrecovered_cancellations' => 'Unrecovered Cancellations',
@@ -436,7 +446,8 @@ class LaleenCommandCenterService
                 (string) ($args['branch'] ?? 'all')
             ),
             'read_team_roster_and_kpis' => $this->read_team_roster_and_kpis(
-                isset($args['staff_name']) ? (string) $args['staff_name'] : null
+                isset($args['staff_name']) ? (string) $args['staff_name'] : null,
+                isset($args['month']) ? (string) $args['month'] : null
             ),
             'read_marketing_and_ads_pulse' => $this->read_marketing_and_ads_pulse(),
             'read_social_leads' => app(EaLiveCrmReadService::class)->readSocialLeads(
@@ -463,6 +474,49 @@ class LaleenCommandCenterService
             ),
             'read_legal_tasks' => app(EaLiveCrmReadService::class)->readLegalTasks(
                 status: (string) ($args['status'] ?? 'open')
+            ),
+            'read_finance_and_eod' => app(EaLiveCrmReadService::class)->readFinanceAndEod(
+                branch: (string) ($args['branch'] ?? 'all'),
+                date: isset($args['date']) ? (string) $args['date'] : 'today'
+            ),
+            'read_ad_campaign_metrics' => app(EaLiveCrmReadService::class)->readAdCampaignMetrics(
+                workspace: (string) ($args['workspace'] ?? 'all'),
+                branch: (string) ($args['branch'] ?? 'all'),
+                region: (string) ($args['region'] ?? 'all')
+            ),
+            'read_daily_attendance_and_upsells' => app(EaLiveCrmReadService::class)->readDailyAttendanceAndUpsells(
+                date: isset($args['date']) ? (string) $args['date'] : 'today',
+                branch: (string) ($args['branch'] ?? 'all')
+            ),
+            'read_offers_and_services' => app(EaLiveCrmReadService::class)->readOffersAndServices(
+                query: isset($args['query']) ? (string) $args['query'] : null,
+                branch: (string) ($args['branch'] ?? 'all')
+            ),
+            'read_retention_and_cancellations' => app(EaLiveCrmReadService::class)->readRetentionAndCancellations(
+                cancellationDays: isset($args['cancellation_days']) ? (int) $args['cancellation_days'] : 14,
+                freebieWindowDays: isset($args['freebie_window_days']) ? (int) $args['freebie_window_days'] : 7
+            ),
+            'read_rituals_ecommerce' => app(EaLiveCrmReadService::class)->readRitualsEcommerce(
+                region: (string) ($args['region'] ?? 'all')
+            ),
+            'read_content_schedule' => app(EaLiveCrmReadService::class)->readContentSchedule(
+                days: isset($args['days']) ? (int) $args['days'] : 7,
+                brand: (string) ($args['brand'] ?? 'all')
+            ),
+            'read_lead_queue_details' => app(EaLiveCrmReadService::class)->readLeadQueueDetails(
+                bucket: (string) ($args['bucket'] ?? 'overdue'),
+                agentName: isset($args['agent_name']) ? (string) $args['agent_name'] : null
+            ),
+            'read_expiring_documents' => app(EaLiveCrmReadService::class)->readExpiringDocuments(
+                horizonDays: isset($args['horizon_days']) ? (int) $args['horizon_days'] : 60,
+                scope: (string) ($args['scope'] ?? 'all')
+            ),
+            'read_historical_kpis_and_qa' => app(EaLiveCrmReadService::class)->readHistoricalKpisAndQa(
+                staffName: isset($args['staff_name']) ? (string) $args['staff_name'] : null,
+                month: isset($args['month']) ? (string) $args['month'] : null,
+                comparePreviousMonth: isset($args['compare_previous_month'])
+                    ? filter_var($args['compare_previous_month'], FILTER_VALIDATE_BOOLEAN)
+                    : true
             ),
             'lookup_client_or_staff' => $this->lookup_client_or_staff(
                 (string) ($args['query'] ?? '')
@@ -1024,6 +1078,8 @@ class LaleenCommandCenterService
             ->whereBetween('notice_date', [$monthStart->toDateString(), $today->toDateString()])
             ->count();
 
+        $branchEvals = app(EaLiveCrmReadService::class)->readBranchEvaluationFindings($branchKey, 6);
+
         return [
             'monthly_target_per_stylist_qar' => StaffSalesAnalytics::DEFAULT_MONTHLY_TARGET,
             'prorated_target_qar' => $proratedTarget,
@@ -1033,6 +1089,8 @@ class LaleenCommandCenterService
             'bottom_stylists' => array_slice(array_reverse($staffRows), 0, 4),
             'current_week_evaluations_count' => $weekEvals->count(),
             'current_week_avg_score' => $avgEvalScore,
+            'branch_evaluations' => $branchEvals['by_branch'] ?? [],
+            'recent_branch_evaluations' => $branchEvals['recent_evaluations'] ?? [],
             'open_complaints_count' => $openComplaintsCount,
             'mtd_notices_count' => $mtdNoticesCount,
             'active_team_roster' => app(EaRosterAndKpiTelemetryService::class)->compactRosterSnapshot(),
@@ -1040,11 +1098,11 @@ class LaleenCommandCenterService
     }
 
     /**
-     * TOOL 4B: Dynamic Live Team Roster & Structured Role KPIs (from CRM DB + KPI constants).
+     * TOOL 4B: Dynamic Live Team Roster & Structured Role KPIs (current or historical YYYY-MM).
      */
-    public function read_team_roster_and_kpis(?string $staffName = null): array
+    public function read_team_roster_and_kpis(?string $staffName = null, ?string $month = null): array
     {
-        return app(EaRosterAndKpiTelemetryService::class)->buildStaffKpiResponse($staffName);
+        return app(EaRosterAndKpiTelemetryService::class)->buildStaffKpiResponse($staffName, null, $month);
     }
 
     /**
@@ -2076,7 +2134,7 @@ IN-CRM COMMAND CENTER CHAT RULES:
 - Apply our Warm, Human, Leila Hormozi COO Standard in every operational reply: bottom line first, then clean scannable bullets with **bold** numbers, then the bottleneck—ending operational problems with Owner + Exact Metric + realistic future Deadline (never a past clock time).
 - Mode Discipline: Whenever {$callerFirst} asks for social media content strategy, founder reels, bridal/protein/highlights shoots, hooks, or script feedback (e.g., "apart from the CRM"), enter Luxury Content Director Mode and stay in Creative Director mode instead of steering back to CRM backlogs.
 - Keep replies warm, candid, and human (firm on standards, kind to people). NEVER sound stiff, bureaucratic, or quote internal policy/rules (avoid "per protocol", "per policy", or "as an AI").
-- STANDING OWNER DIRECTIVE — NEVER ASK STAFF TO SELF-REPORT KPIS: NEVER ask staff members (or open an EA Management thread asking them) to self-report their own CRM KPIs, lead counts, or booking conversions (e.g., never ask Minal how many social leads she logged or converted). Always pull internal CRM data directly via your live read tools (`read_social_leads`, `read_ad_leads`, `read_bookings_and_calendar`, `read_branch_stock`, `read_shift_schedules`, `read_legal_tasks`, `read_team_roster_and_kpis`, `read_leads_and_money_brief`, `read_revenue_and_bookings`). Only state that a metric is external when it genuinely lives outside Laleen-CRM (e.g., external Meta Ads Manager spend or Google Business Profile review reply times).
+- STANDING OWNER DIRECTIVE — NEVER ASK STAFF TO SELF-REPORT KPIS: NEVER ask staff members (or open an EA Management thread asking them) to self-report their own CRM KPIs, lead counts, or booking conversions (e.g., never ask Minal how many social leads she logged or converted). Always pull internal CRM data directly via your live read tools (`read_social_leads`, `read_ad_leads`, `read_ad_campaign_metrics`, `read_finance_and_eod`, `read_bookings_and_calendar`, `read_daily_attendance_and_upsells`, `read_offers_and_services`, `read_retention_and_cancellations`, `read_rituals_ecommerce`, `read_content_schedule`, `read_lead_queue_details`, `read_branch_stock`, `read_shift_schedules`, `read_legal_tasks`, `read_expiring_documents`, `read_historical_kpis_and_qa`, `read_team_roster_and_kpis`). Only state that a metric is external when it genuinely lives outside Laleen-CRM (e.g., un-imported real-time Meta spend or Google Business Profile review reply times).
 - If a metric truly lives outside Laleen-CRM and isn't available in live telemetry/tools, speak naturally like a trusted human COO—for example: "That figure lives outside the CRM, so I won't guess it—here's what I can see live right now..."—and offer to open a tracked EA Management Inbox thread for the right owner.
 - Always ground numbers in the live salon telemetry below—cite exact QAR amounts, Content Calendar Execution to Date % & Overdue counts, branch comparisons (Old Airport / Ahana vs. Al Wakrah / Rhea), and named leads, clients, ops items, or stylists.
 - Single Accountability Hub & Strict Chain of Command (`create_ea_management_thread`): The CRM `EA Management` Inbox (`ea_management_threads`) is our sole system of record for BOTH daily accountability/deliverables AND formal escalations, operating EXCLUSIVELY through your 6 direct reports (`Ahana`, `Rhea`, `Laden Khan`, `Ayan`, `Minal Abid Hussain`, `Shaukat Ansari`). NEVER bypass department managers to message Chat Agents (`Zoya`, `Areeba`) or branch floor staff directly: whenever {$callerFirst} asks you to follow up on Zoya or Areeba, call `create_ea_management_thread` for **Laden Khan** (naming the agent & exact numbers); whenever asked to follow up on an Old Airport or Al Wakrah stylist, call `create_ea_management_thread` for **Ahana** (Old Airport) or **Rhea** (Al Wakrah). Always quote the exact numeric `thread_id` returned (e.g., `EA Inbox Thread #42`). NEVER output a blank, guessed, or placeholder ID like `Thread #`.
@@ -2148,11 +2206,12 @@ PROMPT;
             ],
             [
                 'name' => 'read_team_roster_and_kpis',
-                'description' => 'Dynamically read active CRM team members (names, roles, branches, responsibilities) from the database alongside each role\'s exact KPI metrics, targets, frequency, pass/fail rules, scoring formulas, and live MTD scores.',
+                'description' => 'Dynamically read active CRM team members (names, roles, branches, responsibilities) from the database alongside each role\'s exact KPI metrics, targets, frequency, pass/fail rules, scoring formulas, and current or historical monthly (`month` = YYYY-MM or last_month) KPI scores.',
                 'parameters' => [
                     'type' => 'OBJECT',
                     'properties' => [
                         'staff_name' => ['type' => 'STRING', 'description' => 'Optional team member name, role, or branch. Omit to return all active team members + deduplicated role KPI structures.'],
+                        'month' => ['type' => 'STRING', 'description' => 'Optional month in YYYY-MM format (e.g. 2026-11) or "last_month" for historical monthly KPIs.'],
                     ],
                 ],
             ],
@@ -2197,7 +2256,7 @@ PROMPT;
             ],
             [
                 'name' => 'read_branch_stock',
-                'description' => 'Read live Branch Stock (`/stock`) low-stock and out-of-stock alerts by branch (Old Airport, Al Wakrah) and item category with current qty vs par level.',
+                'description' => 'Read live Branch Stock (`/stock`) low-stock/out-of-stock alerts, retail shrinkage flags (`hasRetailShrinkage`), negative usage audit flags (`hasNegativeUsage`), and pending-approval stock sheets by branch (Old Airport, Al Wakrah).',
                 'parameters' => [
                     'type' => 'OBJECT',
                     'properties' => [
@@ -2208,7 +2267,7 @@ PROMPT;
             ],
             [
                 'name' => 'read_shift_schedules',
-                'description' => 'Read live salon branch Shift Schedules (`/staffs?tab=shifts`, physical branch staff only) for today, tomorrow, or YYYY-MM-DD: who is on shift, off-duty, on leave, or unscheduled by branch.',
+                'description' => 'Read live salon branch Shift Schedules (`/staffs?tab=shifts`, physical branch staff only) AND remote chat agent shift logs (`agent_shift_logs` for Areeba/Zoya) for today, tomorrow, or YYYY-MM-DD.',
                 'parameters' => [
                     'type' => 'OBJECT',
                     'properties' => [
@@ -2224,6 +2283,117 @@ PROMPT;
                     'type' => 'OBJECT',
                     'properties' => [
                         'status' => ['type' => 'STRING', 'description' => 'open (default), overdue, upcoming, undated, completed, or all'],
+                    ],
+                ],
+            ],
+            [
+                'name' => 'read_finance_and_eod',
+                'description' => 'Read live Finance, Expenses, Net Profit, Cash/Card/Transfer split, AND Blind EOD Close (`daily_branch_closes`) submission status, variances, shortages, and overages by branch.',
+                'parameters' => [
+                    'type' => 'OBJECT',
+                    'properties' => [
+                        'branch' => ['type' => 'STRING', 'description' => 'all (default), old_airport, or wakrah'],
+                        'date' => ['type' => 'STRING', 'description' => 'today (default), yesterday, or YYYY-MM-DD'],
+                    ],
+                ],
+            ],
+            [
+                'name' => 'read_ad_campaign_metrics',
+                'description' => 'Read imported Meta Ads Manager campaign metrics (`ad_campaign_metrics`): exact Spend, CPL, CTR, CPC, CPM, ROAS, Reach, Impressions, and Frequency.',
+                'parameters' => [
+                    'type' => 'OBJECT',
+                    'properties' => [
+                        'workspace' => ['type' => 'STRING', 'description' => 'all (default), salon, or ecommerce'],
+                        'branch' => ['type' => 'STRING', 'description' => 'all (default), old_airport, or wakrah'],
+                        'region' => ['type' => 'STRING', 'description' => 'all (default), qa, or pk'],
+                    ],
+                ],
+            ],
+            [
+                'name' => 'read_daily_attendance_and_upsells',
+                'description' => 'Read live daily branch staff attendance (`staff_attendances`: on-time, late with late_minutes, absent, not checked in yet), live MTD stylist upsells, and recent staff notices.',
+                'parameters' => [
+                    'type' => 'OBJECT',
+                    'properties' => [
+                        'date' => ['type' => 'STRING', 'description' => 'today (default), yesterday, or YYYY-MM-DD'],
+                        'branch' => ['type' => 'STRING', 'description' => 'all (default), old_airport, or wakrah'],
+                    ],
+                ],
+            ],
+            [
+                'name' => 'read_offers_and_services',
+                'description' => 'Read active/upcoming Monthly Offers (readiness, pricing, branch scope, T&Cs, Sales Playbook) PLUS searchable Services catalog, Combos, and Services + Freebies.',
+                'parameters' => [
+                    'type' => 'OBJECT',
+                    'properties' => [
+                        'query' => ['type' => 'STRING', 'description' => 'Optional search term (e.g. Keratin, Facial, Bridal, 230)'],
+                        'branch' => ['type' => 'STRING', 'description' => 'all (default), old_airport, or wakrah'],
+                    ],
+                ],
+            ],
+            [
+                'name' => 'read_retention_and_cancellations',
+                'description' => 'Read Retention Radar (Due for Refill, Packages Ending, Missing VIPs), unrecovered cancellations/no-shows, and expiring client freebie credits.',
+                'parameters' => [
+                    'type' => 'OBJECT',
+                    'properties' => [
+                        'cancellation_days' => ['type' => 'INTEGER', 'description' => 'Lookback window in days (default 14)'],
+                        'freebie_window_days' => ['type' => 'INTEGER', 'description' => 'Days ahead to check expiring freebie credits (default 7)'],
+                    ],
+                ],
+            ],
+            [
+                'name' => 'read_rituals_ecommerce',
+                'description' => 'Read Laleen Rituals (`laleenrituals.com`) Qatar (QAR) & Pakistan (PKR) orders, revenue, net profit, low stock, and abandoned checkouts.',
+                'parameters' => [
+                    'type' => 'OBJECT',
+                    'properties' => [
+                        'region' => ['type' => 'STRING', 'description' => 'all (default), qa, or pk'],
+                    ],
+                ],
+            ],
+            [
+                'name' => 'read_content_schedule',
+                'description' => 'Read upcoming 7-day Content Calendar schedule (Reels, Stories) and missing covers (`cover_ready = false`) across Laleen Beauty Salon and Laleen Rituals.',
+                'parameters' => [
+                    'type' => 'OBJECT',
+                    'properties' => [
+                        'days' => ['type' => 'INTEGER', 'description' => 'Number of upcoming days (default 7)'],
+                        'brand' => ['type' => 'STRING', 'description' => 'all (default), laleen_beauty_salon, or laleen_rituals'],
+                    ],
+                ],
+            ],
+            [
+                'name' => 'read_lead_queue_details',
+                'description' => 'Drill down into individual CRM leads (`overdue`, `due_today`, `unassigned_today`, `unscheduled`, `recent_meta_ads`, `lost`, `disqualified`) by agent PLUS today/7d/30d lost_reason and disqualification_reason breakdowns.',
+                'parameters' => [
+                    'type' => 'OBJECT',
+                    'properties' => [
+                        'bucket' => ['type' => 'STRING', 'description' => 'overdue (default), due_today, unassigned_today, unscheduled, recent_meta_ads, lost, disqualified, or all'],
+                        'agent_name' => ['type' => 'STRING', 'description' => 'Optional agent filter (e.g. Zoya, Areeba)'],
+                    ],
+                ],
+            ],
+            [
+                'name' => 'read_expiring_documents',
+                'description' => 'Read expired and soon-expiring Staff Documents (QIDs, passports, visas, health cards) and Legal/Branch Licenses (CRs, trade licenses, civil defense, permits) within the next 30/60 days, grouped by branch/staff and document type.',
+                'parameters' => [
+                    'type' => 'OBJECT',
+                    'properties' => [
+                        'horizon_days' => ['type' => 'INTEGER', 'description' => 'Days ahead to scan (default 60)'],
+                        'scope' => ['type' => 'STRING', 'description' => 'all (default), old_airport, al_wakrah, company, or staff'],
+                    ],
+                ],
+            ],
+            [
+                'name' => 'read_historical_kpis_and_qa',
+                'description' => 'Read historical monthly staff KPIs (YYYY-MM or last_month) with month-over-month trend comparison PLUS exact QA fail reasons & evaluator notes from Chat QA evaluations (`kpi_chat_evaluations`) and Social Media DM spot checks (`social_media_dm_spot_checks`).',
+                'parameters' => [
+                    'type' => 'OBJECT',
+                    'properties' => [
+                        'staff_name' => ['type' => 'STRING', 'description' => 'Optional staff member name filter (e.g. Areeba, Zoya, Minal, Ahana, Rhea, Laden)'],
+                        'month' => ['type' => 'STRING', 'description' => 'Target month (YYYY-MM or "last_month"). Defaults to current month.'],
+                        'compare_previous_month' => ['type' => 'BOOLEAN', 'description' => 'Whether to include month-over-month delta (default true)'],
                     ],
                 ],
             ],
@@ -2326,10 +2496,20 @@ PROMPT;
             'read_team_roster_and_kpis',
             'read_social_leads',
             'read_ad_leads',
+            'read_ad_campaign_metrics',
+            'read_finance_and_eod',
             'read_bookings_and_calendar',
+            'read_daily_attendance_and_upsells',
+            'read_offers_and_services',
+            'read_retention_and_cancellations',
+            'read_rituals_ecommerce',
+            'read_content_schedule',
+            'read_lead_queue_details',
             'read_branch_stock',
             'read_shift_schedules',
             'read_legal_tasks',
+            'read_expiring_documents',
+            'read_historical_kpis_and_qa',
         ];
         if ($needsDirectoryLookupTool) {
             $allowedProdTools[] = 'lookup_client_or_staff';
@@ -2617,12 +2797,41 @@ PROMPT;
             $context['social_leads'] = app(EaLiveCrmReadService::class)->readSocialLeads($socialPeriod);
         }
 
-        if (preg_match('/\b(ads?|ad_leads?|ad\s+leads?|marketing|reels?|stories|roas|campaign|kanban)\b/i', $q)) {
+        if (preg_match('/\b(ads?|ad_leads?|ad\s+leads?|marketing|reels?|stories|roas|cpl|ctr|cpc|cpm|spend|campaign|kanban)\b/i', $q)) {
             $toolsUsed[] = 'read_marketing_and_ads_pulse';
             $toolsUsed[] = 'read_ad_leads';
+            $toolsUsed[] = 'read_ad_campaign_metrics';
             $adRange = str_contains($q, 'yesterday') ? 'yesterday' : (str_contains($q, '14') ? '14d' : (str_contains($q, '7') || str_contains($q, 'week') ? '7d' : 'today'));
             $context['marketing'] = $telemetry['marketing'] ?? $this->read_marketing_and_ads_pulse();
             $context['ad_leads'] = app(EaLiveCrmReadService::class)->readAdLeadsByRange($adRange, 'all');
+            $context['ad_campaign_metrics'] = app(EaLiveCrmReadService::class)->readAdCampaignMetrics('all', 'all', 'all');
+        }
+
+        if (preg_match('/\b(eod|blind\s+eod|shortage|overage|variance|close|expense|profit|cash|card|finance)\b/i', $q)) {
+            $eodDate = str_contains($q, 'yesterday') ? 'yesterday' : 'today';
+            $toolsUsed[] = 'read_finance_and_eod';
+            $context['finance_and_eod'] = app(EaLiveCrmReadService::class)->readFinanceAndEod('all', $eodDate);
+        }
+
+        if (preg_match('/\b(attendance|late|absent|clock|check\s*in|punctual|upsell|notice|warning)\b/i', $q)) {
+            $attDate = str_contains($q, 'yesterday') ? 'yesterday' : 'today';
+            $toolsUsed[] = 'read_daily_attendance_and_upsells';
+            $context['attendance_and_upsells'] = app(EaLiveCrmReadService::class)->readDailyAttendanceAndUpsells($attDate, 'all');
+        }
+
+        if (preg_match('/\b(offer|promo|playbook|t&c|terms|service|menu|combo|freebie|price\s+of|how\s+much)\b/i', $q)) {
+            $toolsUsed[] = 'read_offers_and_services';
+            $context['offers_and_services'] = app(EaLiveCrmReadService::class)->readOffersAndServices(null, 'all');
+        }
+
+        if (preg_match('/\b(rituals?|ecommerce|e-commerce|shopify|abandoned|pakistan|pkr)\b/i', $q)) {
+            $toolsUsed[] = 'read_rituals_ecommerce';
+            $context['rituals_ecommerce'] = app(EaLiveCrmReadService::class)->readRitualsEcommerce('all');
+        }
+
+        if (preg_match('/\b(content\s+calendar|upcoming\s+reels?|reels?|stories|cover|covers)\b/i', $q)) {
+            $toolsUsed[] = 'read_content_schedule';
+            $context['content_schedule'] = app(EaLiveCrmReadService::class)->readContentSchedule(7, 'all');
         }
 
         if (str_contains($q, 'gap') || str_contains($q, 'chair') || str_contains($q, 'idle') || str_contains($q, 'capacity') || str_contains($q, 'schedule') || str_contains($q, 'empty') || str_contains($q, 'slot') || str_contains($q, 'calendar') || str_contains($q, 'tomorrow') || str_contains($q, 'booking')) {
@@ -2644,9 +2853,33 @@ PROMPT;
             $context['branch_stock'] = app(EaLiveCrmReadService::class)->readBranchStock('all');
         }
 
-        if (preg_match('/\b(legal|shaukat|compliance|license|trademark|contract\s+renewal)\b/i', $q)) {
+        if (preg_match('/\b(legal|shaukat|compliance|license|licences|permit|trademark|qid|passport|visa|health\s*card|expir(?:ing|ed)|commercial\s+registration|\bcr\b|contract\s+renewal)\b/i', $q)) {
             $toolsUsed[] = 'read_legal_tasks';
+            $toolsUsed[] = 'read_expiring_documents';
             $context['legal_tasks'] = app(EaLiveCrmReadService::class)->readLegalTasks('open');
+            $context['expiring_documents'] = app(EaLiveCrmReadService::class)->readExpiringDocuments(60, 'all');
+        }
+
+        if (preg_match('/\b(last\s+month|previous\s+month|historical|month[\s-]over[\s-]month|mom|qa\s+fail|chat\s+qa|spot\s+check|why.*(?:score|qa|dropped|failed)|20\d{2}-\d{2})\b/i', $q)) {
+            $toolsUsed[] = 'read_historical_kpis_and_qa';
+            $histMonth = null;
+            if (preg_match('/\b(20\d{2}-\d{2})\b/', $q, $mm)) {
+                $histMonth = $mm[1];
+            } elseif (preg_match('/\b(last\s+month|previous\s+month)\b/i', $q)) {
+                $histMonth = 'last_month';
+            }
+            $context['historical_kpis_and_qa'] = app(EaLiveCrmReadService::class)->readHistoricalKpisAndQa(null, $histMonth, true);
+        }
+
+        if (preg_match('/\b(lost\s+leads?|losing\s+leads?|lost\s+reason|disqualif|shrinkage|negative\s+usage|pending\s+approval)\b/i', $q)) {
+            if (preg_match('/\b(lost|losing|disqualif)\b/i', $q)) {
+                $toolsUsed[] = 'read_lead_queue_details';
+                $context['lead_queue_details'] = app(EaLiveCrmReadService::class)->readLeadQueueDetails('lost');
+            }
+            if (preg_match('/\b(shrinkage|negative\s+usage|pending\s+approval)\b/i', $q)) {
+                $toolsUsed[] = 'read_branch_stock';
+                $context['branch_stock'] = app(EaLiveCrmReadService::class)->readBranchStock('all');
+            }
         }
 
         if (str_contains($q, 'cancel') || str_contains($q, 'no-show') || str_contains($q, 'no show') || str_contains($q, 'noshow') || str_contains($q, 'unrecovered') || str_contains($q, 'rebook')) {
@@ -2793,6 +3026,30 @@ PROMPT;
             ]);
         }
 
+        if (isset($preloadedToolContext['finance_and_eod']['spoken_summary'])) {
+            $blocks[] = "**Finance & Blind EOD Close**\n- " . $preloadedToolContext['finance_and_eod']['spoken_summary'];
+        }
+
+        if (isset($preloadedToolContext['ad_campaign_metrics']['spoken_summary'])) {
+            $blocks[] = "**Imported Meta Ad Campaign Metrics**\n- " . $preloadedToolContext['ad_campaign_metrics']['spoken_summary'];
+        }
+
+        if (isset($preloadedToolContext['attendance_and_upsells']['spoken_summary'])) {
+            $blocks[] = "**Daily Attendance, Upsells & Notices**\n- " . $preloadedToolContext['attendance_and_upsells']['spoken_summary'];
+        }
+
+        if (isset($preloadedToolContext['offers_and_services']['spoken_summary'])) {
+            $blocks[] = "**Active Offers, Services & Freebies**\n- " . $preloadedToolContext['offers_and_services']['spoken_summary'];
+        }
+
+        if (isset($preloadedToolContext['rituals_ecommerce']['spoken_summary'])) {
+            $blocks[] = "**Laleen Rituals Ecommerce**\n- " . $preloadedToolContext['rituals_ecommerce']['spoken_summary'];
+        }
+
+        if (isset($preloadedToolContext['content_schedule']['spoken_summary'])) {
+            $blocks[] = "**Upcoming Content Schedule**\n- " . $preloadedToolContext['content_schedule']['spoken_summary'];
+        }
+
         if (isset($preloadedToolContext['social_leads']['spoken_summary'])) {
             $blocks[] = "**Social Leads (Live CRM)**\n- " . $preloadedToolContext['social_leads']['spoken_summary'];
         }
@@ -2811,6 +3068,18 @@ PROMPT;
 
         if (isset($preloadedToolContext['legal_tasks']['spoken_summary'])) {
             $blocks[] = "**Legal & Compliance Tasks (Shaukat)**\n- " . $preloadedToolContext['legal_tasks']['spoken_summary'];
+        }
+
+        if (isset($preloadedToolContext['expiring_documents']['spoken_summary'])) {
+            $blocks[] = "**Expiring Staff & Legal Documents**\n- " . $preloadedToolContext['expiring_documents']['spoken_summary'];
+        }
+
+        if (isset($preloadedToolContext['historical_kpis_and_qa']['spoken_summary'])) {
+            $blocks[] = "**Historical KPIs & QA Insights**\n- " . $preloadedToolContext['historical_kpis_and_qa']['spoken_summary'];
+        }
+
+        if (isset($preloadedToolContext['lead_queue_details']['spoken_summary'])) {
+            $blocks[] = "**Lead Queue & Lost-Lead Insights**\n- " . $preloadedToolContext['lead_queue_details']['spoken_summary'];
         }
 
         if (isset($preloadedToolContext['whatsapp_pitch']['whatsapp_message'])) {

@@ -377,6 +377,12 @@ class EaManagementChatService
             $stockBranch = $stockData['branches'][$scopedBranch] ?? [];
             $shiftData = $liveReader->readShiftSchedules('today', $branchDbMatch, $now);
             $shiftBranch = $shiftData['branches'][$branchDbMatch] ?? [];
+            $eodData = $liveReader->readFinanceAndEod($branchDbMatch, 'today', $now);
+            $eodBranch = $eodData['blind_eod']['by_branch'][$branchDbMatch] ?? [];
+            $attData = $liveReader->readDailyAttendanceAndUpsells('today', $branchDbMatch, $now);
+            $attBranch = $attData['attendance_by_branch'][$branchDbMatch] ?? [];
+            $expDocsBranch = $liveReader->readExpiringDocuments(60, $scopedBranch, $now);
+            $branchEvalFindings = $liveReader->readBranchEvaluationFindings($branchDbMatch, 2, $now);
 
             $metrics['branch_ops'] = [
                 'branch' => $scopedBranch,
@@ -389,11 +395,37 @@ class EaManagementChatService
                 'today_cancellations_or_no_shows' => $cancels,
                 'open_branch_complaints' => $openComplaints,
                 'this_week_staff_evals_logged' => $weekEvals,
+                'latest_branch_evaluation' => $branchEvalFindings['by_branch'][$branchDbMatch]['latest_evaluation'] ?? null,
+                'blind_eod' => [
+                    'yesterday_submitted' => (bool) ($eodBranch['yesterday_submitted'] ?? false),
+                    'yesterday_close' => $eodBranch['yesterday_close'] ?? null,
+                    'last_7d_shortage_count' => (int) ($eodBranch['last_7d_shortage_count'] ?? 0),
+                    'last_7d_overage_count' => (int) ($eodBranch['last_7d_overage_count'] ?? 0),
+                    'last_7d_net_variance_qar' => (float) ($eodBranch['last_7d_net_variance_qar'] ?? 0.0),
+                ],
+                'today_attendance' => [
+                    'present_on_time_count' => (int) ($attBranch['present_on_time_count'] ?? 0),
+                    'late_count' => (int) ($attBranch['late_count'] ?? 0),
+                    'absent_count' => (int) ($attBranch['absent_count'] ?? 0),
+                    'late_names' => array_map(static fn (array $r) => $r['name'] . ' (' . $r['late_minutes'] . 'm)', (array) ($attBranch['late'] ?? [])),
+                    'absent_names' => array_map(static fn (array $r) => $r['name'], (array) ($attBranch['absent'] ?? [])),
+                ],
                 'branch_stock' => [
                     'out_of_stock_count' => (int) ($stockBranch['out_of_stock_count'] ?? 0),
                     'low_stock_count' => (int) ($stockBranch['low_stock_count'] ?? 0),
+                    'retail_shrinkage_count' => (int) ($stockBranch['retail_shrinkage_count'] ?? 0),
+                    'negative_usage_count' => (int) ($stockBranch['negative_usage_count'] ?? 0),
+                    'pending_approval_sheets_count' => (int) ($stockBranch['pending_approval_sheets_count'] ?? 0),
                     'out_of_stock_items' => array_slice((array) ($stockBranch['out_of_stock_items'] ?? []), 0, 5),
                     'low_stock_items' => array_slice((array) ($stockBranch['low_stock_items'] ?? []), 0, 5),
+                    'retail_shrinkage_items' => array_slice((array) ($stockBranch['retail_shrinkage_items'] ?? []), 0, 5),
+                    'negative_usage_items' => array_slice((array) ($stockBranch['negative_usage_items'] ?? []), 0, 5),
+                ],
+                'expiring_staff_documents' => [
+                    'expired_count' => (int) ($expDocsBranch['totals']['expired_count'] ?? 0),
+                    'expiring_30d_count' => (int) ($expDocsBranch['totals']['expiring_30d_count'] ?? 0),
+                    'expiring_31_60d_count' => (int) ($expDocsBranch['totals']['expiring_31_60d_count'] ?? 0),
+                    'flagged_items' => array_slice((array) ($expDocsBranch['staff_documents'] ?? []), 0, 6),
                 ],
                 'today_shifts' => [
                     'on_shift_count' => (int) ($shiftBranch['on_shift_count'] ?? 0),
@@ -506,6 +538,11 @@ class EaManagementChatService
                     ->count()
                 : 0;
 
+            $liveReader = app(EaLiveCrmReadService::class);
+            $remoteShifts = $liveReader->readRemoteAgentShiftLogs('today', $now);
+            $leadQueueDetails = $liveReader->readLeadQueueDetails('overdue', null, 5, $now);
+            $qaHistory = $liveReader->readHistoricalKpisAndQa('laden', $monthKey, false, $now);
+
             $metrics['coordinator'] = [
                 'team_daily_booking_target' => StaffKpiScorecardService::LADEN_DAILY_BOOKING_QUOTA,
                 'today_team_bookings' => $todayTeamBookings,
@@ -521,6 +558,15 @@ class EaManagementChatService
                 'agent_chat_qa_avg_pct' => $chatQaAvg,
                 'agent_chat_qa_count' => $chatQaCount,
                 'agent_chat_qa_target_pct' => 85.0,
+                'chat_qa_top_fail_reasons' => $qaHistory['chat_qa_details']['top_failed_questions'] ?? [],
+                'remote_agent_shift_logs_today' => [
+                    'expected_agents_count' => (int) ($remoteShifts['expected_agents_count'] ?? 0),
+                    'logged_count' => (int) ($remoteShifts['logged_count'] ?? 0),
+                    'full_shift_count' => (int) ($remoteShifts['full_shift_count'] ?? 0),
+                    'short_shift_count' => (int) ($remoteShifts['short_shift_count'] ?? 0),
+                    'missing_agent_names' => (array) ($remoteShifts['missing_agent_names'] ?? []),
+                ],
+                'lost_reasons_7d' => $leadQueueDetails['lost_and_disqualification_insights']['7d']['lost_reasons'] ?? [],
                 'complaints_missing_what_happened_count' => $missingWhatHappenedCount,
                 'offers_missing_readiness_count' => $offersMissingReadinessCount,
                 'scope_note' => 'Sales & CS 3-pillar KPIs (26/day Team Bookings, Agent Chat QA ≥85%, Lead Conversion ≥30%) + Chat Team (Areeba & Zoya), Google Reviews, Offer Readiness, Hiring, and Complaint What Happened logging.',
@@ -549,6 +595,7 @@ class EaManagementChatService
             }
 
             $adLive = app(EaLiveCrmReadService::class)->readAdLeadsByRange('today', 'all', $now);
+            $campaignMetrics = $adLive['imported_campaign_metrics'] ?? [];
 
             $metrics['paid_ads'] = [
                 'mtd_ad_leads' => $totalAdLeads,
@@ -569,6 +616,13 @@ class EaManagementChatService
                     'booked' => (int) ($adLive['rolling_14d']['booked_ad_leads'] ?? 0),
                     'conversion_rate_pct' => (float) ($adLive['rolling_14d']['conversion_rate_pct'] ?? 0.0),
                     'attributed_revenue_qar' => (float) ($adLive['rolling_14d']['total_attributed_revenue_qar'] ?? 0.0),
+                ],
+                'imported_campaign_metrics' => [
+                    'campaigns_count' => (int) ($campaignMetrics['campaigns_count'] ?? 0),
+                    'total_spent_qar' => (float) ($campaignMetrics['total_spent_qar'] ?? 0.0),
+                    'blended_cpl_qar' => $campaignMetrics['blended_cpl_qar'] ?? null,
+                    'avg_ctr_pct' => $campaignMetrics['avg_ctr_pct'] ?? null,
+                    'blended_roas' => $campaignMetrics['blended_roas'] ?? null,
                 ],
             ];
         }
@@ -598,7 +652,10 @@ class EaManagementChatService
             $agScore = app(SocialMediaKpiScoreService::class)->buildAgentScorecard($monthKey, $staffUser);
             $pIn = $agScore['pillars']['inbound_queries'] ?? [];
             $pDm = $agScore['pillars']['dm_management'] ?? [];
-            $socialLive = app(EaLiveCrmReadService::class)->readSocialLeads('month', null, null, $now);
+            $liveReader = app(EaLiveCrmReadService::class);
+            $socialLive = $liveReader->readSocialLeads('month', null, null, $now);
+            $minalQa = $liveReader->readHistoricalKpisAndQa('minal', $monthKey, false, $now);
+            $leadLossInsights = $liveReader->readLeadQueueDetails('disqualified', null, 5, $now);
 
             $metrics['social_media_agent'] = [
                 'overall_score' => $agScore['overall_score'] ?? 0,
@@ -618,12 +675,16 @@ class EaManagementChatService
                 'dm_spot_checks_total' => (int) ($pDm['total_checks'] ?? 0),
                 'dm_spot_checks_passed' => (int) ($pDm['passed_checks'] ?? 0),
                 'dm_sla_pct' => $pDm['pct'] ?? null,
+                'dm_spot_check_fail_reasons' => $minalQa['social_dm_spot_checks']['fail_reasons_breakdown'] ?? [],
+                'disqualification_reasons_7d' => $leadLossInsights['lost_and_disqualification_insights']['7d']['disqualification_reasons'] ?? [],
             ];
         }
 
-        // 6. Legal Team scope
+        // 6. Legal Team scope (Legal Tasks + Expiring Staff & Business Compliance Documents)
         if (in_array('legal_team', $roles, true) && Schema::hasTable('legal_tasks')) {
-            $legalLive = app(EaLiveCrmReadService::class)->readLegalTasks('open', $now);
+            $liveReader = app(EaLiveCrmReadService::class);
+            $legalLive = $liveReader->readLegalTasks('open', $now);
+            $expDocsLive = $liveReader->readExpiringDocuments(60, 'all', $now);
             $lCounts = (array) ($legalLive['counts'] ?? []);
 
             $metrics['legal'] = [
@@ -635,6 +696,15 @@ class EaManagementChatService
                 'overdue_list' => array_slice((array) ($legalLive['overdue_tasks'] ?? []), 0, 5),
                 'upcoming_list' => array_slice((array) ($legalLive['upcoming_tasks'] ?? []), 0, 5),
                 'undated_list' => array_slice((array) ($legalLive['undated_tasks'] ?? []), 0, 5),
+                'expiring_documents' => [
+                    'expired_count' => (int) ($expDocsLive['totals']['expired_count'] ?? 0),
+                    'expiring_30d_count' => (int) ($expDocsLive['totals']['expiring_30d_count'] ?? 0),
+                    'expiring_31_60d_count' => (int) ($expDocsLive['totals']['expiring_31_60d_count'] ?? 0),
+                    'staff_flagged_count' => (int) ($expDocsLive['totals']['staff_flagged_count'] ?? 0),
+                    'legal_flagged_count' => (int) ($expDocsLive['totals']['legal_flagged_count'] ?? 0),
+                    'staff_documents' => array_slice((array) ($expDocsLive['staff_documents'] ?? []), 0, 8),
+                    'legal_documents' => array_slice((array) ($expDocsLive['legal_documents'] ?? []), 0, 8),
+                ],
             ];
         }
 
