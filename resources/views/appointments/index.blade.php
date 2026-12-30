@@ -871,6 +871,277 @@
         font-size: 13px;
         box-shadow: 0 12px 32px rgba(0, 0, 0, 0.42);
     }
+
+    /* ---- Phase 2: Mobile-Only Booking Cards, Filter Bar & Analytics Grid (< 768px) ---- */
+    .bk-mobile-cards {
+        display: none;
+    }
+
+    @media (max-width: 767.98px) {
+        .bk-header {
+            margin-bottom: 12px;
+        }
+
+        .bk-header p {
+            font-size: 12.5px;
+        }
+
+        .bk-tab-bar {
+            width: 100%;
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 4px;
+            margin-bottom: 14px;
+        }
+
+        .bk-tab-pill {
+            justify-content: center;
+            min-height: 40px;
+            padding: 7px 10px;
+            font-size: 12.5px;
+            white-space: nowrap;
+        }
+
+        .bk-filter-card {
+            padding: 12px;
+            margin-bottom: 14px;
+        }
+
+        .bk-filter-divider {
+            display: none !important;
+        }
+
+        .bk-filter-row {
+            gap: 8px;
+        }
+
+        #bkPeriod,
+        .bk-filter-row select[name="branch"] {
+            flex: 1 1 calc(50% - 4px);
+            min-width: 0;
+            height: 42px;
+            padding: 0 28px 0 12px !important;
+            line-height: 40px !important;
+            font-size: 16px !important;
+        }
+
+        .bk-svc-combobox {
+            flex: 1 1 100%;
+            min-width: 0;
+            max-width: 100%;
+        }
+
+        .bk-svc-trigger {
+            height: 42px;
+            font-size: 15px;
+        }
+
+        .bk-svc-menu {
+            min-width: 0;
+            width: 100%;
+        }
+
+        .bk-search-wrap {
+            flex: 1 1 100%;
+            min-width: 0;
+            max-width: 100%;
+        }
+
+        .bk-search-input {
+            height: 42px;
+            font-size: 16px !important;
+        }
+
+        #bkCustomDates {
+            width: 100%;
+            flex-wrap: wrap;
+        }
+
+        #bkFrom,
+        #bkTo {
+            flex: 1 1 calc(50% - 14px);
+            min-width: 0;
+            height: 42px;
+        }
+
+        .bk-apply-btn {
+            min-height: 42px;
+            height: 42px;
+            flex: 1 1 auto;
+        }
+
+        .bk-kpi-row > [class*="col-"] {
+            flex: 0 0 50%;
+            max-width: 50%;
+        }
+
+        .bk-kpi-card {
+            padding: 12px 13px;
+            border-radius: 14px;
+        }
+
+        .bk-kpi-label {
+            font-size: 10.5px;
+        }
+
+        .bk-kpi-icon {
+            width: 30px;
+            height: 30px;
+            font-size: 15px;
+        }
+
+        .bk-kpi-value {
+            font-size: 18px;
+        }
+
+        .bk-kpi-sub {
+            gap: 6px;
+            margin-top: 6px;
+            font-size: 11px;
+            flex-wrap: wrap;
+        }
+
+        .bk-chart-card {
+            padding: 14px;
+            max-width: 100%;
+            overflow: hidden;
+        }
+
+        .bk-section-head {
+            padding: 13px 14px;
+        }
+
+        .bk-desktop-table-wrap {
+            display: none !important;
+        }
+
+        .bk-mobile-cards {
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            padding: 12px;
+        }
+
+        .bk-mcard {
+            background: linear-gradient(180deg, rgba(34, 22, 27, 0.9) 0%, rgba(21, 14, 18, 0.95) 100%);
+            border: 1px solid rgba(229, 184, 168, 0.14);
+            border-radius: 14px;
+            padding: 13px 14px;
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+
+        .bk-mcard-top {
+            display: flex;
+            align-items: flex-start;
+            justify-content: space-between;
+            gap: 8px;
+        }
+
+        .bk-mcard-name,
+        button.bk-mcard-name,
+        .bk-mcard-name button,
+        .bk-mcard-name a {
+            font-size: 0.94rem;
+            font-weight: 600;
+            color: #f8efe6;
+            text-align: left !important;
+            justify-content: flex-start !important;
+            line-height: 1.25;
+            word-break: break-word;
+            display: block;
+            width: 100%;
+            padding: 0 !important;
+            text-decoration: none !important;
+        }
+
+        .bk-mcard-phone {
+            font-size: 0.78rem;
+            color: #c9a39a;
+            font-variant-numeric: tabular-nums;
+            margin-top: 2px;
+        }
+
+        .bk-mcard-schedule {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            flex-wrap: wrap;
+            gap: 6px;
+            font-size: 0.79rem;
+            color: #e5d5ce;
+        }
+
+        .bk-mcard-price {
+            font-weight: 700;
+            color: #e79a91;
+            font-variant-numeric: tabular-nums;
+        }
+
+        .bk-mcard-services {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 5px;
+            font-size: 0.8rem;
+            color: #f2e6e2;
+        }
+
+        .bk-mcard-meta {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 6px 12px;
+            font-size: 0.75rem;
+            color: #b8a29a;
+        }
+
+        .bk-mcard-meta strong {
+            color: #f2e6e2;
+            font-weight: 500;
+        }
+
+        .bk-mcard-actions {
+            display: flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 6px;
+            padding-top: 9px;
+            border-top: 1px solid rgba(255, 255, 255, 0.06);
+        }
+
+        .bk-mcard-actions .btn,
+        .bk-mcard-act {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 5px;
+            min-height: 40px;
+            padding: 6px 11px;
+            border-radius: 9px !important;
+            font-size: 0.78rem;
+            font-weight: 600;
+            flex: 1 1 auto;
+            text-decoration: none;
+        }
+
+        .bk-mcard-act.is-call {
+            border: 1px solid rgba(221, 162, 158, 0.32);
+            background: rgba(221, 162, 158, 0.10);
+            color: #f4ccc8 !important;
+        }
+
+        .bk-mcard-act.is-wa {
+            border: 1px solid rgba(110, 231, 183, 0.34);
+            background: rgba(16, 185, 129, 0.11);
+            color: #86efac !important;
+        }
+
+        .bk-mcard-actions form {
+            margin: 0;
+            flex: 0 0 auto;
+        }
+    }
 </style>
 
 @section('content')
@@ -1075,7 +1346,7 @@
 
     @if ($activeTab === 'analytics')
     <!-- KPI CARDS -->
-    <div class="row g-3 mb-3">
+    <div class="row g-3 mb-3 bk-kpi-row">
         <div class="col-md-6 col-xl-3">
             <div class="bk-kpi-card">
                 <div class="bk-kpi-top">
@@ -1199,7 +1470,7 @@
         <div class="bk-section-head">
             <h6>Bookings <span class="badge bg-primary">{{ $appointments->total() }}</span></h6>
         </div>
-        <div class="table-responsive text-nowrap">
+        <div class="table-responsive text-nowrap bk-desktop-table-wrap">
             <table class="table bk-table align-middle">
                 <thead>
                     <tr>
@@ -1391,6 +1662,181 @@
                     @endforelse
                 </tbody>
             </table>
+        </div>
+
+        {{-- Mobile-Only Scannable Booking Card List (< 768px — Desktop >= 768px untouched) --}}
+        <div class="bk-mobile-cards" id="bookingsMobileCardList" aria-label="Bookings mobile list">
+            @forelse ($appointments as $appointment)
+                @php
+                    $mComboName = $appointment->display_combo_name;
+                    $mConcreteLines = $appointment->appointmentServices->where('is_pending', false);
+                    $mPendingNames = $appointment->appointmentServices->where('is_pending', true)->pluck('name')->values()->all();
+                    $mIsComboTbd = $appointment->is_combo_tbd;
+                    $mHasUndecided = $appointment->hasDecideInSalon();
+                    $mStaffNames = collect();
+                    foreach ($mConcreteLines as $rLine) {
+                        if ($rLine->staff?->name) {
+                            $mStaffNames->push($rLine->staff->name);
+                        }
+                    }
+                    foreach ($appointment->clientPackages as $rPkg) {
+                        if ($rPkg->holdStaff?->name) {
+                            $mStaffNames->push($rPkg->holdStaff->name);
+                        }
+                    }
+                    if ($mStaffNames->isEmpty() && $appointment->staff?->name) {
+                        $mStaffNames->push($appointment->staff->name);
+                    }
+                    $mStaffLabel = $mStaffNames->filter()->unique()->implode(', ') ?: 'N/A';
+                    $mBranchLabel = $appointment->branch_label ?? ucwords(str_replace('_', ' ', $appointment->branch));
+                    $mSc = $statusColors[$appointment->status] ?? ['bg' => 'rgba(138,125,118,.15)', 'fg' => '#8a7d76'];
+                    $mDigits = preg_replace('/\D+/', '', (string) ($appointment->phone ?? ''));
+                    $mIsPaid = (bool) ($appointment->paid_at || $appointment->sale);
+                    $mStandaloneSvcNames = $appointment->appointmentServices
+                        ->where('is_pending', false)
+                        ->whereNull('client_package_id')
+                        ->whereNull('combo_id')
+                        ->pluck('name')
+                        ->values()
+                        ->all();
+                    if (empty($mStandaloneSvcNames) && !$mComboName && !$appointment->decide_in_salon) {
+                        $mStandaloneSvcNames = array_values(array_filter(
+                            array_map('trim', explode(',', (string) $appointment->service_name)),
+                            fn ($n) => $n !== '' && !in_array(strtolower($n), ['decide in salon', 'choose in salon', 'services tbd in salon'], true)
+                        ));
+                    }
+                    $mIsUnresolvedDecide = (bool) $appointment->decide_in_salon && empty($mStandaloneSvcNames) && !$mComboName;
+                    $mApptData = [
+                        'id' => $appointment->id,
+                        'customer_name' => $appointment->customer_name,
+                        'phone' => $appointment->phone,
+                        'branch' => $appointment->branch,
+                        'date' => $appointment->appointment_datetime->format('Y-m-d'),
+                        'time' => $appointment->appointment_datetime->format('H:i'),
+                        'service_names' => $mStandaloneSvcNames,
+                        'combo_name' => $mComboName,
+                        'is_combo_tbd' => $appointment->is_combo_tbd,
+                        'decide_in_salon' => (bool) $appointment->decide_in_salon,
+                        'hold_duration' => $appointment->effective_hold_duration,
+                        'staff_id' => $appointment->staff_id,
+                        'staff_name' => $appointment->staff->name ?? null,
+                        'status' => $appointment->status,
+                        'is_paid' => $mIsPaid,
+                        'payment_url' => route('appointments.revenue.payment', $appointment->id),
+                        'price' => (float) $appointment->price,
+                    ];
+                @endphp
+                <article class="bk-mcard" data-mobile-booking-id="{{ $appointment->id }}">
+                    <div class="bk-mcard-top">
+                        <div style="min-width: 0; flex: 1 1 auto;">
+                            @if (!empty($appointment->phone))
+                                <button type="button" class="btn btn-link p-0 bk-mcard-name" style="min-height: auto !important; color: #f8efe6 !important;" onclick="showCustomerProfile('{{ $appointment->phone }}')">
+                                    {{ $appointment->customer_name ?: 'Walk-in' }}
+                                </button>
+                                <div class="bk-mcard-phone">{{ $appointment->phone }}</div>
+                            @else
+                                <div class="bk-mcard-name">{{ $appointment->customer_name ?: 'Walk-in' }}</div>
+                            @endif
+                        </div>
+                        <span class="bk-status-chip" style="background:{{ $mSc['bg'] }}; color:{{ $mSc['fg'] }}; flex-shrink: 0;">
+                            {{ ucwords(str_replace('_', ' ', $appointment->status)) }}
+                        </span>
+                    </div>
+
+                    <div class="bk-mcard-schedule">
+                        <span>
+                            <i class="bx bx-time-five me-1" style="color: #d98f83;"></i>{{ $appointment->appointment_datetime->format('d M Y, h:i A') }}
+                            &middot; {{ $mBranchLabel }}
+                        </span>
+                        <span class="bk-mcard-price">{{ number_format($appointment->price, 2) }} QAR</span>
+                    </div>
+
+                    <div class="bk-mcard-services">
+                        @if ($mComboName)
+                            <span class="bk-combo-badge">{{ $mComboName }}</span>
+                        @endif
+                        @if ($appointment->is_freebie_redemption)
+                            <span class="bk-combo-badge" style="color: #6ee7b7; border-color: rgba(110,231,183,0.35); background: rgba(110,231,183,0.12);">Freebie · 0.00 QAR</span>
+                        @elseif ($appointment->freebie_package_id)
+                            <span class="bk-combo-badge">Service + Freebies</span>
+                        @endif
+                        @if ($mHasUndecided)
+                            <span class="bk-decide-badge">Decide in Salon</span>
+                        @endif
+                        @if ($appointment->decide_in_salon && !$mComboName && $mConcreteLines->isEmpty())
+                        @elseif ($mIsComboTbd && $mConcreteLines->isEmpty())
+                            <span>Choose in Salon</span>
+                        @else
+                            <span>{{ $appointment->service_name }}</span>
+                        @endif
+                        @if (!empty($mPendingNames))
+                            <span class="bk-pending-chip">Pending: {{ implode(', ', $mPendingNames) }}</span>
+                        @endif
+                    </div>
+
+                    <div class="bk-mcard-meta">
+                        <span>Staff: <strong>{{ $mStaffLabel }}</strong></span>
+                        <span>Agent: <strong>{{ $appointment->booking_agent_display_name ?? '—' }}</strong></span>
+                    </div>
+
+                    <div class="bk-mcard-actions">
+                        @if ($mDigits !== '')
+                            <a href="tel:+{{ $mDigits }}" class="bk-mcard-act is-call" aria-label="Call {{ $appointment->customer_name }}">
+                                <i class="bx bx-phone"></i> Call
+                            </a>
+                            <a href="https://wa.me/{{ $mDigits }}" target="_blank" rel="noopener" class="bk-mcard-act is-wa" aria-label="WhatsApp {{ $appointment->customer_name }}">
+                                <i class="bx bxl-whatsapp"></i> WhatsApp
+                            </a>
+                        @endif
+
+                        @if (auth()->user()->canEdit('finance') && !$mIsPaid && !in_array($appointment->status, ['cancelled', 'no_show']))
+                            <a href="{{ route('appointments.revenue.payment', $appointment->id) }}"
+                                @if ($mIsUnresolvedDecide)
+                                    onclick="event.preventDefault(); bkShowToast('Please add the service(s) or combo performed before completing checkout.');"
+                                @endif
+                                class="btn btn-sm btn-outline-success">
+                                💳 Checkout
+                            </a>
+                        @endif
+
+                        @if (auth()->user()->canEdit('bookings'))
+                            @if ($mIsPaid)
+                                <span class="badge d-inline-flex align-items-center gap-1 px-2.5 py-2"
+                                    style="background: rgba(142, 168, 138, 0.14); border: 1px solid rgba(142, 168, 138, 0.36); color: #a7c7a2; font-weight: 600; font-size: 12px;">
+                                    <i class="bx bx-lock-alt"></i> Paid
+                                </span>
+                                @if (auth()->user()->canEdit('finance'))
+                                    <form action="{{ route('appointments.destroy', $appointment->id) }}" method="POST"
+                                        onsubmit="return confirm('Reverse paid sale and delete this booking? This action cannot be undone.');">
+                                        @csrf
+                                        @method('DELETE')
+                                        <button type="submit" class="btn btn-sm btn-outline-danger" style="min-width: 42px;" title="Reverse Paid Sale &amp; Delete Booking">
+                                            <i class="bx bx-trash"></i>
+                                        </button>
+                                    </form>
+                                @endif
+                            @else
+                                <button type="button" class="btn btn-sm btn-outline-primary"
+                                    data-appt="{{ json_encode($mApptData) }}"
+                                    onclick="openBookingEditModal(this)">
+                                    <i class="bx bx-edit-alt"></i>
+                                    {{ in_array($appointment->status, ['cancelled', 'no_show']) ? 'Reschedule' : 'Edit' }}
+                                </button>
+                                <form action="{{ route('appointments.destroy', $appointment->id) }}" method="POST"
+                                    onsubmit="return confirm('Are you sure you want to delete this booking? This action cannot be undone.');">
+                                    @csrf
+                                    @method('DELETE')
+                                    <button type="submit" class="btn btn-sm btn-outline-danger" style="min-width: 42px;" title="Delete Booking">
+                                        <i class="bx bx-trash"></i>
+                                    </button>
+                                </form>
+                            @endif
+                        @endif
+                    </div>
+                </article>
+            @empty
+                <div class="text-center text-muted py-4">No bookings in this date range</div>
+            @endforelse
         </div>
         @if ($appointments->hasPages())
             <div class="p-3 border-top" style="border-color: var(--bk-border) !important;">

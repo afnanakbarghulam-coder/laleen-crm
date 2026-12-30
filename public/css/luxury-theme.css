@@ -1412,60 +1412,34 @@ select option {
     }
 
     /* AI Chief of Staff / Command Center & Oversight mobile overflow safety */
-    .cc-top-controls {
-        width: 100% !important;
-        max-width: 100% !important;
-    }
-
-    .cc-tab-bar {
-        display: flex !important;
-        width: 100% !important;
-        max-width: 100% !important;
-        overflow-x: auto !important;
-        -webkit-overflow-scrolling: touch;
-        flex-wrap: nowrap !important;
-        scrollbar-width: none;
-    }
-
-    .cc-tab-bar::-webkit-scrollbar {
-        display: none;
-    }
-
-    .cc-tab-pill,
-    .cc-mode-btn {
-        white-space: nowrap !important;
-        flex-shrink: 0 !important;
-    }
-
-    .cc-header-actions {
-        flex-wrap: wrap !important;
-    }
-
-    .ea-p2-tabs,
-    .ov-subbar,
-    .ov-mode-pills,
-    .ov-rail-pills {
-        flex-wrap: wrap !important;
-    }
-
-    .ov-sim-bar,
-    .ov-sim-bar-left,
-    .ov-sim-launch-form {
-        flex-wrap: wrap !important;
-        width: 100% !important;
-    }
-
-    .ov-sim-select.is-staff,
-    .ov-sim-select.is-scenario {
-        width: 100% !important;
-        max-width: 100% !important;
-        height: 42px !important;
-        line-height: 40px !important;
-    }
-
     .ea-input[style*="min-width: 260px"] {
         min-width: 0 !important;
         width: 100% !important;
+    }
+
+    /* Compact Centered Pagination on Mobile */
+    nav[role="navigation"] {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: 8px;
+    }
+
+    .pagination {
+        flex-wrap: wrap !important;
+        justify-content: center !important;
+        gap: 4px;
+        margin-bottom: 0 !important;
+    }
+
+    .pagination .page-link {
+        min-width: 36px;
+        min-height: 36px;
+        padding: 6px 10px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 0.8rem;
     }
 }
 

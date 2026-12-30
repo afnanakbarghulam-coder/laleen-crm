@@ -1595,6 +1595,268 @@
             transition-duration: 0.01ms !important;
         }
     }
+
+    /* ---- Phase 2: Mobile-Only Lead Card View & Responsive Filters (< 768px) ---- */
+    .lm-mobile-cards {
+        display: none;
+    }
+
+    @media (max-width: 767.98px) {
+        .lm-page {
+            padding: 0 0 24px;
+        }
+
+        .lm-header {
+            flex-direction: column;
+            align-items: stretch;
+            gap: 10px;
+            margin-bottom: 14px;
+        }
+
+        .lm-title {
+            font-size: 1.42rem;
+        }
+
+        .lm-header-actions {
+            width: 100%;
+            gap: 8px;
+        }
+
+        .lm-header-divider {
+            display: none !important;
+        }
+
+        .lm-util-link,
+        .followup-bell-trigger {
+            min-height: 40px;
+            padding: 6px 11px;
+            border-color: rgba(255, 255, 255, 0.08);
+            background: rgba(255, 255, 255, 0.025);
+        }
+
+        .lm-btn-outline,
+        .lm-btn-primary {
+            min-height: 42px;
+            height: auto;
+            padding: 8px 13px;
+            flex: 1 1 calc(50% - 4px);
+        }
+
+        .lm-btn-primary {
+            flex: 1 1 100%;
+        }
+
+        .lm-nav-bar {
+            flex-direction: column;
+            align-items: stretch;
+            gap: 10px;
+            padding-bottom: 10px;
+            margin-bottom: 14px;
+        }
+
+        .lm-tabs {
+            flex-wrap: nowrap;
+            overflow-x: auto;
+            -webkit-overflow-scrolling: touch;
+            scrollbar-width: none;
+            gap: 6px;
+            padding-bottom: 2px;
+        }
+
+        .lm-tabs::-webkit-scrollbar {
+            display: none;
+        }
+
+        .lm-tab {
+            min-height: 38px;
+            padding: 6px 12px;
+            flex-shrink: 0;
+        }
+
+        .lm-tab.is-active::after {
+            display: none;
+        }
+
+        .lm-tab.is-active {
+            border: 1px solid rgba(221, 162, 158, 0.38);
+            background: rgba(221, 162, 158, 0.14);
+        }
+
+        .lm-controls {
+            width: 100%;
+            gap: 8px;
+        }
+
+        .lm-date-wrap {
+            flex: 1 1 100%;
+            justify-content: space-between;
+            width: 100%;
+        }
+
+        .lm-date-input {
+            flex: 1 1 auto !important;
+            min-height: 42px !important;
+            height: 42px !important;
+            font-size: 16px !important;
+        }
+
+        .lm-filter-btn {
+            min-height: 42px;
+            height: 42px;
+            padding: 0 14px;
+            flex: 1 1 auto;
+            justify-content: center;
+        }
+
+        .lm-filter-panel {
+            padding: 14px;
+        }
+
+        .lm-table-card-header {
+            padding: 14px 14px 12px;
+        }
+
+        .lm-desktop-table-wrap {
+            display: none !important;
+        }
+
+        .lm-mobile-cards {
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            padding: 12px;
+        }
+
+        .lm-mcard {
+            background: linear-gradient(180deg, rgba(34, 22, 27, 0.9) 0%, rgba(21, 14, 18, 0.95) 100%);
+            border: 1px solid rgba(229, 184, 168, 0.14);
+            border-radius: 14px;
+            padding: 13px 14px;
+            display: flex;
+            flex-direction: column;
+            gap: 9px;
+        }
+
+        .lm-mcard-top {
+            display: flex;
+            align-items: flex-start;
+            justify-content: space-between;
+            gap: 8px;
+        }
+
+        .lm-mcard-ident {
+            min-width: 0;
+            flex: 1 1 auto;
+        }
+
+        .lm-mcard-name {
+            font-size: 0.93rem;
+            font-weight: 600;
+            color: #f8efe6;
+            line-height: 1.25;
+            word-break: break-word;
+        }
+
+        .lm-mcard-phone {
+            font-size: 0.8rem;
+            color: #e5b8a8;
+            font-variant-numeric: tabular-nums;
+            margin-top: 2px;
+        }
+
+        .lm-mcard-date {
+            font-size: 0.72rem;
+            color: #9c857d;
+            white-space: nowrap;
+            flex-shrink: 0;
+        }
+
+        .lm-mcard-badges {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 5px;
+        }
+
+        .lm-mcard-meta {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 6px 12px;
+            font-size: 0.76rem;
+            color: #b8a29a;
+        }
+
+        .lm-mcard-meta strong {
+            color: #f2e6e2;
+            font-weight: 500;
+        }
+
+        .lm-mcard-notes {
+            font-size: 0.78rem;
+            color: #cbb8b0;
+            line-height: 1.45;
+            word-break: break-word;
+        }
+
+        .lm-mcard-footer {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            padding-top: 9px;
+            border-top: 1px solid rgba(255, 255, 255, 0.06);
+        }
+
+        .lm-mcard-status-row .needful-done-select {
+            width: 100% !important;
+            max-width: 100% !important;
+            min-height: 40px;
+            font-size: 15px !important;
+            padding: 6px 12px;
+        }
+
+        .lm-mcard-actions {
+            display: flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 6px;
+        }
+
+        .lm-mcard-action-btn {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 5px;
+            flex: 1 1 auto;
+            min-height: 40px;
+            padding: 6px 10px;
+            border-radius: 9px;
+            font-size: 0.78rem;
+            font-weight: 600;
+            text-decoration: none;
+            border: 1px solid rgba(255, 255, 255, 0.12);
+            background: rgba(255, 255, 255, 0.03);
+            color: #f2e6e2 !important;
+            cursor: pointer;
+        }
+
+        .lm-mcard-action-btn.is-wa {
+            border-color: rgba(110, 231, 183, 0.34);
+            background: rgba(16, 185, 129, 0.11);
+            color: #86efac !important;
+        }
+
+        .lm-mcard-action-btn.is-call {
+            border-color: rgba(221, 162, 158, 0.32);
+            background: rgba(221, 162, 158, 0.10);
+            color: #f4ccc8 !important;
+        }
+
+        .lm-mcard-action-btn.is-danger {
+            flex: 0 0 42px;
+            border-color: rgba(244, 63, 94, 0.32);
+            background: rgba(244, 63, 94, 0.10);
+            color: #fda4af !important;
+        }
+    }
 </style>
 @section('content')
 @php
@@ -1987,7 +2249,7 @@
                 </button>
             </div>
         @endif
-        <div class="table-responsive">
+        <div class="table-responsive lm-desktop-table-wrap">
             <table class="table leads-compact-table {{ $canBulkDeleteLeads ? 'has-bulk-select' : '' }} w-full table-auto">
                 <thead>
                     <tr>
@@ -2551,6 +2813,171 @@
                 @endforelse
 
             </table>
+        </div>
+
+        {{-- Mobile-Only Scannable Lead Card List (< 768px — Desktop >= 768px untouched) --}}
+        <div class="lm-mobile-cards" id="leadsMobileCardList" aria-label="Leads mobile list">
+            @forelse ($leads as $lead)
+                @php
+                    $mIsBookedOrClosed = in_array($lead->needful_done, \App\Models\Lead::CLOSED_STATUSES, true)
+                        || in_array(strtolower((string) ($lead->status ?? '')), ['booked', 'closed'], true);
+                    $mLeadCats = \App\Models\Lead::normalizeCategories($lead->categories ?? ($lead->category ? [$lead->category] : []));
+                    $mServicesList = is_array($lead->service_interest) ? array_values(array_filter($lead->service_interest)) : [];
+                    $mIsOrganic = $lead->isOrganicSocialLead();
+                    $mIsFromAds = !$mIsOrganic && $lead->isFromAds();
+                    $mCustomerName = trim((string) ($lead->customer->name ?? $lead->name ?? ''));
+                    $mDigits = preg_replace('/\D+/', '', (string) ($lead->phone ?? ''));
+                    $mFollowupText = (!in_array($lead->needful_done, \App\Models\Lead::CLOSED_STATUSES, true) && $lead->next_followup_date)
+                        ? $lead->next_followup_date->format('d M y')
+                        : '—';
+                    $mKpiStatus = $mIsOrganic ? ($lead->inbound_qualification_status ?: \App\Models\Lead::INBOUND_QUAL_PENDING) : null;
+                    $mKpiLabel = match ($mKpiStatus) {
+                        \App\Models\Lead::INBOUND_QUAL_QUALIFIED => 'Qualified',
+                        \App\Models\Lead::INBOUND_QUAL_DISQUALIFIED => 'Disqualified',
+                        default => 'Pending WA',
+                    };
+                    $mKpiClass = match ($mKpiStatus) {
+                        \App\Models\Lead::INBOUND_QUAL_QUALIFIED => 'is-qualified',
+                        \App\Models\Lead::INBOUND_QUAL_DISQUALIFIED => 'is-disqualified',
+                        default => 'is-pending',
+                    };
+                @endphp
+                <article class="lm-mcard" data-mobile-lead-id="{{ $lead->id }}">
+                    <div class="lm-mcard-top">
+                        <div class="lm-mcard-ident">
+                            <div class="lm-mcard-name">
+                                @if ($mCustomerName !== '')
+                                    @if (!$isOrganicEditor && $lead->customer)
+                                        <a href="{{ route('customers.show', $lead->customer_id) }}" class="text-decoration-none" style="color: #f8efe6;">
+                                            {{ $mCustomerName }}
+                                        </a>
+                                    @else
+                                        {{ $mCustomerName }}
+                                    @endif
+                                @else
+                                    {{ $lead->phone ?: 'Lead #' . $lead->id }}
+                                @endif
+                            </div>
+                            @if ($mCustomerName !== '' && !empty($lead->phone))
+                                <div class="lm-mcard-phone">{{ $lead->phone }}</div>
+                            @endif
+                        </div>
+                        <span class="lm-mcard-date lm-num">{{ $lead->created_at->format('d M y') }}</span>
+                    </div>
+
+                    @if (!empty($mLeadCats) || $mIsOrganic || $mIsFromAds)
+                        <div class="lm-mcard-badges">
+                            @if ($mIsOrganic)
+                                <span class="lead-badge source-organic">{{ $lead->organicBadgeLabel() }}</span>
+                                <span class="lead-kpi-pill {{ $mKpiClass }}">{{ $mKpiLabel }}</span>
+                            @elseif ($mIsFromAds)
+                                <span class="lead-badge source-ads"><i class="bx bx-bullseye" style="font-size: 10px;"></i> Ads</span>
+                            @endif
+                            @foreach (array_slice($mLeadCats, 0, 3) as $catKey)
+                                <span class="lead-badge cat-{{ $catKey }}">{{ \App\Models\Lead::CATEGORIES[$catKey] ?? $catKey }}</span>
+                            @endforeach
+                        </div>
+                    @endif
+
+                    <div class="lm-mcard-meta">
+                        <span>Agent: <strong>{{ $lead->agent->name ?? 'Unassigned' }}</strong></span>
+                        <span>Follow-up: <strong class="lm-num">{{ $mFollowupText }}</strong></span>
+                    </div>
+
+                    @if (!empty($mServicesList) || !empty($lead->customer_remarks))
+                        <div class="lm-mcard-notes">
+                            @if (!empty($mServicesList))
+                                <div class="d-flex flex-wrap gap-1 mb-1">
+                                    @foreach (array_slice($mServicesList, 0, 3) as $srv)
+                                        <span class="lead-service-tag bg-white/5 border border-white/10 rounded px-1.5 py-0.5 text-[11px]">{{ $srv }}</span>
+                                    @endforeach
+                                    @if (count($mServicesList) > 3)
+                                        <span class="lead-service-tag bg-white/5 border border-white/10 rounded px-1.5 py-0.5 text-[11px]">+{{ count($mServicesList) - 3 }}</span>
+                                    @endif
+                                </div>
+                            @endif
+                            @if (!empty($lead->customer_remarks))
+                                <div>{{ \Illuminate\Support\Str::limit(trim((string) $lead->customer_remarks), 110) }}</div>
+                            @endif
+                        </div>
+                    @endif
+
+                    <div class="lm-mcard-footer">
+                        <div class="lm-mcard-status-row">
+                            @if ($lead->needful_done === 'booked')
+                                <span class="needful-done-badge needful-booked">
+                                    <span>✅ Booked</span>
+                                    <i class="bx bx-lock-alt" style="font-size: 11px;"></i>
+                                </span>
+                            @elseif ($isOrganicEditor)
+                                <span class="needful-done-select {{ $lead->needful_done ? 'needful-' . $lead->needful_done : '' }}" style="cursor: default; display: inline-block; width: auto; max-width: none;">
+                                    {{ $lead->whatsappTeamStatusLabel() }}
+                                </span>
+                            @else
+                                @moduleEdit('leads')
+                                    <select class="needful-done-select {{ $lead->needful_done ? 'needful-' . $lead->needful_done : '' }}"
+                                        aria-label="Lead status for {{ $mCustomerName ?: $lead->phone }}"
+                                        data-lead-id="{{ $lead->id }}"
+                                        data-lead-label="{{ $mCustomerName ?: $lead->phone }}"
+                                        data-previous="{{ $lead->needful_done }}"
+                                        data-lost-reason="{{ $lead->lost_reason }}"
+                                        data-disqualification-reason="{{ $lead->disqualification_reason }}"
+                                        data-url="{{ route('leads.needful-done', $lead->id) }}">
+                                        @if ($mIsOrganic)
+                                            <option value="" {{ !$lead->needful_done ? 'selected' : '' }}>Pending</option>
+                                            <option value="yes" {{ $lead->needful_done === 'yes' ? 'selected' : '' }}>Contacted</option>
+                                        @else
+                                            <option value="" {{ !$lead->needful_done ? 'selected' : '' }}>— Pending</option>
+                                            @foreach (\App\Models\Lead::MANUAL_NEEDFUL_STATUSES as $key => $label)
+                                                <option value="{{ $key }}" {{ $lead->needful_done === $key ? 'selected' : '' }}>{{ $label }}</option>
+                                            @endforeach
+                                        @endif
+                                    </select>
+                                @else
+                                    <span class="needful-done-select {{ $lead->needful_done ? 'needful-' . $lead->needful_done : '' }}">
+                                        {{ $lead->needful_done ? (\App\Models\Lead::NEEDFUL_STATUSES[$lead->needful_done] ?? $lead->needful_done) : '— Pending' }}
+                                    </span>
+                                @endmoduleEdit
+                            @endif
+                        </div>
+
+                        <div class="lm-mcard-actions">
+                            @if ($mDigits !== '')
+                                <a href="tel:+{{ $mDigits }}" class="lm-mcard-action-btn is-call" aria-label="Call {{ $mCustomerName ?: $lead->phone }}">
+                                    <i class="bx bx-phone"></i> Call
+                                </a>
+                                <button type="button" class="lm-mcard-action-btn is-wa" data-copy-phone="+{{ $mDigits }}" onclick="laleenCopyLeadPhone(this)" aria-label="Copy WhatsApp number for {{ $mCustomerName ?: $lead->phone }}">
+                                    <i class="bx bxl-whatsapp"></i> <span>WhatsApp</span>
+                                </button>
+                            @endif
+
+                            @if (!$isOrganicEditor)
+                                @moduleEdit('leads')
+                                    <button type="button"
+                                        class="lm-mcard-action-btn"
+                                        data-bs-toggle="modal"
+                                        data-bs-target="#editLeadModal{{ $lead->id }}">
+                                        <i class="bx bx-edit-alt"></i> Edit
+                                    </button>
+                                    <form action="{{ route('leads.destroy', $lead->id) }}" method="POST" class="m-0"
+                                        onsubmit="return confirm('Are you sure you want to delete this lead?');">
+                                        @csrf
+                                        @method('DELETE')
+                                        <button type="submit" class="lm-mcard-action-btn is-danger" title="Delete Lead" aria-label="Delete Lead">
+                                            <i class="bx bx-trash"></i>
+                                        </button>
+                                    </form>
+                                @endmoduleEdit
+                            @endif
+                        </div>
+                    </div>
+                </article>
+            @empty
+                <div class="lm-empty-state" style="padding: 36px 16px !important;">
+                    <p class="lm-empty-title">No leads found</p>
+                    <p class="lm-empty-sub">Adjust your view or date filter, or add a new lead above.</p>
+                </div>
+            @endforelse
         </div>
     </div>
 </div>
@@ -3543,6 +3970,42 @@
             const isOpening = body.style.display === 'none';
             body.style.display = isOpening ? 'block' : 'none';
             chevron.classList.toggle('is-open', isOpening);
+        }
+
+        function laleenCopyLeadPhone(btn) {
+            const phone = btn && btn.dataset ? (btn.dataset.copyPhone || '') : '';
+            if (!phone) return;
+            const labelEl = btn.querySelector('span');
+            const orig = labelEl ? labelEl.textContent : '';
+            const finish = function() {
+                if (labelEl) {
+                    labelEl.textContent = 'Copied!';
+                    setTimeout(function() { labelEl.textContent = orig || 'WhatsApp'; }, 1800);
+                }
+            };
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                navigator.clipboard.writeText(phone).then(finish).catch(function() {
+                    const ta = document.createElement('textarea');
+                    ta.value = phone;
+                    ta.style.position = 'fixed';
+                    ta.style.opacity = '0';
+                    document.body.appendChild(ta);
+                    ta.select();
+                    try { document.execCommand('copy'); } catch (e) {}
+                    document.body.removeChild(ta);
+                    finish();
+                });
+            } else {
+                const ta = document.createElement('textarea');
+                ta.value = phone;
+                ta.style.position = 'fixed';
+                ta.style.opacity = '0';
+                document.body.appendChild(ta);
+                ta.select();
+                try { document.execCommand('copy'); } catch (e) {}
+                document.body.removeChild(ta);
+                finish();
+            }
         }
     </script>
 

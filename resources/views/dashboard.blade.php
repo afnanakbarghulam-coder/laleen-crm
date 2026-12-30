@@ -423,6 +423,130 @@
         background: var(--ld-tone-green);
     }
 
+    /* ---- Mobile-Only Responsive Refinements (< 768px — Desktop >= 1024px untouched) ---- */
+    @media (max-width: 767.98px) {
+        .laleen-dash {
+            max-width: 100%;
+            overflow-x: clip;
+        }
+
+        .ld-section-head {
+            gap: 0.5rem;
+            margin: 1.15rem 0 0.65rem;
+        }
+
+        .ld-section-meta {
+            width: 100%;
+            justify-content: space-between;
+            gap: 0.5rem;
+        }
+
+        .ld-combined-pill {
+            width: 100%;
+            border-radius: 12px;
+            padding: 0.55rem 0.75rem;
+            gap: 0.35rem 0.55rem;
+            font-size: 0.73rem;
+        }
+
+        .ld-branch-grid {
+            grid-template-columns: 1fr;
+            gap: 0.7rem;
+        }
+
+        .ld-branch-card {
+            padding: 0.95rem 1rem;
+            border-radius: 14px;
+            max-width: 100%;
+            overflow: hidden;
+        }
+
+        .ld-rev-primary-val {
+            font-size: 1.42rem;
+        }
+
+        .ld-branch-split {
+            gap: 0.75rem;
+            margin-top: 0.75rem;
+            padding-top: 0.7rem;
+        }
+
+        .ld-branch-metric-val {
+            font-size: 0.9rem;
+        }
+
+        .ld-scorecard-grid {
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 0.625rem;
+        }
+
+        .ld-split-card {
+            padding: 0.8rem 0.82rem;
+            gap: 0.62rem;
+            border-radius: 14px;
+            min-width: 0;
+            overflow: hidden;
+        }
+
+        .ld-split-left {
+            flex-direction: column;
+            align-items: flex-start;
+            gap: 0.38rem;
+            min-width: 0;
+            width: 100%;
+        }
+
+        .ld-split-left > div:first-child {
+            width: 100%;
+            min-width: 0;
+        }
+
+        .ld-person-name {
+            font-size: 0.86rem;
+            white-space: normal;
+            flex-wrap: wrap;
+        }
+
+        .ld-person-role {
+            font-size: 0.7rem;
+        }
+
+        .ld-score-wrap {
+            flex-wrap: wrap;
+            gap: 0.35rem;
+        }
+
+        .ld-score-num {
+            font-size: 1.28rem;
+        }
+
+        .ld-status-inline {
+            font-size: 0.68rem;
+        }
+
+        .ld-kpi-line {
+            white-space: normal;
+            flex-wrap: wrap;
+            gap: 0.15rem 0.4rem;
+        }
+
+        .ld-kpi-label {
+            font-size: 0.7rem;
+            min-width: 0;
+        }
+
+        .ld-kpi-val {
+            font-size: 0.69rem;
+            margin-left: auto;
+        }
+    }
+
+    @media (max-width: 359.98px) {
+        .ld-scorecard-grid {
+            grid-template-columns: 1fr;
+        }
+    }
+
     /* ---- Print Readiness (@laleen-minimal-ui) ---- */
     @media print {
         .ld-action-link {

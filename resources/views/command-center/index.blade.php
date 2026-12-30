@@ -973,13 +973,187 @@
     .ea-p2-empty { padding: 34px 22px; text-align: center; font-size: 0.83rem; color: #9b857e; }
     .ea-muted-note { list-style: none; color: #9b857e; font-size: 0.78rem; }
 
-    @media (max-width: 640px) {
+    @media (max-width: 1023.98px) {
+        .cc-top-bar {
+            align-items: flex-start;
+            gap: 10px;
+            margin-bottom: 12px;
+            min-width: 0;
+            max-width: 100%;
+        }
+        .cc-page-title {
+            font-size: 1.32rem;
+        }
+        .cc-page-sub {
+            font-size: 0.76rem;
+        }
+        .cc-top-controls {
+            width: 100%;
+            max-width: 100%;
+            min-width: 0;
+            display: flex;
+            flex-wrap: nowrap;
+            align-items: center;
+            overflow-x: auto;
+            -webkit-overflow-scrolling: touch;
+            scrollbar-width: none;
+            gap: 6px;
+            padding: 4px;
+            border-radius: 14px;
+            background: rgba(255, 255, 255, 0.03);
+            border: 1px solid rgba(255, 255, 255, 0.08);
+        }
+        .cc-top-controls::-webkit-scrollbar {
+            display: none;
+        }
+        .cc-tab-bar {
+            display: inline-flex;
+            flex-wrap: nowrap;
+            flex-shrink: 0;
+            width: auto !important;
+            max-width: none !important;
+            background: transparent !important;
+            border: none !important;
+            padding: 0 !important;
+            border-radius: 0 !important;
+            overflow: visible !important;
+        }
+        .cc-tab-pill {
+            min-height: 40px;
+            padding: 7px 14px;
+            white-space: nowrap;
+            flex-shrink: 0;
+        }
+        .em-trigger-btn {
+            min-height: 40px;
+            white-space: nowrap;
+            flex-shrink: 0;
+        }
+    }
+
+    @media (max-width: 767.98px) {
+        .cc-wrap {
+            padding: 0 0 18px;
+        }
         .cc-shell {
-            min-height: calc(100vh - 140px);
-            max-height: none;
+            min-height: calc(100dvh - 196px);
+            max-height: calc(100dvh - 150px);
+            border-radius: 14px;
+        }
+        .cc-header {
+            padding: 12px 14px;
+            gap: 8px;
+        }
+        .cc-header-actions {
+            width: 100%;
+            flex-wrap: wrap;
+            gap: 7px;
+        }
+        .cc-header-actions .ea-p2-btn-primary {
+            white-space: nowrap;
+            min-height: 38px;
+            padding: 6px 13px;
+        }
+        .cc-mode-btn {
+            min-height: 34px;
+            white-space: nowrap;
+        }
+        .cc-clear-btn {
+            min-height: 36px;
+            white-space: nowrap;
+        }
+        .cc-thread {
+            padding: 14px 12px;
+            gap: 12px;
         }
         .cc-msg-row {
+            max-width: 88%;
+        }
+        .cc-composer {
+            position: sticky;
+            bottom: 0;
+            padding: 10px 12px calc(12px + env(safe-area-inset-bottom, 0px));
+        }
+        .cc-textarea {
+            font-size: 16px !important;
+            min-height: 44px;
+        }
+        .cc-send-btn {
+            min-height: 44px;
+            padding: 0 16px;
+        }
+        .cc-chips-row {
+            justify-content: center;
+            flex-wrap: wrap;
+            overflow: visible;
+            width: 100%;
+            max-width: 100%;
+            gap: 6px;
+            padding: 0 4px 4px;
+        }
+        .cc-prompt-chip {
+            white-space: normal;
+            text-align: center;
+            min-height: 36px;
+            padding: 6px 11px;
+            font-size: 0.75rem;
+        }
+
+        /* Live Voice Studio Mobile Ergonomics (390px thumb-friendly) */
+        .ea-p2-head {
+            padding: 14px 14px;
+        }
+        .ea-voice-status-box {
+            width: 100%;
+            justify-content: center;
+            min-height: 40px;
+        }
+        .ea-voice-stage {
+            padding: 18px 14px 16px;
+            gap: 14px;
+        }
+        .ea-voice-controls {
+            width: 100%;
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 8px;
+        }
+        #eaVoiceStartBtn {
+            grid-column: 1 / -1;
+            justify-content: center;
+            min-height: 50px;
+            font-size: 0.92rem;
+            padding: 12px 20px;
+        }
+        #eaVoiceMuteBtn,
+        #eaVoiceEndBtn {
+            justify-content: center;
+            min-height: 46px;
+        }
+        .ea-voice-transcript-zone {
+            padding: 14px 14px 16px;
+        }
+        .ea-voice-transcript-body {
+            min-height: 170px;
+            max-height: 42dvh;
+        }
+        .ea-vt-row {
             max-width: 92%;
+        }
+        .ea-voice-barge-form {
+            flex-wrap: nowrap;
+        }
+        .ea-voice-barge-form .ea-p2-input {
+            min-height: 44px;
+            font-size: 16px !important;
+        }
+        .ea-voice-barge-form button {
+            min-height: 44px;
+            padding: 0 14px;
+            flex-shrink: 0;
+        }
+        .ea-p2-list-row {
+            padding: 14px;
         }
     }
 
