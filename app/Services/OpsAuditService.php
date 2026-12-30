@@ -13,6 +13,8 @@ use App\Models\MonthlyOffer;
 use App\Models\MonthlyReelItem;
 use App\Models\MonthlyStoryDay;
 use App\Models\MonthlyStorySlot;
+use App\Services\Ea\EaAutonomousFollowUpService;
+use App\Services\Ea\EaLiveCrmReadService;
 use App\Services\Ea\EaRosterAndKpiTelemetryService;
 use App\Support\ContentCalendarBrand;
 use Illuminate\Support\Carbon;
@@ -166,23 +168,27 @@ class OpsAuditService
         $todayStr = $nowQatar->toDateString();
         $staleCutoff = $nowQatar->copy()->subHours(24);
 
-        $dueTodayCount = 0;
-        $overdueCount = 0;
+        // Single source of truth: exact 1:1 parity with Lead Management (`/leads`) + 48h separated Meta Ads
+        $queue = app(EaAutonomousFollowUpService::class)->inspectChatTeamLeadQueue($nowQatar);
+        $crmOverdue = (int) ($queue['crm_overdue'] ?? 0);
+        $crmDueToday = (int) ($queue['crm_due_today'] ?? 0);
+        $unassignedToday = (int) ($queue['unassigned_today'] ?? 0);
+        $crmUnassigned = (int) ($queue['crm_unassigned'] ?? 0);
+        $recentMetaAds = (int) ($queue['recent_meta_ads_uncontacted'] ?? 0);
+
+        $dueTodayCount = $crmDueToday;
+        $overdueCount = $crmOverdue;
         $stalledCount = 0;
-        $unassignedOpenCount = 0;
+        $unassignedOpenCount = $crmUnassigned;
         $bookedTodayCount = 0;
         $byAgent = [];
         $dueTodaySample = [];
         $stalledSample = [];
 
         if (Schema::hasTable('leads')) {
-            $unassignedOpenCount = Lead::query()
-                ->open()
-                ->whereNull('assigned_agent_id')
-                ->count();
-
             $dueTodayLeads = Lead::query()
                 ->with(['agent:id,name', 'customer:id,name'])
+                ->whereNotNull('next_followup_date')
                 ->whereDate('next_followup_date', $todayStr)
                 ->open()
                 ->orderBy('id')
@@ -207,8 +213,8 @@ class OpsAuditService
                 ->whereDate('updated_at', $todayStr)
                 ->count();
 
-            $dueTodayCount = $dueTodayLeads->count();
-            $overdueCount = $overdueLeads->count();
+            $dueTodayCount = $crmDueToday;
+            $overdueCount = $crmOverdue;
             $stalledCount = $stalledLeads->count();
 
             $touchAgent = static function (array &$bucket, ?string $agentName): string {
@@ -286,6 +292,13 @@ class OpsAuditService
         }
 
         return [
+            'crm_overdue' => $crmOverdue,
+            'crm_due_today' => $crmDueToday,
+            'unassigned_today' => $unassignedToday,
+            'crm_unassigned' => $crmUnassigned,
+            'recent_meta_ads_uncontacted' => $recentMetaAds,
+            'meta_ads_window_hours' => EaAutonomousFollowUpService::META_ADS_RECENT_WINDOW_HOURS,
+            'breakdown_text' => (string) ($queue['breakdown_text'] ?? ''),
             'due_today_count' => $dueTodayCount,
             'overdue_count' => $overdueCount,
             'stalled_24h_count' => $stalledCount,
@@ -810,8 +823,11 @@ class OpsAuditService
             $evalSummary['staff_evaluations_7d'] = KpiStaffEvaluation::where('created_at', '>=', $weekAgo)->count();
         }
 
+        $adToday = app(EaLiveCrmReadService::class)->readAdLeadsByRange('today', 'all', $nowQatar)['today'] ?? [];
+
         return [
             'today_bookings' => $todayBookings,
+            'ad_attribution_today' => $adToday,
             'ad_attribution_14d' => $adAttribution,
             'evaluations_recent_7d' => $evalSummary,
         ];

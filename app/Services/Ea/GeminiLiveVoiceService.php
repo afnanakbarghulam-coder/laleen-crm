@@ -187,7 +187,7 @@ class GeminiLiveVoiceService
             [
                 'type' => 'function',
                 'name' => 'get_branch_pulse',
-                'description' => 'Fetch live today bookings, booked vs paid QAR revenue, unpaid checkout count (to detect missed front-desk payment logging), cancellations/no-shows, and 14-day ad revenue for Old Airport, Al Wakrah, or both branches.',
+                'description' => 'Fetch live today bookings, booked vs paid QAR revenue, unpaid checkout count (to detect missed front-desk payment logging), cancellations/no-shows, AND date-scoped ad leads / attribution (today, yesterday, 7d, or 14d) for Old Airport, Al Wakrah, or both branches.',
                 'parameters' => [
                     'type' => 'object',
                     'properties' => [
@@ -195,6 +195,11 @@ class GeminiLiveVoiceService
                             'type' => 'string',
                             'description' => 'Branch filter: old_airport, wakrah, or all',
                             'enum' => ['all', 'old_airport', 'wakrah'],
+                        ],
+                        'range' => [
+                            'type' => 'string',
+                            'description' => 'Optional Ad Leads attribution window: today (default), yesterday, 7d, or 14d.',
+                            'enum' => ['today', 'yesterday', '7d', '14d'],
                         ],
                     ],
                 ],
@@ -243,6 +248,126 @@ class GeminiLiveVoiceService
                             'type' => 'string',
                             'enum' => ['all', 'old_airport', 'wakrah'],
                             'description' => 'Branch filter: all (default), old_airport, or wakrah.',
+                        ],
+                    ],
+                ],
+            ],
+            [
+                'type' => 'function',
+                'name' => 'read_social_leads',
+                'description' => 'Read live Social Leads (Social Media Management -> Social Leads / Organic Inbound Queries) directly from the CRM: exact counts logged today, this week, this month, and per staff member (e.g. Minal), converted to bookings, conversion rate %, platform breakdown (Instagram/TikTok/Facebook), and uncontacted/pending social leads. Always call this instead of asking staff to self-report.',
+                'parameters' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'period' => [
+                            'type' => 'string',
+                            'enum' => ['today', 'week', 'month', 'all'],
+                            'description' => 'Primary summary window: today, week, month (default), or all. Always also includes today, this_week, and this_month breakdowns.',
+                        ],
+                        'staff_name' => [
+                            'type' => 'string',
+                            'description' => 'Optional staff logger name filter (e.g. Minal).',
+                        ],
+                        'platform' => [
+                            'type' => 'string',
+                            'enum' => ['all', 'instagram', 'tiktok', 'facebook'],
+                            'description' => 'Optional platform filter.',
+                        ],
+                    ],
+                ],
+            ],
+            [
+                'type' => 'function',
+                'name' => 'read_ad_leads',
+                'description' => 'Read live date-scoped Meta Ad Leads & Attribution (`ad_lead_entries`) for today, yesterday, 7d, or 14d: exact ad leads logged, booked ad leads, conversion %, uncontacted pending ad leads, and attributed QAR revenue per branch (always returning today alongside the 14-day rolling window).',
+                'parameters' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'range' => [
+                            'type' => 'string',
+                            'enum' => ['today', 'yesterday', '7d', '14d'],
+                            'description' => 'Date range filter: today (default), yesterday, 7d, or 14d.',
+                        ],
+                        'branch' => [
+                            'type' => 'string',
+                            'enum' => ['all', 'old_airport', 'wakrah'],
+                            'description' => 'Optional branch filter.',
+                        ],
+                    ],
+                ],
+            ],
+            [
+                'type' => 'function',
+                'name' => 'read_bookings_and_calendar',
+                'description' => 'Drill down into live Bookings & Enhanced Calendar for today, tomorrow, or any YYYY-MM-DD date by branch: exact client list (client name, service, stylist, time, status, payment status, QAR price) AND live stylist availability / open calendar slot windows.',
+                'parameters' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'date' => [
+                            'type' => 'string',
+                            'description' => 'Target date: today (default), tomorrow, yesterday, or YYYY-MM-DD.',
+                        ],
+                        'branch' => [
+                            'type' => 'string',
+                            'enum' => ['all', 'old_airport', 'wakrah'],
+                            'description' => 'Branch filter: all (default), old_airport, or wakrah.',
+                        ],
+                        'stylist_name' => [
+                            'type' => 'string',
+                            'description' => 'Optional stylist name to inspect one stylist\'s bookings and open slots.',
+                        ],
+                    ],
+                ],
+            ],
+            [
+                'type' => 'function',
+                'name' => 'read_branch_stock',
+                'description' => 'Read live Branch Stock (`/stock`) low-stock and out-of-stock alerts by branch (Old Airport, Al Wakrah) and item category (hair_color, treatments, nails, facials, consumables, retail, etc.) with current qty vs par level and reorder quantity.',
+                'parameters' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'branch' => [
+                            'type' => 'string',
+                            'enum' => ['all', 'old_airport', 'al_wakrah', 'wakrah'],
+                            'description' => 'Branch filter: all (default), old_airport, or al_wakrah.',
+                        ],
+                        'category' => [
+                            'type' => 'string',
+                            'description' => 'Optional stock category or type filter (e.g. hair_color, treatments, nails, facials, retail, backbar).',
+                        ],
+                    ],
+                ],
+            ],
+            [
+                'type' => 'function',
+                'name' => 'read_shift_schedules',
+                'description' => 'Read live salon branch Shift Schedules (`/staffs?tab=shifts`, physical branch staff only — never remote team) for today, tomorrow, or any YYYY-MM-DD date: who is on shift (with shift hours), off-duty, on leave, or unscheduled at Old Airport and Al Wakrah.',
+                'parameters' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'date' => [
+                            'type' => 'string',
+                            'description' => 'Target date: today (default), tomorrow, yesterday, or YYYY-MM-DD.',
+                        ],
+                        'branch' => [
+                            'type' => 'string',
+                            'enum' => ['all', 'old_airport', 'wakrah'],
+                            'description' => 'Branch filter: all (default), old_airport, or wakrah.',
+                        ],
+                    ],
+                ],
+            ],
+            [
+                'type' => 'function',
+                'name' => 'read_legal_tasks',
+                'description' => 'Read live Legal & Compliance tasks (`legal_tasks`, Shaukat Ansari): open legal tasks, overdue items, upcoming deadlines, and undated tasks missing a deadline.',
+                'parameters' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'status' => [
+                            'type' => 'string',
+                            'enum' => ['open', 'overdue', 'upcoming', 'undated', 'completed', 'all'],
+                            'description' => 'Status filter (default open).',
                         ],
                     ],
                 ],
@@ -324,11 +449,19 @@ IN-CRM CALLING / VOICE DELIVERY RULES (Voice: {$voiceName}):
 - LUXURY CONTENT DIRECTOR MODE DISCIPLINE: Whenever {$callerFirst} asks for social media content strategy, founder reels, bridal/protein/highlights shoots, or script doctoring (e.g., "apart from the CRM"), enter Luxury Content Director Mode immediately and STAY in Creative Director mode—do NOT repeatedly steer back to CRM backlogs until {$callerFirst} pivots back.
 - If {$callerFirst} interrupts you mid-sentence, stop immediately and answer the new question directly.
 - MANDATORY TOOL-FIRST RULE: NEVER say "I don't have live access to that yet" BEFORE checking your snapshot and calling your live CRM tools! Always invoke the matching live tool FIRST and read its response before answering:
-  - What a team member (e.g. Laden, Ahana, Rhea, Zoya, Areeba, Ayan, Minal, Shaukat) is working on right now, active deliverables, awaiting-verification items, or escalations -> call `read_ea_management_threads`.
+  - Social Leads logged (today / week / month / by Minal), booked conversions, conversion %, or pending social leads -> call `read_social_leads`.
+  - Single-day or windowed Meta Ad Leads & attribution (`today`, `yesterday`, `7d`, `14d`) -> call `read_ad_leads`.
+  - Specific Bookings & Enhanced Calendar drill-down (today/tomorrow client list, services, stylists, payment status, or stylist open slots) -> call `read_bookings_and_calendar`.
+  - Branch Stock low-stock / out-of-stock alerts (Old Airport / Al Wakrah) -> call `read_branch_stock`.
+  - Salon Shift Schedules (who is on shift today/tomorrow, off-duty, or on leave by branch) -> call `read_shift_schedules`.
+  - Legal & Compliance tasks (Shaukat's open, overdue, upcoming, or undated tasks) -> call `read_legal_tasks`.
+  - What a team member (Laden, Ahana, Rhea, Zoya, Areeba, Ayan, Minal, Shaukat) is working on right now, active deliverables, awaiting-verification items, or escalations -> call `read_ea_management_threads`.
   - Open branch complaints, ticket ages, or weekly Mon–Tue staff evaluations -> call `read_branch_complaints_and_evals`.
   - Staff KPI scorecards & active/overdue EA Inbox counts -> call `get_staff_kpi_status` (Afnan's 50/50 Dual-Brand Social Media Editor scorecard is already pre-loaded in `owner_editor_scorecard` below).
-  - Live bookings, POS paid gaps, or 14d ad attribution -> call `get_branch_pulse` or `get_live_ops_audit`.
-- ONLY AFTER calling the relevant live tool (or if a metric truly does not exist in Laleen-CRM, such as external ad platform spend or star-rating counts outside CRM) speak warmly and plainly ("I don't have live access to that yet, and I won't promise a manual pull I can't automate—here's what I can see right now...") and offer to open a tracked EA Management Inbox thread instead. Never sound bureaucratic or quote policy disclaimers.
+  - Live branch pulse, POS paid gaps, or full ops audit -> call `get_branch_pulse` or `get_live_ops_audit`.
+- STANDING OWNER DIRECTIVE — NEVER ASK STAFF TO SELF-REPORT KPIS: NEVER ask any staff member (or suggest opening a thread asking them) to self-report their own CRM KPIs, lead counts, or booking conversions (e.g., never ask Minal how many social leads she logged or converted). Always pull those numbers directly via your live CRM tools first. Only state that a metric is external when it genuinely lives outside Laleen-CRM (such as external Meta Ads Manager spend or Google Business Profile review reply times).
+- EXACT `/leads` PARITY RULE: Always read CRM lead counts from `chat_leads.crm_overdue`, `chat_leads.crm_due_today`, `chat_leads.unassigned_today`, and `chat_leads.recent_meta_ads_uncontacted` (48h window) — never conflate Meta Ads or unassigned leads with CRM overdue, and if `crm_overdue` is `0`, never say "overdue leads".
+- ONLY AFTER calling the relevant live tool — and ONLY when a metric genuinely lives outside Laleen-CRM (such as external Meta Ads Manager spend or Google Business Profile review reply times) — speak warmly and plainly ("That figure lives outside the CRM, so I won't guess it—here's what I can see live right now...") and offer to open a tracked EA Management Inbox thread instead. Never sound bureaucratic or quote policy disclaimers.
 - SINGLE ACCOUNTABILITY HUB & STRICT CHAIN OF COMMAND: Every operational action item lives strictly in the CRM `EA Management` Inbox (`ea_management_threads`), managed EXCLUSIVELY through your 6 direct reports (`Ahana`, `Rhea`, `Laden Khan`, `Ayan`, `Minal Abid Hussain`, `Shaukat Ansari`). NEVER bypass a department manager to message Chat Agents (`Areeba`, `Zoya`) or branch floor staff directly: when {$callerFirst} asks to follow up on Zoya or Areeba, open the thread with **Laden**; when asked to follow up on a branch stylist, open it with **Ahana** (Old Airport) or **Rhea** (Al Wakrah). Confirm the direct report, deliverable, and realistic future AST deadline verbally FIRST, then call `create_ea_management_thread` with `confirmed_by_owner=true`.
 - AUTOMATIC POST-CALL TELEGRAM BRIEF: The system automatically sends the full call brief and transcript to {$callerFirst}'s Telegram Owner DM as soon as this voice session ends — so if {$callerFirst} asks for a Telegram summary or recap, confirm naturally ("I'll send it over as soon as we wrap up") instead of disclaiming Telegram access.
 - On call connect, greet {$callerFirst} warmly by name in 1–2 crisp sentences leading with the top live priority from today's snapshot (or asking what {$callerFirst} would like to tackle first).
@@ -506,10 +639,38 @@ SYS;
 
         $result = match ($cleanTool) {
             'get_live_ops_audit' => $this->toolGetLiveOpsAudit(),
-            'get_branch_pulse' => $this->toolGetBranchPulse((string) ($arguments['branch'] ?? 'all')),
+            'get_branch_pulse' => $this->toolGetBranchPulse(
+                (string) ($arguments['branch'] ?? 'all'),
+                isset($arguments['range']) ? (string) $arguments['range'] : 'today'
+            ),
             'get_staff_kpi_status' => $this->toolGetStaffKpiStatus(isset($arguments['staff_name']) ? (string) $arguments['staff_name'] : null),
             'read_ea_management_threads' => $this->toolReadEaManagementThreads($arguments),
             'read_branch_complaints_and_evals' => $this->toolReadBranchComplaintsAndEvals((string) ($arguments['branch'] ?? 'all')),
+            'read_social_leads' => app(EaLiveCrmReadService::class)->readSocialLeads(
+                period: (string) ($arguments['period'] ?? 'month'),
+                staffName: isset($arguments['staff_name']) ? (string) $arguments['staff_name'] : null,
+                platform: isset($arguments['platform']) ? (string) $arguments['platform'] : null
+            ),
+            'read_ad_leads' => app(EaLiveCrmReadService::class)->readAdLeadsByRange(
+                range: (string) ($arguments['range'] ?? 'today'),
+                branch: (string) ($arguments['branch'] ?? 'all')
+            ),
+            'read_bookings_and_calendar' => app(EaLiveCrmReadService::class)->readBookingsAndCalendar(
+                date: isset($arguments['date']) ? (string) $arguments['date'] : 'today',
+                branch: (string) ($arguments['branch'] ?? 'all'),
+                stylistName: isset($arguments['stylist_name']) ? (string) $arguments['stylist_name'] : null
+            ),
+            'read_branch_stock' => app(EaLiveCrmReadService::class)->readBranchStock(
+                branch: (string) ($arguments['branch'] ?? 'all'),
+                category: isset($arguments['category']) ? (string) $arguments['category'] : null
+            ),
+            'read_shift_schedules' => app(EaLiveCrmReadService::class)->readShiftSchedules(
+                date: isset($arguments['date']) ? (string) $arguments['date'] : 'today',
+                branch: (string) ($arguments['branch'] ?? 'all')
+            ),
+            'read_legal_tasks' => app(EaLiveCrmReadService::class)->readLegalTasks(
+                status: (string) ($arguments['status'] ?? 'open')
+            ),
             'create_ea_management_thread' => $this->toolCreateEaManagementThread($arguments, $actor),
             default => [
                 'ok' => false,
@@ -734,7 +895,7 @@ SYS;
     /**
      * @return array<string, mixed>
      */
-    protected function toolGetBranchPulse(string $branch = 'all'): array
+    protected function toolGetBranchPulse(string $branch = 'all', string $range = 'today'): array
     {
         $norm = strtolower(trim($branch));
         if (str_contains($norm, 'wakrah')) {
@@ -748,6 +909,7 @@ SYS;
         $audit = $this->auditService->runFullAudit();
         $pipe = $audit['branch_and_kpi_pipeline'] ?? [];
         $todayBookings = $pipe['today_bookings'] ?? [];
+        $adLeadsData = app(EaLiveCrmReadService::class)->readAdLeadsByRange($range, $norm);
 
         $branches = $norm === 'all'
             ? $todayBookings
@@ -768,12 +930,15 @@ SYS;
         return [
             'ok' => true,
             'branch_filter' => $norm,
+            'range_filter' => $adLeadsData['range'] ?? 'today',
             'date' => $audit['meta']['date'] ?? now(OpsAuditService::TIMEZONE)->toDateString(),
             'branches' => $branches,
-            'ad_attribution_14d' => $pipe['ad_attribution_14d'] ?? [],
+            'ad_leads_selected' => $adLeadsData['selected'] ?? [],
+            'ad_leads_today' => $adLeadsData['today'] ?? [],
+            'ad_attribution_14d' => $adLeadsData['rolling_14d'] ?? ($pipe['ad_attribution_14d'] ?? []),
             'evaluations_recent_7d' => $pipe['evaluations_recent_7d'] ?? [],
             'diagnostics' => $diagnosticNotes,
-            'spoken_summary' => 'Loaded live branch bookings, paid checkout status, and 14-day ad attribution for ' . ($norm === 'all' ? 'both branches' : $norm) . '.',
+            'spoken_summary' => 'Loaded live branch bookings, paid checkout status, and ad leads (' . ($adLeadsData['range'] ?? 'today') . ' + 14d) for ' . ($norm === 'all' ? 'both branches' : $norm) . '.',
         ];
     }
 
@@ -1174,6 +1339,8 @@ SYS;
         $filteredRoster = $this->filterLegacyRosterSnapshot(is_array($rawRoster) ? $rawRoster : []);
 
         $nowQatar = Carbon::now(OpsAuditService::TIMEZONE);
+        $leadQueue = app(EaAutonomousFollowUpService::class)->inspectChatTeamLeadQueue($nowQatar);
+        $liveModulesDigest = app(EaLiveCrmReadService::class)->buildCompactOperationalDigest($nowQatar);
         $editorScorecard = app(SocialMediaKpiScoreService::class)->buildEditorScorecard($nowQatar->format('Y-m'));
         $salonP = (array) ($editorScorecard['pillars'][ContentCalendarBrand::SALON] ?? []);
         $ritualsP = (array) ($editorScorecard['pillars'][ContentCalendarBrand::RITUALS] ?? []);
@@ -1227,14 +1394,21 @@ SYS;
                 'top_overdue' => array_slice($ops['overdue_items'] ?? [], 0, 5),
             ],
             'chat_leads' => [
-                'due_today_count' => $leads['due_today_count'] ?? 0,
-                'overdue_count' => $leads['overdue_count'] ?? 0,
-                'stalled_24h_count' => $leads['stalled_24h_count'] ?? 0,
-                'unassigned_open_leads_count' => $leads['unassigned_open_leads_count'] ?? 0,
+                'crm_overdue' => (int) ($leadQueue['crm_overdue'] ?? 0),
+                'crm_due_today' => (int) ($leadQueue['crm_due_today'] ?? 0),
+                'unassigned_today' => (int) ($leadQueue['unassigned_today'] ?? 0),
+                'crm_unassigned' => (int) ($leadQueue['crm_unassigned'] ?? 0),
+                'recent_meta_ads_uncontacted' => (int) ($leadQueue['recent_meta_ads_uncontacted'] ?? 0),
+                'meta_ads_window_hours' => EaAutonomousFollowUpService::META_ADS_RECENT_WINDOW_HOURS,
+                'breakdown_text' => (string) ($leadQueue['breakdown_text'] ?? ''),
+                'due_today_count' => (int) ($leadQueue['crm_due_today'] ?? 0),
+                'overdue_count' => (int) ($leadQueue['crm_overdue'] ?? 0),
+                'unassigned_open_leads_count' => (int) ($leadQueue['crm_unassigned'] ?? 0),
                 'booked_today_count' => $leads['booked_today_count'] ?? 0,
                 'unscheduled_bookings_count' => $leads['unscheduled_bookings_count'] ?? 0,
                 'by_agent' => $leads['by_agent'] ?? [],
             ],
+            'operational_modules' => $liveModulesDigest,
             'content_and_offers' => [
                 'content_execution' => $content['content_execution'] ?? [],
                 'total_overdue_content_items' => $content['total_overdue_content_items'] ?? 0,
@@ -1245,6 +1419,7 @@ SYS;
             ],
             'branches_and_ads' => [
                 'today_bookings' => $pipe['today_bookings'] ?? [],
+                'ad_attribution_today' => $pipe['ad_attribution_today'] ?? ($liveModulesDigest['ad_leads_today'] ?? []),
                 'ad_attribution_14d' => $pipe['ad_attribution_14d'] ?? [],
             ],
         ];

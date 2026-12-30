@@ -489,7 +489,11 @@ class EaOwnershipMonthlyPrepMemoryAndInboxRedesignTest extends TestCase
             ['source' => 'model', 'text' => 'Got it Afnan — logged both directives for future calls.'],
         ], 58);
 
-        $this->assertSame(2, EaExecutiveMemory::count(), 'Must persist at most 2 sanitized high-signal memories.');
+        $this->assertSame(
+            2,
+            EaExecutiveMemory::where('source', EaExecutiveMemory::SOURCE_LIVE_VOICE)->count(),
+            'Must persist at most 2 sanitized high-signal Live Voice memories.'
+        );
         $this->assertDatabaseHas('ea_executive_memories', [
             'category' => EaExecutiveMemory::CATEGORY_TEMPORARY_EXCEPTION,
             'subject' => 'Old Airport',

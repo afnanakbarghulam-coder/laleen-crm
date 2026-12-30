@@ -33,6 +33,46 @@ class EaExecutiveMemoryService
     private const INTERROGATIVE_PREFIX_PATTERN = '/^(?:(?:so|well|wait|hey|ok|okay|um|uh|now|actually|right|and|but)[,\s]+)*(?:what|why|how|when|where|who|which|whose|should|would|could|can|do|does|did|is|are|was|were|have|has|will\s+you)\b/i';
 
     /**
+     * Ensure permanent standing Owner Directives (such as the strict rule against asking staff
+     * to self-report CRM KPIs) exist in `ea_executive_memories` idempotently.
+     */
+    public function ensureStandingOwnerDirectives(): ?EaExecutiveMemory
+    {
+        if (! Schema::hasTable('ea_executive_memories')) {
+            return null;
+        }
+
+        $subject = CrmOperationalBible::STANDING_NO_SELF_REPORTING_SUBJECT;
+        $content = Str::limit(CrmOperationalBible::STANDING_NO_SELF_REPORTING_DIRECTIVE, self::MAX_CONTENT_LENGTH, '');
+        $targetFp = self::normalizeFingerprint($content);
+
+        $existing = EaExecutiveMemory::query()
+            ->where('category', EaExecutiveMemory::CATEGORY_OWNER_DIRECTIVE)
+            ->where('is_active', true)
+            ->get()
+            ->first(static function (EaExecutiveMemory $m) use ($subject, $targetFp): bool {
+                if (strcasecmp(trim((string) $m->subject), $subject) === 0) {
+                    return true;
+                }
+
+                return self::normalizeFingerprint((string) $m->content) === $targetFp;
+            });
+
+        if ($existing) {
+            return $existing;
+        }
+
+        return EaExecutiveMemory::create([
+            'category' => EaExecutiveMemory::CATEGORY_OWNER_DIRECTIVE,
+            'subject' => $subject,
+            'content' => $content,
+            'source' => EaExecutiveMemory::SOURCE_MANUAL,
+            'expires_at' => null,
+            'is_active' => true,
+        ]);
+    }
+
+    /**
      * Fetch the most recent active, non-expired memories.
      *
      * @return Collection<int, EaExecutiveMemory>

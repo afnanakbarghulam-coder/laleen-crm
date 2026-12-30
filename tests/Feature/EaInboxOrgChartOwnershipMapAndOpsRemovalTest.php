@@ -184,6 +184,7 @@ class EaInboxOrgChartOwnershipMapAndOpsRemovalTest extends TestCase
             ->assertStatus(405);
 
         // Empty state copy explicitly references Live Voice sessions only & hides manual add form
+        EaExecutiveMemory::query()->delete();
         $emptyResp = $this->actingAs($this->admin)
             ->get(route('command-center.index'))
             ->assertOk();

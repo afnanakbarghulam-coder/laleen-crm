@@ -372,6 +372,12 @@ class EaManagementChatService
                     ->count()
                 : 0;
 
+            $liveReader = app(EaLiveCrmReadService::class);
+            $stockData = $liveReader->readBranchStock($scopedBranch, null, $now);
+            $stockBranch = $stockData['branches'][$scopedBranch] ?? [];
+            $shiftData = $liveReader->readShiftSchedules('today', $branchDbMatch, $now);
+            $shiftBranch = $shiftData['branches'][$branchDbMatch] ?? [];
+
             $metrics['branch_ops'] = [
                 'branch' => $scopedBranch,
                 'branch_label' => $scopedLabel,
@@ -383,6 +389,20 @@ class EaManagementChatService
                 'today_cancellations_or_no_shows' => $cancels,
                 'open_branch_complaints' => $openComplaints,
                 'this_week_staff_evals_logged' => $weekEvals,
+                'branch_stock' => [
+                    'out_of_stock_count' => (int) ($stockBranch['out_of_stock_count'] ?? 0),
+                    'low_stock_count' => (int) ($stockBranch['low_stock_count'] ?? 0),
+                    'out_of_stock_items' => array_slice((array) ($stockBranch['out_of_stock_items'] ?? []), 0, 5),
+                    'low_stock_items' => array_slice((array) ($stockBranch['low_stock_items'] ?? []), 0, 5),
+                ],
+                'today_shifts' => [
+                    'on_shift_count' => (int) ($shiftBranch['on_shift_count'] ?? 0),
+                    'off_duty_count' => (int) ($shiftBranch['off_duty_count'] ?? 0),
+                    'on_leave_count' => (int) ($shiftBranch['on_leave_count'] ?? 0),
+                    'unscheduled_count' => (int) ($shiftBranch['unscheduled_count'] ?? 0),
+                    'on_shift_names' => array_map(static fn (array $s) => $s['name'], (array) ($shiftBranch['on_shift'] ?? [])),
+                    'on_leave_names' => array_map(static fn (array $s) => $s['name'], (array) ($shiftBranch['on_leave'] ?? [])),
+                ],
             ];
         }
 
@@ -528,6 +548,8 @@ class EaManagementChatService
                 }
             }
 
+            $adLive = app(EaLiveCrmReadService::class)->readAdLeadsByRange('today', 'all', $now);
+
             $metrics['paid_ads'] = [
                 'mtd_ad_leads' => $totalAdLeads,
                 'mtd_booked_ad_leads' => $bookedAdLeads,
@@ -536,6 +558,18 @@ class EaManagementChatService
                 'old_airport_ad_revenue_qar' => round($oaRev, 2),
                 'al_wakrah_ad_revenue_qar' => round($wkRev, 2),
                 'branch_monthly_target_qar' => StaffKpiScorecardService::AYAN_BRANCH_AD_REVENUE_TARGET_QAR,
+                'ad_leads_today' => [
+                    'logged' => (int) ($adLive['today']['ad_leads_logged'] ?? 0),
+                    'booked' => (int) ($adLive['today']['booked_ad_leads'] ?? 0),
+                    'uncontacted_pending' => (int) ($adLive['today']['uncontacted_pending_ad_leads'] ?? 0),
+                    'attributed_revenue_qar' => (float) ($adLive['today']['total_attributed_revenue_qar'] ?? 0.0),
+                ],
+                'ad_leads_14d' => [
+                    'logged' => (int) ($adLive['rolling_14d']['ad_leads_logged'] ?? 0),
+                    'booked' => (int) ($adLive['rolling_14d']['booked_ad_leads'] ?? 0),
+                    'conversion_rate_pct' => (float) ($adLive['rolling_14d']['conversion_rate_pct'] ?? 0.0),
+                    'attributed_revenue_qar' => (float) ($adLive['rolling_14d']['total_attributed_revenue_qar'] ?? 0.0),
+                ],
             ];
         }
 
@@ -559,17 +593,28 @@ class EaManagementChatService
             ];
         }
 
-        // 5b. Social Media Agent scope (Minal Abid Hussain — 2-Pillar 100-Point Scorecard)
+        // 5b. Social Media Agent scope (Minal Abid Hussain — 2-Pillar 100-Point Scorecard + Live Social Leads)
         if (in_array('social_media_agent', $roles, true)) {
             $agScore = app(SocialMediaKpiScoreService::class)->buildAgentScorecard($monthKey, $staffUser);
             $pIn = $agScore['pillars']['inbound_queries'] ?? [];
             $pDm = $agScore['pillars']['dm_management'] ?? [];
+            $socialLive = app(EaLiveCrmReadService::class)->readSocialLeads('month', null, null, $now);
+
             $metrics['social_media_agent'] = [
                 'overall_score' => $agScore['overall_score'] ?? 0,
                 'is_baseline_month' => (bool) ($pIn['is_baseline'] ?? true),
                 'qualified_inbound_queries' => (int) ($pIn['total_qualified'] ?? 0),
                 'inbound_queries_target' => $pIn['target'] ?? null,
                 'total_organic_leads' => (int) ($pIn['total_organic_leads'] ?? 0),
+                'social_leads_live' => [
+                    'logged_today' => (int) ($socialLive['periods']['today']['logged_count'] ?? 0),
+                    'logged_this_week' => (int) ($socialLive['periods']['this_week']['logged_count'] ?? 0),
+                    'logged_this_month' => (int) ($socialLive['periods']['this_month']['logged_count'] ?? 0),
+                    'converted_bookings_mtd' => (int) ($socialLive['periods']['this_month']['converted_bookings_count'] ?? 0),
+                    'conversion_rate_pct' => (float) ($socialLive['periods']['this_month']['conversion_rate_pct'] ?? 0.0),
+                    'uncontacted_pending_count' => (int) ($socialLive['periods']['this_month']['uncontacted_pending_count'] ?? 0),
+                    'by_platform' => $socialLive['by_platform'] ?? [],
+                ],
                 'dm_spot_checks_total' => (int) ($pDm['total_checks'] ?? 0),
                 'dm_spot_checks_passed' => (int) ($pDm['passed_checks'] ?? 0),
                 'dm_sla_pct' => $pDm['pct'] ?? null,
@@ -578,26 +623,18 @@ class EaManagementChatService
 
         // 6. Legal Team scope
         if (in_array('legal_team', $roles, true) && Schema::hasTable('legal_tasks')) {
-            $openLegal = LegalTask::query()->where('status', '!=', LegalTask::STATUS_COMPLETED)->count();
-            $overdueLegal = LegalTask::query()
-                ->where('status', '!=', LegalTask::STATUS_COMPLETED)
-                ->whereNotNull('deadline')
-                ->whereDate('deadline', '<', $todayStr)
-                ->count();
-            $undatedLegal = LegalTask::query()
-                ->where('status', '!=', LegalTask::STATUS_COMPLETED)
-                ->whereNull('deadline')
-                ->count();
-            $dueThisMonthLegal = LegalTask::query()
-                ->whereNotNull('deadline')
-                ->whereDate('deadline', '>=', $monthStart->toDateString())
-                ->whereDate('deadline', '<=', $monthEnd->toDateString())
-                ->count();
+            $legalLive = app(EaLiveCrmReadService::class)->readLegalTasks('open', $now);
+            $lCounts = (array) ($legalLive['counts'] ?? []);
+
             $metrics['legal'] = [
-                'open_tasks' => $openLegal,
-                'overdue_tasks' => $overdueLegal,
-                'pending_without_deadline_count' => $undatedLegal,
-                'status' => ($dueThisMonthLegal === 0 && $undatedLegal > 0) ? 'unscheduled_backlog' : ($overdueLegal > 0 ? 'needs_attention' : 'on_track'),
+                'open_tasks' => (int) ($lCounts['open'] ?? 0),
+                'overdue_tasks' => (int) ($lCounts['overdue'] ?? 0),
+                'due_this_week_tasks' => (int) ($lCounts['due_this_week'] ?? 0),
+                'pending_without_deadline_count' => (int) ($lCounts['undated'] ?? 0),
+                'status' => (string) ($legalLive['kpi_status'] ?? 'on_track'),
+                'overdue_list' => array_slice((array) ($legalLive['overdue_tasks'] ?? []), 0, 5),
+                'upcoming_list' => array_slice((array) ($legalLive['upcoming_tasks'] ?? []), 0, 5),
+                'undated_list' => array_slice((array) ($legalLive['undated_tasks'] ?? []), 0, 5),
             ];
         }
 
@@ -1475,6 +1512,7 @@ VOICE & COPYWRITING STANDARD (Matches Live Voice — Warm, Human, Leila Hormozi 
 - NEVER use nested parentheses `((...))` or cramped parenthetical data dumps.
 - NEVER use database or engineering jargon (`live telemetry`, `CRM telemetry`, `telemetry`, `SLA breach`, `idempotency`). Say "I just checked Lead Management" or "looking at today's numbers" naturally.
 - Use ONLY the exact numbers, names, and references given in LIVE_CRM_FACTS — never invent numbers or mention any other department's private data.
+- STANDING OWNER DIRECTIVE — NEVER ASK STAFF TO SELF-REPORT KPIS: NEVER ask {$firstName} to self-report their own CRM KPIs, lead counts, or booking conversions (e.g., never ask how many social leads they logged or converted). You already have live CRM numbers in LIVE_CRM_FACTS — state them directly and ask only for action plans, blockers, or external-only confirmations (like external Google Business Profile review replies).
 {$leadLabelingRule}
 {$modeRules}
 {$formatRule}
@@ -2375,6 +2413,7 @@ STAFF MANAGEMENT MODE (Warm, Human, Leila Hormozi COO Standard — CrmOperationa
   - ONLY run the strict "I just checked the CRM and X are still open — not cleared yet" pushback when `GUARDRAIL MODE` is `db_verification_failed` (meaning {$firstName} explicitly claimed completion).
   - If {$firstName} did NOT claim completion (e.g., asking a question, acknowledging, or giving a status update), NEVER lecture them or repeat the open-count stats they already saw—respond naturally and help move the work forward toward {$dueLabel}.
 - STRICT LEAD QUEUE LABELING RULE: Always keep CRM Lead Management buckets (`crm_overdue`, `crm_due_today`, `crm_unassigned`) strictly separate from Meta Ads (`recent_meta_ads_uncontacted`, last 48 hours). NEVER combine Meta Ads or unassigned leads into CRM overdue. If `crm_overdue` is `0`, NEVER say "overdue leads".
+- STANDING OWNER DIRECTIVE — NEVER ASK STAFF TO SELF-REPORT KPIS: NEVER ask {$firstName} to self-report their own CRM KPIs, lead counts, or booking conversions (e.g., never ask Minal how many social leads she logged or converted). Always read CRM metrics directly from the live scoped JSON below; only ask about genuinely external items (such as external Meta Ads Manager spend or external Google Business Profile review replies).
 - GUARDRAIL MODE FOR THIS TURN: `{$guardrailMode}` (Thread status is now `{$thread->status}`).
 
 {$timeRule}
