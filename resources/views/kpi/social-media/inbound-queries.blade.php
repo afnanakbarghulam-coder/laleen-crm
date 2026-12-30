@@ -8,7 +8,6 @@
 
     $totalQualified = (int) ($pInbound['total_qualified'] ?? 0);
     $pendingCount = (int) ($pInbound['pending_count'] ?? 0);
-    $disqualifiedCount = (int) ($pInbound['disqualified_count'] ?? 0);
     $bookedCount = (int) ($pInbound['booked_count'] ?? 0);
     $bookedPct = (float) ($pInbound['booked_conversion_pct'] ?? 0.0);
 
@@ -16,17 +15,19 @@
     $ttQualified = (int) ($pInbound['platforms']['tiktok']['total'] ?? 0);
     $fbQualified = (int) ($pInbound['platforms']['facebook']['total'] ?? 0);
 
-    $filterUrl = static function (?string $plat = null, ?string $status = null) use ($baseQuery, $platformFilter, $statusFilter): string {
-        $nextPlat = $plat ?? $platformFilter;
-        $nextStatus = $status ?? $statusFilter;
+    $activeFilter = $activeFilter ?? 'all';
+    $filterUrl = static function (string $filter) use ($baseQuery): string {
         $params = $baseQuery;
-        if ($nextPlat !== 'all') {
-            $params['platform'] = $nextPlat;
-        }
-        if ($nextStatus !== 'all') {
-            $params['status'] = $nextStatus;
+        if ($filter !== 'all') {
+            $params['filter'] = $filter;
         }
         return route('kpi.social-media.inbound-queries', $params);
+    };
+
+    $emptyTitle = match ($activeFilter) {
+        'booked' => 'No booked organic leads for ' . $scorecard['month_label'],
+        'instagram', 'tiktok', 'facebook' => 'No qualified ' . ($platforms[$activeFilter] ?? ucfirst($activeFilter)) . ' leads for ' . $scorecard['month_label'],
+        default => 'No qualified organic leads for ' . $scorecard['month_label'],
     };
 
     $branchLabels = [
@@ -50,11 +51,8 @@
 
         <div class="sm-header-actions">
             <form method="GET" action="{{ route('kpi.social-media.inbound-queries') }}" class="d-flex align-items-center gap-2 m-0">
-                @if ($platformFilter !== 'all')
-                    <input type="hidden" name="platform" value="{{ $platformFilter }}">
-                @endif
-                @if ($statusFilter !== 'all')
-                    <input type="hidden" name="status" value="{{ $statusFilter }}">
+                @if ($activeFilter !== 'all')
+                    <input type="hidden" name="filter" value="{{ $activeFilter }}">
                 @endif
                 @if ($canManage && $agents->count() > 1)
                     <select name="specialist" class="form-select sm-control sm-control-compact" onchange="this.form.submit()" aria-label="Select Agent">
@@ -106,32 +104,14 @@
     {{-- Live Auto-Synced Leads Table Surface --}}
     <section class="sm-table-surface">
         <div class="sm-toolbar">
-            <div class="d-flex align-items-center flex-wrap gap-3">
-                {{-- Platform Filter Pills --}}
-                <div class="sm-filter-group" role="navigation" aria-label="Filter by platform">
-                    <a href="{{ $filterUrl('all', $statusFilter) }}" class="sm-filter-pill {{ $platformFilter === 'all' ? 'is-active' : '' }}">All</a>
-                    @foreach ($platforms as $pKey => $pLabel)
-                        <a href="{{ $filterUrl($pKey, $statusFilter) }}" class="sm-filter-pill {{ $platformFilter === $pKey ? 'is-active' : '' }}">
-                            {{ $pLabel }}
-                        </a>
-                    @endforeach
-                </div>
-
-                {{-- Status Filter Pills --}}
-                <div class="sm-filter-group" role="navigation" aria-label="Filter by KPI status">
-                    <a href="{{ $filterUrl($platformFilter, 'all') }}" class="sm-filter-pill {{ $statusFilter === 'all' ? 'is-active' : '' }}">
-                        All Statuses
+            <div class="sm-filter-group" role="navigation" aria-label="Filter qualified inbound queries">
+                <a href="{{ $filterUrl('all') }}" class="sm-filter-pill {{ $activeFilter === 'all' ? 'is-active' : '' }}">All</a>
+                @foreach ($platforms as $pKey => $pLabel)
+                    <a href="{{ $filterUrl($pKey) }}" class="sm-filter-pill {{ $activeFilter === $pKey ? 'is-active' : '' }}">
+                        {{ $pLabel }}
                     </a>
-                    <a href="{{ $filterUrl($platformFilter, 'qualified') }}" class="sm-filter-pill {{ $statusFilter === 'qualified' ? 'is-active' : '' }}">
-                        Qualified ({{ number_format($totalQualified) }})
-                    </a>
-                    <a href="{{ $filterUrl($platformFilter, 'pending') }}" class="sm-filter-pill {{ $statusFilter === 'pending' ? 'is-active' : '' }}">
-                        Pending Contact ({{ number_format($pendingCount) }})
-                    </a>
-                    <a href="{{ $filterUrl($platformFilter, 'disqualified') }}" class="sm-filter-pill {{ $statusFilter === 'disqualified' ? 'is-active' : '' }}">
-                        Disqualified ({{ number_format($disqualifiedCount) }})
-                    </a>
-                </div>
+                @endforeach
+                <a href="{{ $filterUrl('booked') }}" class="sm-filter-pill {{ $activeFilter === 'booked' ? 'is-active' : '' }}">Booked</a>
             </div>
 
             <span class="sm-muted sm-num">
@@ -224,7 +204,7 @@
             </div>
         @else
             <div class="sm-empty">
-                <p class="sm-empty-title">No organic social leads for {{ $scorecard['month_label'] }}</p>
+                <p class="sm-empty-title">{{ $emptyTitle }}</p>
                 <p class="sm-empty-desc">
                     Organic Instagram, TikTok, and Facebook leads logged in CRM Leads appear here automatically once contacted by the WhatsApp team.
                 </p>

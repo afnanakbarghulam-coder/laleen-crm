@@ -2010,8 +2010,9 @@ class SocialMediaKpiSystemTest extends TestCase
         $this->assertSame(1, (int) $adsTotals['total_leads']);
         $this->assertSame(0, (int) $adsTotals['total_bookings']);
 
-        // 5. Read-Only Automated Page: `/marketing/content/inbound-queries` renders live synced leads, Duplicate pill, Open Social Leads CTA for Admin & Agent (hidden for Editor!)
-        $this->actingAs($this->admin)
+        // 5. Read-Only Automated Page: `/marketing/content/inbound-queries` renders streamlined 5-pill filter bar (All, Instagram, TikTok, Facebook, Booked)
+        //    strictly scoped to qualified leads (Pending Contact & Disqualified excluded), with dynamic lead counts & Open Social Leads CTA for Admin/Agent
+        $allInboundResp = $this->actingAs($this->admin)
             ->get('/marketing/content/inbound-queries?month=' . $month)
             ->assertOk()
             ->assertSee('Qualified Inbound Queries')
@@ -2023,10 +2024,48 @@ class SocialMediaKpiSystemTest extends TestCase
             ->assertSee('Open Social Leads')
             ->assertSee('Noor (@noor.qa)')
             ->assertSee('Sara Bio Click')
-            ->assertSee('Lina Pending FB')
+            ->assertDontSee('Lina Pending FB')
             ->assertSee('Duplicate')
+            ->assertSeeInOrder(['All', 'Instagram', 'TikTok', 'Facebook', 'Booked'])
+            ->assertSee('3 leads')
+            ->assertDontSee('All Statuses')
+            ->assertDontSee('Pending Contact')
+            ->assertDontSee('Disqualified')
             ->assertDontSee('Log Queries')
             ->assertDontSee('id="logInboundQueryModal"', false);
+        $this->assertSame(1, substr_count($allInboundResp->getContent(), 'class="sm-filter-group"'));
+        $this->assertSame(5, substr_count($allInboundResp->getContent(), 'class="sm-filter-pill'));
+
+        // Platform filter pills (Instagram, TikTok, Facebook) filter qualified leads cleanly & update live lead count
+        $this->actingAs($this->admin)
+            ->get(route('kpi.social-media.inbound-queries', ['month' => $month, 'filter' => 'instagram']))
+            ->assertOk()
+            ->assertSee('Noor (@noor.qa)')
+            ->assertDontSee('Sara Bio Click')
+            ->assertSee('2 leads');
+
+        $this->actingAs($this->admin)
+            ->get(route('kpi.social-media.inbound-queries', ['month' => $month, 'filter' => 'tiktok']))
+            ->assertOk()
+            ->assertSee('Sara Bio Click')
+            ->assertDontSee('Noor (@noor.qa)')
+            ->assertSee('1 lead');
+
+        $this->actingAs($this->admin)
+            ->get(route('kpi.social-media.inbound-queries', ['month' => $month, 'filter' => 'facebook']))
+            ->assertOk()
+            ->assertDontSee('Lina Pending FB')
+            ->assertDontSee('Noor (@noor.qa)')
+            ->assertSee('0 leads');
+
+        // Booked filter pill returns ONLY qualified organic leads that converted into a booking (matching Booked From Organic)
+        $this->actingAs($this->admin)
+            ->get(route('kpi.social-media.inbound-queries', ['month' => $month, 'filter' => 'booked']))
+            ->assertOk()
+            ->assertSee('Sara Bio Click')
+            ->assertDontSee('Noor (@noor.qa)')
+            ->assertDontSee('Lina Pending FB')
+            ->assertSee('1 lead');
 
         $this->actingAs($this->socialAgent)
             ->get('/marketing/content/inbound-queries?month=' . $month)

@@ -150,33 +150,30 @@ class SocialMediaKpiController extends Controller
         $this->requireWorkspaceAccess($user);
 
         $ctx = $this->buildSharedContext($request);
-        $platformFilter = strtolower(trim((string) $request->query('platform', 'all')));
-        if (!in_array($platformFilter, ['all', 'instagram', 'tiktok', 'facebook'], true)) {
-            $platformFilter = 'all';
-        }
+        $allowedFilters = ['all', 'instagram', 'tiktok', 'facebook', 'booked'];
 
-        $statusFilter = strtolower(trim((string) $request->query('status', 'all')));
-        if (!in_array($statusFilter, ['all', 'qualified', 'pending', 'disqualified'], true)) {
-            $statusFilter = 'all';
+        $rawFilter = strtolower(trim((string) $request->query('filter', '')));
+        if ($rawFilter === '' && $request->filled('platform')) {
+            $rawFilter = strtolower(trim((string) $request->query('platform', 'all')));
         }
+        $activeFilter = in_array($rawFilter, $allowedFilters, true) ? $rawFilter : 'all';
 
-        $queries = $ctx['scorecard']['records']['inbound_queries'];
-        if ($platformFilter !== 'all') {
-            $queries = $queries->filter(fn ($lead) => $lead->organicPlatformKey() === $platformFilter)->values();
-        }
-        if ($statusFilter !== 'all') {
-            $queries = $queries->filter(function ($lead) use ($statusFilter): bool {
-                $st = $lead->inbound_qualification_status ?: \App\Models\Lead::INBOUND_QUAL_PENDING;
-                return $st === $statusFilter;
-            })->values();
+        // Qualified Inbound Queries page shows qualified organic queries only (Pending Contact & Disqualified excluded)
+        $queries = $ctx['scorecard']['records']['inbound_queries']
+            ->filter(static fn ($lead): bool => ($lead->inbound_qualification_status ?: \App\Models\Lead::INBOUND_QUAL_PENDING) === \App\Models\Lead::INBOUND_QUAL_QUALIFIED)
+            ->values();
+
+        if (in_array($activeFilter, ['instagram', 'tiktok', 'facebook'], true)) {
+            $queries = $queries->filter(static fn ($lead): bool => $lead->organicPlatformKey() === $activeFilter)->values();
+        } elseif ($activeFilter === 'booked') {
+            $queries = $queries->filter(static fn ($lead): bool => $lead->isBookedConversion())->values();
         }
 
         $canOpenLeadRow = (bool) ($user && ($user->isAdmin() || ! $user->isSocialMediaTeam()) && $user->canView('leads'));
         $canOpenLeadsModule = (bool) ($user && ($user->isAdmin() || ! $user->isSocialMediaEditor() || $user->isSocialMediaAgent()) && $user->canView('leads'));
 
         return view('kpi.social-media.inbound-queries', array_merge($ctx, [
-            'platformFilter' => $platformFilter,
-            'statusFilter' => $statusFilter,
+            'activeFilter' => $activeFilter,
             'filteredInboundQueries' => $queries,
             'canOpenLeadRow' => $canOpenLeadRow,
             'canOpenLeadsModule' => $canOpenLeadsModule,

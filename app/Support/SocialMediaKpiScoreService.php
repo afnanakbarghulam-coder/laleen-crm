@@ -529,7 +529,7 @@ class SocialMediaKpiScoreService
                 $inboundPendingCount++;
             }
 
-            if ($lead->isBookedConversion()) {
+            if ($qualStatus === Lead::INBOUND_QUAL_QUALIFIED && $lead->isBookedConversion()) {
                 $bookedKey = $normPhone !== '' ? $normPhone : ('lead_' . $lead->id);
                 if (!isset($seenBookedPhones[$bookedKey])) {
                     $seenBookedPhones[$bookedKey] = true;
