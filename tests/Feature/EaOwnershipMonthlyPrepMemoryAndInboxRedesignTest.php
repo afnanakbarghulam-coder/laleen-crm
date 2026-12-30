@@ -753,19 +753,38 @@ class EaOwnershipMonthlyPrepMemoryAndInboxRedesignTest extends TestCase
         $this->assertSame(1, $counts['resolved']);
         $this->assertSame($counts['all'], $counts['action_required'] + $counts['escalations'] + $counts['resolved']);
 
-        // Split-pane bounded viewport & min-height: 0 scrolling CSS present
+        // Split-pane bounded viewport, grouped staff sections, single-row filter bar & removed staff dropdown
         $allResp->assertSee('grid-template-rows: minmax(0, 1fr);', false)
             ->assertSee('id="ovLiveThreadList"', false)
-            ->assertSee('id="ovLiveMessages"', false);
+            ->assertSee('id="ovLiveMessages"', false)
+            ->assertSee('id="ovRailFilterBar"', false)
+            ->assertSee('data-ov-staff-group="' . $this->ahana->id . '"', false)
+            ->assertSee('data-ov-staff-group="' . $this->rhea->id . '"', false)
+            ->assertSee('data-ov-staff-group="' . $this->laden->id . '"', false)
+            ->assertSee('data-ov-staff-group="' . $this->ayan->id . '"', false)
+            ->assertDontSee('All Staff Members')
+            ->assertDontSee('name="staff_id" onchange', false);
 
-        // B. `Action Required` tab ONLY shows within-SLA thread (NEVER the overdue breached thread!)
+        // Staff groups sorted by urgency: escalated managers (Ahana, Rhea) first, then pending (Laden), then resolved-only (Ayan)
+        $groups = $allResp->viewData('liveStaffGroups');
+        $this->assertCount(4, $groups);
+        $this->assertSame(1, $groups[0]['escalated_count']);
+        $this->assertSame(1, $groups[1]['escalated_count']);
+        $this->assertSame($this->laden->id, $groups[2]['staff_user_id']);
+        $this->assertSame($this->ayan->id, $groups[3]['staff_user_id']);
+
+        // B. `Action Required` tab ONLY shows within-SLA thread (NEVER the overdue breached thread!) and hides 0-match staff groups
         $arResp = $this->actingAs($this->admin)
             ->get(route('command-center.index', ['tab' => 'oversight', 'view' => 'live', 'status' => 'action_required']))
             ->assertOk();
 
         $arIds = $arResp->viewData('liveThreads')->pluck('id')->all();
         $this->assertSame([$withinSla->id], $arIds);
+        $this->assertCount(1, $arResp->viewData('liveStaffGroups'));
+        $this->assertSame($this->laden->id, $arResp->viewData('liveStaffGroups')[0]['staff_user_id']);
         $arResp->assertSee('Within SLA Thread — Prepare Offer Graphics')
+            ->assertSee('data-ov-staff-group="' . $this->laden->id . '"', false)
+            ->assertDontSee('data-ov-staff-group="' . $this->ahana->id . '"', false)
             ->assertDontSee('Past SLA Breached Thread — Unpaid POS Gap')
             ->assertDontSee('Formal Escalated Thread — Al Wakrah Review')
             ->assertDontSee('Resolved Thread — Ads Check Complete');

@@ -146,7 +146,7 @@ class CommandCenterController extends Controller
 
         $liveQuery = EaManagementThread::query()
             ->production()
-            ->with(['staffUser:id,name,role,additional_roles', 'latestMessage', 'relatedTask:id,title,is_completed']);
+            ->with(['staffUser:id,name,role,additional_roles', 'staffUser.staff:id,user_id,branch', 'latestMessage', 'relatedTask:id,title,is_completed']);
 
         if ($oversightView === 'escalations' || $statusFilter === 'escalations') {
             $liveQuery
@@ -174,11 +174,95 @@ class CommandCenterController extends Controller
         }
 
         $liveThreads = $liveQuery->limit(200)->get();
+
+        // Build urgency-sorted collapsible staff groups for the streamlined left rail:
+        //  - Inside each group: Escalated (0) -> Action Required / Pending (1) -> Resolved (2), then earliest due_at.
+        //  - Across groups: most Escalated first -> most Pending first -> total count -> alphabetical name.
+        $rosterBranchByUserId = collect($activeRoster['crm_users'] ?? [])
+            ->mapWithKeys(fn (array $u) => [(int) $u['user_id'] => (string) ($u['branch_key'] ?? '')])
+            ->all();
+
+        $liveStaffGroups = $liveThreads
+            ->groupBy('staff_user_id')
+            ->map(function ($groupThreads, $staffUserId) use ($nowUtc, $rosterBranchByUserId): array {
+                /** @var \Illuminate\Support\Collection<int, EaManagementThread> $groupThreads */
+                $staffUser = $groupThreads->first()?->staffUser;
+                $name = trim((string) ($staffUser?->name ?? 'Staff'));
+                $nameParts = array_values(array_filter(preg_split('/\s+/', $name) ?: []));
+                $initials = count($nameParts) >= 2
+                    ? strtoupper(mb_substr($nameParts[0], 0, 1) . mb_substr($nameParts[1], 0, 1))
+                    : strtoupper(mb_substr($name !== '' ? $name : 'S', 0, 1));
+
+                $roles = $staffUser ? $staffUser->allRoles() : [];
+                $branchKey = strtolower(trim((string) ($rosterBranchByUserId[(int) $staffUserId] ?? ($staffUser?->staff?->branch ?? ''))));
+                $deptTag = match (true) {
+                    in_array('salon_manager', $roles, true) && str_contains($branchKey, 'wakrah') => 'Al Wakrah',
+                    in_array('salon_manager', $roles, true) => 'Old Airport',
+                    in_array('sales_coordinator', $roles, true) => 'Sales & CS',
+                    in_array('marketing_specialist', $roles, true) => 'Paid Ads',
+                    in_array('social_media_agent', $roles, true) => 'Social Media',
+                    in_array('legal_team', $roles, true) => 'Legal',
+                    in_array('agent', $roles, true) => 'Chat Agent',
+                    default => ($staffUser ? (User::ROLES[$roles[0] ?? ''] ?? 'Staff') : 'Staff'),
+                };
+
+                $sortedThreads = $groupThreads
+                    ->sort(function (EaManagementThread $a, EaManagementThread $b) use ($nowUtc): int {
+                        $rankA = $a->isEffectivelyEscalated($nowUtc) ? 0 : ($a->status === EaManagementThread::STATUS_RESOLVED ? 2 : 1);
+                        $rankB = $b->isEffectivelyEscalated($nowUtc) ? 0 : ($b->status === EaManagementThread::STATUS_RESOLVED ? 2 : 1);
+                        if ($rankA !== $rankB) {
+                            return $rankA <=> $rankB;
+                        }
+                        $dueA = $a->due_at?->getTimestamp() ?? PHP_INT_MAX;
+                        $dueB = $b->due_at?->getTimestamp() ?? PHP_INT_MAX;
+                        if ($dueA !== $dueB) {
+                            return $dueA <=> $dueB;
+                        }
+
+                        return (int) $b->id <=> (int) $a->id;
+                    })
+                    ->values();
+
+                $escCount = $sortedThreads->filter(fn (EaManagementThread $t) => $t->isEffectivelyEscalated($nowUtc))->count();
+                $pendCount = $sortedThreads->filter(fn (EaManagementThread $t) => $t->isPendingWithinSla($nowUtc))->count();
+                $resCount = $sortedThreads->where('status', EaManagementThread::STATUS_RESOLVED)->count();
+
+                return [
+                    'staff_user_id' => (int) $staffUserId,
+                    'staff_name' => $name !== '' ? $name : 'Staff',
+                    'initials' => $initials,
+                    'dept_tag' => $deptTag,
+                    'total_count' => $sortedThreads->count(),
+                    'escalated_count' => $escCount,
+                    'pending_count' => $pendCount,
+                    'resolved_count' => $resCount,
+                    'threads' => $sortedThreads,
+                ];
+            })
+            ->sort(function (array $a, array $b): int {
+                if ($a['escalated_count'] !== $b['escalated_count']) {
+                    return $b['escalated_count'] <=> $a['escalated_count'];
+                }
+                if ($a['pending_count'] !== $b['pending_count']) {
+                    return $b['pending_count'] <=> $a['pending_count'];
+                }
+                if ($a['total_count'] !== $b['total_count']) {
+                    return $b['total_count'] <=> $a['total_count'];
+                }
+
+                return strcasecmp($a['staff_name'], $b['staff_name']);
+            })
+            ->values();
+
+        $firstGroup = $liveStaffGroups->first();
+        $defaultFirstThreadId = (int) (is_array($firstGroup)
+            ? ($firstGroup['threads']->first()?->id ?? 0)
+            : ($liveThreads->first()?->id ?? 0));
         $selectedLiveId = (int) $request->query('thread', 0);
         $activeLiveThread = $selectedLiveId > 0
-            ? EaManagementThread::query()->production()->with(['staffUser', 'messages.senderUser:id,name', 'relatedTask'])->find($selectedLiveId)
-            : ($liveThreads->isNotEmpty()
-                ? EaManagementThread::query()->production()->with(['staffUser', 'messages.senderUser:id,name', 'relatedTask'])->find($liveThreads->first()->id)
+            ? EaManagementThread::query()->production()->with(['staffUser.staff:id,user_id,branch', 'messages.senderUser:id,name', 'relatedTask'])->find($selectedLiveId)
+            : ($defaultFirstThreadId > 0
+                ? EaManagementThread::query()->production()->with(['staffUser.staff:id,user_id,branch', 'messages.senderUser:id,name', 'relatedTask'])->find($defaultFirstThreadId)
                 : null);
 
         // Simulator Test Mode threads (`is_test = true`)
@@ -240,6 +324,7 @@ class CommandCenterController extends Controller
             'oversightStaffFilter' => $staffFilter,
             'liveStatusCounts' => $liveStatusCounts,
             'liveThreads' => $liveThreads,
+            'liveStaffGroups' => $liveStaffGroups,
             'activeLiveThread' => $activeLiveThread,
             'simulatorStaffOptions' => $simulatorStaffOptions,
             'simulatorScenarios' => EaManagementChatService::SIMULATOR_SCENARIOS,
