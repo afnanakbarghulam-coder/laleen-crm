@@ -451,6 +451,42 @@ class EaInboxOrgChartOwnershipMapAndOpsRemovalTest extends TestCase
         $resp->assertSee(route('portal.admin-preview', ['staff' => $this->ahanaStaff->id]), false);
         $resp->assertSee(route('portal.admin-preview-user', ['user' => $this->laden->id]), false);
         $resp->assertSee(route('portal.admin-preview-user', ['user' => $this->minal->id]), false);
+
+        // Verify redesigned zero-overflow luxury theme, motion graphics, SVG connectors,
+        // department accent tints, interactive controls, and click-to-inspect drawer markup
+        $resp->assertSee('id="ocToolbar"', false)
+            ->assertSee('data-oc-filter="all"', false)
+            ->assertSee('data-oc-filter="leadership"', false)
+            ->assertSee('data-oc-filter="old_airport"', false)
+            ->assertSee('data-oc-filter="al_wakrah"', false)
+            ->assertSee('data-oc-filter="remote"', false)
+            ->assertSee('id="ocSearchInput"', false)
+            ->assertSee('id="ocToggleFloorBtn"', false)
+            ->assertSee('data-oc-layout="panorama"', false)
+            ->assertSee('id="ocSvgExecToEa"', false)
+            ->assertSee('id="ocSvgEaToDepts"', false)
+            ->assertSee('id="ocInspectorDrawer"', false)
+            ->assertSee('prefers-reduced-motion: reduce', false)
+            ->assertSee('data-dept-accent="blush"', false)
+            ->assertSee('data-dept-accent="champagne"', false)
+            ->assertSee('data-dept-accent="emerald"', false)
+            ->assertSee('data-dept-accent="coral"', false)
+            ->assertSee('data-dept-accent="lavender"', false);
+
+        // Verify enriched payload carries live KPI links, reporting lines, and Non-KPI Operational Ownership
+        $salesDept = collect($orgChartData['departments'])->firstWhere('key', 'sales_cs');
+        $this->assertNotNull($salesDept);
+        $this->assertSame('Laleen EA', $salesDept['lead']['reports_to']['name'] ?? null);
+        $this->assertNotEmpty($salesDept['lead']['direct_reports'] ?? []);
+        $this->assertNotEmpty($salesDept['lead']['ownership_items'] ?? []);
+        $this->assertStringContainsString('owner=laden', (string) ($salesDept['lead']['kpi_url'] ?? ''));
+        $this->assertStringContainsString('tab=ea_inbox', (string) ($salesDept['lead']['ea_inbox_url'] ?? ''));
+
+        $oaDept = collect($orgChartData['departments'])->firstWhere('key', 'old_airport');
+        $this->assertTrue((bool) ($oaDept['collapsible_reports'] ?? false));
+        $this->assertSame('Ahana Sharma', $oaDept['reports'][0]['reports_to']['name'] ?? null);
+        $this->assertNotEmpty($orgChartData['ea_node']['direct_reports'] ?? []);
+        $this->assertNotEmpty($orgChartData['ea_node']['ownership_items'] ?? []);
     }
 
     // =========================================================================

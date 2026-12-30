@@ -16,6 +16,7 @@ use App\Models\StaffContract;
 use App\Models\StaffDeduction;
 use App\Models\StaffLeave;
 use App\Services\Ea\EaRosterAndKpiTelemetryService;
+use App\Support\StaffKpiScorecardService;
 use App\Support\StaffPayrollCalculator;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -661,6 +662,7 @@ class StaffController extends Controller
         $nowQatar = Carbon::now('Asia/Qatar');
         $rosterService = app(EaRosterAndKpiTelemetryService::class);
         $roster = $rosterService->activeRoster($nowQatar);
+        $ownershipMap = $rosterService->nonKpiOperationalOwnershipMap($nowQatar);
 
         $crmUsers = collect($roster['crm_users'] ?? []);
         $floorStaff = collect($roster['salon_floor_staff'] ?? [])
@@ -674,6 +676,7 @@ class StaffController extends Controller
 
         // Live unread EA Inbox counts per user_id
         $eaUnreadByUserId = [];
+        $totalEaUnread = 0;
         if (Schema::hasTable('ea_management_threads')) {
             $eaUnreadByUserId = EaManagementThread::query()
                 ->production()
@@ -683,6 +686,53 @@ class StaffController extends Controller
                 ->pluck('cnt', 'staff_user_id')
                 ->map(fn ($v) => (int) $v)
                 ->all();
+            $totalEaUnread = array_sum($eaUnreadByUserId);
+        }
+
+        // Pull live Executive KPI view-models once from the Single Source of Truth (defensive)
+        $kpiModelsByKey = [];
+        $kpiKeyByUserId = [];
+        $kpiKeyByStaffId = [];
+        $selectedMonth = $nowQatar->format('Y-m');
+        $viewerCanViewKpis = $isAdminViewer
+            || ($viewer && method_exists($viewer, 'canAccessModule') && $viewer->canAccessModule('kpis'));
+
+        try {
+            $scorecardSvc = app(StaffKpiScorecardService::class);
+            $monthStart = $nowQatar->copy()->startOfMonth();
+            $monthEnd = $nowQatar->copy()->endOfMonth();
+            $rawScorecard = $scorecardSvc->buildExecutiveScorecard(
+                selectedMonth: $selectedMonth,
+                monthStart: $monthStart,
+                monthEnd: $monthEnd,
+                isCurrentMonth: true
+            );
+            $kpiModelsByKey = $scorecardSvc->buildAllExecutiveViewModels($rawScorecard, $viewer);
+
+            foreach (($rawScorecard['social_media_list'] ?? []) as $smRow) {
+                $uid = ! empty($smRow['user_id']) ? (int) $smRow['user_id'] : null;
+                $ok = (string) ($smRow['owner_key'] ?? '');
+                if ($uid && $ok !== '') {
+                    $kpiKeyByUserId[$uid] = $ok;
+                }
+            }
+            foreach (($rawScorecard['legal_team_list'] ?? []) as $ltRow) {
+                $uid = ! empty($ltRow['user_id']) ? (int) $ltRow['user_id'] : null;
+                $ok = (string) ($ltRow['owner_key'] ?? '');
+                if ($uid && $ok !== '') {
+                    $kpiKeyByUserId[$uid] = $ok;
+                }
+            }
+            foreach (($rawScorecard['salon_staff_list'] ?? []) as $stRow) {
+                $sid = ! empty($stRow['staff_id']) ? (int) $stRow['staff_id'] : null;
+                $ok = (string) ($stRow['owner_key'] ?? '');
+                if ($sid && $ok !== '') {
+                    $kpiKeyByStaffId[$sid] = $ok;
+                }
+            }
+        } catch (\Throwable $e) {
+            // Never fail directory render if an optional KPI table is unavailable
+            $kpiModelsByKey = [];
         }
 
         $initialsFor = static function (string $name): string {
@@ -714,18 +764,166 @@ class StaffController extends Controller
             return null;
         };
 
-        $makeUserNode = static function (array $u, string $roleOverride = '') use ($initialsFor, $profileUrlFor, $eaUnreadByUserId): array {
-            $uid = (int) $u['user_id'];
-            $roleLabel = $roleOverride !== '' ? $roleOverride : implode(' · ', (array) ($u['role_labels'] ?? ['Staff']));
+        $tabUrlFor = static function (?string $baseUrl, string $tab): ?string {
+            if (! $baseUrl) {
+                return null;
+            }
+
+            $sep = str_contains($baseUrl, '?') ? '&' : '?';
+
+            return $baseUrl . $sep . 'tab=' . urlencode($tab);
+        };
+
+        $resolveKpiPayload = static function (
+            ?string $explicitOwnerKey,
+            ?int $userId,
+            ?int $staffId,
+            string $name,
+            ?string $profileUrl
+        ) use ($kpiModelsByKey, $kpiKeyByUserId, $kpiKeyByStaffId, $viewerCanViewKpis, $selectedMonth, $tabUrlFor): array {
+            $ownerKey = $explicitOwnerKey;
+
+            if (! $ownerKey && $userId !== null && isset($kpiKeyByUserId[$userId])) {
+                $ownerKey = $kpiKeyByUserId[$userId];
+            }
+            if (! $ownerKey && $staffId !== null && isset($kpiKeyByStaffId[$staffId])) {
+                $ownerKey = $kpiKeyByStaffId[$staffId];
+            }
+            if (! $ownerKey) {
+                $lower = strtolower(trim($name));
+                foreach (['ahana', 'rhea', 'laden', 'ayan', 'areeba', 'zoya'] as $fixedKey) {
+                    if (preg_match('/\b' . preg_quote($fixedKey, '/') . '\b/i', $lower) === 1 && isset($kpiModelsByKey[$fixedKey])) {
+                        $ownerKey = $fixedKey;
+                        break;
+                    }
+                }
+            }
+
+            $vm = ($ownerKey && isset($kpiModelsByKey[$ownerKey])) ? $kpiModelsByKey[$ownerKey] : null;
+            if (! $vm) {
+                return [
+                    'kpi_owner_key' => null,
+                    'kpi_score' => null,
+                    'kpi_label' => null,
+                    'kpi_badge' => null,
+                    'kpi_tone' => 'neutral',
+                    'kpi_pillars' => [],
+                    'kpi_url' => null,
+                ];
+            }
+
+            $rawPct = $vm['overall_pct'] ?? null;
+            $score = is_numeric($rawPct) ? round((float) $rawPct, 1) : null;
+            $tone = $score === null
+                ? 'neutral'
+                : ($score >= 85.0 ? 'good' : ($score >= 65.0 ? 'warn' : 'risk'));
+
+            $pillars = [];
+            foreach (array_slice((array) ($vm['cards'] ?? []), 0, 4) as $card) {
+                $label = trim((string) ($card['label'] ?? ''));
+                $main = trim((string) ($card['hero_main'] ?? ''));
+                $unit = trim((string) ($card['hero_unit'] ?? ''));
+                if ($label !== '') {
+                    $pillars[] = [
+                        'label' => $label,
+                        'value' => trim($main . ($unit !== '' ? ' ' . $unit : '')),
+                    ];
+                }
+            }
+
+            $kpiUrl = null;
+            if ($viewerCanViewKpis && $ownerKey) {
+                $kpiUrl = route('kpi.hub', ['month' => $selectedMonth, 'owner' => $ownerKey]);
+            } elseif ($profileUrl) {
+                $kpiUrl = $tabUrlFor($profileUrl, 'performance');
+            }
 
             return [
+                'kpi_owner_key' => $ownerKey,
+                'kpi_score' => $score,
+                'kpi_label' => $score !== null ? (number_format($score, 0) . '%') : 'Pending',
+                'kpi_badge' => (string) ($vm['overall_badge'] ?? ($score !== null ? number_format($score, 1) . '% Overall' : 'Pending')),
+                'kpi_tone' => $tone,
+                'kpi_pillars' => $pillars,
+                'kpi_url' => $kpiUrl,
+            ];
+        };
+
+        $resolveOwnershipFor = static function (string $name, array $roles, ?string $explicitMapKey = null) use ($ownershipMap): array {
+            $key = $explicitMapKey;
+            $lower = strtolower(trim($name));
+
+            if (! $key) {
+                if (in_array('sales_coordinator', $roles, true) || str_contains($lower, 'laden')) {
+                    $key = 'sales_coordinator';
+                } elseif (in_array('marketing_specialist', $roles, true) || str_contains($lower, 'ayan')) {
+                    $key = 'marketing_specialist';
+                } elseif (in_array('salon_manager', $roles, true) || in_array('manager', $roles, true)) {
+                    $key = 'salon_manager';
+                } elseif (in_array('agent', $roles, true)) {
+                    if (str_contains($lower, 'areeba')) {
+                        $key = 'chat_agent_morning';
+                    } elseif (str_contains($lower, 'zoya')) {
+                        $key = 'chat_agent_evening';
+                    }
+                }
+            }
+
+            if ($key && isset($ownershipMap[$key])) {
+                return [
+                    'ownership_items' => array_values((array) ($ownershipMap[$key]['responsibilities'] ?? [])),
+                    'monthly_prep_cadence' => (string) ($ownershipMap[$key]['monthly_prep_cadence'] ?? ''),
+                ];
+            }
+
+            return [
+                'ownership_items' => [],
+                'monthly_prep_cadence' => '',
+            ];
+        };
+
+        $makeUserNode = static function (
+            array $u,
+            string $roleOverride = '',
+            array $meta = []
+        ) use ($initialsFor, $profileUrlFor, $tabUrlFor, $eaUnreadByUserId, $resolveKpiPayload, $resolveOwnershipFor): array {
+            $uid = (int) $u['user_id'];
+            $name = (string) $u['name'];
+            $roles = (array) ($u['roles'] ?? []);
+            $roleLabel = $roleOverride !== '' ? $roleOverride : implode(' · ', (array) ($u['role_labels'] ?? ['Staff']));
+            $profileUrl = $profileUrlFor($uid, null);
+            $kpi = $resolveKpiPayload(
+                $meta['kpi_owner_key'] ?? null,
+                $uid,
+                null,
+                $name,
+                $profileUrl
+            );
+            $ownership = $resolveOwnershipFor($name, $roles, $meta['ownership_key'] ?? null);
+            $ownershipItems = ! empty($meta['ownership_items'])
+                ? $meta['ownership_items']
+                : $ownership['ownership_items'];
+
+            return array_merge([
+                'node_id' => $meta['node_id'] ?? ('user-' . $uid),
+                'tier' => $meta['tier'] ?? 'department_lead',
+                'filter_group' => $meta['filter_group'] ?? 'remote',
+                'department_key' => $meta['department_key'] ?? null,
+                'department_label' => $meta['department_label'] ?? (string) ($u['branch_label'] ?? 'Remote Operations'),
+                'branch_label' => (string) ($u['branch_label'] ?? 'Remote'),
                 'user_id' => $uid,
-                'name' => (string) $u['name'],
-                'initials' => $initialsFor((string) $u['name']),
+                'name' => $name,
+                'initials' => $initialsFor($name),
                 'role_label' => $roleLabel,
                 'ea_unread' => (int) ($eaUnreadByUserId[$uid] ?? 0),
-                'profile_url' => $profileUrlFor($uid, null),
-            ];
+                'profile_url' => $profileUrl,
+                'ea_inbox_url' => $tabUrlFor($profileUrl, 'ea_inbox'),
+                'reports_to' => $meta['reports_to'] ?? null,
+                'direct_reports' => $meta['direct_reports'] ?? [],
+                'ownership_items' => $ownershipItems,
+                'monthly_prep_cadence' => $ownership['monthly_prep_cadence'],
+                'summary_note' => $meta['summary_note'] ?? (string) ($u['responsibilities'] ?? ''),
+            ], $kpi);
         };
 
         $normalizeFloorRoleLabel = static function (?string $raw): string {
@@ -767,19 +965,38 @@ class StaffController extends Controller
             return $clean;
         };
 
-        $makeFloorNode = static function (array $s) use ($initialsFor, $profileUrlFor, $eaUnreadByUserId, $normalizeFloorRoleLabel): array {
+        $makeFloorNode = static function (array $s, array $meta = []) use ($initialsFor, $profileUrlFor, $tabUrlFor, $eaUnreadByUserId, $normalizeFloorRoleLabel, $resolveKpiPayload): array {
             $uid = isset($s['user_id']) && $s['user_id'] ? (int) $s['user_id'] : null;
             $sid = (int) $s['staff_id'];
+            $name = (string) $s['name'];
+            $profileUrl = $profileUrlFor($uid, $sid);
+            $kpi = $resolveKpiPayload(null, $uid, $sid, $name, $profileUrl);
 
-            return [
+            return array_merge([
+                'node_id' => 'staff-' . $sid,
+                'tier' => 'report',
+                'filter_group' => $meta['filter_group'] ?? 'old_airport',
+                'department_key' => $meta['department_key'] ?? 'old_airport',
+                'department_label' => $meta['department_label'] ?? (string) ($s['branch_label'] ?? 'Salon Branch'),
+                'branch_label' => (string) ($s['branch_label'] ?? 'Salon Branch'),
                 'staff_id' => $sid,
                 'user_id' => $uid,
-                'name' => (string) $s['name'],
-                'initials' => $initialsFor((string) $s['name']),
+                'name' => $name,
+                'initials' => $initialsFor($name),
                 'role_label' => $normalizeFloorRoleLabel($s['employment_type'] ?? null),
                 'ea_unread' => $uid !== null ? (int) ($eaUnreadByUserId[$uid] ?? 0) : 0,
-                'profile_url' => $profileUrlFor($uid, $sid),
-            ];
+                'profile_url' => $profileUrl,
+                'ea_inbox_url' => $uid !== null ? $tabUrlFor($profileUrl, 'ea_inbox') : null,
+                'reports_to' => $meta['reports_to'] ?? null,
+                'direct_reports' => [],
+                'ownership_items' => [
+                    'Deliver high-standard booked salon services with 0 preventable complaints.',
+                    'Maintain on-time shift attendance and station readiness.',
+                    'Support client rebooking and in-salon service care.',
+                ],
+                'monthly_prep_cadence' => '',
+                'summary_note' => 'Salon Floor Specialist',
+            ], $kpi);
         };
 
         // 1. Executive Leadership (Afnan + Co-Owner) & Laleen EA
@@ -787,33 +1004,110 @@ class StaffController extends Controller
         $leadership = [];
         $afnanUser = $adminUsers->first(fn (array $u) => stripos((string) $u['name'], 'afnan') !== false) ?? $adminUsers->first();
         if ($afnanUser) {
-            $leadership[] = $makeUserNode($afnanUser, 'Owner & Social Media Editor');
+            $leadership[] = $makeUserNode($afnanUser, 'Owner & Social Media Editor', [
+                'node_id' => 'exec-afnan',
+                'tier' => 'executive',
+                'filter_group' => 'leadership',
+                'department_key' => 'executive',
+                'department_label' => 'Executive Leadership',
+                'ownership_items' => [
+                    'Overall company strategy, growth investments, and final escalation authority.',
+                    'Dual-brand content direction across Laleen Beauty Salon & Laleen Rituals.',
+                    'Final approval on major offers, hiring decisions, and HR resolutions.',
+                ],
+            ]);
         } else {
-            $leadership[] = ['name' => 'Afnan', 'initials' => 'AF', 'role_label' => 'Owner', 'ea_unread' => 0, 'profile_url' => null];
+            $leadership[] = [
+                'node_id' => 'exec-afnan',
+                'tier' => 'executive',
+                'filter_group' => 'leadership',
+                'department_key' => 'executive',
+                'department_label' => 'Executive Leadership',
+                'branch_label' => 'Executive',
+                'name' => 'Afnan',
+                'initials' => 'AF',
+                'role_label' => 'Owner',
+                'ea_unread' => 0,
+                'profile_url' => null,
+                'ea_inbox_url' => null,
+                'reports_to' => null,
+                'direct_reports' => [],
+                'kpi_owner_key' => null,
+                'kpi_score' => null,
+                'kpi_label' => null,
+                'kpi_badge' => null,
+                'kpi_tone' => 'neutral',
+                'kpi_pillars' => [],
+                'kpi_url' => $viewerCanViewKpis ? route('kpi.hub', ['month' => $selectedMonth]) : null,
+                'ownership_items' => [
+                    'Overall company strategy, growth investments, and final escalation authority.',
+                ],
+                'monthly_prep_cadence' => '',
+                'summary_note' => 'Executive Leadership',
+            ];
         }
 
         $coOwnerUsers = $adminUsers->reject(fn (array $u) => $afnanUser && (int) $u['user_id'] === (int) $afnanUser['user_id'])->values();
         if ($coOwnerUsers->isNotEmpty()) {
-            foreach ($coOwnerUsers as $co) {
-                $leadership[] = $makeUserNode($co, 'Co-Owner');
+            foreach ($coOwnerUsers as $idx => $co) {
+                $leadership[] = $makeUserNode($co, 'Co-Owner', [
+                    'node_id' => 'exec-co-' . ($idx + 1),
+                    'tier' => 'executive',
+                    'filter_group' => 'leadership',
+                    'department_key' => 'executive',
+                    'department_label' => 'Executive Leadership',
+                    'ownership_items' => [
+                        'Co-Owner strategic oversight across Old Airport & Al Wakrah branches.',
+                        'Brand standards, luxury client experience, and senior hiring interviews.',
+                    ],
+                ]);
             }
         } else {
             $sundusUser = Schema::hasTable('users')
                 ? User::query()->where('is_active', true)->whereRaw('LOWER(name) LIKE ?', ['%sundus%'])->first(['id'])
                 : null;
+            $sundusProfileUrl = $sundusUser ? $profileUrlFor((int) $sundusUser->id, null) : null;
             $leadership[] = [
+                'node_id' => 'exec-sundus',
+                'tier' => 'executive',
+                'filter_group' => 'leadership',
+                'department_key' => 'executive',
+                'department_label' => 'Executive Leadership',
+                'branch_label' => 'Executive',
                 'name' => 'Sundus',
                 'initials' => 'S',
                 'role_label' => 'Co-Owner',
                 'ea_unread' => $sundusUser ? (int) ($eaUnreadByUserId[(int) $sundusUser->id] ?? 0) : 0,
-                'profile_url' => $sundusUser ? $profileUrlFor((int) $sundusUser->id, null) : null,
+                'profile_url' => $sundusProfileUrl,
+                'ea_inbox_url' => $sundusUser ? $tabUrlFor($sundusProfileUrl, 'ea_inbox') : null,
+                'reports_to' => null,
+                'direct_reports' => [],
+                'kpi_owner_key' => null,
+                'kpi_score' => null,
+                'kpi_label' => null,
+                'kpi_badge' => null,
+                'kpi_tone' => 'neutral',
+                'kpi_pillars' => [],
+                'kpi_url' => $viewerCanViewKpis ? route('kpi.hub', ['month' => $selectedMonth]) : null,
+                'ownership_items' => [
+                    'Co-Owner strategic oversight across Old Airport & Al Wakrah branches.',
+                    'Brand standards, luxury client experience, and senior hiring interviews.',
+                ],
+                'monthly_prep_cadence' => '',
+                'summary_note' => 'Executive Leadership',
             ];
         }
 
-        $eaNode = [
+        $execNamesSummary = collect($leadership)->pluck('name')->implode(' & ');
+        $eaReportsTo = [
+            'name' => $execNamesSummary ?: 'Executive Leadership',
+            'role_label' => 'Executive Leadership',
+            'node_id' => $leadership[0]['node_id'] ?? 'exec-afnan',
+        ];
+        $eaRef = [
             'name' => 'Laleen EA',
             'role_label' => 'AI Chief of Staff',
-            'profile_url' => $isAdminViewer ? route('command-center.index') : route('portal.profile', ['tab' => 'ea_inbox']),
+            'node_id' => 'ea-hub',
         ];
 
         // 2. Old Airport & Al Wakrah Branch Managers + Floor Staff
@@ -821,27 +1115,125 @@ class StaffController extends Controller
         $oaManager = $managers->first(fn (array $u) => $u['branch_key'] === 'old_airport' || stripos((string) $u['name'], 'ahana') !== false);
         $wkManager = $managers->first(fn (array $u) => $u['branch_key'] === 'al_wakrah' || stripos((string) $u['name'], 'rhea') !== false);
 
+        $oaLeadNodeId = $oaManager ? ('user-' . (int) $oaManager['user_id']) : 'ea-hub';
+        $wkLeadNodeId = $wkManager ? ('user-' . (int) $wkManager['user_id']) : 'ea-hub';
+
         $oaFloor = $floorStaff
             ->filter(fn (array $s) => in_array($s['branch_key'], ['old_airport', 'both'], true))
-            ->map($makeFloorNode)
+            ->map(fn (array $s) => $makeFloorNode($s, [
+                'filter_group' => 'old_airport',
+                'department_key' => 'old_airport',
+                'department_label' => 'Old Airport Branch',
+                'reports_to' => $oaManager
+                    ? ['name' => (string) $oaManager['name'], 'role_label' => 'Old Airport Manager', 'node_id' => $oaLeadNodeId]
+                    : $eaRef,
+            ]))
             ->values()
             ->all();
+
         $wkFloor = $floorStaff
             ->filter(fn (array $s) => in_array($s['branch_key'], ['al_wakrah', 'both'], true))
-            ->map($makeFloorNode)
+            ->map(fn (array $s) => $makeFloorNode($s, [
+                'filter_group' => 'al_wakrah',
+                'department_key' => 'al_wakrah',
+                'department_label' => 'Al Wakrah Branch',
+                'reports_to' => $wkManager
+                    ? ['name' => (string) $wkManager['name'], 'role_label' => 'Al Wakrah Manager', 'node_id' => $wkLeadNodeId]
+                    : $eaRef,
+            ]))
             ->values()
             ->all();
+
+        $oaLeadNode = $oaManager ? $makeUserNode($oaManager, 'Salon Manager', [
+            'node_id' => $oaLeadNodeId,
+            'tier' => 'department_lead',
+            'filter_group' => 'old_airport',
+            'department_key' => 'old_airport',
+            'department_label' => 'Old Airport Branch',
+            'kpi_owner_key' => 'ahana',
+            'ownership_key' => 'salon_manager',
+            'reports_to' => $eaRef,
+            'direct_reports' => array_map(fn (array $r) => [
+                'node_id' => $r['node_id'],
+                'name' => $r['name'],
+                'role_label' => $r['role_label'],
+                'initials' => $r['initials'],
+                'kpi_label' => $r['kpi_label'] ?? null,
+            ], $oaFloor),
+        ]) : null;
+
+        $wkLeadNode = $wkManager ? $makeUserNode($wkManager, 'Salon Manager', [
+            'node_id' => $wkLeadNodeId,
+            'tier' => 'department_lead',
+            'filter_group' => 'al_wakrah',
+            'department_key' => 'al_wakrah',
+            'department_label' => 'Al Wakrah Branch',
+            'kpi_owner_key' => 'rhea',
+            'ownership_key' => 'salon_manager',
+            'reports_to' => $eaRef,
+            'direct_reports' => array_map(fn (array $r) => [
+                'node_id' => $r['node_id'],
+                'name' => $r['name'],
+                'role_label' => $r['role_label'],
+                'initials' => $r['initials'],
+                'kpi_label' => $r['kpi_label'] ?? null,
+            ], $wkFloor),
+        ]) : null;
 
         // 3. Sales & CS (Laden -> Zoya & Areeba / Chat Agents)
         $ladenUser = $crmUsers->first(fn (array $u) => in_array('sales_coordinator', (array) $u['roles'], true) || stripos((string) $u['name'], 'laden') !== false);
+        $ladenNodeId = $ladenUser ? ('user-' . (int) $ladenUser['user_id']) : 'ea-hub';
+
         $chatAgents = $crmUsers
             ->filter(fn (array $u) => in_array('agent', (array) $u['roles'], true))
-            ->map(fn (array $u) => $makeUserNode($u, 'Chat Agent'))
+            ->map(function (array $u) use ($makeUserNode, $ladenUser, $ladenNodeId, $eaRef): array {
+                $lower = strtolower((string) $u['name']);
+                $shiftRole = str_contains($lower, 'areeba')
+                    ? 'Chat Agent · Morning'
+                    : (str_contains($lower, 'zoya') ? 'Chat Agent · Evening' : 'Chat Agent');
+
+                return $makeUserNode($u, $shiftRole, [
+                    'tier' => 'report',
+                    'filter_group' => 'remote',
+                    'department_key' => 'sales_cs',
+                    'department_label' => 'Sales & CS',
+                    'reports_to' => $ladenUser
+                        ? ['name' => (string) $ladenUser['name'], 'role_label' => 'Sales & Chat Coordinator', 'node_id' => $ladenNodeId]
+                        : $eaRef,
+                ]);
+            })
             ->values()
             ->all();
 
+        $ladenLeadNode = $ladenUser ? $makeUserNode($ladenUser, 'Sales & Chat Coordinator', [
+            'node_id' => $ladenNodeId,
+            'tier' => 'department_lead',
+            'filter_group' => 'remote',
+            'department_key' => 'sales_cs',
+            'department_label' => 'Sales & CS',
+            'kpi_owner_key' => 'laden',
+            'ownership_key' => 'sales_coordinator',
+            'reports_to' => $eaRef,
+            'direct_reports' => array_map(fn (array $r) => [
+                'node_id' => $r['node_id'],
+                'name' => $r['name'],
+                'role_label' => $r['role_label'],
+                'initials' => $r['initials'],
+                'kpi_label' => $r['kpi_label'] ?? null,
+            ], $chatAgents),
+        ]) : null;
+
         // 4. Paid Ads & Growth (Ayan)
         $ayanUser = $crmUsers->first(fn (array $u) => in_array('marketing_specialist', (array) $u['roles'], true) || stripos((string) $u['name'], 'ayan') !== false);
+        $ayanLeadNode = $ayanUser ? $makeUserNode($ayanUser, 'Marketing Specialist', [
+            'tier' => 'department_lead',
+            'filter_group' => 'remote',
+            'department_key' => 'paid_ads',
+            'department_label' => 'Paid Ads & Growth',
+            'kpi_owner_key' => 'ayan',
+            'ownership_key' => 'marketing_specialist',
+            'reports_to' => $eaRef,
+        ]) : null;
 
         // 5. Social Media (Active Social Media Agents — e.g. Minal Abid Hussain)
         $socialMediaUsers = $crmUsers
@@ -856,74 +1248,205 @@ class StaffController extends Controller
                     || in_array('social_media_specialist', $roles, true);
             })
             ->values();
-        $socialMediaLead = $socialMediaUsers->first();
+        $socialMediaLeadUser = $socialMediaUsers->first();
+        $smLeadNodeId = $socialMediaLeadUser ? ('user-' . (int) $socialMediaLeadUser['user_id']) : 'ea-hub';
+
         $socialMediaReports = $socialMediaUsers
             ->slice(1)
-            ->map(fn (array $u) => $makeUserNode($u, in_array('social_media_agent', (array) $u['roles'], true) ? 'Social Media Agent' : 'Social Media'))
+            ->map(fn (array $u) => $makeUserNode(
+                $u,
+                in_array('social_media_agent', (array) $u['roles'], true) ? 'Social Media Agent' : 'Social Media',
+                [
+                    'tier' => 'report',
+                    'filter_group' => 'remote',
+                    'department_key' => 'social_media',
+                    'department_label' => 'Social Media',
+                    'reports_to' => $socialMediaLeadUser
+                        ? ['name' => (string) $socialMediaLeadUser['name'], 'role_label' => 'Social Media Lead', 'node_id' => $smLeadNodeId]
+                        : $eaRef,
+                ]
+            ))
             ->values()
             ->all();
 
+        $socialMediaLeadNode = $socialMediaLeadUser ? $makeUserNode(
+            $socialMediaLeadUser,
+            in_array('social_media_agent', (array) $socialMediaLeadUser['roles'], true) ? 'Social Media Agent' : 'Social Media',
+            [
+                'node_id' => $smLeadNodeId,
+                'tier' => 'department_lead',
+                'filter_group' => 'remote',
+                'department_key' => 'social_media',
+                'department_label' => 'Social Media',
+                'reports_to' => $eaRef,
+                'direct_reports' => array_map(fn (array $r) => [
+                    'node_id' => $r['node_id'],
+                    'name' => $r['name'],
+                    'role_label' => $r['role_label'],
+                    'initials' => $r['initials'],
+                    'kpi_label' => $r['kpi_label'] ?? null,
+                ], $socialMediaReports),
+                'ownership_items' => [
+                    'Qualify organic Instagram, TikTok & Facebook inbound queries and hand off warm leads.',
+                    'Maintain strict DM & comment response SLA across Laleen Beauty Salon & Laleen Rituals.',
+                ],
+            ]
+        ) : null;
+
         // 6. Legal & Compliance (Shaukat)
         $shaukatUser = $crmUsers->first(fn (array $u) => in_array('legal_team', (array) $u['roles'], true) || stripos((string) $u['name'], 'shaukat') !== false);
+        $legalLeadNode = $shaukatUser ? $makeUserNode($shaukatUser, 'Legal Team', [
+            'tier' => 'department_lead',
+            'filter_group' => 'remote',
+            'department_key' => 'legal',
+            'department_label' => 'Legal & Compliance',
+            'reports_to' => $eaRef,
+            'ownership_items' => [
+                'Commercial contracts, MOCI compliance reviews, and lease/licensing documentation.',
+                'Keep all legal tasks scheduled with clear deadlines and on-time completion.',
+            ],
+        ]) : null;
 
         $departments = [
             [
                 'key' => 'old_airport',
                 'title' => 'Old Airport Branch',
-                'headcount' => ($oaManager ? 1 : 0) + count($oaFloor),
-                'lead' => $oaManager ? $makeUserNode($oaManager, 'Salon Manager') : null,
+                'accent' => 'blush',
+                'icon' => 'bx-store-alt',
+                'filter_group' => 'old_airport',
+                'collapsible_reports' => count($oaFloor) > 0,
+                'headcount' => ($oaLeadNode ? 1 : 0) + count($oaFloor),
+                'lead' => $oaLeadNode,
                 'reports_label' => 'Old Airport Floor Staff',
                 'reports' => $oaFloor,
             ],
             [
                 'key' => 'al_wakrah',
                 'title' => 'Al Wakrah Branch',
-                'headcount' => ($wkManager ? 1 : 0) + count($wkFloor),
-                'lead' => $wkManager ? $makeUserNode($wkManager, 'Salon Manager') : null,
+                'accent' => 'blush',
+                'icon' => 'bx-store-alt',
+                'filter_group' => 'al_wakrah',
+                'collapsible_reports' => count($wkFloor) > 0,
+                'headcount' => ($wkLeadNode ? 1 : 0) + count($wkFloor),
+                'lead' => $wkLeadNode,
                 'reports_label' => 'Al Wakrah Floor Staff',
                 'reports' => $wkFloor,
             ],
             [
                 'key' => 'sales_cs',
                 'title' => 'Sales & CS',
-                'headcount' => ($ladenUser ? 1 : 0) + count($chatAgents),
-                'lead' => $ladenUser ? $makeUserNode($ladenUser, 'Sales & Chat Coordinator') : null,
+                'accent' => 'champagne',
+                'icon' => 'bx-support',
+                'filter_group' => 'remote',
+                'collapsible_reports' => false,
+                'headcount' => ($ladenLeadNode ? 1 : 0) + count($chatAgents),
+                'lead' => $ladenLeadNode,
                 'reports_label' => 'Chat Agents',
                 'reports' => $chatAgents,
             ],
             [
                 'key' => 'paid_ads',
                 'title' => 'Paid Ads & Growth',
-                'headcount' => $ayanUser ? 1 : 0,
-                'lead' => $ayanUser ? $makeUserNode($ayanUser, 'Marketing Specialist') : null,
+                'accent' => 'emerald',
+                'icon' => 'bx-trending-up',
+                'filter_group' => 'remote',
+                'collapsible_reports' => false,
+                'headcount' => $ayanLeadNode ? 1 : 0,
+                'lead' => $ayanLeadNode,
                 'reports_label' => null,
                 'reports' => [],
             ],
             [
                 'key' => 'social_media',
                 'title' => 'Social Media',
+                'accent' => 'coral',
+                'icon' => 'bx-movie-play',
+                'filter_group' => 'remote',
+                'collapsible_reports' => false,
                 'headcount' => $socialMediaUsers->count(),
-                'lead' => $socialMediaLead ? $makeUserNode(
-                    $socialMediaLead,
-                    in_array('social_media_agent', (array) $socialMediaLead['roles'], true) ? 'Social Media Agent' : 'Social Media'
-                ) : null,
+                'lead' => $socialMediaLeadNode,
                 'reports_label' => ! empty($socialMediaReports) ? 'Social Media Agents' : null,
                 'reports' => $socialMediaReports,
             ],
             [
                 'key' => 'legal',
                 'title' => 'Legal & Compliance',
-                'headcount' => $shaukatUser ? 1 : 0,
-                'lead' => $shaukatUser ? $makeUserNode($shaukatUser, 'Legal Team') : null,
+                'accent' => 'lavender',
+                'icon' => 'bx-shield-quarter',
+                'filter_group' => 'remote',
+                'collapsible_reports' => false,
+                'headcount' => $legalLeadNode ? 1 : 0,
+                'lead' => $legalLeadNode,
                 'reports_label' => null,
                 'reports' => [],
             ],
         ];
 
+        $eaDirectReports = [];
+        foreach ($departments as $dept) {
+            if (! empty($dept['lead'])) {
+                $eaDirectReports[] = [
+                    'node_id' => $dept['lead']['node_id'],
+                    'name' => $dept['lead']['name'],
+                    'role_label' => $dept['title'] . ' · ' . $dept['lead']['role_label'],
+                    'initials' => $dept['lead']['initials'],
+                    'kpi_label' => $dept['lead']['kpi_label'] ?? null,
+                ];
+            }
+        }
+
+        $eaNode = [
+            'node_id' => 'ea-hub',
+            'tier' => 'bridge',
+            'filter_group' => 'leadership',
+            'department_key' => 'operations_bridge',
+            'department_label' => 'Operations Bridge · AI Chief of Staff',
+            'branch_label' => 'All Branches & Remote Ops',
+            'name' => 'Laleen EA',
+            'initials' => 'EA',
+            'role_label' => 'AI Chief of Staff',
+            'ea_unread' => $totalEaUnread,
+            'profile_url' => $isAdminViewer ? route('command-center.index') : route('portal.profile', ['tab' => 'ea_inbox']),
+            'ea_inbox_url' => $isAdminViewer ? route('command-center.index', ['tab' => 'oversight']) : route('portal.profile', ['tab' => 'ea_inbox']),
+            'kpi_url' => $viewerCanViewKpis ? route('kpi.hub', ['month' => $selectedMonth]) : null,
+            'kpi_score' => null,
+            'kpi_label' => 'Live 24/7',
+            'kpi_badge' => $totalEaUnread > 0 ? "{$totalEaUnread} active team threads" : 'All team threads clear',
+            'kpi_tone' => $totalEaUnread > 0 ? 'warn' : 'good',
+            'kpi_pillars' => [
+                ['label' => 'Managed Pillars', 'value' => count($departments) . ' Departments'],
+                ['label' => 'Active Team Threads', 'value' => (string) $totalEaUnread],
+            ],
+            'reports_to' => $eaReportsTo,
+            'direct_reports' => $eaDirectReports,
+            'ownership_items' => [
+                'Proactive daily KPI audits, POS checkout checks, and SLA follow-ups via EA Management Inbox.',
+                'Automated Mon & Thu Google Reviews checks and 24th-of-month Sales & Marketing prep triggers.',
+                'Live Voice executive briefings, Google Meet participation, and Tier-2 Owner Telegram escalations.',
+            ],
+            'monthly_prep_cadence' => 'Auto-dispatches monthly Sales & Marketing prep threads on the 24th at 10:00 AM AST.',
+            'summary_note' => 'Autonomous Operations Bridge connecting Executive Leadership to every branch & remote department.',
+        ];
+
+        // Link Executive Leaders' direct reports to Laleen EA
+        foreach ($leadership as &$leader) {
+            $leader['direct_reports'] = [
+                [
+                    'node_id' => 'ea-hub',
+                    'name' => 'Laleen EA',
+                    'role_label' => 'AI Chief of Staff',
+                    'initials' => 'EA',
+                    'kpi_label' => 'Live',
+                ],
+            ];
+        }
+        unset($leader);
+
         $uniqueActiveCount = $crmUsers->count() + $floorStaff->filter(fn (array $s) => empty($s['user_id']))->count();
 
         return [
             'active_count' => $uniqueActiveCount,
+            'ea_unread_total' => $totalEaUnread,
             'leadership' => $leadership,
             'ea_node' => $eaNode,
             'departments' => $departments,
