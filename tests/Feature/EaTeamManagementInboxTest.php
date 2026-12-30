@@ -210,7 +210,7 @@ class EaTeamManagementInboxTest extends TestCase
             'next_followup_date' => '2026-12-27',
         ]);
 
-        // (c) Laden has 1 overdue Ops Tracker task
+        // (c) Legacy Ops Tracker task exists in DB — Midday SLA Audit MUST ignore it (Ops Tracker retired)
         $overdueTask = OpsActionItem::create([
             'title' => 'Audit weekly Google reviews response log',
             'scope' => 'CRM & General',
@@ -230,9 +230,9 @@ class EaTeamManagementInboxTest extends TestCase
 
         $this->assertSame(1, $audit1['pos_audit_created']);
         $this->assertSame(1, $audit1['lead_backlog_created']);
-        $this->assertSame(1, $audit1['ops_task_created']);
+        $this->assertSame(0, $audit1['ops_task_created']);
 
-        // Confirm exact thread owners & zero breach for Rhea (Al Wakrah paid)
+        // Confirm exact thread owners & zero breach for Rhea (Al Wakrah paid) & zero legacy ops_task thread for Laden
         $this->assertDatabaseHas('ea_management_threads', [
             'staff_user_id' => $this->ahana->id,
             'category' => EaManagementThread::CATEGORY_POS_AUDIT,
@@ -248,11 +248,10 @@ class EaTeamManagementInboxTest extends TestCase
             'category' => EaManagementThread::CATEGORY_LEAD_BACKLOG,
             'is_test' => false,
         ]);
-        $this->assertDatabaseHas('ea_management_threads', [
+        $this->assertDatabaseMissing('ea_management_threads', [
             'staff_user_id' => $this->laden->id,
             'category' => EaManagementThread::CATEGORY_OPS_TASK,
             'related_task_id' => $overdueTask->id,
-            'is_test' => false,
         ]);
 
         // Second Midday SLA Audit run on same day creates 0 duplicates
@@ -260,7 +259,7 @@ class EaTeamManagementInboxTest extends TestCase
         $this->assertSame(0, $audit2['pos_audit_created']);
         $this->assertSame(0, $audit2['lead_backlog_created']);
         $this->assertSame(0, $audit2['ops_task_created']);
-        $this->assertSame(3, $audit2['skipped_duplicate']);
+        $this->assertSame(2, $audit2['skipped_duplicate']);
 
         // Artisan command executes cleanly across all 3 actions
         $this->artisan('ea:management', ['action' => 'morning-brief'])->assertSuccessful();

@@ -177,7 +177,9 @@ class AiChiefOfStaffPhaseTwoVoiceAndMeetingsTest extends TestCase
                 && in_array('get_live_ops_audit', $toolNames, true)
                 && in_array('get_branch_pulse', $toolNames, true)
                 && in_array('get_staff_kpi_status', $toolNames, true)
-                && in_array('create_ops_action_item', $toolNames, true);
+                && in_array('read_ea_management_threads', $toolNames, true)
+                && in_array('create_ea_management_thread', $toolNames, true)
+                && ! in_array('create_ops_action_item', $toolNames, true);
         });
 
         $this->assertDatabaseHas('ai_ea_voice_sessions', [
@@ -219,6 +221,13 @@ class AiChiefOfStaffPhaseTwoVoiceAndMeetingsTest extends TestCase
             'cover_ready' => false,
         ]);
 
+        $ahanaUser = User::factory()->create([
+            'name' => 'Ahana Sharma',
+            'email' => 'ahana.voice.tool@laleen.qa',
+            'role' => 'salon_manager',
+            'is_active' => true,
+        ]);
+
         Staff::create([
             'name' => 'Ahana Sharma',
             'branch' => 'old_airport',
@@ -226,6 +235,7 @@ class AiChiefOfStaffPhaseTwoVoiceAndMeetingsTest extends TestCase
             'bookable' => false,
             'base_salary' => 8888.00,
             'contract_pin' => '9421',
+            'user_id' => $ahanaUser->id,
         ]);
 
         $voiceSession = AiEaVoiceSession::create([
@@ -278,14 +288,14 @@ class AiChiefOfStaffPhaseTwoVoiceAndMeetingsTest extends TestCase
         $this->assertStringNotContainsString('8888', $kpiResp->getContent());
         $this->assertStringNotContainsString('9421', $kpiResp->getContent());
 
-        // Tool 4a: create_ops_action_item WITHOUT owner confirmation is cleanly held for confirmation
+        // Tool 4a: create_ea_management_thread WITHOUT owner confirmation is cleanly held for confirmation
         $this->actingAs($this->admin)
             ->postJson(route('ai-ea.voice.tool'), [
-                'tool' => 'create_ops_action_item',
+                'tool' => 'create_ea_management_thread',
                 'arguments' => [
                     'title' => 'Verify Old Airport POS checkouts before closing',
-                    'assigned_to' => 'Ahana',
-                    'scope' => 'Old Airport',
+                    'staff_name' => 'Ahana',
+                    'deadline' => 'Tomorrow, 10:00 AM AST',
                     'confirmed_by_owner' => false,
                 ],
                 'voice_session_id' => $voiceSession->id,
@@ -294,18 +304,18 @@ class AiChiefOfStaffPhaseTwoVoiceAndMeetingsTest extends TestCase
             ->assertOk()
             ->assertJsonPath('result.requires_confirmation', true);
 
+        $this->assertSame(0, \App\Models\EaManagementThread::count());
         $this->assertSame(0, OpsActionItem::count());
 
-        // Tool 4b: create_ops_action_item WITH confirmed_by_owner = true creates OpsActionItem cleanly
+        // Tool 4b: create_ea_management_thread WITH confirmed_by_owner = true opens EA Management Inbox thread (zero OpsActionItem)
         $this->actingAs($this->admin)
             ->postJson(route('ai-ea.voice.tool'), [
-                'tool' => 'create_ops_action_item',
+                'tool' => 'create_ea_management_thread',
                 'arguments' => [
                     'title' => 'Verify Old Airport POS checkouts before closing',
-                    'assigned_to' => 'Ahana',
-                    'scope' => 'Old Airport',
-                    'priority' => 'urgent',
-                    'sla_hours' => 24,
+                    'staff_name' => 'Ahana',
+                    'deadline' => 'Tomorrow, 10:00 AM AST',
+                    'priority' => 'critical',
                     'confirmed_by_owner' => true,
                 ],
                 'voice_session_id' => $voiceSession->id,
@@ -313,14 +323,16 @@ class AiChiefOfStaffPhaseTwoVoiceAndMeetingsTest extends TestCase
             ])
             ->assertOk()
             ->assertJsonPath('ok', true)
-            ->assertJsonPath('result.task.scope', 'Old Airport')
-            ->assertJsonPath('result.task.priority', 'urgent');
+            ->assertJsonPath('result.thread.staff_name', 'Ahana Sharma')
+            ->assertJsonPath('result.thread.priority', 'critical');
 
-        $this->assertDatabaseHas('ops_action_items', [
+        $this->assertDatabaseHas('ea_management_threads', [
+            'staff_user_id' => $ahanaUser->id,
             'title' => 'Verify Old Airport POS checkouts before closing',
-            'scope' => 'Old Airport',
-            'priority' => 'urgent',
+            'priority' => 'critical',
+            'is_test' => false,
         ]);
+        $this->assertSame(0, OpsActionItem::count());
 
         // Tool calls recorded on voice session
         $this->assertCount(5, $voiceSession->fresh()->tool_calls_json);
@@ -436,6 +448,19 @@ class AiChiefOfStaffPhaseTwoVoiceAndMeetingsTest extends TestCase
                 ]],
                 'usageMetadata' => ['promptTokenCount' => 410, 'candidatesTokenCount' => 110],
             ], 200),
+        ]);
+
+        User::factory()->create([
+            'name' => 'Rhea Jacob',
+            'email' => 'rhea.meet@laleen.qa',
+            'role' => 'salon_manager',
+            'is_active' => true,
+        ]);
+        User::factory()->create([
+            'name' => 'Laden Coordinator',
+            'email' => 'laden.meet@laleen.qa',
+            'role' => 'sales_coordinator',
+            'is_active' => true,
         ]);
 
         // 1. Invalid non-Google-Meet URL is rejected cleanly
@@ -613,11 +638,12 @@ class AiChiefOfStaffPhaseTwoVoiceAndMeetingsTest extends TestCase
         $this->assertCount(2, $meeting->action_items_json ?? []);
         $this->assertNotNull($meeting->summary_sent_to_owner_at);
 
-        $this->assertDatabaseHas('ops_action_items', [
+        $this->assertDatabaseHas('ea_management_threads', [
             'title' => 'Submit Al Wakrah staff evaluations before Wed 00:00',
-            'scope' => 'Al Wakrah',
-            'priority' => 'urgent',
+            'priority' => 'high',
+            'is_test' => false,
         ]);
+        $this->assertSame(0, OpsActionItem::count());
 
         Http::assertSent(fn (HttpClientRequest $req) => $req->url() === 'https://api.meetstream.ai/api/v1/transcript/ms_tx_001/get_transcript'
             && $req->hasHeader('Authorization', 'Token test-meetstream-api-key-777'));
@@ -1286,7 +1312,7 @@ class AiChiefOfStaffPhaseTwoVoiceAndMeetingsTest extends TestCase
             ->assertJsonPath('period_metrics.ad_leads_total', 0)
             ->assertJsonPath('status_note', 'no records logged for this period');
 
-        // 5. POST /api/ea/tools/create-ops-task creates a real OpsActionItem linked to Ahana
+        // 5. POST /api/ea/tools/create-ops-task creates a real EA Management Inbox thread linked to Ahana (zero legacy OpsActionItem)
         $taskResp = $this->withToken($token)
             ->postJson('/api/ea/tools/create-ops-task', [
                 'title' => 'Log all unpaid Old Airport POS checkouts before close',
@@ -1297,17 +1323,16 @@ class AiChiefOfStaffPhaseTwoVoiceAndMeetingsTest extends TestCase
             ])
             ->assertOk()
             ->assertJsonPath('ok', true)
-            ->assertJsonPath('task.owner', 'Ahana')
-            ->assertJsonPath('task.scope', 'Old Airport');
+            ->assertJsonPath('thread.staff_name', 'Ahana');
 
-        $taskId = (int) $taskResp->json('task_id');
-        $this->assertGreaterThan(0, $taskId);
-        $this->assertStringContainsString("task #{$taskId}", (string) $taskResp->json('summary'));
+        $threadId = (int) $taskResp->json('thread_id');
+        $this->assertGreaterThan(0, $threadId);
+        $this->assertSame($threadId, (int) $taskResp->json('task_id'));
+        $this->assertStringContainsString("#{$threadId}", (string) $taskResp->json('summary'));
 
-        $createdTask = OpsActionItem::findOrFail($taskId);
-        $this->assertSame('Old Airport', $createdTask->scope);
-        $this->assertSame(['Ahana'], $createdTask->assigned_names);
-        $this->assertSame([$ahanaUser->id], $createdTask->assigned_user_ids);
+        $createdThread = \App\Models\EaManagementThread::findOrFail($threadId);
+        $this->assertSame($ahanaUser->id, (int) $createdThread->staff_user_id);
+        $this->assertSame(0, OpsActionItem::count());
 
         // Confirm zero references to Faye in CrmOperationalBible
         $bibleText = app(CrmOperationalBible::class)->forExecutivePrompt();
@@ -1703,7 +1728,7 @@ class AiChiefOfStaffPhaseTwoVoiceAndMeetingsTest extends TestCase
         $this->assertStringContainsString('Old Airport (Ahana): 0 bookings', $emptyBrief['brief']);
         $this->assertStringContainsString('Al Wakrah (Rhea): 0 bookings', $emptyBrief['brief']);
         $this->assertStringContainsString('OVERDUE LEADS: 0', $emptyBrief['brief']);
-        $this->assertStringContainsString('OPEN OPS TASKS (OVERDUE / DUE TODAY): 0.', $emptyBrief['brief']);
+        $this->assertStringContainsString('OPEN EA INBOX ACTION ITEMS (OVERDUE / DUE TODAY): 0.', $emptyBrief['brief']);
         $this->assertLessThanOrEqual(260, $emptyBrief['word_count']);
 
         // 2. Populate live CRM data across all 4 sections + sensitive staff salary/PIN that MUST NOT leak
@@ -1766,30 +1791,25 @@ class AiChiefOfStaffPhaseTwoVoiceAndMeetingsTest extends TestCase
         Lead::create(['customer_id' => $c2->id, 'phone' => '+97455770002', 'branch' => 'wakrah', 'assigned_agent_id' => $areeba->id, 'next_followup_date' => $now->copy()->subDay()->toDateString()]);
         Lead::create(['customer_id' => $c3->id, 'phone' => '+97455770003', 'branch' => 'old_airport', 'assigned_agent_id' => null, 'next_followup_date' => $now->copy()->subDays(4)->toDateString()]);
 
-        // Open Ops Tasks: 1 overdue (Ahana) + 1 due today (Zoya)
-        OpsActionItem::create([
+        // Open EA Inbox action threads: 1 overdue (Ahana) + 1 due today (Zoya)
+        $ahanaPreCall = User::factory()->create(['name' => 'Ahana', 'role' => 'salon_manager', 'is_active' => true]);
+        \App\Models\EaManagementThread::create([
+            'staff_user_id' => $ahanaPreCall->id,
+            'category' => \App\Models\EaManagementThread::CATEGORY_POS_AUDIT,
             'title' => 'Close Old Airport unpaid POS checkouts',
-            'scope' => 'Old Airport',
-            'priority' => 'urgent',
-            'assigned_names' => ['Ahana'],
-            'pending_with_name' => 'Ahana',
-            'sla_hours' => 24,
-            'ball_assigned_at' => $now->copy()->subDays(2),
+            'status' => \App\Models\EaManagementThread::STATUS_ACTION_REQUIRED,
+            'priority' => \App\Models\EaManagementThread::PRIORITY_CRITICAL,
             'due_at' => $now->copy()->subHours(5),
-            'week_start_date' => $now->copy()->startOfWeek(Carbon::MONDAY)->toDateString(),
-            'is_completed' => false,
+            'is_test' => false,
         ]);
-        OpsActionItem::create([
+        \App\Models\EaManagementThread::create([
+            'staff_user_id' => $zoya->id,
+            'category' => \App\Models\EaManagementThread::CATEGORY_LEAD_BACKLOG,
             'title' => 'Clear all overdue WhatsApp leads',
-            'scope' => 'CRM & General',
-            'priority' => 'normal',
-            'assigned_names' => ['Zoya'],
-            'pending_with_name' => 'Zoya',
-            'sla_hours' => 24,
-            'ball_assigned_at' => $now->copy()->subHours(2),
+            'status' => \App\Models\EaManagementThread::STATUS_ACTION_REQUIRED,
+            'priority' => \App\Models\EaManagementThread::PRIORITY_NORMAL,
             'due_at' => $now->copy()->setTime(21, 0),
-            'week_start_date' => $now->copy()->startOfWeek(Carbon::MONDAY)->toDateString(),
-            'is_completed' => false,
+            'is_test' => false,
         ]);
 
         Http::fake([
@@ -1829,7 +1849,7 @@ class AiChiefOfStaffPhaseTwoVoiceAndMeetingsTest extends TestCase
                 && str_contains($brief, 'Old Airport (Ahana): 1 bookings, 850 QAR booked vs 0 QAR paid (0 paid), 1 cancel/no-show. [POS GAP')
                 && str_contains($brief, 'Al Wakrah (Rhea): 1 bookings, 300 QAR booked vs 300 QAR paid (1 paid), 0 cancel/no-show.')
                 && str_contains($brief, 'OVERDUE LEADS: 3 total (Zoya: 1, Areeba: 1, Unassigned: 1).')
-                && str_contains($brief, 'OPEN OPS TASKS: 2 (1 overdue, 1 due today)')
+                && str_contains($brief, 'OPEN EA INBOX ACTION ITEMS: 2 (1 overdue, 1 due today)')
                 && str_contains($brief, 'Ahana (Old Airport): 1 bookings')
                 && str_contains($brief, 'Rhea (Al Wakrah): 1 bookings')
                 && ! str_contains($brief, '9444')
@@ -2405,18 +2425,16 @@ class AiChiefOfStaffPhaseTwoVoiceAndMeetingsTest extends TestCase
         $this->assertStringContainsString('ea:run-brief evening', $consoleSrc);
         $this->assertStringNotContainsString("ea:run-brief nudge", $consoleSrc);
 
-        // --- ASSERT PART 3: Live Voice Full Parity ---
+        // --- ASSERT PART 3: Live Voice Full Parity (EA Management Inbox sole hub — legacy Ops Tracker tools retired) ---
         $voiceSvc = app(\App\Services\Ea\GeminiLiveVoiceService::class);
         $declaredNames = array_column($voiceSvc->toolDeclarations(), 'name');
         $this->assertSame([
             'get_live_ops_audit',
             'get_branch_pulse',
             'get_staff_kpi_status',
-            'read_ops_actions',
             'read_ea_management_threads',
             'read_branch_complaints_and_evals',
             'create_ea_management_thread',
-            'create_ops_action_item',
         ], $declaredNames);
 
         // Build call-start system instruction and inspect snapshot + Tool-First Rule + Afnan 50/50 + legacy filtering
@@ -2451,22 +2469,13 @@ class AiChiefOfStaffPhaseTwoVoiceAndMeetingsTest extends TestCase
         $this->assertSame(50.0, (float) ($afnanKpiTool['staff_kpis'][0]['content_execution_by_brand']['laleen_beauty_salon']['points'] ?? 0));
         $this->assertSame(25.0, (float) ($afnanKpiTool['staff_kpis'][0]['content_execution_by_brand']['laleen_rituals']['points'] ?? 0));
 
-        // Enhanced `get_staff_kpi_status` for Laden returns ops_tasks_open & ops_tasks_overdue + open titles
+        // Enhanced `get_staff_kpi_status` for Laden returns EA Inbox open/overdue thread metrics (zero legacy Ops Tracker reads)
         $ladenKpiTool = $voiceSvc->executeTool('get_staff_kpi_status', ['staff_name' => 'Laden']);
         $this->assertTrue($ladenKpiTool['ok']);
-        $this->assertSame(1, $ladenKpiTool['staff_kpis'][0]['ops_tasks_open']);
-        $this->assertSame(1, $ladenKpiTool['staff_kpis'][0]['ops_tasks_overdue']);
-        $this->assertSame(1, $ladenKpiTool['staff_kpis'][0]['ops_tasks_completed_mtd']);
-        $this->assertNotEmpty($ladenKpiTool['staff_kpis'][0]['open_ops_titles']);
+        $this->assertSame(1, $ladenKpiTool['staff_kpis'][0]['ea_inbox_open']);
+        $this->assertNotEmpty($ladenKpiTool['staff_kpis'][0]['active_ea_inbox_titles']);
 
-        // New tool: `read_ops_actions` answers "What is Laden working on right now?"
-        $opsRes = $voiceSvc->executeTool('read_ops_actions', ['assigned_to' => 'Laden', 'status' => 'open']);
-        $this->assertTrue($opsRes['ok']);
-        $this->assertSame(1, $opsRes['open_count']);
-        $this->assertSame(1, $opsRes['overdue_count']);
-        $this->assertSame('Follow up on 3-star Google Review recovery with Ahana', $opsRes['items'][0]['title']);
-
-        // New tool: `read_ea_management_threads` returns real production threads and excludes simulator test threads
+        // `read_ea_management_threads` returns real production threads and excludes simulator test threads
         $threadsRes = $voiceSvc->executeTool('read_ea_management_threads', ['status' => 'active']);
         $this->assertTrue($threadsRes['ok']);
         $this->assertSame(1, $threadsRes['counts_by_status']['action_required']);

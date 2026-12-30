@@ -156,7 +156,7 @@ class AiEaVoiceController extends Controller
     }
 
     /**
-     * Create OpsActionItem tasks from a saved voice session's action items.
+     * Open tracked EA Management Inbox threads from a saved voice session's action items.
      */
     public function createOpsTasks(Request $request, AiEaVoiceSession $voiceSession): JsonResponse|RedirectResponse
     {
@@ -169,13 +169,14 @@ class AiEaVoiceController extends Controller
                 'ok' => true,
                 'created_count' => $res['created_count'],
                 'task_ids' => $res['task_ids'],
+                'thread_ids' => $res['thread_ids'] ?? $res['task_ids'],
                 'message' => $res['created_count'] > 0
-                    ? "Created {$res['created_count']} Ops Tracker item(s)."
-                    : 'All action items from this call are already in Ops Tracker.',
+                    ? "Opened {$res['created_count']} EA Inbox thread(s)."
+                    : 'All action items from this call are already in the EA Management Inbox.',
             ]);
         }
 
         return redirect()->route('command-center.index', ['tab' => 'voice'])
-            ->with('success', $res['created_count'] > 0 ? "Created {$res['created_count']} Ops Tracker item(s)." : 'All action items already created.');
+            ->with('success', $res['created_count'] > 0 ? "Opened {$res['created_count']} EA Inbox thread(s)." : 'All action items already sent to EA Inbox.');
     }
 }

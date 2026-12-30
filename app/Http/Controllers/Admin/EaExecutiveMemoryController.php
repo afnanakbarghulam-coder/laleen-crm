@@ -8,13 +8,12 @@ use App\Services\Ea\EaExecutiveMemoryService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Validation\Rule;
 
 /**
- * Owner-Only Executive Memory CRUD (`ea_executive_memories`).
+ * Owner-Only Executive Memory Management (`ea_executive_memories`).
  *
- * Allows Afnan to view active curated executive memories, manually add durable
- * directives/exceptions/context, or expire/delete any entry in one click.
+ * Memories are automatically captured from Live Voice sessions only.
+ * Afnan can view active memories and expire or delete stale entries in one click.
  */
 class EaExecutiveMemoryController extends Controller
 {
@@ -40,50 +39,6 @@ class EaExecutiveMemoryController extends Controller
             'count' => $memories->count(),
             'memories' => $memories,
         ]);
-    }
-
-    public function store(Request $request): JsonResponse|RedirectResponse
-    {
-        abort_unless($request->user()?->isAdmin(), 403, 'You do not have permission to access this section.');
-
-        $validated = $request->validate([
-            'category' => ['required', 'string', Rule::in(array_keys(EaExecutiveMemory::CATEGORIES))],
-            'subject' => ['nullable', 'string', 'max:120'],
-            'content' => ['required', 'string', 'min:6', 'max:300'],
-            'expires_at' => ['nullable', 'date'],
-        ]);
-
-        $subject = trim((string) ($validated['subject'] ?? ''));
-        $content = trim((string) preg_replace('/\s+/', ' ', (string) $validated['content']));
-
-        $memory = EaExecutiveMemory::create([
-            'category' => $validated['category'],
-            'subject' => $subject !== '' ? $subject : null,
-            'content' => $content,
-            'source' => EaExecutiveMemory::SOURCE_MANUAL,
-            'expires_at' => ! empty($validated['expires_at'])
-                ? \Illuminate\Support\Carbon::parse($validated['expires_at'], 'Asia/Qatar')->endOfDay()
-                : null,
-            'is_active' => true,
-        ]);
-
-        if ($request->expectsJson()) {
-            return response()->json([
-                'ok' => true,
-                'memory' => [
-                    'id' => (int) $memory->id,
-                    'category' => $memory->category,
-                    'category_label' => $memory->categoryLabel(),
-                    'subject' => $memory->subject,
-                    'content' => $memory->content,
-                    'source' => $memory->source,
-                    'source_label' => $memory->sourceLabel(),
-                    'expires_label' => $memory->expiresLabelAst(),
-                ],
-            ], 201);
-        }
-
-        return back()->with('success', 'Executive memory saved — Laleen EA will apply it across future calls and chats.');
     }
 
     public function expire(Request $request, EaExecutiveMemory $memory): JsonResponse|RedirectResponse

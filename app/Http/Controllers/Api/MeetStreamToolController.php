@@ -7,18 +7,18 @@ use App\Models\AdLeadEntry;
 use App\Models\AiEaLog;
 use App\Models\Appointment;
 use App\Models\BranchEvaluation;
+use App\Models\EaManagementThread;
 use App\Models\KpiChatEvaluation;
 use App\Models\KpiStaffEvaluation;
 use App\Models\Lead;
 use App\Models\LegalTask;
 use App\Models\MonthlyReelItem;
 use App\Models\MonthlyStorySlot;
-use App\Models\OpsActionItem;
 use App\Models\StaffComplaint;
 use App\Models\User;
+use App\Services\Ea\EaManagementThreadCreator;
 use App\Services\Ea\EaRosterAndKpiTelemetryService;
 use App\Services\Ea\GeminiLiveVoiceService;
-use App\Services\Ea\OpsTaskCreator;
 use App\Services\GeminiEaService;
 use App\Services\OpsAuditService;
 use App\Support\ContentCalendarBrand;
@@ -368,6 +368,12 @@ class MeetStreamToolController extends Controller
      * Accepts `title`, `owner` (staff name), `deadline`, and optional `branch` / `notes` / `priority`.
      * Creates a real Ops Tracker task (`ops_action_items`) and returns `{ok, task_id, summary}`.
      */
+    /**
+     * Tool 4: `POST /api/ea/tools/create-ops-task` (`create_ops_task` -> CRM `EA Management` Inbox)
+     *
+     * Opens a real tracked `EaManagementThread` in the staff member's CRM EA Management Inbox
+     * (replacing legacy Ops Tracker) and returns `{ok, thread_id, task_id, summary}`.
+     */
     public function createOpsTask(Request $request): JsonResponse
     {
         if ($unauth = $this->authorizeBearerToken($request)) {
@@ -379,7 +385,7 @@ class MeetStreamToolController extends Controller
         $deadlineRaw = trim((string) $request->input('deadline', ''));
         $branchRaw = trim((string) $request->input('branch', ''));
         $notesRaw = trim((string) $request->input('notes', ''));
-        $priorityRaw = strtolower(trim((string) $request->input('priority', 'normal')));
+        $priorityRaw = strtolower(trim((string) $request->input('priority', 'high')));
 
         if ($title === '' || $owner === '' || $deadlineRaw === '') {
             return response()->json([
@@ -388,20 +394,36 @@ class MeetStreamToolController extends Controller
             ], 422);
         }
 
-        $result = app(OpsTaskCreator::class)->create(
+        $directiveParts = [];
+        if ($notesRaw !== '') {
+            $directiveParts[] = $notesRaw;
+        }
+        if ($branchRaw !== '') {
+            $directiveParts[] = "Branch/Scope: {$branchRaw}.";
+        }
+        $directive = implode(' ', $directiveParts);
+
+        $mappedPriority = in_array($priorityRaw, ['urgent', 'critical'], true)
+            ? EaManagementThread::PRIORITY_CRITICAL
+            : ($priorityRaw === 'normal' ? EaManagementThread::PRIORITY_NORMAL : EaManagementThread::PRIORITY_HIGH);
+
+        $result = app(EaManagementThreadCreator::class)->create(
+            staffName: $owner,
             title: $title,
-            owner: $owner,
+            directive: $directive,
             deadlineRaw: $deadlineRaw,
-            branchRaw: $branchRaw,
-            priorityRaw: $priorityRaw,
-            notesRaw: $notesRaw,
+            categoryRaw: EaManagementThread::CATEGORY_OPS_TASK,
+            priorityRaw: $mappedPriority,
             sourceLabel: 'MeetStream MIA Voice Agent',
-            modelUsed: 'meetstream:mia-tool-create-ops'
+            modelUsed: 'meetstream:mia-tool-create-ea-thread'
         );
 
         if (empty($result['ok'])) {
             return response()->json($result, 500);
         }
+
+        // Preserve `task_id` alias alongside `thread_id` for existing MeetStream tool prompt contracts.
+        $result['task_id'] = $result['thread_id'];
 
         return response()->json($result);
     }
@@ -738,35 +760,37 @@ class MeetStreamToolController extends Controller
             $recordCount += $openLegal;
         }
 
-        // Ops Tracker items owned by this person (applies to every team member)
-        $opsOpen = 0;
-        $opsOverdue = 0;
-        $opsClosedInPeriod = 0;
-        if (Schema::hasTable('ops_action_items')) {
-            $allOps = OpsActionItem::query()->get();
-            foreach ($allOps as $item) {
-                $ownersStr = strtolower(implode(' ', $item->assignee_list) . ' ' . (string) $item->pending_with_name);
-                if (! str_contains($ownersStr, $needle)) {
-                    continue;
-                }
-                if (! $item->is_completed) {
-                    $opsOpen++;
-                    if ($item->effectiveDueAt()->lte($windowEnd)) {
-                        $opsOverdue++;
+        // EA Management Inbox threads owned by this person (single accountability hub)
+        $inboxOpen = 0;
+        $inboxOverdue = 0;
+        $inboxResolvedInPeriod = 0;
+        if (Schema::hasTable('ea_management_threads')) {
+            $threadQuery = EaManagementThread::query()->production();
+            if ($memberUserId) {
+                $threadQuery->where('staff_user_id', $memberUserId);
+            } else {
+                $threadQuery->whereHas('staffUser', fn ($q) => $q->whereRaw('LOWER(name) LIKE ?', ["%{$needle}%"]));
+            }
+
+            foreach ($threadQuery->get(['status', 'due_at', 'updated_at']) as $thread) {
+                if ($thread->status !== EaManagementThread::STATUS_RESOLVED) {
+                    $inboxOpen++;
+                    if (
+                        $thread->status === EaManagementThread::STATUS_ESCALATED
+                        || ($thread->due_at && $thread->due_at->lte($windowEnd))
+                    ) {
+                        $inboxOverdue++;
                     }
-                } else {
-                    $closedAt = $item->completed_at ?: $item->updated_at;
-                    if ($closedAt && $closedAt->between($windowStart, $windowEnd)) {
-                        $opsClosedInPeriod++;
-                    }
+                } elseif ($thread->updated_at && $thread->updated_at->between($windowStart, $windowEnd)) {
+                    $inboxResolvedInPeriod++;
                 }
             }
         }
 
-        $metrics['ops_tasks_open'] = $opsOpen;
-        $metrics['ops_tasks_overdue'] = $opsOverdue;
-        $metrics['ops_tasks_completed_in_period'] = $opsClosedInPeriod;
-        $recordCount += $opsOpen + $opsClosedInPeriod;
+        $metrics['ea_inbox_open'] = $inboxOpen;
+        $metrics['ea_inbox_overdue'] = $inboxOverdue;
+        $metrics['ea_inbox_resolved_in_period'] = $inboxResolvedInPeriod;
+        $recordCount += $inboxOpen + $inboxResolvedInPeriod;
 
         return [
             'has_records' => $recordCount > 0,

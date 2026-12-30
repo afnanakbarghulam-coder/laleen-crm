@@ -367,6 +367,7 @@ class EaRosterAndKpiTelemetryService
         return [
             'sales_coordinator' => [
                 'role' => 'sales_coordinator',
+                'role_label' => 'Sales & Chat Coordinator',
                 'owners' => ['Laden'],
                 'routing_channel' => 'ea_management_inbox',
                 'responsibilities' => [
@@ -375,23 +376,28 @@ class EaRosterAndKpiTelemetryService
                     'Mandatory backup chat coverage during agent absences or peak overflow',
                     'Weekend CRM, recruitment, and marketing coordination',
                 ],
+                'monthly_prep_cadence' => '24th of every month at 10:00 AM AST (48h hard deadline) — 3-point Sales & CS brief: last month wins, customer feedback & service strategy, and next month\'s sales plan.',
             ],
             'marketing_specialist' => [
                 'role' => 'marketing_specialist',
+                'role_label' => 'Paid Ads & Growth',
                 'owners' => ['Ayan'],
                 'routing_channel' => 'ea_management_inbox',
                 'responsibilities' => [
                     'Offer ad readiness, pre-launch creative/tracking verification, and monthly ad research',
                 ],
+                'monthly_prep_cadence' => '24th of every month at 10:00 AM AST (48h hard deadline) — 3-point Paid Ads brief: ad research & market insights, last month paid ads wins, and next month\'s ad strategy.',
             ],
             'salon_manager' => [
                 'role' => 'salon_manager',
+                'role_label' => 'Branch Managers (Old Airport & Al Wakrah)',
                 'owners' => [$oaMgr, $wkMgr],
                 'routing_channel' => 'ea_management_inbox',
                 'responsibilities' => [
                     'Front-desk POS checkout discipline (0 unpaid gaps before same-night Blind EOD Close)',
                     'Branch floor chain-of-command and facility/equipment readiness',
                 ],
+                'monthly_prep_cadence' => 'Supports the 24th-of-month prep cycle with branch floor capacity, POS discipline, complaint trends, and service-demand inputs.',
             ],
         ];
     }

@@ -6,7 +6,6 @@ use App\Models\Appointment;
 use App\Models\EaManagementMessage;
 use App\Models\EaManagementThread;
 use App\Models\Lead;
-use App\Models\OpsActionItem;
 use App\Models\User;
 use App\Services\OpsAuditService;
 use Illuminate\Support\Carbon;
@@ -19,7 +18,7 @@ use Illuminate\Support\Str;
  *
  * Scheduled in `Asia/Qatar` timezone:
  *  - 09:30 AST: Morning Shift Briefs to every active non-admin staff member (resolved dynamically from DB).
- *  - 15:00 AST: Midday SLA Audit (POS 0 QAR checkouts, overdue/unassigned lead backlog, overdue Ops Tracker tasks).
+ *  - 15:00 AST: Midday SLA Audit (POS 0 QAR checkouts and overdue/unassigned lead backlog).
  *  - Hourly (09:00–22:00 AST): Escalation Sweep (>2h unanswered or past `due_at` unresolved -> `escalated` + 3-line Telegram Owner DM).
  *
  * Deduplicates strictly per-day (never spams duplicate threads) and strictly ignores `is_test = true`
@@ -259,55 +258,9 @@ class EaManagementTriggerService
         }
 
         // ---------------------------------------------------------------------
-        // 3. Overdue Ops Tracker Tasks
+        // 3. Legacy Ops Tracker retired — all operational deliverables live
+        //    strictly in `ea_management_threads` (zero `ops_action_items` reads).
         // ---------------------------------------------------------------------
-        if (Schema::hasTable('ops_action_items')) {
-            $openOps = OpsActionItem::query()
-                ->where('is_completed', false)
-                ->executionOrder()
-                ->get();
-
-            foreach ($openOps as $task) {
-                if ($task->effectiveDueAt()->gt($now)) {
-                    continue;
-                }
-
-                $assigneeUser = $this->resolveOpsTaskOwnerUser($task, $roster['crm_users'], $usersById);
-                if (! $assigneeUser || $assigneeUser->isAdmin()) {
-                    continue;
-                }
-
-                if ($this->hasTodayProductionThread($assigneeUser->id, EaManagementThread::CATEGORY_OPS_TASK, (int) $task->id, $now)) {
-                    $skipped++;
-                    continue;
-                }
-
-                $dueAt = $this->chatService->computeRealisticFutureDueAt($now, 2, true);
-                $telemetry = $this->chatService->buildRoleScopedTelemetry($assigneeUser, $now);
-                $body = $this->chatService->composeOpeningDirective(
-                    EaManagementThread::CATEGORY_OPS_TASK,
-                    $assigneeUser,
-                    $telemetry,
-                    $dueAt,
-                    (int) $task->id
-                );
-
-                $thread = $this->createProactiveThread(
-                    staffUser: $assigneeUser,
-                    category: EaManagementThread::CATEGORY_OPS_TASK,
-                    title: Str::limit("Overdue Ops Task #{$task->id}: {$task->title}", 195, ''),
-                    priority: ($task->priority === 'urgent') ? EaManagementThread::PRIORITY_CRITICAL : EaManagementThread::PRIORITY_HIGH,
-                    dueAt: $dueAt,
-                    openingBody: $body,
-                    telemetry: $telemetry,
-                    nowQatar: $now,
-                    relatedTaskId: (int) $task->id
-                );
-
-                $opsCreated++;
-                $threadIds[] = (int) $thread->id;
-            }
-        }
 
         return [
             'pos_audit_created' => $posCreated,
@@ -523,37 +476,6 @@ class EaManagementTriggerService
                 continue;
             }
             if ($u['branch_key'] === $branchKey) {
-                return $usersById->get($u['user_id']);
-            }
-        }
-
-        return null;
-    }
-
-    /**
-     * @param  list<array<string, mixed>>  $crmUsers
-     * @param  Collection<int, User>  $usersById
-     */
-    protected function resolveOpsTaskOwnerUser(OpsActionItem $task, array $crmUsers, Collection $usersById): ?User
-    {
-        foreach ((array) ($task->assigned_user_ids ?? []) as $uid) {
-            $found = $usersById->get((int) $uid);
-            if ($found && ! $found->isAdmin()) {
-                return $found;
-            }
-        }
-
-        $namesBlob = strtolower(implode(' ', $task->assignee_list) . ' ' . (string) $task->pending_with_name);
-        if (trim($namesBlob) === '') {
-            return null;
-        }
-
-        foreach ($crmUsers as $u) {
-            if (in_array('admin', $u['roles'], true)) {
-                continue;
-            }
-            $first = strtolower(explode(' ', trim((string) $u['name']))[0] ?? '');
-            if (strlen($first) >= 3 && preg_match('/\b' . preg_quote($first, '/') . '\b/i', $namesBlob) === 1) {
                 return $usersById->get($u['user_id']);
             }
         }

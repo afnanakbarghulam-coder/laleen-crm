@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Kpi;
 use App\Http\Controllers\Controller;
 use App\Models\SocialContentPlan;
 use App\Models\SocialLateReplyLog;
+use App\Services\Ea\EaRosterAndKpiTelemetryService;
 use App\Support\StaffKpiScorecardService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -52,6 +53,7 @@ class KpiHubController extends Controller
 
         $scorecard = $this->buildExecutiveScorecard($rawMonth, $monthStart, $monthEnd, $isCurrentMonth);
         $scorecardViewModels = $this->scorecardService->buildAllExecutiveViewModels($scorecard, $request->user());
+        $nonKpiOwnershipMap = app(EaRosterAndKpiTelemetryService::class)->nonKpiOperationalOwnershipMap($nowQatar);
 
         return view('kpi.hub', [
             'selectedMonth' => $rawMonth,
@@ -63,6 +65,7 @@ class KpiHubController extends Controller
             'daysInMonth' => $scorecard['days_in_month'],
             'scorecard' => $scorecard,
             'scorecardViewModels' => $scorecardViewModels,
+            'nonKpiOwnershipMap' => $nonKpiOwnershipMap,
         ]);
     }
 

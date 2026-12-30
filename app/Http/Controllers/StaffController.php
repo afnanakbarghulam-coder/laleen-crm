@@ -8,13 +8,14 @@ use App\Models\Service;
 use App\Models\ServiceCategory;
 use App\Models\Appointment;
 use App\Models\AppointmentService;
+use App\Models\EaManagementThread;
 use App\Models\Expense;
-use App\Models\OpsActionItem;
 use App\Models\StaffAttendance;
 use App\Models\StaffComplaint;
 use App\Models\StaffContract;
 use App\Models\StaffDeduction;
 use App\Models\StaffLeave;
+use App\Services\Ea\EaRosterAndKpiTelemetryService;
 use App\Support\StaffPayrollCalculator;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -34,21 +35,24 @@ class StaffController extends Controller
             abort_unless($isAdminViewer, 403, 'Only administrators can access Payroll & Wage Settings.');
         }
 
-        $directorySubView = $rawTab === 'workspace' ? 'workspace' : 'directory';
+        $directorySubView = match ($rawTab) {
+            'workspace' => 'workspace',
+            'org_chart' => 'org_chart',
+            default => 'directory',
+        };
         $payrollSubView = ($rawTab === 'payroll' && $isAdminViewer) ? 'payroll' : 'contracts';
         $shiftsOpsSubView = match ($rawTab) {
-            'ops_tracker' => 'ops_tracker',
             'attendance' => 'attendance',
             'leaves' => $isAdminViewer ? 'leaves' : 'shifts',
             default => 'shifts',
         };
         $hrSubView = ($rawTab === 'deductions' || $request->query('hr_sub') === 'deductions') ? 'deductions' : 'complaints';
 
-        if ($rawTab === 'workspace') {
+        if (in_array($rawTab, ['workspace', 'org_chart'], true)) {
             $activeTab = 'directory';
         } elseif (in_array($rawTab, ['contracts', 'payroll'], true)) {
             $activeTab = 'payroll';
-        } elseif (in_array($rawTab, ['shifts_ops', 'shifts', 'ops_tracker', 'attendance', 'leaves'], true)) {
+        } elseif (in_array($rawTab, ['shifts_ops', 'shifts', 'attendance', 'leaves'], true)) {
             $activeTab = 'shifts_ops';
         } elseif (in_array($rawTab, ['notices', 'complaints', 'hr', 'deductions'], true)) {
             $activeTab = 'complaints';
@@ -356,117 +360,13 @@ class StaffController extends Controller
             'complaint_date_label' => $c->complaint_date->format('d M Y'),
         ])->values();
 
-        // ---- Ops & Action Tracker Sub-Tab ----
+        // ---- Ops & Action Tracker retired (all action items live strictly in EA Management Inbox) ----
         $pendingOwnerActionCount = 0;
+        $pendingOwnerCount = 0;
         $openOpsTasksCount = 0;
-        $opsMonday = now()->startOfWeek(Carbon::MONDAY)->startOfDay();
-        if ($request->filled('ops_week')) {
-            try {
-                $opsMonday = Carbon::parse($request->input('ops_week'))->startOfWeek(Carbon::MONDAY)->startOfDay();
-            } catch (\Throwable) {
-                $opsMonday = now()->startOfWeek(Carbon::MONDAY)->startOfDay();
-            }
-        }
-        $opsSunday = $opsMonday->copy()->endOfWeek(Carbon::SUNDAY);
-        $opsCurrentMonday = now()->startOfWeek(Carbon::MONDAY)->startOfDay();
-        $opsIsCurrentWeek = $opsMonday->equalTo($opsCurrentMonday);
-        $opsPrevWeek = $opsMonday->copy()->subWeek()->toDateString();
-        $opsNextWeek = $opsMonday->copy()->addWeek()->toDateString();
-        $opsStatus = strtolower(trim((string) $request->input('ops_status', 'open'))) === 'completed' ? 'completed' : 'open';
-        $opsMine = $request->boolean('ops_mine');
-        $opsSelectedStaffId = $request->filled('ops_staff_id') && is_numeric($request->input('ops_staff_id'))
-            ? (int) $request->input('ops_staff_id')
-            : null;
-        $opsSelectedStaffName = null;
-        $opsItems = collect();
-        $opsOpenCount = 0;
-        $opsCompletedCount = 0;
-        $opsTotalCount = 0;
-        $opsCompletionRate = 0;
-        $opsMyOpenCount = 0;
-        $opsAssigneeOptions = collect();
-        $opsScopes = OpsActionItem::SCOPES;
-        $opsSlaOptions = OpsActionItem::SLA_OPTIONS;
-
-        try {
-            OpsActionItem::$referenceWeekMonday = $opsMonday->toDateString();
-
-            $staffAccessUsers = User::where('is_active', true)
-                ->orderByRaw("CASE role WHEN 'admin' THEN 1 WHEN 'manager' THEN 2 WHEN 'agent' THEN 3 ELSE 4 END ASC")
-                ->orderBy('name')
-                ->get(['id', 'name', 'email', 'role']);
-            $usersById = $staffAccessUsers->keyBy('id');
-
-            $rawOpsItems = OpsActionItem::forWeek($opsMonday)->executionOrder()->get();
-            $openOverdue = $rawOpsItems->filter(fn (OpsActionItem $i) => !$i->is_completed && $i->is_overdue)->values();
-            $openOnTrack = $rawOpsItems->filter(fn (OpsActionItem $i) => !$i->is_completed && !$i->is_overdue)->values();
-            $completedOps = $rawOpsItems->filter(fn (OpsActionItem $i) => $i->is_completed)->values();
-            $openOpsItems = $openOverdue->concat($openOnTrack)->values();
-
-            $opsOpenCount = $openOpsItems->count();
-            $opsCompletedCount = $completedOps->count();
-            $opsTotalCount = $opsOpenCount + $opsCompletedCount;
-            $opsCompletionRate = $opsTotalCount > 0 ? (int) round(($opsCompletedCount / $opsTotalCount) * 100) : 0;
-
-            $openOpsTasksCount = $opsOpenCount;
-            $pendingOwnerActionCount = $openOpsItems
-                ->filter(fn (OpsActionItem $item) => $item->involvesBucket('owner', $usersById))
-                ->count();
-
-            $authUser = $request->user();
-            $opsMyOpenCount = $authUser
-                ? $openOpsItems->filter(fn (OpsActionItem $item) => $item->isAssignedToUser((int) $authUser->id, $authUser->name))->count()
-                : 0;
-
-            $staffOpenCounts = [];
-            foreach ($staffAccessUsers as $u) {
-                $staffOpenCounts[$u->id] = $openOpsItems
-                    ->filter(fn (OpsActionItem $item) => $item->isAssignedToUser((int) $u->id, $u->name))
-                    ->count();
-            }
-
-            if ($opsSelectedStaffId !== null) {
-                $opsSelectedStaffName = $usersById->get($opsSelectedStaffId)?->name;
-            }
-
-            if ($opsStatus === 'completed') {
-                $opsItems = $completedOps;
-            } elseif ($opsMine && $authUser) {
-                $opsItems = $openOpsItems
-                    ->filter(fn (OpsActionItem $item) => $item->isAssignedToUser((int) $authUser->id, $authUser->name))
-                    ->values();
-            } elseif ($opsSelectedStaffId !== null) {
-                $opsItems = $openOpsItems
-                    ->filter(fn (OpsActionItem $item) => $item->isAssignedToUser($opsSelectedStaffId, $opsSelectedStaffName))
-                    ->values();
-            } else {
-                $opsItems = $openOpsItems;
-            }
-
-            $opsAssigneeOptions = $staffAccessUsers->map(function (User $u) use ($staffOpenCounts) {
-                $roleLabel = match ($u->role) {
-                    'admin' => 'Owner / Admin',
-                    'manager' => 'Ops Lead / Manager',
-                    default => User::roleLabel($u->role),
-                };
-
-                return [
-                    'id' => $u->id,
-                    'user_id' => $u->id,
-                    'type' => OpsActionItem::classifyAssigneeBucket($u->name, $u->role),
-                    'name' => $u->name,
-                    'role' => $u->role,
-                    'role_label' => $roleLabel,
-                    'open_count' => $staffOpenCounts[$u->id] ?? 0,
-                ];
-            })->values();
-        } catch (\Throwable) {
-            $pendingOwnerActionCount = 0;
-            $openOpsTasksCount = 0;
-        }
-        $pendingOwnerCount = $pendingOwnerActionCount;
 
         $isAdminViewer = (bool) ($request->user() && $request->user()->isAdmin());
+        $orgChartData = $this->buildOrgChartData($request->user(), $isAdminViewer);
         $staffContracts = collect();
         $contractSalonMembers = collect();
         $contractAccessMembers = collect();
@@ -707,6 +607,7 @@ class StaffController extends Controller
         return view('staff.index', compact(
             'staff', 'services', 'categories', 'activeTab',
             'directorySubView', 'payrollSubView', 'shiftsOpsSubView', 'hrSubView',
+            'orgChartData',
             'allStaff', 'allStaffOptions', 'serviceOptions',
             'activeStaffForDeductions', 'canManageManualDeductions',
             'staffWorkspaceOptions', 'selectedWorkspaceStaffId',
@@ -716,10 +617,6 @@ class StaffController extends Controller
             'attendanceStaffMembers', 'attendanceMap', 'attendanceShiftsByStaffId',
             'qatarServerEpochMs', 'qatarClockInitialLabel',
             'pendingLeavesCount', 'staffLeaves', 'leaveConflictsById', 'leaveDeductionSuggestionsById', 'leaveEligibleStaff',
-            'opsItems', 'opsOpenCount', 'opsCompletedCount', 'opsTotalCount', 'opsCompletionRate',
-            'opsMyOpenCount', 'opsStatus', 'opsMine', 'opsSelectedStaffId', 'opsSelectedStaffName',
-            'opsAssigneeOptions', 'opsMonday', 'opsSunday', 'opsPrevWeek', 'opsNextWeek', 'opsIsCurrentWeek',
-            'opsScopes', 'opsSlaOptions',
             'staffContracts', 'contractTemplates', 'contractSalonMembers', 'contractAccessMembers', 'isAdminViewer',
             'complaints', 'deductions', 'complaintsStaffFilter', 'complaintsBranchFilter',
             'complaintBranchOptions', 'totalComplaintsCount', 'filteredComplaintsCount', 'complaintsSearch',
@@ -728,6 +625,207 @@ class StaffController extends Controller
             'openComplaints', 'openComplaintOptions',
             'pendingOwnerActionCount', 'pendingOwnerCount', 'openOpsTasksCount'
         ));
+    }
+
+    /**
+     * Build the live, database-backed Organization Chart hierarchy (excluding inactive & retired accounts),
+     * linking every clickable staff card straight to their Staff Profile (`Performance` & `EA Inbox`).
+     *
+     * @return array<string, mixed>
+     */
+    protected function buildOrgChartData(?User $viewer, bool $isAdminViewer): array
+    {
+        $nowQatar = Carbon::now('Asia/Qatar');
+        $rosterService = app(EaRosterAndKpiTelemetryService::class);
+        $roster = $rosterService->activeRoster($nowQatar);
+
+        $crmUsers = collect($roster['crm_users'] ?? []);
+        $floorStaff = collect($roster['salon_floor_staff'] ?? [])
+            ->reject(fn (array $s) => EaRosterAndKpiTelemetryService::isLegacyRetiredName((string) ($s['name'] ?? '')))
+            ->values();
+
+        // Map linked staff_id per user_id so profile URLs prefer Staff-backed preview when present
+        $staffIdByUserId = Schema::hasTable('staff')
+            ? Staff::query()->whereNotNull('user_id')->pluck('id', 'user_id')->all()
+            : [];
+
+        // Live unread EA Inbox counts per user_id
+        $eaUnreadByUserId = [];
+        if (Schema::hasTable('ea_management_threads')) {
+            $eaUnreadByUserId = EaManagementThread::query()
+                ->production()
+                ->needsStaffAttention()
+                ->selectRaw('staff_user_id, COUNT(*) as cnt')
+                ->groupBy('staff_user_id')
+                ->pluck('cnt', 'staff_user_id')
+                ->map(fn ($v) => (int) $v)
+                ->all();
+        }
+
+        $initialsFor = static function (string $name): string {
+            return collect(preg_split('/\s+/', trim($name)))
+                ->filter()
+                ->take(2)
+                ->map(fn ($p) => mb_strtoupper(mb_substr($p, 0, 1)))
+                ->implode('') ?: 'L';
+        };
+
+        $profileUrlFor = static function (?int $userId, ?int $staffId) use ($viewer, $isAdminViewer, $staffIdByUserId): ?string {
+            $resolvedStaffId = $staffId ?? ($userId !== null ? ($staffIdByUserId[$userId] ?? null) : null);
+
+            if ($isAdminViewer) {
+                if ($resolvedStaffId !== null) {
+                    return route('portal.admin-preview', ['staff' => $resolvedStaffId]);
+                }
+                if ($userId !== null) {
+                    return route('portal.admin-preview-user', ['user' => $userId]);
+                }
+
+                return null;
+            }
+
+            if ($viewer && $userId !== null && (int) $viewer->id === $userId) {
+                return route('portal.profile');
+            }
+
+            return null;
+        };
+
+        $makeUserNode = static function (array $u, string $roleOverride = '') use ($initialsFor, $profileUrlFor, $eaUnreadByUserId): array {
+            $uid = (int) $u['user_id'];
+            $roleLabel = $roleOverride !== '' ? $roleOverride : implode(' · ', (array) ($u['role_labels'] ?? ['Staff']));
+
+            return [
+                'user_id' => $uid,
+                'name' => (string) $u['name'],
+                'initials' => $initialsFor((string) $u['name']),
+                'role_label' => $roleLabel,
+                'ea_unread' => (int) ($eaUnreadByUserId[$uid] ?? 0),
+                'profile_url' => $profileUrlFor($uid, null),
+            ];
+        };
+
+        $makeFloorNode = static function (array $s) use ($initialsFor, $profileUrlFor, $eaUnreadByUserId): array {
+            $uid = isset($s['user_id']) && $s['user_id'] ? (int) $s['user_id'] : null;
+            $sid = (int) $s['staff_id'];
+
+            return [
+                'staff_id' => $sid,
+                'user_id' => $uid,
+                'name' => (string) $s['name'],
+                'initials' => $initialsFor((string) $s['name']),
+                'role_label' => trim((string) ($s['employment_type'] ?: 'Salon Staff')),
+                'ea_unread' => $uid !== null ? (int) ($eaUnreadByUserId[$uid] ?? 0) : 0,
+                'profile_url' => $profileUrlFor($uid, $sid),
+            ];
+        };
+
+        // 1. Executive Leadership (Afnan + Co-Owner) & Laleen EA
+        $adminUsers = $crmUsers->filter(fn (array $u) => in_array('admin', (array) $u['roles'], true))->values();
+        $leadership = [];
+        $afnanUser = $adminUsers->first(fn (array $u) => stripos((string) $u['name'], 'afnan') !== false) ?? $adminUsers->first();
+        if ($afnanUser) {
+            $leadership[] = $makeUserNode($afnanUser, 'Owner & Social Media Editor');
+        } else {
+            $leadership[] = ['name' => 'Afnan', 'initials' => 'AF', 'role_label' => 'Owner', 'ea_unread' => 0, 'profile_url' => null];
+        }
+
+        $coOwnerUsers = $adminUsers->reject(fn (array $u) => $afnanUser && (int) $u['user_id'] === (int) $afnanUser['user_id'])->values();
+        if ($coOwnerUsers->isNotEmpty()) {
+            foreach ($coOwnerUsers as $co) {
+                $leadership[] = $makeUserNode($co, 'Co-Owner');
+            }
+        } else {
+            $leadership[] = ['name' => 'Co-Owner', 'initials' => 'CO', 'role_label' => 'Executive Co-Owner', 'ea_unread' => 0, 'profile_url' => null];
+        }
+
+        $eaNode = [
+            'name' => 'Laleen EA',
+            'role_label' => 'AI Chief of Staff',
+            'profile_url' => $isAdminViewer ? route('command-center.index') : route('portal.profile', ['tab' => 'ea_inbox']),
+        ];
+
+        // 2. Old Airport & Al Wakrah Branch Managers + Floor Staff
+        $managers = $crmUsers->filter(fn (array $u) => in_array('salon_manager', (array) $u['roles'], true) || in_array('manager', (array) $u['roles'], true));
+        $oaManager = $managers->first(fn (array $u) => $u['branch_key'] === 'old_airport' || stripos((string) $u['name'], 'ahana') !== false);
+        $wkManager = $managers->first(fn (array $u) => $u['branch_key'] === 'al_wakrah' || stripos((string) $u['name'], 'rhea') !== false);
+
+        $oaFloor = $floorStaff
+            ->filter(fn (array $s) => in_array($s['branch_key'], ['old_airport', 'both'], true))
+            ->map($makeFloorNode)
+            ->values()
+            ->all();
+        $wkFloor = $floorStaff
+            ->filter(fn (array $s) => in_array($s['branch_key'], ['al_wakrah', 'both'], true))
+            ->map($makeFloorNode)
+            ->values()
+            ->all();
+
+        // 3. Sales & CS (Laden -> Zoya & Areeba / Chat Agents)
+        $ladenUser = $crmUsers->first(fn (array $u) => in_array('sales_coordinator', (array) $u['roles'], true) || stripos((string) $u['name'], 'laden') !== false);
+        $chatAgents = $crmUsers
+            ->filter(fn (array $u) => in_array('agent', (array) $u['roles'], true))
+            ->map(fn (array $u) => $makeUserNode($u, 'Chat Agent'))
+            ->values()
+            ->all();
+
+        // 4. Paid Ads & Growth (Ayan)
+        $ayanUser = $crmUsers->first(fn (array $u) => in_array('marketing_specialist', (array) $u['roles'], true) || stripos((string) $u['name'], 'ayan') !== false);
+
+        // 5. Legal & Compliance (Shaukat)
+        $shaukatUser = $crmUsers->first(fn (array $u) => in_array('legal_team', (array) $u['roles'], true) || stripos((string) $u['name'], 'shaukat') !== false);
+
+        $departments = [
+            [
+                'key' => 'old_airport',
+                'title' => 'Old Airport Branch',
+                'headcount' => ($oaManager ? 1 : 0) + count($oaFloor),
+                'lead' => $oaManager ? $makeUserNode($oaManager, 'Salon Manager') : null,
+                'reports_label' => 'Old Airport Floor Staff',
+                'reports' => $oaFloor,
+            ],
+            [
+                'key' => 'al_wakrah',
+                'title' => 'Al Wakrah Branch',
+                'headcount' => ($wkManager ? 1 : 0) + count($wkFloor),
+                'lead' => $wkManager ? $makeUserNode($wkManager, 'Salon Manager') : null,
+                'reports_label' => 'Al Wakrah Floor Staff',
+                'reports' => $wkFloor,
+            ],
+            [
+                'key' => 'sales_cs',
+                'title' => 'Sales & CS',
+                'headcount' => ($ladenUser ? 1 : 0) + count($chatAgents),
+                'lead' => $ladenUser ? $makeUserNode($ladenUser, 'Sales & Chat Coordinator') : null,
+                'reports_label' => 'Chat Agents',
+                'reports' => $chatAgents,
+            ],
+            [
+                'key' => 'paid_ads',
+                'title' => 'Paid Ads & Growth',
+                'headcount' => $ayanUser ? 1 : 0,
+                'lead' => $ayanUser ? $makeUserNode($ayanUser, 'Marketing Specialist') : null,
+                'reports_label' => null,
+                'reports' => [],
+            ],
+            [
+                'key' => 'legal',
+                'title' => 'Legal & Compliance',
+                'headcount' => $shaukatUser ? 1 : 0,
+                'lead' => $shaukatUser ? $makeUserNode($shaukatUser, 'Legal Team') : null,
+                'reports_label' => null,
+                'reports' => [],
+            ],
+        ];
+
+        $uniqueActiveCount = $crmUsers->count() + $floorStaff->filter(fn (array $s) => empty($s['user_id']))->count();
+
+        return [
+            'active_count' => $uniqueActiveCount,
+            'leadership' => $leadership,
+            'ea_node' => $eaNode,
+            'departments' => $departments,
+        ];
     }
 
     public function store(Request $request)

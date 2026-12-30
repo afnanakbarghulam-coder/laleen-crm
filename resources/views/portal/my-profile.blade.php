@@ -618,6 +618,14 @@
             <i class="bx bx-bar-chart-alt-2"></i>
             <span>Performance</span>
         </a>
+        <a href="{{ $makeTabUrl('ea_inbox') }}"
+           class="mp-tab-link {{ $activeTab === 'ea_inbox' ? 'is-active' : '' }}" role="tab">
+            <i class="bx bx-shield-quarter"></i>
+            <span>EA Inbox</span>
+            @if (($eaInboxUnreadCount ?? 0) > 0)
+                <span class="badge rounded-pill mp-num" style="background: rgba(244, 63, 94, 0.24); color: {{ $activeTab === 'ea_inbox' ? '#1c110f' : '#fda4af' }}; font-size: 10.5px;">{{ (int) $eaInboxUnreadCount }}</span>
+            @endif
+        </a>
         @if ($isSkillsEligible)
             <a href="{{ $makeTabUrl('skills') }}"
                class="mp-tab-link {{ $activeTab === 'skills' ? 'is-active' : '' }}" role="tab">
@@ -1641,6 +1649,8 @@
                 @endif
             </div>
         </div>
+    @elseif ($activeTab === 'ea_inbox')
+        @include('portal.partials.ea-inbox-tab')
     @endif
 </div>
 

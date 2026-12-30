@@ -1634,6 +1634,9 @@
                         Service &amp; Branch Profiles
                     </button>
                 @endmoduleEdit
+                <button type="button" class="dir-sub-pill {{ $currentDirSub === 'org_chart' ? 'active' : '' }}" data-dir-sub="org_chart">
+                    Org Chart
+                </button>
             </div>
 
             <div id="dirFilterBtnWrap" class="d-flex align-items-center gap-2 {{ $currentDirSub === 'directory' ? '' : 'd-none' }}">
@@ -1963,6 +1966,11 @@
             </div>
             @endmoduleEdit
         </div>
+
+        {{-- Inline Org Chart inside Directory & Profiles --}}
+        <div id="dir-subpane-org_chart" class="{{ $currentDirSub === 'org_chart' ? '' : 'd-none' }}">
+            @include('staff.partials.org-chart-subpane')
+        </div>
     </div>
 
     {{-- ================= 2. CONTRACTS & PAYROLL ================= --}}
@@ -2222,11 +2230,6 @@
                 @include('staff.partials.leaves-subpane')
             </div>
         @endif
-
-        {{-- Isolated Sub-Tab 4: Ops & Action Tracker --}}
-        <div id="so-subpane-ops_tracker" class="so-sub-pane {{ $currentShiftsOpsSub === 'ops_tracker' ? '' : 'd-none' }}">
-            @include('staff.partials.ops-tracker-subpane')
-        </div>
     </div>
 
     {{-- ================= 4. HR & DISCIPLINARY (COMPLAINTS & DEDUCTIONS) ================= --}}
@@ -3400,10 +3403,10 @@
                     url.searchParams.set('tab', activeCpPill?.dataset?.cpSub === 'payroll' ? 'payroll' : 'contracts');
                 } else if (this.dataset.tab === 'directory') {
                     const activeDirPill = document.querySelector('.dir-sub-pill.active');
-                    url.searchParams.set('tab', activeDirPill?.dataset?.dirSub === 'workspace' ? 'workspace' : 'directory');
+                    const dirSub = activeDirPill?.dataset?.dirSub;
+                    url.searchParams.set('tab', ['workspace', 'org_chart'].includes(dirSub) ? dirSub : 'directory');
                 } else if (this.dataset.tab === 'shifts_ops') {
-                    const activeSoPill = document.querySelector('.so-sub-pill.active');
-                    url.searchParams.set('tab', activeSoPill?.dataset?.soSub === 'ops_tracker' ? 'ops_tracker' : 'shifts');
+                    url.searchParams.set('tab', 'shifts');
                 } else if (this.dataset.tab === 'complaints') {
                     const activeHrPill = document.querySelector('.hr-sub-pill.active');
                     url.searchParams.set('tab', activeHrPill?.dataset?.hrSub === 'deductions' ? 'deductions' : 'complaints');
@@ -3422,10 +3425,11 @@
                 const mode = this.dataset.dirSub;
                 document.getElementById('dir-subpane-directory')?.classList.toggle('d-none', mode !== 'directory');
                 document.getElementById('dir-subpane-workspace')?.classList.toggle('d-none', mode !== 'workspace');
+                document.getElementById('dir-subpane-org_chart')?.classList.toggle('d-none', mode !== 'org_chart');
                 document.getElementById('dirFilterBtnWrap')?.classList.toggle('d-none', mode !== 'directory');
 
                 const url = new URL(window.location.href);
-                url.searchParams.set('tab', mode === 'workspace' ? 'workspace' : 'directory');
+                url.searchParams.set('tab', mode === 'workspace' ? 'workspace' : (mode === 'org_chart' ? 'org_chart' : 'directory'));
                 history.replaceState(null, '', url.toString());
             });
         });
@@ -3454,10 +3458,9 @@
                 document.getElementById('so-subpane-shifts')?.classList.toggle('d-none', mode !== 'shifts');
                 document.getElementById('so-subpane-attendance')?.classList.toggle('d-none', mode !== 'attendance');
                 document.getElementById('so-subpane-leaves')?.classList.toggle('d-none', mode !== 'leaves');
-                document.getElementById('so-subpane-ops_tracker')?.classList.toggle('d-none', mode !== 'ops_tracker');
 
                 const url = new URL(window.location.href);
-                url.searchParams.set('tab', mode === 'ops_tracker' ? 'ops_tracker' : 'shifts');
+                url.searchParams.set('tab', 'shifts');
                 history.replaceState(null, '', url.toString());
             });
         });

@@ -410,19 +410,10 @@ class EaOwnershipMonthlyPrepMemoryAndInboxRedesignTest extends TestCase
         $this->assertStringNotContainsString('EXPIRED_MEMORY_MUST_NOT_INJECT', $chatPrompt);
         $this->assertStringNotContainsString('INACTIVE_MEMORY_MUST_NOT_INJECT', $chatPrompt);
 
-        // Owner Chat `save_executive_memory` tool saves cleanly and deduplicates
-        $savedViaChat = $ccSvc->executeTool('save_executive_memory', [
-            'category' => 'strategic_decision',
-            'subject' => 'Laleen Rituals',
-            'content' => 'Prioritize Pakistan hair oil bundles through Q1 before expanding SKU count.',
-        ]);
-        $this->assertTrue($savedViaChat['ok']);
-        $dupViaChat = $ccSvc->executeTool('save_executive_memory', [
-            'category' => 'strategic_decision',
-            'subject' => 'Laleen Rituals',
-            'content' => 'Prioritize Pakistan hair oil bundles through Q1 before expanding SKU count.',
-        ]);
-        $this->assertFalse($dupViaChat['ok'], 'Duplicate executive memory must be rejected.');
+        // Owner Chat does NOT expose `save_executive_memory` (Executive Memory is strictly Live Voice auto-capture only)
+        $declaredChatToolNames = array_column($ccSvc->geminiFunctionDeclarations(), 'name');
+        $this->assertNotContains('save_executive_memory', $declaredChatToolNames);
+        $this->assertNotContains('create_ops_task', $declaredChatToolNames);
 
         // MeetStream pre-call brief injects active memories and excludes expired/inactive
         app(MeetStreamService::class)->dispatchBot(
@@ -442,62 +433,51 @@ class EaOwnershipMonthlyPrepMemoryAndInboxRedesignTest extends TestCase
                 && ! str_contains($brief, 'INACTIVE_MEMORY_MUST_NOT_INJECT');
         });
 
-        // 3. Owner CRUD Endpoints + Strict Admin-Only Guard + Command Center UI Modal
+        // 3. Owner Read-Only List + 1-Click Expire & Delete + Strict Admin-Only Guard + Manual Creation Disabled
         $activeMem = EaExecutiveMemory::query()->active($now)->firstOrFail();
 
         // Non-admin strictly blocked (403)
         $this->actingAs($this->zoya)->getJson(route('ai-ea.memories.index'))->assertForbidden();
-        $this->actingAs($this->zoya)->postJson(route('ai-ea.memories.store'), [
-            'category' => 'owner_directive',
-            'content' => 'Unauthorized memory attempt.',
-        ])->assertForbidden();
         $this->actingAs($this->zoya)->patchJson(route('ai-ea.memories.expire', $activeMem))->assertForbidden();
         $this->actingAs($this->zoya)->deleteJson(route('ai-ea.memories.destroy', $activeMem))->assertForbidden();
 
-        // Admin views Executive Memory modal inside Command Center
+        // Manual creation POST endpoint is disabled/removed (Voice Auto-Capture Only)
+        $this->assertFalse(\Illuminate\Support\Facades\Route::has('ai-ea.memories.store'));
+        $this->actingAs($this->admin)
+            ->postJson('/ai-ea/memories', [
+                'category' => 'owner_directive',
+                'content' => 'Manual creation should be disabled.',
+            ])
+            ->assertStatus(405);
+
+        // Admin views Executive Memory modal inside Command Center (read-only list, NO manual creation form)
         $this->actingAs($this->admin)
             ->get(route('command-center.index'))
             ->assertOk()
             ->assertSee('Executive Memory')
             ->assertSee('executiveMemoryModal', false)
-            ->assertSee('New receptionist at Old Airport is onboarding');
+            ->assertSee('New receptionist at Old Airport is onboarding')
+            ->assertDontSee('Save Memory')
+            ->assertDontSee('eaMemAddForm', false);
 
-        // Admin creates manual memory via POST
-        $createResp = $this->actingAs($this->admin)
-            ->postJson(route('ai-ea.memories.store'), [
-                'category' => 'owner_directive',
-                'subject' => 'Al Wakrah',
-                'content' => 'Rhea signs off on all Al Wakrah equipment maintenance quotes under 500 QAR.',
-                'expires_at' => '2027-01-31',
-            ])
-            ->assertCreated()
-            ->assertJsonPath('ok', true)
-            ->assertJsonPath('memory.subject', 'Al Wakrah');
-
-        $manualId = (int) $createResp->json('memory.id');
-        $this->assertDatabaseHas('ea_executive_memories', [
-            'id' => $manualId,
-            'source' => EaExecutiveMemory::SOURCE_MANUAL,
-            'is_active' => true,
-        ]);
-
-        // Admin expires memory in 1 click -> immediately excluded from active memories
+        // Admin expires a Voice-captured memory in 1 click -> immediately excluded from active memories
+        $voiceMemId = (int) $activeMem->id;
         $this->actingAs($this->admin)
-            ->patchJson(route('ai-ea.memories.expire', $manualId))
+            ->patchJson(route('ai-ea.memories.expire', $voiceMemId))
             ->assertOk()
             ->assertJsonPath('expired', true);
 
         $this->assertFalse(
-            app(EaExecutiveMemoryService::class)->activeMemories(20)->contains('id', $manualId)
+            app(EaExecutiveMemoryService::class)->activeMemories(20)->contains('id', $voiceMemId)
         );
 
         // Admin deletes memory permanently in 1 click
         $this->actingAs($this->admin)
-            ->deleteJson(route('ai-ea.memories.destroy', $manualId))
+            ->deleteJson(route('ai-ea.memories.destroy', $voiceMemId))
             ->assertOk()
             ->assertJsonPath('deleted', true);
 
-        $this->assertDatabaseMissing('ea_executive_memories', ['id' => $manualId]);
+        $this->assertDatabaseMissing('ea_executive_memories', ['id' => $voiceMemId]);
     }
 
     // =========================================================================

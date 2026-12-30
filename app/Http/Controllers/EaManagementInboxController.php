@@ -117,7 +117,7 @@ class EaManagementInboxController extends Controller
     {
         $this->authorizeStaffThreadAccess($request, $thread);
 
-        return redirect()->route('ea-management.index', ['thread' => $thread->id]);
+        return redirect()->route('portal.profile', ['tab' => 'ea_inbox', 'thread' => $thread->id]);
     }
 
     public function reply(
@@ -165,6 +165,12 @@ class EaManagementInboxController extends Controller
             ]);
         }
 
+        if ($request->boolean('from_portal')) {
+            return redirect()
+                ->route('portal.profile', ['tab' => 'ea_inbox', 'thread' => $thread->id])
+                ->with('success', 'Reply sent to Laleen EA.');
+        }
+
         return redirect()
             ->route('ea-management.index', ['thread' => $thread->id])
             ->with('success', 'Reply sent to Laleen EA.');
@@ -182,6 +188,12 @@ class EaManagementInboxController extends Controller
             title: (string) $validated['title'],
             details: (string) $validated['details']
         );
+
+        if ($request->boolean('from_portal')) {
+            return redirect()
+                ->route('portal.profile', ['tab' => 'ea_inbox', 'thread' => $res['thread']->id])
+                ->with('success', 'Blocker logged with Laleen EA.');
+        }
 
         return redirect()
             ->route('ea-management.index', ['thread' => $res['thread']->id])

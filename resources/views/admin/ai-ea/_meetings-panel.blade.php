@@ -85,7 +85,7 @@
                     <label class="form-check form-switch d-inline-flex align-items-center gap-2 m-0" style="cursor:pointer;">
                         <input type="hidden" name="auto_create_ops_tasks" value="0">
                         <input type="checkbox" class="form-check-input m-0" name="auto_create_ops_tasks" value="1" {{ old('auto_create_ops_tasks') ? 'checked' : '' }}>
-                        <span class="small" style="color: #e5d5ce;">Auto-create Ops Tracker tasks on end</span>
+                        <span class="small" style="color: #e5d5ce;">Auto-open EA Inbox threads on end</span>
                     </label>
                     <label class="form-check form-switch d-inline-flex align-items-center gap-2 m-0" style="cursor:pointer;">
                         <input type="hidden" name="voice_enabled" value="0">
@@ -164,8 +164,10 @@
                                         <strong>{{ $act['title'] ?? 'Action Item' }}</strong>
                                         — {{ $act['owner'] ?? 'Ops Team' }}
                                         <span class="ea-badge-soft">{{ $act['scope'] ?? 'CRM & General' }}</span>
-                                        @if (! empty($act['ops_task_id']))
-                                            <span class="ea-badge-ops">Ops #{{ (int) $act['ops_task_id'] }}</span>
+                                        @if (! empty($act['ea_thread_id']))
+                                            <span class="ea-badge-ops">EA #{{ (int) $act['ea_thread_id'] }}</span>
+                                        @elseif (! empty($act['ops_task_id']))
+                                            <span class="ea-badge-ops">EA #{{ (int) $act['ops_task_id'] }}</span>
                                         @endif
                                     </li>
                                 @endforeach
@@ -200,7 +202,7 @@
                             <form action="{{ route('ai-ea.meetings.create-ops', $m) }}" method="POST" class="m-0">
                                 @csrf
                                 <button type="submit" class="ea-p2-btn-ghost ea-p2-btn-sm">
-                                    <i class="bx bx-task"></i> Create Ops Tasks
+                                    <i class="bx bx-task"></i> Send to EA Inbox
                                 </button>
                             </form>
                         @endif

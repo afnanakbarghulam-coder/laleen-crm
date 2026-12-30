@@ -71,11 +71,6 @@
                 @endif
             </a>
         @endif
-        <button type="button"
-            class="ui-chip so-sub-pill {{ $activeSub === 'ops_tracker' ? 'active' : '' }}"
-            data-so-sub="ops_tracker">
-            ⚡ Ops &amp; Action Tracker
-        </button>
     @else
         <a href="{{ route('shifts.index') }}"
             class="ui-chip so-sub-pill {{ $activeSub === 'shifts' ? 'active' : '' }}">
@@ -94,9 +89,5 @@
                 @endif
             </a>
         @endif
-        <a href="{{ route('staff.ops-tracker.index') }}"
-            class="ui-chip so-sub-pill {{ $activeSub === 'ops_tracker' ? 'active' : '' }}">
-            ⚡ Ops &amp; Action Tracker
-        </a>
     @endif
 </div>

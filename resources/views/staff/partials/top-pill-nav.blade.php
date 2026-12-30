@@ -1,7 +1,6 @@
 @php
     $inPlaceTabs = $inPlaceTabs ?? false;
     $activePill = $activePill ?? 'directory';
-    $ownerPendingBadge = (int) ($pendingOwnerActionCount ?? $pendingOwnerCount ?? 0);
     $showRolesAccessTab = (bool) (auth()->user()?->isAdmin());
 @endphp
 
@@ -85,9 +84,6 @@
             class="staff-tab-btn ui-chip staff-nav-pill {{ $activePill === 'shifts_ops' ? 'active' : '' }}"
             data-tab="shifts_ops">
             <span>Shifts &amp; Ops Actions</span>
-            @if ($ownerPendingBadge > 0)
-                <span class="staff-pill-alert-dot">{{ $ownerPendingBadge }} Pending Owner</span>
-            @endif
         </button>
 
         <button type="button"
@@ -116,9 +112,6 @@
         <a href="{{ route('shifts.index') }}"
             class="ui-chip staff-nav-pill {{ $activePill === 'shifts_ops' ? 'active' : '' }}">
             <span>Shifts &amp; Ops Actions</span>
-            @if ($ownerPendingBadge > 0)
-                <span class="staff-pill-alert-dot">{{ $ownerPendingBadge }} Pending Owner</span>
-            @endif
         </a>
 
         <a href="{{ route('staffs.index', ['tab' => 'complaints']) }}"

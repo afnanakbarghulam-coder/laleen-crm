@@ -248,6 +248,10 @@
                         <span class="pill-dot pill-dot-legal"></span>
                         Legal Team
                     </button>
+                    <button type="button" class="luxe-owner-pill" data-team-filter="ownership_map" id="ownershipMapPillBtn">
+                        <span class="pill-dot" style="background: #DDA29E;"></span>
+                        Ownership Map
+                    </button>
 
                     <div class="luxe-staff-select-wrap">
                         <select id="staffScorecardDropdown" class="luxe-staff-select" aria-label="Select Staff Scorecard">
@@ -843,6 +847,85 @@
                         @endforeach
                     </div>
                 @endif
+            </section>
+
+            {{-- SECTION 5: NON-KPI OPERATIONAL OWNERSHIP MAP (SINGLE SOURCE OF TRUTH WITH EA BIBLE) --}}
+            <section class="luxe-team-section is-hidden" data-team-section="ownership_map" id="ownershipMapSection">
+                <div class="luxe-section-header">
+                    <div>
+                        <h2 class="luxe-section-title">Non-KPI Operational Ownership Map</h2>
+                        <div style="font-size: 12.5px; color: #a8958e; margin-top: 3px;">
+                            Ongoing operational responsibilities &amp; 24th-of-month prep cadence routed automatically by Laleen EA via EA Management Inbox.
+                        </div>
+                    </div>
+                    <span class="luxe-section-pill" style="border-color: rgba(221, 162, 158, 0.32); color: #DDA29E;">
+                        EA Single Source of Truth
+                    </span>
+                </div>
+
+                @php
+                    $ownershipEntries = $nonKpiOwnershipMap ?? app(\App\Services\Ea\EaRosterAndKpiTelemetryService::class)->nonKpiOperationalOwnershipMap();
+                @endphp
+
+                <div class="row g-4">
+                    @foreach ($ownershipEntries as $roleKey => $entry)
+                        @php
+                            $ownersDisplay = implode(' & ', (array) ($entry['owners'] ?? []));
+                            $roleSubtitle = (string) ($entry['role_label'] ?? ucwords(str_replace('_', ' ', (string) $roleKey)));
+                            $duties = (array) ($entry['responsibilities'] ?? []);
+                            $prepCadence = (string) ($entry['monthly_prep_cadence'] ?? '');
+                            $initials = collect((array) ($entry['owners'] ?? []))
+                                ->map(fn ($n) => mb_strtoupper(mb_substr(trim((string) $n), 0, 1)))
+                                ->take(2)
+                                ->implode('') ?: 'EA';
+                        @endphp
+                        <div class="col-12 col-lg-4">
+                            <article class="luxe-kpi-card h-100 d-flex flex-column justify-content-between"
+                                     style="background: linear-gradient(180deg, rgba(27, 22, 21, 0.96) 0%, rgba(17, 17, 17, 0.98) 100%); border: 1px solid rgba(221, 162, 158, 0.18); cursor: default;">
+                                <div>
+                                    <div class="d-flex align-items-center justify-content-between gap-2 mb-3">
+                                        <div class="d-flex align-items-center gap-3 min-w-0">
+                                            <div class="luxe-icon-orb orb-rose luxe-avatar-initials" style="flex-shrink: 0;">
+                                                {{ $initials }}
+                                            </div>
+                                            <div class="min-w-0">
+                                                <h3 class="luxe-staff-name mb-0" style="font-size: 18px;">{{ $ownersDisplay }}</h3>
+                                                <div class="luxe-staff-role mb-0">{{ $roleSubtitle }}</div>
+                                            </div>
+                                        </div>
+                                        <span class="luxe-owner-tag tag-champagne" style="font-size: 10px; white-space: nowrap;">
+                                            EA Inbox
+                                        </span>
+                                    </div>
+
+                                    <div style="font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; color: #DDA29E; margin-bottom: 10px;">
+                                        Ongoing Operational Ownership
+                                    </div>
+                                    <ul class="list-unstyled mb-0 d-flex flex-column gap-2">
+                                        @foreach ($duties as $duty)
+                                            <li class="d-flex align-items-start gap-2" style="font-size: 13px; line-height: 1.5; color: #f4ebe6;">
+                                                <span style="color: #DDA29E; font-weight: 700; margin-top: 1px;">&bull;</span>
+                                                <span>{{ $duty }}</span>
+                                            </li>
+                                        @endforeach
+                                    </ul>
+                                </div>
+
+                                @if ($prepCadence !== '')
+                                    <div class="mt-4 pt-3" style="border-top: 1px solid rgba(255, 255, 255, 0.07);">
+                                        <div class="d-flex align-items-center gap-2 mb-1" style="font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.07em; color: #d4a373;">
+                                            <i class="bx bx-calendar-star"></i>
+                                            <span>Monthly Prep Cadence &middot; 24th of Month</span>
+                                        </div>
+                                        <div style="font-size: 12.2px; line-height: 1.5; color: #cbbcb5;">
+                                            {{ $prepCadence }}
+                                        </div>
+                                    </div>
+                                @endif
+                            </article>
+                        </div>
+                    @endforeach
+                </div>
             </section>
         </div>
 
@@ -1910,7 +1993,10 @@
                 });
                 teamSections.forEach(sec => {
                     const key = sec.getAttribute('data-team-section');
-                    sec.classList.toggle('is-hidden', activeTeamFilter !== 'all' && key !== activeTeamFilter);
+                    const show = activeTeamFilter === 'all'
+                        ? key !== 'ownership_map'
+                        : key === activeTeamFilter;
+                    sec.classList.toggle('is-hidden', !show);
                 });
                 applyOwnerView('all');
             }
@@ -2035,9 +2121,13 @@
                 });
             }
 
-            // Support direct deep-links such as /kpis?month=YYYY-MM&owner=laden (e.g. from Ops Lead View Scorecard ->)
-            const initialOwner = new URLSearchParams(window.location.search).get('owner');
-            if (initialOwner && staffMeta[initialOwner]) {
+            // Support direct deep-links such as /kpis?month=YYYY-MM&owner=laden or /kpis?team=ownership_map
+            const params = new URLSearchParams(window.location.search);
+            const initialTeam = params.get('team') || params.get('tab');
+            const initialOwner = params.get('owner');
+            if (initialTeam && ['leadership', 'remote', 'salon_staff', 'legal', 'ownership_map'].includes(initialTeam)) {
+                applyTeamFilter(initialTeam);
+            } else if (initialOwner && staffMeta[initialOwner]) {
                 applyOwnerView(initialOwner);
             }
         });

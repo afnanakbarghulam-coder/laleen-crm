@@ -6,13 +6,13 @@ use App\Models\AdLeadEntry;
 use App\Models\AiEaNudge;
 use App\Models\Appointment;
 use App\Models\BranchEvaluation;
+use App\Models\EaManagementThread;
 use App\Models\KpiStaffEvaluation;
 use App\Models\Lead;
 use App\Models\MonthlyOffer;
 use App\Models\MonthlyReelItem;
 use App\Models\MonthlyStoryDay;
 use App\Models\MonthlyStorySlot;
-use App\Models\OpsActionItem;
 use App\Services\Ea\EaRosterAndKpiTelemetryService;
 use App\Support\ContentCalendarBrand;
 use Illuminate\Support\Carbon;
@@ -57,16 +57,18 @@ class OpsAuditService
     }
 
     /**
-     * Pillar 1: Ops Tracker & Action Items (`ops_action_items`).
+     * Pillar 1: EA Management Inbox Accountability Threads (`ea_management_threads`).
+     * Legacy Ops Tracker (`ops_action_items`) is retired; all operational items live strictly here.
      *
      * @return array<string, mixed>
      */
     public function auditOpsTracker(Carbon $nowQatar): array
     {
-        if (! Schema::hasTable('ops_action_items')) {
+        if (! Schema::hasTable('ea_management_threads')) {
             return [
                 'open_count' => 0,
                 'overdue_count' => 0,
+                'escalated_count' => 0,
                 'stalled_24h_count' => 0,
                 'missing_remarks_count' => 0,
                 'completed_today_count' => 0,
@@ -79,89 +81,78 @@ class OpsAuditService
 
         $todayStr = $nowQatar->toDateString();
         $staleCutoff = $nowQatar->copy()->subHours(24);
-        $recentClosedCutoff = $nowQatar->copy()->subDays(14);
 
-        $openItems = OpsActionItem::query()
-            ->where('is_completed', false)
-            ->executionOrder()
+        $openThreads = EaManagementThread::query()
+            ->production()
+            ->where('status', '!=', EaManagementThread::STATUS_RESOLVED)
+            ->with('staffUser:id,name')
+            ->inboxOrdered()
             ->get();
 
         $overdueItems = [];
         $stalledItems = [];
-        $openByScope = [];
+        $openByCategory = [];
+        $escalatedCount = 0;
 
-        foreach ($openItems as $item) {
-            $scope = (string) ($item->scope ?: 'CRM & General');
-            $openByScope[$scope] = ($openByScope[$scope] ?? 0) + 1;
+        foreach ($openThreads as $thread) {
+            $category = (string) ($thread->category ?: EaManagementThread::CATEGORY_OPS_TASK);
+            $categoryLabel = EaManagementThread::CATEGORIES[$category] ?? $category;
+            $openByCategory[$categoryLabel] = ($openByCategory[$categoryLabel] ?? 0) + 1;
 
-            $dueAt = $item->effectiveDueAt();
-            $isOverdue = $dueAt->lte($nowQatar);
-            $hoursOverdue = $isOverdue ? max(1, (int) floor($dueAt->diffInMinutes($nowQatar) / 60)) : 0;
+            if ($thread->status === EaManagementThread::STATUS_ESCALATED) {
+                $escalatedCount++;
+            }
+
+            $dueAt = $thread->due_at ? $thread->due_at->copy()->timezone(self::TIMEZONE) : null;
+            $isOverdue = $thread->status === EaManagementThread::STATUS_ESCALATED
+                || ($dueAt !== null && $dueAt->lte($nowQatar));
+            $hoursOverdue = ($dueAt !== null && $dueAt->lte($nowQatar))
+                ? max(1, (int) floor($dueAt->diffInMinutes($nowQatar) / 60))
+                : 0;
+
+            $staffName = trim((string) ($thread->staffUser?->name ?? '')) ?: 'Unassigned';
 
             $summary = [
-                'id' => (int) $item->id,
-                'title' => (string) $item->title,
-                'scope' => $scope,
-                'priority' => (string) ($item->priority ?: 'normal'),
-                'assigned_names' => $item->assignee_list,
-                'assigned_user_ids' => array_values(array_map('intval', (array) ($item->assigned_user_ids ?? []))),
-                'due_at' => $dueAt->copy()->timezone(self::TIMEZONE)->format('d M, g:i A'),
+                'id' => (int) $thread->id,
+                'title' => (string) $thread->title,
+                'scope' => $categoryLabel,
+                'category' => $category,
+                'status' => (string) $thread->status,
+                'priority' => (string) ($thread->priority ?: EaManagementThread::PRIORITY_NORMAL),
+                'assigned_names' => [$staffName],
+                'assigned_user_ids' => $thread->staff_user_id ? [(int) $thread->staff_user_id] : [],
+                'due_at' => $dueAt ? $dueAt->format('d M, g:i A') : 'Unscheduled',
                 'hours_overdue' => $hoursOverdue,
-                'hours_since_update' => $item->updated_at ? (int) floor($item->updated_at->diffInMinutes($nowQatar) / 60) : 0,
-                'topic_key' => $this->resolveTopicKeyForOpsScope($scope),
+                'hours_since_update' => $thread->updated_at ? (int) floor($thread->updated_at->diffInMinutes($nowQatar) / 60) : 0,
+                'topic_key' => $this->resolveTopicKeyForOpsScope($categoryLabel),
             ];
 
             if ($isOverdue) {
                 $overdueItems[] = $summary;
             }
 
-            if ($item->updated_at && $item->updated_at->lte($staleCutoff)) {
+            if ($thread->updated_at && $thread->updated_at->lte($staleCutoff)) {
                 $stalledItems[] = $summary;
             }
         }
 
-        $recentCompleted = OpsActionItem::query()
-            ->where('is_completed', true)
-            ->where(function ($q) use ($recentClosedCutoff) {
-                $q->where('completed_at', '>=', $recentClosedCutoff)
-                    ->orWhere('updated_at', '>=', $recentClosedCutoff);
-            })
-            ->orderByDesc('completed_at')
-            ->get();
-
-        $missingRemarkItems = [];
-        $completedTodayCount = 0;
-
-        foreach ($recentCompleted as $doneItem) {
-            $doneAt = $doneItem->completed_at ?: $doneItem->updated_at;
-            if ($doneAt && $doneAt->copy()->timezone(self::TIMEZONE)->toDateString() === $todayStr) {
-                $completedTodayCount++;
-            }
-
-            $remark = trim((string) ($doneItem->completion_remarks ?: $doneItem->proof_note ?: ''));
-            if (mb_strlen($remark) < 10) {
-                $missingRemarkItems[] = [
-                    'id' => (int) $doneItem->id,
-                    'title' => (string) $doneItem->title,
-                    'scope' => (string) ($doneItem->scope ?: 'CRM & General'),
-                    'assigned_names' => $doneItem->assignee_list,
-                    'completed_at' => $doneAt ? $doneAt->copy()->timezone(self::TIMEZONE)->format('d M, g:i A') : null,
-                    'remark_preview' => $remark !== '' ? $remark : '(empty)',
-                    'topic_key' => $this->resolveTopicKeyForOpsScope((string) $doneItem->scope),
-                ];
-            }
-        }
+        $completedTodayCount = EaManagementThread::query()
+            ->production()
+            ->where('status', EaManagementThread::STATUS_RESOLVED)
+            ->whereDate('updated_at', $todayStr)
+            ->count();
 
         return [
-            'open_count' => $openItems->count(),
+            'open_count' => $openThreads->count(),
             'overdue_count' => count($overdueItems),
+            'escalated_count' => $escalatedCount,
             'stalled_24h_count' => count($stalledItems),
-            'missing_remarks_count' => count($missingRemarkItems),
+            'missing_remarks_count' => 0,
             'completed_today_count' => $completedTodayCount,
             'overdue_items' => array_slice($overdueItems, 0, 15),
             'stalled_items' => array_slice($stalledItems, 0, 15),
-            'missing_remark_items' => array_slice($missingRemarkItems, 0, 10),
-            'open_items_by_scope' => $openByScope,
+            'missing_remark_items' => [],
+            'open_items_by_scope' => $openByCategory,
         ];
     }
 

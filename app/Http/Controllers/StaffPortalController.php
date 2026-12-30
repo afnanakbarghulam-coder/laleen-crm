@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\EaManagementThread;
 use App\Models\KpiStaffEvaluation;
 use App\Models\ShiftPattern;
 use App\Models\Staff;
@@ -12,6 +13,7 @@ use App\Models\StaffDeduction;
 use App\Models\StaffDocument;
 use App\Models\StaffLeave;
 use App\Models\User;
+use App\Services\Ea\EaManagementChatService;
 use App\Support\RoleManualBuilder;
 use App\Support\StaffContractPdfGenerator;
 use App\Support\StaffKpiScorecardService;
@@ -30,7 +32,7 @@ class StaffPortalController extends Controller
         private readonly RoleManualBuilder $manualBuilder
     ) {}
 
-    private const ALLOWED_TABS = ['overview', 'performance', 'skills', 'contracts', 'documents', 'leaves'];
+    private const ALLOWED_TABS = ['overview', 'performance', 'ea_inbox', 'skills', 'contracts', 'documents', 'leaves'];
 
     private const DAY_NAMES = [
         0 => 'Sunday',
@@ -130,6 +132,39 @@ class StaffPortalController extends Controller
         $activeTab = in_array($rawTab, self::ALLOWED_TABS, true) ? $rawTab : 'overview';
 
         return view('portal.my-profile', $this->buildPortalViewData($targetUser, $staff, $activeTab, true, $request));
+    }
+
+    /**
+     * Admin-only read-only preview of a CRM User's Staff Profile (supports remote users without a `staff` row,
+     * such as Laden, Ayan, Zoya, Areeba, and Shaukat, linked from the Org Chart).
+     */
+    public function adminPreviewByUser(Request $request, User $user)
+    {
+        abort_unless($request->user()?->isAdmin(), 403, 'Only administrators can preview staff portal profiles.');
+
+        $staff = $user->staff()
+            ->with([
+                'services' => fn ($q) => $q->with('category')->orderBy('name'),
+                'shiftPatterns.blocks',
+                'timeOffs' => fn ($q) => $q->orderBy('start_date'),
+            ])
+            ->first();
+
+        $rawTab = strtolower(trim((string) $request->query('tab', 'overview')));
+        $isLeaveEligible = $user->isLeaveEligible();
+        $isSkillsEligible = $isLeaveEligible;
+
+        if ($rawTab === 'leaves' && ! $isLeaveEligible) {
+            abort(403, 'Leave tracking is only available for branch-assigned Salon Managers and Salon Staff.');
+        }
+
+        if ($rawTab === 'skills' && ! $isSkillsEligible) {
+            abort(403, 'Assigned service skills are only available for branch-assigned Salon Managers and Salon Staff.');
+        }
+
+        $activeTab = in_array($rawTab, self::ALLOWED_TABS, true) ? $rawTab : 'overview';
+
+        return view('portal.my-profile', $this->buildPortalViewData($user, $staff, $activeTab, true, $request));
     }
 
     /**
@@ -413,6 +448,14 @@ class StaffPortalController extends Controller
             $portalDefaultManualRole = 'salon_staff';
         }
 
+        $portalTabRoute = $isAdminPreview
+            ? ($staff
+                ? fn (string $tab, array $extra = []) => route('portal.admin-preview', array_merge(['staff' => $staff->id, 'tab' => $tab], $extra))
+                : fn (string $tab, array $extra = []) => route('portal.admin-preview-user', array_merge(['user' => $user->id, 'tab' => $tab], $extra)))
+            : fn (string $tab, array $extra = []) => route('portal.profile', array_merge(['tab' => $tab], $extra));
+
+        $eaInboxData = $this->buildEaInboxPayload($user, $activeTab === 'ea_inbox', $request);
+
         return [
             'user' => $user,
             'staff' => $staff,
@@ -432,9 +475,9 @@ class StaffPortalController extends Controller
             'portalRoleManuals' => $portalRoleManuals,
             'portalRoleSwitcher' => $portalRoleSwitcher,
             'portalDefaultManualRole' => $portalDefaultManualRole,
-            'portalTabRoute' => $isAdminPreview && $staff
-                ? fn (string $tab, array $extra = []) => route('portal.admin-preview', array_merge(['staff' => $staff->id, 'tab' => $tab], $extra))
-                : fn (string $tab, array $extra = []) => route('portal.profile', array_merge(['tab' => $tab], $extra)),
+            'portalTabRoute' => $portalTabRoute,
+            'eaInboxUnreadCount' => $eaInboxData['unread_count'],
+            'eaInboxPayload' => $eaInboxData,
             'profile' => [
                 'name' => $displayName,
                 'initials' => $initials,
@@ -468,6 +511,119 @@ class StaffPortalController extends Controller
             'documentUploadCategories' => $documentUploadCategories,
             'leavesPayload' => $leavesPayload,
             'todayQatarLabel' => $nowQatar->format('D, d M Y'),
+        ];
+    }
+
+    /**
+     * Build the Staff Profile `EA Inbox` tab payload (strictly production threads for this user only).
+     *
+     * @return array<string, mixed>
+     */
+    private function buildEaInboxPayload(User $user, bool $loadFullThreads, Request $request): array
+    {
+        $statusCounts = [
+            'all' => 0,
+            'action_required' => 0,
+            'escalations' => 0,
+            'resolved' => 0,
+        ];
+
+        if (! $user->exists || ! Schema::hasTable('ea_management_threads')) {
+            return [
+                'unread_count' => 0,
+                'status_filter' => 'all',
+                'status_counts' => $statusCounts,
+                'threads' => collect(),
+                'active_thread' => null,
+                'live_verification' => null,
+            ];
+        }
+
+        $baseQuery = EaManagementThread::query()
+            ->production()
+            ->forStaff($user);
+
+        $nowUtc = now();
+        $allMine = (clone $baseQuery)->get(['id', 'status', 'due_at']);
+        $statusCounts['all'] = $allMine->count();
+        $unreadCount = 0;
+
+        foreach ($allMine as $row) {
+            if (in_array($row->status, [EaManagementThread::STATUS_ACTION_REQUIRED, EaManagementThread::STATUS_ESCALATED], true)) {
+                $unreadCount++;
+            }
+            if ($row->status === EaManagementThread::STATUS_ACTION_REQUIRED) {
+                $statusCounts['action_required']++;
+            }
+            if ($row->status === EaManagementThread::STATUS_RESOLVED) {
+                $statusCounts['resolved']++;
+            }
+            if (
+                $row->status === EaManagementThread::STATUS_ESCALATED
+                || ($row->status !== EaManagementThread::STATUS_RESOLVED && $row->due_at !== null && $row->due_at->lte($nowUtc))
+            ) {
+                $statusCounts['escalations']++;
+            }
+        }
+
+        if (! $loadFullThreads) {
+            return [
+                'unread_count' => $unreadCount,
+                'status_filter' => 'all',
+                'status_counts' => $statusCounts,
+                'threads' => collect(),
+                'active_thread' => null,
+                'live_verification' => null,
+            ];
+        }
+
+        $rawStatus = strtolower(trim((string) $request->query('ea_status', $request->query('status', 'all'))));
+        $statusFilter = in_array($rawStatus, ['all', 'action_required', 'escalations', 'resolved'], true) ? $rawStatus : 'all';
+
+        $listQuery = (clone $baseQuery)->with(['staffUser:id,name,role,additional_roles']);
+        if ($statusFilter === 'escalations') {
+            $listQuery
+                ->escalatedOrOverdue()
+                ->orderByRaw("CASE status WHEN 'escalated' THEN 0 ELSE 1 END ASC")
+                ->orderBy('due_at')
+                ->orderByDesc('updated_at');
+        } else {
+            $listQuery->inboxOrdered();
+            if (in_array($statusFilter, [EaManagementThread::STATUS_ACTION_REQUIRED, EaManagementThread::STATUS_RESOLVED], true)) {
+                $listQuery->where('status', $statusFilter);
+            }
+        }
+
+        $threads = $listQuery->limit(50)->get();
+        $selectedId = (int) $request->query('thread', 0);
+
+        $activeThread = null;
+        if ($selectedId > 0) {
+            $activeThread = EaManagementThread::query()
+                ->production()
+                ->forStaff($user)
+                ->with(['staffUser:id,name,role,additional_roles', 'messages.senderUser:id,name'])
+                ->find($selectedId);
+        }
+        if (! $activeThread && $threads->isNotEmpty()) {
+            $activeThread = EaManagementThread::query()
+                ->production()
+                ->forStaff($user)
+                ->with(['staffUser:id,name,role,additional_roles', 'messages.senderUser:id,name'])
+                ->find($threads->first()->id);
+        }
+
+        $liveVerification = $activeThread
+            ? app(EaManagementChatService::class)->verifyThreadCompletion($activeThread, $user)
+            : null;
+
+        return [
+            'unread_count' => $unreadCount,
+            'status_filter' => $statusFilter,
+            'status_counts' => $statusCounts,
+            'threads' => $threads,
+            'active_thread' => $activeThread,
+            'live_verification' => $liveVerification,
         ];
     }
 

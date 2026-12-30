@@ -8,6 +8,7 @@ use App\Models\AiEaNudge;
 use App\Models\AiEaStaffMapping;
 use App\Models\Appointment;
 use App\Models\Customer;
+use App\Models\EaManagementThread;
 use App\Models\Lead;
 use App\Models\MonthlyOffer;
 use App\Models\MonthlyReelItem;
@@ -86,26 +87,29 @@ class AiChiefOfStaffPhaseOneTest extends TestCase
 
         $areeba = User::factory()->create(['name' => 'Areeba', 'role' => 'agent', 'is_active' => true]);
 
-        // Pillar 1: Ops Tracker (1 overdue + stalled >24h, 1 completed missing remark)
-        $overdueTask = OpsActionItem::create([
+        // Pillar 1: EA Management Inbox Threads (1 overdue + stalled >24h, 1 resolved today)
+        $ladenUser = User::factory()->create(['name' => 'Laden', 'role' => 'sales_coordinator', 'is_active' => true]);
+        $overdueThread = EaManagementThread::create([
+            'staff_user_id' => $ladenUser->id,
+            'category' => EaManagementThread::CATEGORY_OPS_TASK,
             'title' => 'Confirm Old Airport technician shift swap',
-            'scope' => 'Old Airport',
-            'priority' => 'urgent',
-            'assigned_names' => ['Laden'],
+            'status' => EaManagementThread::STATUS_ACTION_REQUIRED,
+            'priority' => EaManagementThread::PRIORITY_CRITICAL,
             'due_at' => $now->copy()->subHours(6),
-            'ball_assigned_at' => $now->copy()->subHours(30),
-            'is_completed' => false,
+            'is_test' => false,
         ]);
-        OpsActionItem::where('id', $overdueTask->id)->update(['updated_at' => $now->copy()->subHours(28)]);
+        EaManagementThread::where('id', $overdueThread->id)->update(['updated_at' => $now->copy()->subHours(28)]);
 
-        OpsActionItem::create([
+        $resolvedThread = EaManagementThread::create([
+            'staff_user_id' => $ladenUser->id,
+            'category' => EaManagementThread::CATEGORY_OPS_TASK,
             'title' => 'Update Al Wakrah price standee',
-            'scope' => 'Al Wakrah',
-            'assigned_names' => ['Sana'],
-            'is_completed' => true,
-            'completed_at' => $now->copy()->subHours(2),
-            'completion_remarks' => 'done',
+            'status' => EaManagementThread::STATUS_RESOLVED,
+            'priority' => EaManagementThread::PRIORITY_NORMAL,
+            'due_at' => $now->copy()->subHours(2),
+            'is_test' => false,
         ]);
+        EaManagementThread::where('id', $resolvedThread->id)->update(['updated_at' => $now->copy()->subHours(1)]);
 
         // Pillar 2: Chat Leads & Unscheduled Booking
         $cust = Customer::create(['name' => 'Fatima Al-Mansoori', 'phone' => '+97455112233']);
@@ -240,7 +244,7 @@ class AiChiefOfStaffPhaseOneTest extends TestCase
         $this->assertSame(1, $audit['ops_tracker']['open_count']);
         $this->assertSame(1, $audit['ops_tracker']['overdue_count']);
         $this->assertSame(1, $audit['ops_tracker']['stalled_24h_count']);
-        $this->assertSame(1, $audit['ops_tracker']['missing_remarks_count']);
+        $this->assertSame(0, $audit['ops_tracker']['missing_remarks_count']);
         $this->assertSame(1, $audit['ops_tracker']['completed_today_count']);
 
         $this->assertSame(1, $audit['chat_leads']['due_today_count']);
@@ -588,13 +592,15 @@ class AiChiefOfStaffPhaseOneTest extends TestCase
             'active' => true,
         ]);
 
-        $overdue = OpsActionItem::create([
+        $ladenUser = User::factory()->create(['name' => 'Laden', 'role' => 'sales_coordinator', 'is_active' => true]);
+        $overdue = EaManagementThread::create([
+            'staff_user_id' => $ladenUser->id,
+            'category' => EaManagementThread::CATEGORY_OPS_TASK,
             'title' => 'Resolve Old Airport chair gap',
-            'scope' => 'Old Airport',
-            'assigned_names' => ['Laden'],
+            'status' => EaManagementThread::STATUS_ACTION_REQUIRED,
+            'priority' => EaManagementThread::PRIORITY_HIGH,
             'due_at' => Carbon::now('Asia/Qatar')->subHours(8),
-            'ball_assigned_at' => Carbon::now('Asia/Qatar')->subHours(32),
-            'is_completed' => false,
+            'is_test' => false,
         ]);
 
         $service = app(AiEaBriefingService::class);
@@ -680,15 +686,15 @@ class AiChiefOfStaffPhaseOneTest extends TestCase
             'status' => MonthlyStorySlot::STATUS_PENDING,
         ]);
 
-        // 2. Overdue Ops Tracker item assigned to Afnan himself
-        $ownerOps = OpsActionItem::create([
+        // 2. Overdue EA Management Inbox thread assigned to Afnan himself
+        $ownerOps = EaManagementThread::create([
+            'staff_user_id' => $this->admin->id,
+            'category' => EaManagementThread::CATEGORY_OPS_TASK,
             'title' => 'Approve January Meta Creative Deck',
-            'scope' => 'Marketing',
-            'assigned_names' => ['Afnan'],
-            'assigned_user_ids' => [$this->admin->id],
+            'status' => EaManagementThread::STATUS_ACTION_REQUIRED,
+            'priority' => EaManagementThread::PRIORITY_HIGH,
             'due_at' => $t0->copy()->subHours(6),
-            'ball_assigned_at' => $t0->copy()->subHours(30),
-            'is_completed' => false,
+            'is_test' => false,
         ]);
 
         $service = app(AiEaBriefingService::class);

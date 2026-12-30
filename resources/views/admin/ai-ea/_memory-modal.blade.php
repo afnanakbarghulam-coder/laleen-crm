@@ -1,6 +1,5 @@
 @php
     $memories = $activeExecutiveMemories ?? collect();
-    $memoryCats = $executiveMemoryCategories ?? \App\Models\EaExecutiveMemory::CATEGORIES;
 @endphp
 
 <style>
@@ -66,37 +65,10 @@
     .em-modal-body {
         padding: 18px 22px 22px;
     }
-    .em-form-block {
-        padding-bottom: 18px;
-        margin-bottom: 18px;
-        border-bottom: 1px solid rgba(255, 255, 255, 0.06);
-    }
-    .em-field-label {
-        display: block;
-        font-size: 0.72rem;
-        font-weight: 600;
-        color: #c9b5ad;
-        margin-bottom: 5px;
-    }
-    .em-input {
-        width: 100%;
-        background: #1b1615 !important;
-        border: 1px solid rgba(221, 162, 158, 0.22) !important;
-        color: #f8efe6 !important;
-        border-radius: 10px !important;
-        font-size: 0.82rem !important;
-        padding: 8px 11px !important;
-    }
-    .em-input:focus {
-        border-color: rgba(221, 162, 158, 0.58) !important;
-        box-shadow: 0 0 0 2px rgba(221, 162, 158, 0.14) !important;
-        outline: none !important;
-    }
-    .em-input::placeholder { color: #7e6c66 !important; }
     .em-list {
         display: flex;
         flex-direction: column;
-        max-height: 360px;
+        max-height: 420px;
         overflow-y: auto;
     }
     .em-row {
@@ -172,59 +144,23 @@
                 <div>
                     <h5 class="em-modal-title" id="executiveMemoryModalLabel">Executive Memory</h5>
                     <p class="em-modal-sub">
-                        Active standing directives, team context, and temporary exceptions injected across Live Voice, Chat, and Google Meet.
+                        Automatically captured from Live Voice sessions and injected across Voice, Chat, and Google Meet. Expire or delete stale entries anytime.
                     </p>
                 </div>
                 <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
             </div>
 
             <div class="em-modal-body">
-                {{-- Add Memory Form --}}
-                <form action="{{ route('ai-ea.memories.store') }}" method="POST" class="em-form-block">
-                    @csrf
-                    <div class="row g-2 mb-2">
-                        <div class="col-md-4">
-                            <label class="em-field-label" for="emCategory">Category</label>
-                            <select name="category" id="emCategory" class="form-select em-input" required>
-                                @foreach ($memoryCats as $catKey => $catLabel)
-                                    <option value="{{ $catKey }}">{{ $catLabel }}</option>
-                                @endforeach
-                            </select>
-                        </div>
-                        <div class="col-md-4">
-                            <label class="em-field-label" for="emSubject">Subject <span style="opacity:0.6;">(optional)</span></label>
-                            <input type="text" name="subject" id="emSubject" maxlength="120" class="form-control em-input"
-                                   placeholder="e.g. Old Airport, Laden, Offers">
-                        </div>
-                        <div class="col-md-4">
-                            <label class="em-field-label" for="emExpiresAt">Expires On <span style="opacity:0.6;">(optional)</span></label>
-                            <input type="date" name="expires_at" id="emExpiresAt" class="form-control em-input">
-                        </div>
-                    </div>
-
-                    <div class="d-flex align-items-end gap-2">
-                        <div class="flex-grow-1">
-                            <label class="em-field-label" for="emContent">Durable Fact or Directive <span style="opacity:0.6;">(max 300 chars)</span></label>
-                            <input type="text" name="content" id="emContent" maxlength="300" required class="form-control em-input"
-                                   placeholder="e.g. New receptionist at Old Airport is onboarding this week — route POS corrections through Ahana.">
-                        </div>
-                        <button type="submit" class="ea-p2-btn-primary ea-p2-btn-sm" style="height: 37px; white-space: nowrap;">
-                            <i class="bx bx-plus"></i> Save Memory
-                        </button>
-                    </div>
-                </form>
-
-                {{-- Active Memories List --}}
                 <div class="d-flex align-items-center justify-content-between mb-2">
                     <span style="font-size: 0.72rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; color: #b8a29a;">
                         Active Memories ({{ $memories->count() }})
                     </span>
-                    <span style="font-size: 0.71rem; color: #8f7b74;">Top 20 active memories auto-injected into EA</span>
+                    <span style="font-size: 0.71rem; color: #8f7b74;">Auto-captured from Live Voice &middot; Top 20 active injected</span>
                 </div>
 
                 @if ($memories->isEmpty())
-                    <div class="text-center py-4" style="font-size: 0.82rem; color: #8f7b74;">
-                        No active executive memories yet. Add a standing directive above or wrap up a Live Voice call to auto-capture key decisions.
+                    <div class="text-center py-4" style="font-size: 0.83rem; color: #9e8c85; line-height: 1.6;">
+                        No active executive memories yet. Durable directives, team context, and temporary exceptions are automatically captured from <strong>Live Voice</strong> sessions only.
                     </div>
                 @else
                     <div class="em-list">

@@ -274,13 +274,17 @@
              </li>
          @endif
 
-         {{-- 2B. EA Management Accountability Inbox (Staff-facing, strictly excludes test threads) --}}
+         {{-- 2B. EA Management Accountability Inbox (Routes directly to Staff Profile EA Inbox tab) --}}
          @if (auth()->check() && ! auth()->user()->isAdmin())
-             <li class="menu-item {{ request()->routeIs('ea-management.*') ? 'active' : '' }}">
-                 <a href="{{ route('ea-management.index') }}" class="menu-link">
+             @php
+                 $isProfileEaInboxActive = request()->routeIs('ea-management.*')
+                     || (request()->routeIs('portal.profile') && request()->query('tab') === 'ea_inbox');
+             @endphp
+             <li class="menu-item {{ $isProfileEaInboxActive ? 'active' : '' }}">
+                 <a href="{{ \Illuminate\Support\Facades\Route::has('portal.profile') ? route('portal.profile', ['tab' => 'ea_inbox']) : route('ea-management.index') }}" class="menu-link">
                      <i class="bx bx-shield-quarter me-2"></i>
                      <div class="d-flex align-items-center justify-content-between w-100">
-                         <span>EA Management</span>
+                         <span>EA Inbox</span>
                          @if (($sidebarEaActionRequiredCount ?? 0) > 0)
                              <span id="sidebarEaActionBadge"
                                  style="font-size: 10.5px; font-weight: 700; line-height: 1; padding: 3px 7px; border-radius: 999px; background: rgba(244, 63, 94, 0.22); color: #fda4af; border: 1px solid rgba(244, 63, 94, 0.42);">
@@ -352,7 +356,7 @@
 
          <!-- 8. Staff Management -->
          @moduleView('staff')
-             <li class="menu-item {{ request()->routeIs('staffs.*') || request()->routeIs('shifts.*') || request()->routeIs('staff.ops-tracker.*') || request()->routeIs('users.*') || request()->routeIs('portal.admin-preview') ? 'active' : '' }}">
+             <li class="menu-item {{ request()->routeIs('staffs.*') || request()->routeIs('shifts.*') || request()->routeIs('users.*') || request()->routeIs('portal.admin-preview') || request()->routeIs('portal.admin-preview-user') ? 'active' : '' }}">
                  <a href="{{ route('staffs.index') }}" class="menu-link">
                      <i class="bx bx-user me-2"></i>
                      <div>Staff Management</div>
@@ -460,13 +464,14 @@
              $sbUser = auth()->user();
              $showSidebarMyProfile = $sbUser && (
                  $sbUser->isSalonStaff()
-                 || in_array(strtolower((string) $sbUser->role), ['agent', 'manager', 'admin', 'owner', 'super_admin', 'staff'], true)
+                 || in_array(strtolower((string) $sbUser->role), ['agent', 'manager', 'salon_manager', 'sales_coordinator', 'marketing_specialist', 'social_media_editor', 'social_media_agent', 'legal_team', 'admin', 'owner', 'super_admin', 'staff'], true)
                  || ($sbUser->relationLoaded('staff') ? $sbUser->staff !== null : $sbUser->staff()->exists())
              );
+             $isSidebarMyProfileActive = request()->routeIs('portal.*') && request()->query('tab') !== 'ea_inbox';
          @endphp
          @if ($showSidebarMyProfile && \Illuminate\Support\Facades\Route::has('portal.profile'))
              <li class="menu-divider my-2"></li>
-             <li class="menu-item {{ request()->routeIs('portal.*') ? 'active' : '' }}">
+             <li class="menu-item {{ $isSidebarMyProfileActive ? 'active' : '' }}">
                  <a href="{{ route('portal.profile') }}" class="menu-link">
                      <i class="bx bx-user-circle me-2"></i>
                      <div>My Profile</div>

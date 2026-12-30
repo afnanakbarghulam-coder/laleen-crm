@@ -10,7 +10,6 @@ use App\Models\EaManagementThread;
 use App\Models\KpiStaffEvaluation;
 use App\Models\Lead;
 use App\Models\LegalTask;
-use App\Models\OpsActionItem;
 use App\Models\StaffComplaint;
 use App\Models\TelegramConfig;
 use App\Models\User;
@@ -446,49 +445,14 @@ class EaManagementChatService
             ];
         }
 
-        // 3. Ops Task Verification
+        // 3. EA Management Deliverable / Directive Verification (strictly on `ea_management_threads`)
         if ($thread->category === EaManagementThread::CATEGORY_OPS_TASK) {
-            if ($thread->related_task_id && Schema::hasTable('ops_action_items')) {
-                $task = OpsActionItem::find($thread->related_task_id);
-                if ($task && ! $task->is_completed) {
-                    return [
-                        'checked' => true,
-                        'verified' => false,
-                        'status_label' => 'Gap Still Open',
-                        'remaining_count' => 1,
-                        'detail' => "Ops Task #{$task->id} (\"{$task->title}\") is still marked open in Ops Tracker.",
-                        'checked_at' => $checkedAt,
-                    ];
-                }
-
-                return [
-                    'checked' => true,
-                    'verified' => true,
-                    'status_label' => 'Verified',
-                    'remaining_count' => 0,
-                    'detail' => "Verified in Ops Tracker: Task #{$thread->related_task_id} is completed.",
-                    'checked_at' => $checkedAt,
-                ];
-            }
-
-            $overdueOps = (int) ($telemetry['own_ops_tasks']['overdue_count'] ?? 0);
-            if ($overdueOps > 0) {
-                return [
-                    'checked' => true,
-                    'verified' => false,
-                    'status_label' => 'Gap Still Open',
-                    'remaining_count' => $overdueOps,
-                    'detail' => "Ops Tracker still shows {$overdueOps} overdue task(s) assigned to {$staffUser->name}.",
-                    'checked_at' => $checkedAt,
-                ];
-            }
-
             return [
                 'checked' => true,
                 'verified' => true,
                 'status_label' => 'Verified',
                 'remaining_count' => 0,
-                'detail' => "Verified in Ops Tracker: 0 overdue tasks remaining for {$staffUser->name}.",
+                'detail' => "Deliverable #{$thread->id} logged as completed in CRM EA Management Inbox.",
                 'checked_at' => $checkedAt,
             ];
         }
@@ -511,7 +475,7 @@ class EaManagementChatService
             if (($telemetry['own_ops_tasks']['overdue_count'] ?? 0) > 0) {
                 $op = (int) $telemetry['own_ops_tasks']['overdue_count'];
                 $remaining += $op;
-                $reasons[] = "{$op} overdue Ops task(s)";
+                $reasons[] = "{$op} overdue EA Inbox directive(s)";
             }
 
             if ($remaining > 0) {
@@ -960,14 +924,9 @@ class EaManagementChatService
         }
 
         if ($category === EaManagementThread::CATEGORY_OPS_TASK) {
-            $task = $relatedTaskId && Schema::hasTable('ops_action_items') ? OpsActionItem::find($relatedTaskId) : null;
-            if ($task) {
-                return "Hi {$firstName} — Ops Task #{$task->id} (\"{$task->title}\") is past its SLA deadline and still marked open. What's the exact blocker right now, and when will it be closed with completion remarks in Ops Tracker? Target check-in: {$dueLabel}.";
-            }
+            $overdueInbox = (int) ($ops['overdue_count'] ?? 0);
 
-            $overdueOps = (int) ($ops['overdue_count'] ?? 0);
-
-            return "Hi {$firstName} — Ops Tracker shows {$overdueOps} overdue action item(s) assigned to you. Give me the exact blocker and close time for each item by {$dueLabel} so we get back to 0 overdue.";
+            return "Hi {$firstName} — flagging your open EA Inbox deliverables ({$overdueInbox} overdue). Give me the exact blocker and close time for each item by {$dueLabel} so we get back to 0 overdue.";
         }
 
         if ($category === EaManagementThread::CATEGORY_KPI_REVIEW) {
@@ -985,7 +944,7 @@ class EaManagementChatService
         $snapshotLine = $this->summarizeRoleMetricsOneLine($telemetry);
         $openOps = (int) ($ops['open_count'] ?? 0);
 
-        return "Good morning {$firstName} — here's your live shift brief: {$snapshotLine} (Open Ops Tasks: {$openOps}). Confirm your top priority for today and flag any blockers by {$dueLabel}.";
+        return "Good morning {$firstName} — here's your live shift brief: {$snapshotLine} (Open EA Inbox Items: {$openOps}). Confirm your top priority for today and flag any blockers by {$dueLabel}.";
     }
 
     /**
@@ -1189,51 +1148,42 @@ SYS;
     }
 
     /**
+     * Read this staff member's open/overdue production EA Management Inbox threads
+     * (replaces legacy Ops Tracker reads so all deliverables live in one hub).
+     *
      * @return array{open_count: int, overdue_count: int, items: list<array<string, mixed>>}
      */
     protected function findOwnOpsTasks(User $staffUser, Carbon $nowQatar): array
     {
-        if (! Schema::hasTable('ops_action_items')) {
+        if (! Schema::hasTable('ea_management_threads')) {
             return ['open_count' => 0, 'overdue_count' => 0, 'items' => []];
         }
 
-        $firstLower = strtolower(explode(' ', trim((string) $staffUser->name))[0] ?? '');
-        $fullLower = strtolower(trim((string) $staffUser->name));
-        $userId = (int) $staffUser->id;
-
-        $openItems = OpsActionItem::query()
-            ->where('is_completed', false)
-            ->executionOrder()
+        $openThreads = EaManagementThread::query()
+            ->production()
+            ->where('staff_user_id', $staffUser->id)
+            ->where('status', '!=', EaManagementThread::STATUS_RESOLVED)
+            ->inboxOrdered()
             ->get();
 
         $matched = [];
         $overdueCount = 0;
 
-        foreach ($openItems as $item) {
-            $assignedIds = array_map('intval', (array) ($item->assigned_user_ids ?? []));
-            $namesBlob = strtolower(implode(' ', $item->assignee_list) . ' ' . (string) $item->pending_with_name);
-
-            $belongs = in_array($userId, $assignedIds, true)
-                || ($fullLower !== '' && str_contains($namesBlob, $fullLower))
-                || (strlen($firstLower) >= 3 && preg_match('/\b' . preg_quote($firstLower, '/') . '\b/i', $namesBlob) === 1);
-
-            if (! $belongs) {
-                continue;
-            }
-
-            $dueAt = $item->effectiveDueAt()->copy()->timezone(OpsAuditService::TIMEZONE);
-            $isOverdue = $dueAt->lte($nowQatar);
+        foreach ($openThreads as $thread) {
+            $dueAt = $thread->due_at ? $thread->due_at->copy()->timezone(OpsAuditService::TIMEZONE) : null;
+            $isOverdue = $thread->status === EaManagementThread::STATUS_ESCALATED
+                || ($dueAt !== null && $dueAt->lte($nowQatar));
             if ($isOverdue) {
                 $overdueCount++;
             }
 
             $matched[] = [
-                'id' => (int) $item->id,
-                'title' => (string) $item->title,
-                'scope' => (string) ($item->scope ?: 'CRM & General'),
-                'priority' => (string) ($item->priority ?: 'normal'),
+                'id' => (int) $thread->id,
+                'title' => (string) $thread->title,
+                'scope' => EaManagementThread::CATEGORIES[$thread->category] ?? (string) $thread->category,
+                'priority' => (string) ($thread->priority ?: EaManagementThread::PRIORITY_NORMAL),
                 'is_overdue' => $isOverdue,
-                'due_label' => $dueAt->format('D, j M · g:i A') . ' AST',
+                'due_label' => $dueAt ? $dueAt->format('D, j M · g:i A') . ' AST' : 'Unscheduled',
             ];
         }
 

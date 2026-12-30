@@ -230,9 +230,8 @@ Route::middleware(['auth', 'active', 'portal-isolated'])->group(function () {
         Route::post('/ai-ea/simulator/threads/{thread}/reset', [EaOversightController::class, 'resetSimulatorThread'])->whereNumber('thread')->name('ai-ea.simulator.reset');
         Route::delete('/ai-ea/simulator/clear-all', [EaOversightController::class, 'clearAllTestThreads'])->name('ai-ea.simulator.clear-all');
 
-        // Structured Executive Memory (`ea_executive_memories`) — Strict Admin-Only
+        // Structured Executive Memory (`ea_executive_memories`, Live Voice auto-capture) — Strict Admin-Only
         Route::get('/ai-ea/memories', [EaExecutiveMemoryController::class, 'index'])->name('ai-ea.memories.index');
-        Route::post('/ai-ea/memories', [EaExecutiveMemoryController::class, 'store'])->name('ai-ea.memories.store');
         Route::patch('/ai-ea/memories/{memory}/expire', [EaExecutiveMemoryController::class, 'expire'])->whereNumber('memory')->name('ai-ea.memories.expire');
         Route::delete('/ai-ea/memories/{memory}', [EaExecutiveMemoryController::class, 'destroy'])->whereNumber('memory')->name('ai-ea.memories.destroy');
     });
@@ -626,6 +625,9 @@ Route::middleware(['auth', 'active', 'portal-isolated'])->group(function () {
         Route::get('/staff-portal-preview/{staff}', [StaffPortalController::class, 'adminPreview'])
             ->whereNumber('staff')
             ->name('portal.admin-preview');
+        Route::get('/staff-portal-preview/user/{user}', [StaffPortalController::class, 'adminPreviewByUser'])
+            ->whereNumber('user')
+            ->name('portal.admin-preview-user');
         Route::get('/staff-portal-preview/{staff}/production-breakdown', [StaffPortalController::class, 'adminPreviewProductionBreakdown'])
             ->whereNumber('staff')
             ->name('portal.admin-preview.production-breakdown');

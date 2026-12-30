@@ -9,7 +9,6 @@ use App\Models\KpiAgentTargetReport;
 use App\Models\KpiChatEvaluation;
 use App\Models\KpiContentReport;
 use App\Models\Lead;
-use App\Models\OpsActionItem;
 use App\Models\Sale;
 use App\Models\SocialContentPlan;
 use App\Models\Staff;
@@ -313,17 +312,6 @@ class UserController extends Controller
             ->get(['id', 'name', 'email', 'phone', 'branch', 'is_remote', 'bookable', 'user_id', 'profile_picture', 'availability_status']);
 
         $pendingOwnerActionCount = 0;
-        try {
-            $opsMonday = Carbon::now('Asia/Qatar')->startOfWeek(Carbon::MONDAY);
-            OpsActionItem::$referenceWeekMonday = $opsMonday->toDateString();
-            $usersById = User::where('is_active', true)->get(['id', 'name', 'email', 'role'])->keyBy('id');
-            $pendingOwnerActionCount = OpsActionItem::forWeek($opsMonday)
-                ->get()
-                ->filter(fn (OpsActionItem $item) => !$item->is_completed && $item->involvesBucket('owner', $usersById))
-                ->count();
-        } catch (\Throwable) {
-            $pendingOwnerActionCount = 0;
-        }
 
         return view('users.index', compact(
             'users',

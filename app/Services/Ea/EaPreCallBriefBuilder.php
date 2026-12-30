@@ -4,8 +4,8 @@ namespace App\Services\Ea;
 
 use App\Models\Appointment;
 use App\Models\BranchEvaluation;
+use App\Models\EaManagementThread;
 use App\Models\Lead;
-use App\Models\OpsActionItem;
 use App\Models\StaffComplaint;
 use App\Services\OpsAuditService;
 use Illuminate\Support\Carbon;
@@ -23,7 +23,7 @@ use Throwable;
  */
 class EaPreCallBriefBuilder
 {
-    public const LEAD_IN_INSTRUCTION = "You already have today's live snapshot below—reference it naturally when greeting the team or spotting red flags, and still call your live tools if asked for deeper breakdowns or to create ops tasks.";
+    public const LEAD_IN_INSTRUCTION = "You already have today's live snapshot below—reference it naturally when greeting the team or spotting red flags, and still call your live tools if asked for deeper breakdowns or to open EA Inbox action threads.";
 
     /**
      * Build both the formatted brief text and structured metadata for `agent_config_params`.
@@ -201,19 +201,22 @@ class EaPreCallBriefBuilder
         $out = ['overdue_count' => 0, 'due_today_count' => 0, 'total' => 0, 'items' => []];
 
         try {
-            if (! Schema::hasTable('ops_action_items')) {
+            if (! Schema::hasTable('ea_management_threads')) {
                 return $out;
             }
 
-            $open = OpsActionItem::query()
-                ->where('is_completed', false)
-                ->executionOrder()
+            $open = EaManagementThread::query()
+                ->production()
+                ->where('status', '!=', EaManagementThread::STATUS_RESOLVED)
+                ->with('staffUser:id,name')
+                ->inboxOrdered()
                 ->get();
 
-            foreach ($open as $task) {
-                $dueAt = $task->effectiveDueAt()->copy()->timezone(OpsAuditService::TIMEZONE);
-                $isOverdue = $dueAt->lte($nowQatar);
-                $isDueToday = ! $isOverdue && $dueAt->toDateString() === $todayStr;
+            foreach ($open as $thread) {
+                $dueAt = $thread->due_at ? $thread->due_at->copy()->timezone(OpsAuditService::TIMEZONE) : null;
+                $isOverdue = $thread->status === EaManagementThread::STATUS_ESCALATED
+                    || ($dueAt !== null && $dueAt->lte($nowQatar));
+                $isDueToday = ! $isOverdue && $dueAt !== null && $dueAt->toDateString() === $todayStr;
 
                 if (! $isOverdue && ! $isDueToday) {
                     continue;
@@ -227,19 +230,17 @@ class EaPreCallBriefBuilder
                 }
 
                 if (count($out['items']) < 3) {
-                    $owners = ! empty($task->assignee_list)
-                        ? implode('/', array_slice($task->assignee_list, 0, 2))
-                        : (trim((string) ($task->pending_with_name ?? '')) ?: 'Unassigned');
+                    $owner = trim((string) ($thread->staffUser?->name ?? '')) ?: 'Unassigned';
 
                     $out['items'][] = [
-                        'title' => Str::limit(trim((string) $task->title), 55, '…'),
-                        'owner' => $owners,
+                        'title' => Str::limit(trim((string) $thread->title), 55, '…'),
+                        'owner' => $owner,
                         'timing' => $isOverdue ? 'overdue' : 'due today',
                     ];
                 }
             }
         } catch (Throwable $e) {
-            Log::warning('EaPreCallBriefBuilder ops tasks failed.', ['error' => $e->getMessage()]);
+            Log::warning('EaPreCallBriefBuilder EA Inbox items failed.', ['error' => $e->getMessage()]);
         }
 
         return $out;
@@ -356,7 +357,7 @@ class EaPreCallBriefBuilder
     protected function formatOpsTasksLine(array $ops): string
     {
         if ($ops['total'] === 0) {
-            return 'OPEN OPS TASKS (OVERDUE / DUE TODAY): 0.';
+            return 'OPEN EA INBOX ACTION ITEMS (OVERDUE / DUE TODAY): 0.';
         }
 
         $summaryParts = array_map(
@@ -364,7 +365,7 @@ class EaPreCallBriefBuilder
             $ops['items']
         );
 
-        return "OPEN OPS TASKS: {$ops['total']} ({$ops['overdue_count']} overdue, {$ops['due_today_count']} due today) — " . implode('; ', $summaryParts) . '.';
+        return "OPEN EA INBOX ACTION ITEMS: {$ops['total']} ({$ops['overdue_count']} overdue, {$ops['due_today_count']} due today) — " . implode('; ', $summaryParts) . '.';
     }
 
     /**

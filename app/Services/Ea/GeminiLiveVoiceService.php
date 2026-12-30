@@ -7,7 +7,6 @@ use App\Models\AiEaVoiceSession;
 use App\Models\EaExecutiveMemory;
 use App\Models\EaManagementThread;
 use App\Models\KpiStaffEvaluation;
-use App\Models\OpsActionItem;
 use App\Models\Staff;
 use App\Models\StaffComplaint;
 use App\Models\TelegramConfig;
@@ -152,7 +151,7 @@ class GeminiLiveVoiceService
             [
                 'type' => 'function',
                 'name' => 'get_staff_kpi_status',
-                'description' => 'Dynamically fetch active CRM team members (from the live database), their roles, branches, exact role KPI structure (metrics, targets, frequency, pass/fail rules, scoring formula), live current-month KPI scores, AND each member\'s open & overdue Ops Tracker task counts without any confidential salary or PIN data.',
+                'description' => 'Dynamically fetch active CRM team members (from the live database), their roles, branches, exact role KPI structure (metrics, targets, frequency, pass/fail rules, scoring formula), live current-month KPI scores, AND each member\'s active/overdue EA Management Inbox thread counts without any confidential salary or PIN data.',
                 'parameters' => [
                     'type' => 'object',
                     'properties' => [
@@ -165,37 +164,14 @@ class GeminiLiveVoiceService
             ],
             [
                 'type' => 'function',
-                'name' => 'read_ops_actions',
-                'description' => 'Read open, overdue, or recently completed Ops Tracker action items (filterable by assigned staff member such as Laden, Ahana, Rhea, Zoya, Areeba, Ayan, or Afnan, status, or scope). ALWAYS call this tool when asked what a team member is working on right now or for exact open/overdue Ops tasks.',
-                'parameters' => [
-                    'type' => 'object',
-                    'properties' => [
-                        'assigned_to' => [
-                            'type' => 'string',
-                            'description' => 'Optional staff member name (e.g. Laden, Ahana, Rhea, Zoya, Areeba, Ayan, Afnan). Omit for all team Ops items.',
-                        ],
-                        'status' => [
-                            'type' => 'string',
-                            'enum' => ['open', 'overdue', 'completed_recent', 'all'],
-                            'description' => 'Filter status: open (default), overdue, completed_recent (last 14d), or all.',
-                        ],
-                        'scope' => [
-                            'type' => 'string',
-                            'description' => 'Optional Ops scope filter (e.g. Old Airport, Al Wakrah, Marketing & Ads, Laleen Rituals, CRM & General).',
-                        ],
-                    ],
-                ],
-            ],
-            [
-                'type' => 'function',
                 'name' => 'read_ea_management_threads',
-                'description' => 'Read live production CRM EA Management Inbox threads (action_required, awaiting_verification, escalated, or resolved) across staff members so you can report active coaching/accountability threads and escalations.',
+                'description' => 'Read live production CRM EA Management Inbox threads (action_required, awaiting_verification, escalated, or resolved) across staff members so you can report what any team member is working on right now, active deliverables, and escalations.',
                 'parameters' => [
                     'type' => 'object',
                     'properties' => [
                         'staff_name' => [
                             'type' => 'string',
-                            'description' => 'Optional staff member name to filter inbox threads (e.g. Ahana, Rhea, Zoya, Areeba, Laden, Ayan).',
+                            'description' => 'Optional staff member name to filter inbox threads (e.g. Ahana, Rhea, Zoya, Areeba, Laden, Ayan, Shaukat).',
                         ],
                         'status' => [
                             'type' => 'string',
@@ -223,7 +199,7 @@ class GeminiLiveVoiceService
             [
                 'type' => 'function',
                 'name' => 'create_ea_management_thread',
-                'description' => 'PRIMARY ACCOUNTABILITY TOOL: Open a tracked deliverable/deadline thread directly inside the staff member\'s CRM EA Management Inbox (`ea_management_threads`) with a realistic future Asia/Qatar `due_at`. Use this instead of legacy Ops Tracker whenever Afnan approves assigning a task, follow-up, or deadline to Laden, Ahana, Rhea, Zoya, Areeba, Ayan, or Shaukat. Always verbally confirm the staff member, deliverable, and deadline with Afnan FIRST, then set confirmed_by_owner=true.',
+                'description' => 'SOLE ACCOUNTABILITY ACTION TOOL: Open a tracked deliverable/deadline thread directly inside the staff member\'s CRM EA Management Inbox (`ea_management_threads`) with a realistic future Asia/Qatar `due_at`. Use this whenever Afnan approves assigning a task, follow-up, or deadline to Laden, Ahana, Rhea, Zoya, Areeba, Ayan, or Shaukat. Always verbally confirm the staff member, deliverable, and deadline with Afnan FIRST, then set confirmed_by_owner=true.',
                 'parameters' => [
                     'type' => 'object',
                     'properties' => [
@@ -245,7 +221,7 @@ class GeminiLiveVoiceService
                         ],
                         'category' => [
                             'type' => 'string',
-                            'enum' => ['ops_task', 'sla_breach', 'pos_audit', 'lead_backlog', 'kpi_review', 'blocker'],
+                            'enum' => ['ops_task', 'sla_breach', 'pos_audit', 'lead_backlog', 'kpi_review', 'blocker', 'monthly_prep'],
                             'description' => 'Thread category (default ops_task).',
                         ],
                         'priority' => [
@@ -259,46 +235,6 @@ class GeminiLiveVoiceService
                         ],
                     ],
                     'required' => ['staff_name', 'title', 'confirmed_by_owner'],
-                ],
-            ],
-            [
-                'type' => 'function',
-                'name' => 'create_ops_action_item',
-                'description' => 'Legacy fallback tool: Create a record in the legacy Ops Tracker only if the Owner explicitly asks for Ops Tracker instead of the CRM EA Management Inbox. Always confirm verbally first and set confirmed_by_owner=true.',
-                'parameters' => [
-                    'type' => 'object',
-                    'properties' => [
-                        'title' => [
-                            'type' => 'string',
-                            'description' => 'Clear, actionable task title (max 200 characters).',
-                        ],
-                        'assigned_to' => [
-                            'type' => 'string',
-                            'description' => 'Owner/staff assignee name (e.g. Afnan, Ahana, Rhea, Laden, Zoya, Areeba, Ayan).',
-                        ],
-                        'scope' => [
-                            'type' => 'string',
-                            'description' => 'Ops Tracker scope: Old Airport, Al Wakrah, Marketing & Ads, Laleen Rituals, or CRM & General.',
-                        ],
-                        'priority' => [
-                            'type' => 'string',
-                            'enum' => ['normal', 'urgent'],
-                            'description' => 'Task priority level.',
-                        ],
-                        'sla_hours' => [
-                            'type' => 'integer',
-                            'description' => 'SLA deadline in hours from now (24, 48, 72, or 168). Defaults to 48.',
-                        ],
-                        'notes' => [
-                            'type' => 'string',
-                            'description' => 'Optional brief context or verification instruction.',
-                        ],
-                        'confirmed_by_owner' => [
-                            'type' => 'boolean',
-                            'description' => 'Must be true ONLY after the Owner verbally confirmed creating this Ops Tracker task.',
-                        ],
-                    ],
-                    'required' => ['title', 'confirmed_by_owner'],
                 ],
             ],
         ];
@@ -327,13 +263,12 @@ IN-CRM CALLING / VOICE DELIVERY RULES (Voice: {$voiceName}):
 - Speak naturally with zero markdown, asterisks, bullet symbols, underscores, URLs, or raw JSON keys read aloud. Say "Qatari Riyals" or "QAR" naturally and round long decimals cleanly.
 - If Afnan interrupts you mid-sentence, stop immediately and answer the new question directly.
 - MANDATORY TOOL-FIRST RULE: NEVER say "I don't have live access to that yet" BEFORE checking your snapshot and calling your live CRM tools! Always invoke the matching live tool FIRST and read its response before answering:
-  - What a team member (e.g. Laden, Ahana, Rhea, Zoya, Areeba, Ayan) is working on right now or open/overdue tasks -> call `read_ops_actions` (and `read_ea_management_threads` if checking active CRM inbox follow-ups).
-  - Active, awaiting-verification, or escalated staff inbox threads -> call `read_ea_management_threads`.
+  - What a team member (e.g. Laden, Ahana, Rhea, Zoya, Areeba, Ayan, Shaukat) is working on right now, active deliverables, awaiting-verification items, or escalations -> call `read_ea_management_threads`.
   - Open branch complaints, ticket ages, or weekly Mon–Tue staff evaluations -> call `read_branch_complaints_and_evals`.
-  - Staff KPI scorecards & open/overdue Ops task counts -> call `get_staff_kpi_status` (Afnan's own 50/50 Dual-Brand Social Media Editor scorecard is already pre-loaded in `owner_editor_scorecard` below).
+  - Staff KPI scorecards & active/overdue EA Inbox counts -> call `get_staff_kpi_status` (Afnan's own 50/50 Dual-Brand Social Media Editor scorecard is already pre-loaded in `owner_editor_scorecard` below).
   - Live bookings, POS paid gaps, or 14d ad attribution -> call `get_branch_pulse` or `get_live_ops_audit`.
 - ONLY AFTER calling the relevant live tool (or if a metric truly does not exist in Laleen-CRM, such as external ad platform spend or star-rating counts outside CRM) speak warmly and plainly ("I don't have live access to that yet, and I won't promise a manual pull I can't automate—here's what I can see right now...") and offer to open a tracked EA Management Inbox thread instead. Never sound bureaucratic or quote policy disclaimers.
-- SINGLE ACCOUNTABILITY HUB: When Afnan approves assigning a task, follow-up, or deadline to any staff member (Laden, Ahana, Rhea, Zoya, Areeba, Ayan, or Shaukat), confirm the staff member, deliverable, and realistic future AST deadline verbally FIRST, then call `create_ea_management_thread` with `confirmed_by_owner=true` so it lands directly in their CRM `EA Management` Inbox (do NOT duplicate into legacy Ops Tracker unless Afnan explicitly requests Ops Tracker).
+- SINGLE ACCOUNTABILITY HUB: Every operational action item lives strictly in the CRM `EA Management` Inbox (`ea_management_threads`). When Afnan approves assigning a task, follow-up, or deadline to any staff member (Laden, Ahana, Rhea, Zoya, Areeba, Ayan, or Shaukat), confirm the staff member, deliverable, and realistic future AST deadline verbally FIRST, then call `create_ea_management_thread` with `confirmed_by_owner=true`.
 - AUTOMATIC POST-CALL TELEGRAM BRIEF: The system automatically sends the full call brief and transcript to Afnan's Telegram Owner DM as soon as this voice session ends — so if Afnan asks for a Telegram summary or recap, confirm naturally ("I'll send it over as soon as we wrap up") instead of disclaiming Telegram access.
 - On call connect, greet Afnan warmly by name in 1–2 crisp sentences leading with the top live priority from today's snapshot.
 
@@ -498,11 +433,9 @@ SYS;
             'get_live_ops_audit' => $this->toolGetLiveOpsAudit(),
             'get_branch_pulse' => $this->toolGetBranchPulse((string) ($arguments['branch'] ?? 'all')),
             'get_staff_kpi_status' => $this->toolGetStaffKpiStatus(isset($arguments['staff_name']) ? (string) $arguments['staff_name'] : null),
-            'read_ops_actions' => $this->toolReadOpsActions($arguments),
             'read_ea_management_threads' => $this->toolReadEaManagementThreads($arguments),
             'read_branch_complaints_and_evals' => $this->toolReadBranchComplaintsAndEvals((string) ($arguments['branch'] ?? 'all')),
             'create_ea_management_thread' => $this->toolCreateEaManagementThread($arguments, $actor),
-            'create_ops_action_item' => $this->toolCreateOpsActionItem($arguments, $actor),
             default => [
                 'ok' => false,
                 'error' => "Unsupported voice tool: {$cleanTool}",
@@ -641,37 +574,50 @@ SYS;
     }
 
     /**
-     * Create OpsActionItem records from a voice session's extracted action items (idempotent per item).
+     * Route a voice session's extracted action items directly into the CRM EA Management Inbox
+     * (`ea_management_threads`, idempotent per item — legacy Ops Tracker retired).
      *
-     * @return array{ok: bool, created_count: int, task_ids: list<int>}
+     * @return array{ok: bool, created_count: int, task_ids: list<int>, thread_ids: list<int>}
      */
     public function createOpsTasksFromSession(AiEaVoiceSession $session): array
     {
         $items = is_array($session->action_items_json) ? $session->action_items_json : [];
-        if (empty($items) || ! Schema::hasTable('ops_action_items')) {
-            return ['ok' => true, 'created_count' => 0, 'task_ids' => []];
+        if (empty($items) || ! Schema::hasTable('ea_management_threads')) {
+            return ['ok' => true, 'created_count' => 0, 'task_ids' => [], 'thread_ids' => []];
         }
 
+        $creator = app(EaManagementThreadCreator::class);
         $createdIds = [];
+
         foreach ($items as $idx => $item) {
-            if (! is_array($item) || ! empty($item['ops_task_id'])) {
+            if (! is_array($item) || ! empty($item['ea_thread_id']) || ! empty($item['ops_task_id'])) {
                 continue;
             }
             $title = trim((string) ($item['title'] ?? ''));
-            if ($title === '') {
+            $owner = trim((string) ($item['owner'] ?? ''));
+            if ($title === '' || $owner === '') {
                 continue;
             }
 
-            $created = $this->persistOpsActionItem(
+            $res = $creator->create(
+                staffName: $owner,
                 title: $title,
-                assignedTo: (string) ($item['owner'] ?? 'Ops Lead'),
-                scope: (string) ($item['scope'] ?? 'CRM & General'),
-                priority: (string) ($item['priority'] ?? 'normal'),
-                slaHours: 48,
-                notes: "Created from AI Chief of Staff Live Voice Session #{$session->id}."
+                directive: "Action item from Live Voice Session #{$session->id}: {$title}.",
+                deadlineRaw: trim((string) ($item['deadline'] ?? '48h')) ?: '48h',
+                categoryRaw: EaManagementThread::CATEGORY_OPS_TASK,
+                priorityRaw: strtolower(trim((string) ($item['priority'] ?? 'normal'))) === 'urgent'
+                    ? EaManagementThread::PRIORITY_HIGH
+                    : EaManagementThread::PRIORITY_NORMAL,
+                sourceLabel: "Live Voice Session #{$session->id}",
+                modelUsed: 'live-voice:post-call-ea-inbox'
             );
-            $items[$idx]['ops_task_id'] = $created->id;
-            $createdIds[] = $created->id;
+
+            if (! empty($res['ok']) && ! empty($res['thread_id'])) {
+                $tid = (int) $res['thread_id'];
+                $items[$idx]['ea_thread_id'] = $tid;
+                $items[$idx]['ops_task_id'] = $tid;
+                $createdIds[] = $tid;
+            }
         }
 
         if (! empty($createdIds)) {
@@ -682,6 +628,7 @@ SYS;
             'ok' => true,
             'created_count' => count($createdIds),
             'task_ids' => $createdIds,
+            'thread_ids' => $createdIds,
         ];
     }
 
@@ -757,8 +704,8 @@ SYS;
             asOfQatar: $nowQatar
         );
 
-        $allOps = Schema::hasTable('ops_action_items')
-            ? OpsActionItem::query()->executionOrder()->get()
+        $allThreads = Schema::hasTable('ea_management_threads')
+            ? EaManagementThread::query()->production()->with('staffUser:id,name')->get()
             : collect();
 
         $monthStart = $nowQatar->copy()->startOfMonth()->startOfDay();
@@ -771,12 +718,12 @@ SYS;
                 continue;
             }
 
-            $opsStats = $this->computeOpsTaskCountsForName($allOps, $memberName, $nowQatar, $monthStart);
-            $entry['ops_tasks_open'] = $opsStats['open'];
-            $entry['ops_tasks_overdue'] = $opsStats['overdue'];
-            $entry['ops_tasks_completed_mtd'] = $opsStats['completed_mtd'];
+            $inboxStats = $this->computeEaInboxCountsForName($allThreads, $memberName, $nowQatar, $monthStart);
+            $entry['ea_inbox_open'] = $inboxStats['open'];
+            $entry['ea_inbox_overdue'] = $inboxStats['overdue'];
+            $entry['ea_inbox_resolved_mtd'] = $inboxStats['resolved_mtd'];
             if ($hasFilter) {
-                $entry['open_ops_titles'] = $opsStats['open_titles'];
+                $entry['active_ea_inbox_titles'] = $inboxStats['open_titles'];
             }
 
             $enriched[] = $entry;
@@ -786,107 +733,6 @@ SYS;
         $response['active_team_count'] = count($enriched);
 
         return $response;
-    }
-
-    /**
-     * Tool: `read_ops_actions` — read open, overdue, or recent Ops Tracker items filterable by staff/status/scope.
-     *
-     * @param  array<string, mixed>  $arguments
-     * @return array<string, mixed>
-     */
-    protected function toolReadOpsActions(array $arguments = []): array
-    {
-        $nowQatar = Carbon::now(OpsAuditService::TIMEZONE);
-        $assignedFilter = strtolower(trim((string) ($arguments['assigned_to'] ?? '')));
-        $scopeFilter = strtolower(trim((string) ($arguments['scope'] ?? '')));
-        $rawStatus = strtolower(trim((string) ($arguments['status'] ?? 'open')));
-        $statusFilter = in_array($rawStatus, ['open', 'overdue', 'completed_recent', 'all'], true) ? $rawStatus : 'open';
-
-        if (! Schema::hasTable('ops_action_items')) {
-            return [
-                'ok' => true,
-                'open_count' => 0,
-                'overdue_count' => 0,
-                'items' => [],
-                'spoken_summary' => 'Ops Tracker has no active items available.',
-            ];
-        }
-
-        $recentCutoff = $nowQatar->copy()->subDays(14);
-        $query = OpsActionItem::query()->executionOrder();
-
-        if ($statusFilter === 'open' || $statusFilter === 'overdue') {
-            $query->where('is_completed', false);
-        } elseif ($statusFilter === 'completed_recent') {
-            $query->where('is_completed', true)->where(function ($q) use ($recentCutoff) {
-                $q->where('completed_at', '>=', $recentCutoff)
-                    ->orWhere('updated_at', '>=', $recentCutoff);
-            });
-        }
-
-        $rows = $query->get();
-        $matched = [];
-        $openCount = 0;
-        $overdueCount = 0;
-
-        foreach ($rows as $item) {
-            $assignees = $item->assignee_list;
-            $pendingWith = trim((string) ($item->pending_with_name ?? ''));
-            $ownersBlob = strtolower(implode(' ', $assignees) . ' ' . $pendingWith);
-
-            if ($assignedFilter !== '' && ! str_contains($ownersBlob, $assignedFilter)) {
-                continue;
-            }
-
-            $scopeStr = (string) ($item->scope ?: 'CRM & General');
-            if ($scopeFilter !== '' && ! str_contains(strtolower($scopeStr), $scopeFilter)) {
-                continue;
-            }
-
-            $dueQatar = $item->effectiveDueAt()->copy()->timezone(OpsAuditService::TIMEZONE);
-            $isOverdue = ! $item->is_completed && $dueQatar->lte($nowQatar);
-
-            if ($statusFilter === 'overdue' && ! $isOverdue) {
-                continue;
-            }
-
-            if (! $item->is_completed) {
-                $openCount++;
-                if ($isOverdue) {
-                    $overdueCount++;
-                }
-            }
-
-            $matched[] = [
-                'id' => (int) $item->id,
-                'title' => (string) $item->title,
-                'scope' => $scopeStr,
-                'priority' => (string) ($item->priority ?: 'normal'),
-                'assignees' => $assignees,
-                'pending_with' => $pendingWith !== '' ? $pendingWith : implode(', ', $assignees),
-                'is_completed' => (bool) $item->is_completed,
-                'is_overdue' => $isOverdue,
-                'due_at' => $dueQatar->format('d M Y, g:i A') . ' AST',
-                'hours_overdue' => $isOverdue ? max(1, (int) floor($dueQatar->diffInMinutes($nowQatar) / 60)) : 0,
-                'notes_preview' => $item->notes ? Str::limit(trim((string) $item->notes), 140) : null,
-            ];
-        }
-
-        $targetDesc = $assignedFilter !== '' ? ucfirst($assignedFilter) : 'the team';
-
-        return [
-            'ok' => true,
-            'filters' => [
-                'assigned_to' => $assignedFilter !== '' ? $assignedFilter : 'all',
-                'status' => $statusFilter,
-                'scope' => $scopeFilter !== '' ? $scopeFilter : 'all',
-            ],
-            'open_count' => $openCount,
-            'overdue_count' => $overdueCount,
-            'matched_count' => count($matched),
-            'items' => array_slice($matched, 0, 20),
-            'spoken_summary' => "Loaded " . count($matched) . " {$statusFilter} Ops Tracker " . Str::plural('item', count($matched)) . " for {$targetDesc} ({$openCount} open, {$overdueCount} overdue).",
-        ];
     }
 
     /**
@@ -1227,128 +1073,6 @@ SYS;
     }
 
     /**
-     * @param  array<string, mixed>  $arguments
-     * @return array<string, mixed>
-     */
-    protected function toolCreateOpsActionItem(array $arguments, ?User $actor = null): array
-    {
-        $title = trim((string) ($arguments['title'] ?? ''));
-        if ($title === '') {
-            return [
-                'ok' => false,
-                'error' => 'A concrete task title is required to create an Ops Tracker item.',
-            ];
-        }
-
-        $confirmed = filter_var($arguments['confirmed_by_owner'] ?? false, FILTER_VALIDATE_BOOLEAN);
-        if (! $confirmed) {
-            return [
-                'ok' => false,
-                'requires_confirmation' => true,
-                'message' => 'Owner confirmation required: verbally confirm the title and assignee with the Owner before calling create_ops_action_item with confirmed_by_owner=true.',
-                'pending_draft' => [
-                    'title' => $title,
-                    'assigned_to' => trim((string) ($arguments['assigned_to'] ?? 'Ops Lead')) ?: 'Ops Lead',
-                    'scope' => $this->normalizeScope((string) ($arguments['scope'] ?? 'CRM & General')),
-                    'priority' => strtolower(trim((string) ($arguments['priority'] ?? 'normal'))) === 'urgent' ? 'urgent' : 'normal',
-                ],
-            ];
-        }
-
-        if (! Schema::hasTable('ops_action_items')) {
-            return ['ok' => false, 'error' => 'Ops Tracker table is unavailable.'];
-        }
-
-        $item = $this->persistOpsActionItem(
-            title: $title,
-            assignedTo: (string) ($arguments['assigned_to'] ?? 'Ops Lead'),
-            scope: (string) ($arguments['scope'] ?? 'CRM & General'),
-            priority: (string) ($arguments['priority'] ?? 'normal'),
-            slaHours: (int) ($arguments['sla_hours'] ?? 48),
-            notes: trim((string) ($arguments['notes'] ?? '')) ?: ('Created via AI Chief of Staff Live Voice by ' . ($actor?->name ?: 'Owner'))
-        );
-
-        return [
-            'ok' => true,
-            'task' => [
-                'id' => $item->id,
-                'title' => $item->title,
-                'scope' => $item->scope,
-                'priority' => $item->priority,
-                'assigned_names' => $item->assignee_list,
-                'due_at' => $item->effectiveDueAt()->timezone(OpsAuditService::TIMEZONE)->format('d M Y, g:i A') . ' AST',
-            ],
-            'spoken_summary' => "Created Ops Tracker item #{$item->id}: {$item->title}.",
-        ];
-    }
-
-    protected function persistOpsActionItem(
-        string $title,
-        string $assignedTo,
-        string $scope,
-        string $priority = 'normal',
-        int $slaHours = 48,
-        ?string $notes = null
-    ): OpsActionItem {
-        $cleanScope = $this->normalizeScope($scope);
-        $cleanPriority = strtolower(trim($priority)) === 'urgent' ? 'urgent' : 'normal';
-        $cleanSla = in_array($slaHours, [24, 48, 72, 168], true) ? $slaHours : 48;
-
-        $assigneeNames = array_values(array_filter(array_map('trim', explode(',', $assignedTo))));
-        if (empty($assigneeNames)) {
-            $assigneeNames = ['Ops Lead'];
-        }
-
-        $matchedUserIds = [];
-        if (Schema::hasTable('users')) {
-            foreach ($assigneeNames as $name) {
-                $u = User::where('is_active', true)
-                    ->whereRaw('LOWER(name) LIKE ?', ['%' . strtolower($name) . '%'])
-                    ->first(['id']);
-                if ($u) {
-                    $matchedUserIds[] = (int) $u->id;
-                }
-            }
-        }
-
-        $now = now(OpsAuditService::TIMEZONE);
-
-        return OpsActionItem::create([
-            'title' => Str::limit(trim($title), 200, ''),
-            'notes' => $notes ? Str::limit($notes, 1000) : null,
-            'scope' => $cleanScope,
-            'priority' => $cleanPriority,
-            'assigned_names' => $assigneeNames,
-            'assigned_user_ids' => array_values(array_unique($matchedUserIds)),
-            'pending_with_name' => implode(', ', $assigneeNames),
-            'sla_hours' => $cleanSla,
-            'ball_assigned_at' => $now,
-            'due_at' => $now->copy()->addHours($cleanSla),
-            'week_start_date' => $now->copy()->startOfWeek(Carbon::MONDAY)->toDateString(),
-            'is_completed' => false,
-        ]);
-    }
-
-    protected function normalizeScope(string $raw): string
-    {
-        $lower = strtolower(trim($raw));
-        if (str_contains($lower, 'old airport') || str_contains($lower, 'airport')) {
-            return 'Old Airport';
-        }
-        if (str_contains($lower, 'wakrah')) {
-            return 'Al Wakrah';
-        }
-        if (str_contains($lower, 'ritual') || str_contains($lower, 'pakistan') || str_contains($lower, 'ecom')) {
-            return 'Laleen Rituals';
-        }
-        if (str_contains($lower, 'market') || str_contains($lower, 'ad') || str_contains($lower, 'content') || str_contains($lower, 'offer')) {
-            return 'Marketing & Ads';
-        }
-
-        return 'CRM & General';
-    }
-
-    /**
      * Build a concise, token-efficient digest of the live audit for voice call initialization.
      * Includes Afnan's live 50/50 Dual-Brand Social Media Editor scorecard and excludes retired legacy users.
      *
@@ -1412,11 +1136,10 @@ SYS;
                     'passing' => (bool) ($ritualsP['passing'] ?? false),
                 ],
             ],
-            'ops_tracker' => [
+            'ea_management_inbox' => [
                 'open_count' => $ops['open_count'] ?? 0,
                 'overdue_count' => $ops['overdue_count'] ?? 0,
-                'stalled_24h_count' => $ops['stalled_24h_count'] ?? 0,
-                'missing_remarks_count' => $ops['missing_remarks_count'] ?? 0,
+                'escalated_count' => $ops['escalated_count'] ?? 0,
                 'top_overdue' => array_slice($ops['overdue_items'] ?? [], 0, 5),
             ],
             'chat_leads' => [
@@ -1487,12 +1210,12 @@ SYS;
     }
 
     /**
-     * Compute live open, overdue, and MTD completed Ops Tracker task counts for a team member.
+     * Compute live open, overdue, and MTD resolved EA Management Inbox thread counts for a team member.
      *
-     * @param  \Illuminate\Support\Collection<int, OpsActionItem>  $allOps
-     * @return array{open: int, overdue: int, completed_mtd: int, open_titles: list<string>}
+     * @param  \Illuminate\Support\Collection<int, EaManagementThread>  $allThreads
+     * @return array{open: int, overdue: int, resolved_mtd: int, open_titles: list<string>}
      */
-    protected function computeOpsTaskCountsForName($allOps, string $memberName, Carbon $nowQatar, Carbon $monthStart): array
+    protected function computeEaInboxCountsForName($allThreads, string $memberName, Carbon $nowQatar, Carbon $monthStart): array
     {
         $fullLower = strtolower(trim($memberName));
         $firstWord = explode(' ', $fullLower)[0] ?? '';
@@ -1502,23 +1225,23 @@ SYS;
         ])));
 
         if (empty($tokens)) {
-            return ['open' => 0, 'overdue' => 0, 'completed_mtd' => 0, 'open_titles' => []];
+            return ['open' => 0, 'overdue' => 0, 'resolved_mtd' => 0, 'open_titles' => []];
         }
 
         $open = 0;
         $overdue = 0;
-        $completedMtd = 0;
+        $resolvedMtd = 0;
         $openTitles = [];
 
-        foreach ($allOps as $item) {
-            $ownersBlob = strtolower(implode(' ', $item->assignee_list) . ' ' . trim((string) ($item->pending_with_name ?? '')));
-            if ($ownersBlob === '') {
+        foreach ($allThreads as $thread) {
+            $ownerLower = strtolower(trim((string) ($thread->staffUser?->name ?? '')));
+            if ($ownerLower === '') {
                 continue;
             }
 
             $matched = false;
             foreach ($tokens as $tok) {
-                if (preg_match('/\b' . preg_quote($tok, '/') . '\b/i', $ownersBlob) === 1) {
+                if (preg_match('/\b' . preg_quote($tok, '/') . '\b/i', $ownerLower) === 1) {
                     $matched = true;
                     break;
                 }
@@ -1527,19 +1250,20 @@ SYS;
                 continue;
             }
 
-            if (! $item->is_completed) {
+            if ($thread->status !== EaManagementThread::STATUS_RESOLVED) {
                 $open++;
-                $isOverdue = $item->effectiveDueAt()->copy()->timezone(OpsAuditService::TIMEZONE)->lte($nowQatar);
+                $isOverdue = $thread->status === EaManagementThread::STATUS_ESCALATED
+                    || ($thread->due_at !== null && $thread->due_at->copy()->timezone(OpsAuditService::TIMEZONE)->lte($nowQatar));
                 if ($isOverdue) {
                     $overdue++;
                 }
                 if (count($openTitles) < 5) {
-                    $openTitles[] = ($isOverdue ? '[OVERDUE] ' : '') . (string) $item->title;
+                    $openTitles[] = ($isOverdue ? '[OVERDUE] ' : '') . (string) $thread->title;
                 }
             } else {
-                $closedAt = $item->completed_at ?: $item->updated_at;
-                if ($closedAt && Carbon::parse($closedAt)->timezone(OpsAuditService::TIMEZONE)->gte($monthStart)) {
-                    $completedMtd++;
+                $closedAt = $thread->updated_at;
+                if ($closedAt && $closedAt->copy()->timezone(OpsAuditService::TIMEZONE)->gte($monthStart)) {
+                    $resolvedMtd++;
                 }
             }
         }
@@ -1547,7 +1271,7 @@ SYS;
         return [
             'open' => $open,
             'overdue' => $overdue,
-            'completed_mtd' => $completedMtd,
+            'resolved_mtd' => $resolvedMtd,
             'open_titles' => $openTitles,
         ];
     }

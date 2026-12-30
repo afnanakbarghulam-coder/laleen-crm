@@ -150,7 +150,7 @@ class AiEaMeetingController extends Controller
     }
 
     /**
-     * Create Ops Tracker tasks from extracted meeting action items.
+     * Open tracked EA Management Inbox threads from extracted meeting action items.
      */
     public function createOpsTasks(Request $request, AiEaMeeting $meeting): JsonResponse|RedirectResponse
     {
@@ -163,13 +163,14 @@ class AiEaMeetingController extends Controller
                 'ok' => true,
                 'created_count' => $res['created_count'],
                 'task_ids' => $res['task_ids'],
+                'thread_ids' => $res['thread_ids'] ?? $res['task_ids'],
             ]);
         }
 
         return redirect()->route('command-center.index', ['tab' => 'meetings'])
             ->with('success', $res['created_count'] > 0
-                ? "Created {$res['created_count']} Ops Tracker item(s) from \"{$meeting->title}\"."
-                : 'All extracted action items are already in Ops Tracker.');
+                ? "Opened {$res['created_count']} EA Inbox thread(s) from \"{$meeting->title}\"."
+                : 'All extracted action items are already in the EA Management Inbox.');
     }
 
     public function destroy(Request $request, AiEaMeeting $meeting): RedirectResponse

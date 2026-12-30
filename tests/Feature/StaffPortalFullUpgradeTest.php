@@ -181,19 +181,11 @@ class StaffPortalFullUpgradeTest extends TestCase
         $opsOverview = $this->actingAs($opsUser)->get('/my-profile')->assertOk();
         $opsOverview->assertSee('Monthly Salary');
         $opsOverview->assertSee('?tab=performance', false);
+        $opsOverview->assertSee('?tab=ea_inbox', false);
         $opsOverview->assertDontSee('?tab=leaves', false);
 
-        // Dedicated Performance tab displays exact KPIs-module Ops Lead Remote Team Attainment scorecards + pending items table
+        // Dedicated Performance tab renders cleanly without legacy retired Ops Lead / Ops Tracker sections
         $opsResp = $this->actingAs($opsUser)->get('/my-profile?tab=performance')->assertOk();
-        $opsResp->assertSee('Remote Operations Oversight');
-        $opsResp->assertSee('Remote Teams Passing');
-        $opsResp->assertSee('Marketing &amp; Ads Lead', false);
-        $opsResp->assertSee('Customer Service &amp; Sales Lead', false);
-        $opsResp->assertSee('Social Media Editor');
-        $opsResp->assertSee('Social Media Agent');
-        $opsResp->assertSee('View Scorecard');
-        $opsResp->assertSee('Pending Ops Tracker Items');
-        $opsResp->assertSee('Audit Al Wakrah Towels Inventory');
         $opsResp->assertDontSee('Back to All Staff Scorecards');
         $opsResp->assertDontSee('?tab=leaves', false);
 
@@ -284,7 +276,7 @@ class StaffPortalFullUpgradeTest extends TestCase
 
         $mgrResp = $this->actingAs($mgrUser)->get('/my-profile?tab=performance')->assertOk();
         $mgrResp->assertSee('Monday Staff Evaluation Compliance');
-        $mgrResp->assertSee('Branch Mystery Shopper Score');
+        $mgrResp->assertDontSee('Branch Mystery Shopper Score');
         $mgrResp->assertSee('Pending Complaints for Action');
         $mgrResp->assertSee($oaComplaint->reference_number);
         $mgrResp->assertDontSee($wkComplaint->reference_number);
@@ -859,12 +851,11 @@ class StaffPortalFullUpgradeTest extends TestCase
             ->assertOk();
         $hubVms = $hubResp->viewData('scorecardViewModels');
 
-        // 2. Verify exact 1-to-1 parity across ALL executive/operational staff members
+        // 2. Verify exact 1-to-1 parity across active executive/operational staff members (Arbab retired)
         $parityTargets = [
             'laden' => [$ladenUser, $ladenStaff],
             'areeba' => [$areebaUser, $areebaStaff],
             'zoya' => [$zoyaUser, $zoyaStaff],
-            'arbab' => [$arbabUser, $arbabStaff],
             'sm_editor_' . $sanaUser->id => [$sanaUser, $sanaStaff],
             'ayan' => [$ayanUser, $ayanStaff],
             'ahana' => [$ahanaUser, $ahanaStaff],

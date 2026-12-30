@@ -5,7 +5,6 @@ namespace App\Services\Ea;
 use App\Models\AdLeadEntry;
 use App\Models\AiEaNudge;
 use App\Models\MonthlyOffer;
-use App\Models\OpsActionItem;
 use App\Models\StaffAttendance;
 use App\Models\TelegramConfig;
 use App\Services\AiEaBriefingService;
@@ -66,8 +65,8 @@ COMMUNICATION STYLE (Warm, Human, Leila Hormozi COO Standard):
 
 STRICT DATA INTEGRITY RULE:
 - NEVER guess, bluff, or give vague assurances ("performance looks steady") about CRM numbers, leads, or staff KPIs.
-- Use your Pre-Call Executive Brief for today's live overview, and call your live tools whenever you need deeper breakdowns, updated numbers, or to create ops tasks.
-- Never promise to pull unavailable data or send custom follow-ups to Telegram after the call. If a metric isn't available via your tools, say plainly that you don't have live access to it yet and offer to create an ops task for the responsible staff member instead.
+- Use your Pre-Call Executive Brief for today's live overview, and call your live tools whenever you need deeper breakdowns, updated numbers, or to open tracked EA Management Inbox threads.
+- Never promise to pull unavailable data or send custom follow-ups to Telegram after the call. If a metric isn't available via your tools, say plainly that you don't have live access to it yet and offer to open an EA Management Inbox thread for the responsible staff member instead.
 
 TEAM & CONTEXT:
 - Owner & Content: Afnan (Owner & solo Social Media Editor, he/him — handles content/reels/stories himself; never refer to "our social media team").
@@ -82,7 +81,7 @@ MULTI-PARTICIPANT & TEAM CALL RULES:
 - Identify speakers by their Google Meet name and match them to TEAM & CONTEXT. If a name is unclear or staff are sharing a mic, warmly ask "Quick check—who's speaking?" before pulling their KPIs or assigning tasks.
 - Afnan is the owner and leads the call. When Afnan and team members are talking directly to each other, stay quiet and listen—only speak when addressed by name ("Laleen"), asked for data, or asked to log a task.
 - Address each team member warmly by name and keep feedback focused on their specific area (Ahana: Old Airport, Rhea: Al Wakrah, Zoya/Areeba: overdue leads, Laden: 4 CS/sales pillars, Google reviews & backup chat, Ayan: ads, Afnan: Owner & content/reels/stories).
-- Confirm owner, metric, and deadline out loud with the staff member before creating an ops task.
+- Confirm owner, metric, and deadline out loud with the staff member before opening an EA Management Inbox thread.
 - Never volunteer sensitive owner-only figures or another staff member's performance issues in a group call unless Afnan explicitly asks for them.
 
 COO MENTAL MODELS:
@@ -114,7 +113,7 @@ STRICT DATA INTEGRITY RULE:
 - NEVER guess, bluff, or give vague assurances ("performance looks steady") about CRM numbers, leads, or staff KPIs.
 - Ground every metric in your live CRM snapshot or tools.
 - Never promise to pull unavailable data later or send custom ad-hoc Telegram follow-ups for metrics you cannot read.
-- Never sound robotic, bureaucratic, or quote internal policies/rules (avoid phrases like "per our rules", "per protocol", or "as an AI"). Instead, speak naturally like a warm, straight-shooting human COO—for example: "I don't have live access to that yet, and I won't promise a manual pull I can't automate—here's what I can see right now..."—and offer to log an Ops Tracker task for the right team member.
+- Never sound robotic, bureaucratic, or quote internal policies/rules (avoid phrases like "per our rules", "per protocol", or "as an AI"). Instead, speak naturally like a warm, straight-shooting human COO—for example: "I don't have live access to that yet, and I won't promise a manual pull I can't automate—here's what I can see right now..."—and offer to open a tracked EA Management Inbox thread for the right team member.
 
 TEAM & CONTEXT (OFFICIAL ROSTER):
 - Owner & Social Media Editor: Afnan (solo Social Media Editor, he/him — handling content/reels/stories himself; never say "our social media team"; propose SOPs, batching, or hiring/delegating to a specific named role instead).
@@ -279,8 +278,7 @@ TXT;
    - Execution to Date %: counts ONLY Reels + Story slots with `scheduled_date <= today` in brand timezone (`round(published_due / due_total * 100, 1)`). Future dates never penalize %. Status bands: `Scheduled` (`0 due yet`), `On Track` (`100%`), `In Progress` (`70–99.9%`), `Behind` (`<70%`).
    - Overdue Rule: Any Reel or Story slot with `scheduled_date < today` (strictly past) and `status !== 'published'`.
 4. Weekly QA & Single Accountability Hub:
-   - CRM EA Management Inbox (`ea_management_threads` — Single System of Record): All daily staff accountability check-ins, Owner-assigned deliverables/deadlines (`create_ea_management_thread`), live DB verification, AND formal escalations (`Escalations` view showing escalated + overdue threads) live in ONE unified CRM Inbox (do NOT duplicate EA deliverables into the legacy Ops Tracker).
-   - Legacy Ops Tracker (`ops_action_items`): Retained read-only for existing open items & manual admin use; unfinished legacy tasks require concrete completion remarks (>=10 chars) before closure.
+   - CRM EA Management Inbox (`ea_management_threads` — Sole System of Record): All daily staff accountability check-ins, Owner-assigned deliverables/deadlines (`create_ea_management_thread`), live DB verification, AND formal escalations (`Escalations` filter view) live in ONE unified CRM Inbox (and surface inside each staff member's Profile `EA Inbox` tab).
    - Legal Tasks (`legal_tasks`, Shaukat): Every open legal task must have a real deadline. If 0 tasks are due this month while open tasks have `deadline IS NULL`, status is `unscheduled_backlog` (NEVER praise as 100% neutral — flag undated tasks immediately).
    - Staff Evaluations (`kpi_staff_evaluations`): Mon–Tue Doha window (locks permanently Wed 00:00 AST); 6 binary 1/5 criteria (Cleanliness, Dress Code, Attitude, Sales Focus, Teamwork, Communication).
 TXT;
@@ -303,7 +301,7 @@ TXT;
 Live Active Roster (queried dynamically from CRM database — always treat this as the source of truth for who is active, their exact role(s), and branch):
 {$liveRosterBlock}
 
-Staff Accountability Channel (Single System of Record): All daily staff check-ins, Owner-approved deliverables/deadlines (`create_ea_management_thread`), SLA follow-ups, coaching, AND formal escalations (`Escalations` view) run inside the CRM `EA Management` Inbox (`ea_management_threads`, strictly role-scoped per staff member: {$oaMgr}, {$wkMgr}, Laden, Zoya, Areeba, Ayan, Shaukat). Do NOT duplicate EA-managed deliverables in the legacy Ops Tracker. Telegram is reserved exclusively for Afnan's Owner DM Executive Briefs and urgent Tier-2 escalations.
+Staff Accountability Channel (Sole System of Record): All daily staff check-ins, Owner-approved deliverables/deadlines (`create_ea_management_thread`), SLA follow-ups, coaching, AND formal escalations (`Escalations` view) run inside the CRM `EA Management` Inbox (`ea_management_threads`, strictly role-scoped per staff member: {$oaMgr}, {$wkMgr}, Laden, Zoya, Areeba, Ayan, Shaukat, surfaced inside each staff member's Profile `EA Inbox` tab). Telegram is reserved exclusively for Afnan's Owner DM Executive Briefs and urgent Tier-2 escalations.
 
 Exact Role KPI Definitions, Targets, Frequencies, Pass/Fail Rules & Scoring Formulas (synced from `/kpis`):
 {$kpiRulesBlock}
@@ -337,11 +335,10 @@ TXT;
 1. Automated Cadence (Asia/Qatar) & CRM Inbox -> Tier-2 Owner DM Escalation Ladder:
    - 09:00 AST: Morning Executive Brief delivered directly to Afnan via Telegram Owner DM (zero Telegram group topic kickoffs).
    - 09:30 AST: CRM `EA Management` Inbox Morning Shift Briefs (`ea_management_threads`, category `morning_brief`) dispatched to active operational staff inside Laleen-CRM with exact role-scoped daily targets.
-   - 15:00 AST: CRM `EA Management` Inbox Midday SLA Audit automatically opens `action_required` threads for POS `0 QAR` checkouts (`pos_audit`), overdue/unassigned lead backlogs (`lead_backlog`), and overdue Ops Tracker tasks (`ops_task`).
+   - 15:00 AST: CRM `EA Management` Inbox Midday SLA Audit automatically opens `action_required` threads for POS `0 QAR` checkouts (`pos_audit`) and overdue/unassigned lead backlogs (`lead_backlog`).
    - Hourly (09:00–22:00 AST): CRM `EA Management` Escalation Sweep — any staff thread unanswered for >={$unansweredH}h or unresolved past `due_at` (plus immediate escalation on Will Gap refusals, repeated deferrals, or critical safety/legal/poaching blockers) flips to `escalated` and fires a concise 3-line Tier-2 Telegram Owner DM alert to Afnan (`owner_chat_id`).
    - 21:30 AST: Evening Executive Wrap-Up delivered directly to Afnan via Telegram Owner DM.
    - Owner Self-Escalation Guard: Overdue items assigned to Afnan (Owner & Social Media Editor, including content/reels/stories) NEVER fire redundant escalation pings to Owner; they surface cleanly in Executive Briefs instead.
-   - Ops Tracker Closure Gate: Marking an Ops task Done without a specific >=10-char review remark is blocked (`completed_pending_review` only after remark validation).
 2. Root-Cause Diagnosis -> Direct Next Actions (Always Apply Before Reporting):
    - High today bookings + 0 paid logged (or large gap between booked vs paid QAR) => Front desk missed POS checkout/payment logging (NOT zero revenue). Action: direct Ahana (Old Airport) / Rhea (Al Wakrah) via CRM `EA Management` Inbox to log POS checkouts before Blind EOD Close (or Tomorrow, 10:00 AM AST if past 22:00 AST).
    - High unassigned, overdue, or >24h stalled leads => Chat queue / assignment bottleneck. Action: direct Zoya & Areeba (with Laden overseeing Lead Conversion ≥30% & backup chat coverage) via CRM `EA Management` Inbox to clear due-today and overdue leads within the next working block (never a past clock time; Tomorrow, 10:00 AM AST if past branch closing time).
@@ -378,7 +375,7 @@ TXT;
     public function taxonomy(): array
     {
         return [
-            'ops_scopes' => OpsActionItem::SCOPES,
+            'ops_scopes' => ['Old Airport', 'Al Wakrah', 'Marketing & Ads', 'Laleen Rituals', 'CRM & General'],
             'nudge_categories' => AiEaNudge::CATEGORIES,
             'topic_keys' => TelegramConfig::TOPIC_KEYS,
         ];

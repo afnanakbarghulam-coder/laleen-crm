@@ -97,7 +97,7 @@
                 <span class="ea-p2-eyebrow" style="color: #6ee7b7;">Call Saved &middot; Executive Summary</span>
                 <div class="d-flex align-items-center gap-2 flex-wrap">
                     <button type="button" id="eaVoicePostCallCreateOpsBtn" class="ea-p2-btn-ghost ea-p2-btn-sm">
-                        <i class="bx bx-task"></i> Create Ops Tasks
+                        <i class="bx bx-task"></i> Send to EA Inbox
                     </button>
                     <button type="button" id="eaVoicePostCallSendDmBtn" class="ea-p2-btn-primary ea-p2-btn-sm">
                         <i class="bx bx-paper-plane"></i> Send Summary to Owner DM
@@ -149,8 +149,10 @@
                                         <strong>{{ $act['title'] ?? 'Task' }}</strong>
                                         — {{ $act['owner'] ?? 'Ops Team' }}
                                         <span class="ea-badge-soft">{{ $act['scope'] ?? 'CRM & General' }}</span>
-                                        @if (! empty($act['ops_task_id']))
-                                            <span class="ea-badge-ops">Ops #{{ (int) $act['ops_task_id'] }}</span>
+                                        @if (! empty($act['ea_thread_id']))
+                                            <span class="ea-badge-ops">EA #{{ (int) $act['ea_thread_id'] }}</span>
+                                        @elseif (! empty($act['ops_task_id']))
+                                            <span class="ea-badge-ops">EA #{{ (int) $act['ops_task_id'] }}</span>
                                         @endif
                                     </li>
                                 @endforeach
@@ -177,7 +179,7 @@
                             <form action="{{ route('ai-ea.voice.create-ops', $vs) }}" method="POST" class="m-0">
                                 @csrf
                                 <button type="submit" class="ea-p2-btn-ghost ea-p2-btn-sm">
-                                    <i class="bx bx-task"></i> Create Ops Tasks
+                                    <i class="bx bx-task"></i> Send to EA Inbox
                                 </button>
                             </form>
                         @endif

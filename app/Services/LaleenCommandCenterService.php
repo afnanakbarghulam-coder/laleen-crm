@@ -8,7 +8,7 @@ use App\Models\Appointment;
 use App\Models\ClientPackage;
 use App\Models\Combo;
 use App\Models\Customer;
-use App\Models\EaExecutiveMemory;
+use App\Models\EaManagementThread;
 use App\Models\EcommerceExpense;
 use App\Models\EcommerceProduct;
 use App\Models\EcommerceSale;
@@ -17,7 +17,6 @@ use App\Models\KpiMonthlyAd;
 use App\Models\KpiStaffEvaluation;
 use App\Models\Lead;
 use App\Models\LegalTask;
-use App\Models\OpsActionItem;
 use App\Models\Product;
 use App\Models\Sale;
 use App\Models\SaleItem;
@@ -32,7 +31,6 @@ use App\Services\Ea\CrmOperationalBible;
 use App\Services\Ea\EaExecutiveMemoryService;
 use App\Services\Ea\EaManagementThreadCreator;
 use App\Services\Ea\EaRosterAndKpiTelemetryService;
-use App\Services\Ea\OpsTaskCreator;
 use App\Services\OpsAuditService;
 use App\Support\ClientMaintenancePlanner;
 use App\Support\ContentCalendarBrand;
@@ -47,7 +45,8 @@ use Illuminate\Support\Facades\Schema;
  * Command Center Assistant Service (Text-Chat).
  *
  * All reporting queries are strictly read-only, with one safe Owner-authorized
- * write action (`create_ops_task`) for logging Ops Tracker items directly from chat.
+ * write action (`create_ea_management_thread`) for opening tracked deliverables
+ * inside the CRM `EA Management` Inbox (`ea_management_threads`).
  * Strictly excludes staff salaries, contract compensation, and PIN codes from all contexts.
  */
 class LaleenCommandCenterService
@@ -55,10 +54,8 @@ class LaleenCommandCenterService
     public const TOOL_LABELS = [
         'read_revenue_and_bookings' => 'Revenue & Bookings',
         'read_leads_and_money_brief' => 'Leads & Follow-Ups',
-        'read_ops_actions' => 'Pending Ops Actions',
+        'read_ops_actions' => 'EA Management Inbox',
         'create_ea_management_thread' => 'Open EA Management Thread',
-        'save_executive_memory' => 'Save Executive Memory',
-        'create_ops_task' => 'Create Ops Task',
         'read_retention_radar' => 'Retention Radar',
         'read_staff_upsells_and_evaluations' => 'Staff Upsells & Evaluations',
         'read_team_roster_and_kpis' => 'Live Team Roster & Role KPIs',
@@ -267,7 +264,7 @@ class LaleenCommandCenterService
         $stateFingerprint = null;
 
         try {
-            $opsCount = Schema::hasTable('ops_action_items') ? OpsActionItem::count() : 0;
+            $opsCount = Schema::hasTable('ea_management_threads') ? EaManagementThread::production()->count() : 0;
             $stateFingerprint = implode('_', [
                 'v3',
                 Sale::count(),
@@ -420,20 +417,6 @@ class LaleenCommandCenterService
                 (string) ($args['category'] ?? 'ops_task'),
                 (string) ($args['priority'] ?? 'high')
             ),
-            'save_executive_memory' => $this->save_executive_memory(
-                (string) ($args['category'] ?? EaExecutiveMemory::CATEGORY_OWNER_DIRECTIVE),
-                (string) ($args['content'] ?? ''),
-                isset($args['subject']) ? (string) $args['subject'] : null,
-                isset($args['expires_in_days']) && is_numeric($args['expires_in_days']) ? (int) $args['expires_in_days'] : null
-            ),
-            'create_ops_task' => $this->create_ops_task(
-                (string) ($args['title'] ?? ''),
-                (string) ($args['owner'] ?? ($args['assigned_to'] ?? '')),
-                (string) ($args['deadline'] ?? 'Tomorrow, 10:00 AM AST'),
-                (string) ($args['branch'] ?? ($args['scope'] ?? '')),
-                (string) ($args['priority'] ?? 'normal'),
-                (string) ($args['notes'] ?? '')
-            ),
             'read_retention_radar' => $this->read_retention_radar(),
             'read_staff_upsells_and_evaluations' => $this->read_staff_upsells_and_evaluations(
                 (string) ($args['branch'] ?? 'all')
@@ -487,77 +470,6 @@ class LaleenCommandCenterService
             priorityRaw: $priority,
             sourceLabel: 'CRM Assistant Chat',
             modelUsed: 'crm-chat:create_ea_management_thread'
-        );
-
-        if (! empty($result['ok'])) {
-            $this->safeCacheForget('cc_live_telemetry_snapshot');
-            $this->safeCacheForget('cc_live_telemetry_fingerprint');
-        }
-
-        return $result;
-    }
-
-    /**
-     * Save a durable high-signal executive memory from Owner Chat (`ea_executive_memories`).
-     */
-    public function save_executive_memory(
-        string $category,
-        string $content,
-        ?string $subject = null,
-        ?int $expiresInDays = null
-    ): array {
-        $stored = app(EaExecutiveMemoryService::class)->storeSanitizedMemories(
-            rawItems: [[
-                'category' => $category,
-                'subject' => $subject,
-                'content' => $content,
-                'expires_in_days' => $expiresInDays,
-            ]],
-            source: EaExecutiveMemory::SOURCE_OWNER_CHAT,
-            maxItems: 1
-        );
-
-        $saved = $stored->first();
-        if (! $saved) {
-            return [
-                'ok' => false,
-                'error' => 'Memory was either already saved, too short, or not a valid durable executive fact.',
-            ];
-        }
-
-        return [
-            'ok' => true,
-            'memory_id' => (int) $saved->id,
-            'category' => $saved->category,
-            'subject' => $saved->subject,
-            'content' => $saved->content,
-            'expires_label' => $saved->expiresLabelAst(),
-            'summary' => "Saved Executive Memory #{$saved->id} ({$saved->categoryLabel()}): {$saved->content}",
-        ];
-    }
-
-    /**
-     * Create a real Ops Tracker action item from the Admin-only CRM Assistant Chat
-     * using the shared `OpsTaskCreator` (identical to MeetStream's `create_ops_task`),
-     * guaranteeing a valid future AST deadline and real database `task_id`.
-     */
-    public function create_ops_task(
-        string $title,
-        string $owner,
-        string $deadline,
-        string $branch = '',
-        string $priority = 'normal',
-        string $notes = ''
-    ): array {
-        $result = app(OpsTaskCreator::class)->create(
-            title: $title,
-            owner: $owner,
-            deadlineRaw: $deadline,
-            branchRaw: $branch,
-            priorityRaw: $priority,
-            notesRaw: $notes,
-            sourceLabel: 'CRM Assistant Chat',
-            modelUsed: 'crm-chat:create_ops_task'
         );
 
         if (! empty($result['ok'])) {
@@ -810,12 +722,12 @@ class LaleenCommandCenterService
     }
 
     /**
-     * TOOL 2B: Read-Only Pending Ops Actions (Ops Tracker).
+     * TOOL 2B: Read-Only Pending Accountability Items (`ea_management_threads`).
      */
     public function read_ops_actions(): array
     {
         try {
-            if (!Schema::hasTable('ops_action_items')) {
+            if (!Schema::hasTable('ea_management_threads')) {
                 return [
                     'open_count' => 0,
                     'overdue_count' => 0,
@@ -824,43 +736,41 @@ class LaleenCommandCenterService
                 ];
             }
 
-            $openItems = OpsActionItem::query()
-                ->where('is_completed', false)
-                ->orderByRaw("CASE priority WHEN 'urgent' THEN 1 ELSE 2 END ASC")
-                ->orderBy('id')
-                ->get([
-                    'id',
-                    'title',
-                    'priority',
-                    'pending_with_name',
-                    'assigned_names',
-                    'ball_assigned_at',
-                    'sla_hours',
-                    'due_at',
-                    'created_at',
-                ]);
+            $nowQatar = now(OpsAuditService::TIMEZONE);
+            $openThreads = EaManagementThread::query()
+                ->production()
+                ->where('status', '!=', EaManagementThread::STATUS_RESOLVED)
+                ->with('staffUser:id,name')
+                ->inboxOrdered()
+                ->get();
 
-            $overdueCount = $openItems->filter(fn (OpsActionItem $item) => $item->is_overdue)->count();
-            $urgentCount = $openItems->where('priority', 'urgent')->count();
+            $overdueCount = $openThreads->filter(function (EaManagementThread $t) use ($nowQatar): bool {
+                return $t->status === EaManagementThread::STATUS_ESCALATED
+                    || ($t->due_at !== null && $t->due_at->copy()->timezone(OpsAuditService::TIMEZONE)->lte($nowQatar));
+            })->count();
 
-            $topPending = $openItems->take(6)->map(function (OpsActionItem $item) {
-                $assignees = is_array($item->assigned_names) && !empty($item->assigned_names)
-                    ? implode(', ', $item->assigned_names)
-                    : ($item->pending_with_name ?: 'Unassigned');
+            $urgentCount = $openThreads->filter(fn (EaManagementThread $t) => $t->priority === EaManagementThread::PRIORITY_CRITICAL || $t->status === EaManagementThread::STATUS_ESCALATED)->count();
+
+            $topPending = $openThreads->take(6)->map(function (EaManagementThread $t) use ($nowQatar) {
+                $dueAt = $t->due_at ? $t->due_at->copy()->timezone(OpsAuditService::TIMEZONE) : null;
+                $isOverdue = $t->status === EaManagementThread::STATUS_ESCALATED
+                    || ($dueAt !== null && $dueAt->lte($nowQatar));
+                $hoursRemaining = $dueAt ? (int) round($nowQatar->diffInMinutes($dueAt, false) / 60) : null;
 
                 return [
-                    'id' => $item->id,
-                    'title' => $item->title,
-                    'priority' => $item->priority ?: 'normal',
-                    'assigned_to' => $assignees,
-                    'is_overdue' => $item->is_overdue,
-                    'hours_remaining' => $item->hours_remaining,
-                    'due_at' => $item->effectiveDueAt()->format('d M Y, h:i A'),
+                    'id' => (int) $t->id,
+                    'title' => (string) $t->title,
+                    'priority' => (string) ($t->priority ?: EaManagementThread::PRIORITY_NORMAL),
+                    'status' => (string) $t->status,
+                    'assigned_to' => $t->staffUser?->name ?: 'Unassigned',
+                    'is_overdue' => $isOverdue,
+                    'hours_remaining' => $hoursRemaining,
+                    'due_at' => $dueAt ? $dueAt->format('d M Y, h:i A') . ' AST' : 'Unscheduled',
                 ];
             })->values()->all();
 
             return [
-                'open_count' => $openItems->count(),
+                'open_count' => $openThreads->count(),
                 'overdue_count' => $overdueCount,
                 'urgent_count' => $urgentCount,
                 'top_pending_items' => $topPending,
@@ -2095,7 +2005,7 @@ IN-CRM COMMAND CENTER CHAT RULES:
 - Keep replies warm, candid, and human (firm on standards, kind to people). NEVER sound stiff, bureaucratic, or quote internal policy/rules (avoid "per protocol", "per policy", or "as an AI").
 - If a metric isn't available in live telemetry/tools yet, speak naturally like a trusted human COO—for example: "I don't have live access to that yet, and I won't promise a manual pull I can't automate—here's what I can see right now..."—and offer to open a tracked EA Management Inbox thread for the right owner.
 - Always ground numbers in the live salon telemetry below—cite exact QAR amounts, Content Calendar Execution to Date % & Overdue counts, branch comparisons (Old Airport / Ahana vs. Al Wakrah / Rhea), and named leads, clients, ops items, or stylists.
-- Single Accountability Hub (`create_ea_management_thread`): The CRM `EA Management` Inbox (`ea_management_threads`) is our single system of record for BOTH daily staff accountability/deliverables AND formal escalations. Whenever Afnan asks you to assign a task, follow-up, or deadline to a staff member (Laden, Ahana, Rhea, Zoya, Areeba, Ayan, or Shaukat), call `create_ea_management_thread` FIRST and quote the exact numeric `thread_id` returned (e.g., `EA Inbox Thread #42`). Only call legacy `create_ops_task` if Afnan explicitly asks to log in the legacy Ops Tracker. NEVER output a blank, guessed, or placeholder ID like `Ops Task ID #` or `Thread #`.
+- Single Accountability Hub (`create_ea_management_thread`): The CRM `EA Management` Inbox (`ea_management_threads`) is our sole system of record for BOTH daily staff accountability/deliverables AND formal escalations. Whenever Afnan asks you to assign a task, follow-up, or deadline to a staff member (Laden, Ahana, Rhea, Zoya, Areeba, Ayan, or Shaukat), call `create_ea_management_thread` FIRST and quote the exact numeric `thread_id` returned (e.g., `EA Inbox Thread #42`). NEVER output a blank, guessed, or placeholder ID like `Thread #`.
 
 {$depthInstruction}
 
@@ -2108,7 +2018,7 @@ PROMPT;
     }
 
     /**
-     * Gemini function declarations for CRM tools (read tools + `create_ops_task`).
+     * Gemini function declarations for CRM tools (read tools + `create_ea_management_thread`).
      */
     public function geminiFunctionDeclarations(): array
     {
@@ -2130,11 +2040,11 @@ PROMPT;
             ],
             [
                 'name' => 'read_ops_actions',
-                'description' => 'Read pending and overdue Ops Tracker action items, priority levels, due timestamps, and assigned staff.',
+                'description' => 'Read open, overdue, and escalated EA Management Inbox accountability threads, due timestamps, and assigned staff.',
             ],
             [
                 'name' => 'create_ea_management_thread',
-                'description' => 'PRIMARY ACCOUNTABILITY TOOL: Open a tracked deliverable/deadline thread directly inside the staff member\'s CRM EA Management Inbox (`ea_management_threads`) with a realistic future Asia/Qatar `due_at`. Use this as the single hub for assigning tasks, follow-ups, and deadlines to Laden, Ahana, Rhea, Zoya, Areeba, Ayan, or Shaukat.',
+                'description' => 'PRIMARY ACCOUNTABILITY TOOL: Open a tracked deliverable/deadline thread directly inside the staff member\'s CRM EA Management Inbox (`ea_management_threads`) with a realistic future Asia/Qatar `due_at`. Use this as the sole hub for assigning tasks, follow-ups, and deadlines to Laden, Ahana, Rhea, Zoya, Areeba, Ayan, or Shaukat.',
                 'parameters' => [
                     'type' => 'OBJECT',
                     'properties' => [
@@ -2146,36 +2056,6 @@ PROMPT;
                         'priority' => ['type' => 'STRING', 'description' => 'normal, high, or critical (default high).'],
                     ],
                     'required' => ['staff_name', 'title', 'deadline'],
-                ],
-            ],
-            [
-                'name' => 'save_executive_memory',
-                'description' => 'Store a durable, high-signal executive fact (owner_directive, team_context, temporary_exception, or strategic_decision) in `ea_executive_memories` so Laleen EA retains it across future calls and chats. Use ONLY when Afnan states a standing directive, onboarding/temporary exception, or strategic decision (max 300 chars; never casual chatter or payroll/PINs).',
-                'parameters' => [
-                    'type' => 'OBJECT',
-                    'properties' => [
-                        'category' => ['type' => 'STRING', 'description' => 'owner_directive, team_context, temporary_exception, or strategic_decision'],
-                        'subject' => ['type' => 'STRING', 'description' => 'Optional staff, branch, or module tag (e.g. Old Airport, Laden, Offers).'],
-                        'content' => ['type' => 'STRING', 'description' => 'Concise durable fact (max 300 chars).'],
-                        'expires_in_days' => ['type' => 'INTEGER', 'description' => 'Optional number of days until temporary exception expires (1-365).'],
-                    ],
-                    'required' => ['category', 'content'],
-                ],
-            ],
-            [
-                'name' => 'create_ops_task',
-                'description' => 'Legacy Ops Tracker tool: Create an item in the legacy Ops Tracker only if Afnan explicitly asks for Ops Tracker instead of the CRM EA Management Inbox. Returns the real numeric task_id and confirmed future AST due time.',
-                'parameters' => [
-                    'type' => 'OBJECT',
-                    'properties' => [
-                        'title' => ['type' => 'STRING', 'description' => 'Clear, actionable task title with the exact metric or deliverable (max 200 chars).'],
-                        'owner' => ['type' => 'STRING', 'description' => 'Assigned team member from the official roster: Afnan, Ahana, Rhea, Laden, Zoya, Areeba, or Ayan.'],
-                        'deadline' => ['type' => 'STRING', 'description' => 'Future deadline in Asia/Qatar time (e.g., "Tomorrow, 10:00 AM AST", "Tomorrow, 12:00 PM AST", "2026-12-29 10:00", or "24h"). NEVER a time in the past.'],
-                        'branch' => ['type' => 'STRING', 'description' => 'Optional branch or scope: Old Airport, Al Wakrah, Marketing & Ads, Laleen Rituals, or CRM & General.'],
-                        'priority' => ['type' => 'STRING', 'description' => 'normal or urgent (default normal).'],
-                        'notes' => ['type' => 'STRING', 'description' => 'Optional brief context or verification criteria.'],
-                    ],
-                    'required' => ['title', 'owner', 'deadline'],
                 ],
             ],
             [
@@ -2299,7 +2179,7 @@ PROMPT;
         $createdTaskIds = [];
         $createdThreadIds = [];
 
-        $allowedProdTools = ['create_ea_management_thread', 'save_executive_memory', 'create_ops_task', 'read_team_roster_and_kpis'];
+        $allowedProdTools = ['create_ea_management_thread', 'read_team_roster_and_kpis'];
         if ($needsDirectoryLookupTool) {
             $allowedProdTools[] = 'lookup_client_or_staff';
         }
@@ -2468,9 +2348,6 @@ PROMPT;
                 $toolsUsed[] = $fnName;
                 $toolOutput = $this->executeTool($fnName, $fnArgs);
 
-                if ($fnName === 'create_ops_task' && ! empty($toolOutput['task_id'])) {
-                    $createdTaskIds[] = (int) $toolOutput['task_id'];
-                }
                 if ($fnName === 'create_ea_management_thread' && ! empty($toolOutput['thread_id'])) {
                     $createdThreadIds[] = (int) $toolOutput['thread_id'];
                 }

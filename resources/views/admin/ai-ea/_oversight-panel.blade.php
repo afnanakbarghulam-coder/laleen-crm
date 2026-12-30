@@ -547,22 +547,14 @@
     <div class="ea-flash is-error mb-3">{{ $errors->first() }}</div>
 @endif
 
-{{-- Sub-Mode Bar: Live Team Inbox | Escalations | Simulator (Test Mode) + Manual Triggers --}}
+{{-- Sub-Mode Bar: Live Team Inbox | Simulator (Test Mode) --}}
 <div class="ov-subbar">
     <div class="ov-mode-pills" role="tablist" aria-label="Team Oversight modes">
         <a href="{{ route('command-center.index', ['tab' => 'oversight', 'view' => 'live']) }}"
-           class="ov-mode-pill {{ $ovView === 'live' ? 'active' : '' }}">
+           class="ov-mode-pill {{ ($ovView === 'live' || $ovView === 'escalations') ? 'active' : '' }}">
             <i class="bx bx-group"></i>
             <span>Live Team Inbox</span>
             <span class="ov-pill-badge ea-num" style="background: rgba(255, 255, 255, 0.08); color: #e5d5ce;">{{ (int) ($ovCounts['all'] ?? 0) }}</span>
-        </a>
-        <a href="{{ route('command-center.index', ['tab' => 'oversight', 'view' => 'escalations']) }}"
-           class="ov-mode-pill is-esc-tab {{ $ovView === 'escalations' ? 'active' : '' }}">
-            <i class="bx bx-error-alt"></i>
-            <span>Escalations</span>
-            @if (($ovCounts['escalations'] ?? 0) > 0)
-                <span class="ov-pill-badge is-ruby ea-num">{{ (int) ($ovCounts['escalations'] ?? 0) }}</span>
-            @endif
         </a>
         <a href="{{ route('command-center.index', ['tab' => 'oversight', 'view' => 'simulator']) }}"
            class="ov-mode-pill is-sim {{ $ovView === 'simulator' ? 'active' : '' }}">
@@ -571,33 +563,10 @@
             <span class="ov-pill-badge is-amber">Test Mode</span>
         </a>
     </div>
-
-    @if ($ovView === 'live' || $ovView === 'escalations')
-        <div class="ov-triggers-row">
-            <form action="{{ route('ai-ea.oversight.run-trigger', ['action' => 'morning-brief']) }}" method="POST" class="m-0">
-                @csrf
-                <button type="submit" class="ea-p2-btn-ghost ea-p2-btn-sm" title="Send today's 09:30 AST Morning Shift Briefs (deduplicated)">
-                    <i class="bx bx-sun"></i> Morning Briefs
-                </button>
-            </form>
-            <form action="{{ route('ai-ea.oversight.run-trigger', ['action' => 'midday-sla']) }}" method="POST" class="m-0">
-                @csrf
-                <button type="submit" class="ea-p2-btn-ghost ea-p2-btn-sm" title="Run 15:00 AST Midday SLA Audit (POS, Leads, Ops)">
-                    <i class="bx bx-radar"></i> Midday SLA
-                </button>
-            </form>
-            <form action="{{ route('ai-ea.oversight.run-trigger', ['action' => 'escalation-sweep']) }}" method="POST" class="m-0">
-                @csrf
-                <button type="submit" class="ea-p2-btn-ghost ea-p2-btn-sm" title="Sweep overdue or >2h unanswered live threads">
-                    <i class="bx bx-bell-ring"></i> Escalation Sweep
-                </button>
-            </form>
-        </div>
-    @endif
 </div>
 
 @if ($ovView === 'live' || $ovView === 'escalations')
-    @if ($ovView === 'escalations')
+    @if ($ovView === 'escalations' || $ovStatus === 'escalations')
         <div class="ov-esc-banner">
             <div>
                 <strong>Escalations &amp; Overdue Hub</strong> &mdash;
@@ -623,11 +592,10 @@
                     @endphp
                     @foreach ($railFilters as $fKey => $fMeta)
                         @php
-                            $pillView = $fKey === 'escalations' ? 'escalations' : 'live';
                             $isActiveFilter = ($fKey === 'escalations' && ($ovView === 'escalations' || $ovStatus === 'escalations'))
                                 || ($fKey !== 'escalations' && $ovView !== 'escalations' && $ovStatus === $fKey);
                         @endphp
-                        <a href="{{ route('command-center.index', array_filter(['tab' => 'oversight', 'view' => $pillView, 'status' => $fKey, 'staff_id' => $ovStaff ?: null])) }}"
+                        <a href="{{ route('command-center.index', array_filter(['tab' => 'oversight', 'view' => 'live', 'status' => $fKey, 'staff_id' => $ovStaff ?: null])) }}"
                            class="ov-fpill {{ $isActiveFilter ? 'active' : '' }} {{ $fMeta['esc'] ? 'is-esc' : '' }}">
                             <span>{{ $fMeta['label'] }}</span>
                             <span class="ea-num" style="opacity: 0.85;">{{ (int) ($ovCounts[$fKey] ?? 0) }}</span>

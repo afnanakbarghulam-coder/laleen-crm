@@ -5,7 +5,7 @@ namespace App\Services\Ea;
 use App\Jobs\FinalizeMeetStreamTranscriptJob;
 use App\Models\AiEaLog;
 use App\Models\AiEaMeeting;
-use App\Models\OpsActionItem;
+use App\Models\EaManagementThread;
 use App\Models\TelegramConfig;
 use App\Services\GeminiEaService;
 use App\Services\OpsAuditService;
@@ -1293,52 +1293,52 @@ class MeetStreamService
     }
 
     /**
-     * Create OpsActionItem records from a meeting's extracted action items (idempotent).
+     * Route a meeting's extracted action items directly into the CRM EA Management Inbox
+     * (`ea_management_threads`, idempotent per item — legacy Ops Tracker retired).
      *
-     * @return array{ok: bool, created_count: int, task_ids: list<int>}
+     * @return array{ok: bool, created_count: int, task_ids: list<int>, thread_ids: list<int>}
      */
     public function createOpsTasksFromMeeting(AiEaMeeting $meeting): array
     {
         $items = is_array($meeting->action_items_json) ? $meeting->action_items_json : [];
-        if (empty($items) || ! Schema::hasTable('ops_action_items')) {
-            return ['ok' => true, 'created_count' => 0, 'task_ids' => []];
+        if (empty($items) || ! Schema::hasTable('ea_management_threads')) {
+            return ['ok' => true, 'created_count' => 0, 'task_ids' => [], 'thread_ids' => []];
         }
 
-        $now = now(OpsAuditService::TIMEZONE);
+        $creator = app(EaManagementThreadCreator::class);
         $createdIds = [];
 
         foreach ($items as $idx => $item) {
-            if (! is_array($item) || ! empty($item['ops_task_id'])) {
+            if (! is_array($item) || ! empty($item['ea_thread_id']) || ! empty($item['ops_task_id'])) {
                 continue;
             }
             $title = trim((string) ($item['title'] ?? ''));
-            if ($title === '') {
+            $owner = trim((string) ($item['owner'] ?? ''));
+            if ($title === '' || $owner === '') {
                 continue;
             }
 
-            $owner = trim((string) ($item['owner'] ?? 'Ops Lead')) ?: 'Ops Lead';
-            $scope = trim((string) ($item['scope'] ?? 'CRM & General')) ?: 'CRM & General';
-            if (! in_array($scope, OpsActionItem::SCOPES, true)) {
-                $scope = 'CRM & General';
+            $priority = strtolower(trim((string) ($item['priority'] ?? 'normal'))) === 'urgent'
+                ? EaManagementThread::PRIORITY_HIGH
+                : EaManagementThread::PRIORITY_NORMAL;
+
+            $res = $creator->create(
+                staffName: $owner,
+                title: $title,
+                directive: "Action item extracted from Google Meet \"{$meeting->title}\" (Meeting #{$meeting->id}): {$title}.",
+                deadlineRaw: trim((string) ($item['deadline'] ?? '48h')) ?: '48h',
+                categoryRaw: EaManagementThread::CATEGORY_OPS_TASK,
+                priorityRaw: $priority,
+                sourceLabel: "Google Meet \"{$meeting->title}\"",
+                modelUsed: 'meetstream:post-meeting-ea-inbox'
+            );
+
+            if (! empty($res['ok']) && ! empty($res['thread_id'])) {
+                $tid = (int) $res['thread_id'];
+                $items[$idx]['ea_thread_id'] = $tid;
+                $items[$idx]['ops_task_id'] = $tid;
+                $createdIds[] = $tid;
             }
-            $priority = strtolower(trim((string) ($item['priority'] ?? 'normal'))) === 'urgent' ? 'urgent' : 'normal';
-
-            $task = OpsActionItem::create([
-                'title' => Str::limit($title, 200, ''),
-                'notes' => "Extracted from Google Meet \"{$meeting->title}\" (Meeting #{$meeting->id}).",
-                'scope' => $scope,
-                'priority' => $priority,
-                'assigned_names' => [$owner],
-                'pending_with_name' => $owner,
-                'sla_hours' => 48,
-                'ball_assigned_at' => $now,
-                'due_at' => $now->copy()->addHours(48),
-                'week_start_date' => $now->copy()->startOfWeek(Carbon::MONDAY)->toDateString(),
-                'is_completed' => false,
-            ]);
-
-            $items[$idx]['ops_task_id'] = $task->id;
-            $createdIds[] = $task->id;
         }
 
         if (! empty($createdIds)) {
@@ -1349,6 +1349,7 @@ class MeetStreamService
             'ok' => true,
             'created_count' => count($createdIds),
             'task_ids' => $createdIds,
+            'thread_ids' => $createdIds,
         ];
     }
 
