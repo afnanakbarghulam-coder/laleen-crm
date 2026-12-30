@@ -54,3 +54,10 @@ Schedule::command('ea:monthly-sales-prep')
     ->monthlyOn(24, '10:00')
     ->timezone('Asia/Qatar')
     ->withoutOverlapping();
+
+// Automated Google Business Profile Reviews Check-In (Mon & Thu at 10:00 AM AST)
+Schedule::command('ea:google-reviews-checkin')
+    ->days([\Illuminate\Console\Scheduling\Schedule::MONDAY, \Illuminate\Console\Scheduling\Schedule::THURSDAY])
+    ->at('10:00')
+    ->timezone('Asia/Qatar')
+    ->withoutOverlapping();

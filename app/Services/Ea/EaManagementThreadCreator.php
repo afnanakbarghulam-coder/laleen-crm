@@ -280,6 +280,7 @@ class EaManagementThreadCreator
         }
 
         return match (true) {
+            str_contains($clean, 'google_reviews') || str_contains($clean, 'google review') => EaManagementThread::CATEGORY_GOOGLE_REVIEWS_CHECKIN,
             str_contains($clean, 'monthly_prep') || str_contains($clean, 'monthly prep') || str_contains($clean, 'prep') => EaManagementThread::CATEGORY_MONTHLY_PREP,
             str_contains($clean, 'pos') || str_contains($clean, 'eod') || str_contains($clean, 'checkout') => EaManagementThread::CATEGORY_POS_AUDIT,
             str_contains($clean, 'lead') || str_contains($clean, 'chat') => EaManagementThread::CATEGORY_LEAD_BACKLOG,

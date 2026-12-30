@@ -903,9 +903,31 @@
                                     </div>
                                     <ul class="list-unstyled mb-0 d-flex flex-column gap-2">
                                         @foreach ($duties as $duty)
+                                            @php
+                                                $dutyText = (string) $duty;
+                                                $dutyTitle = null;
+                                                $dutyBody = $dutyText;
+                                                $dutyNote = null;
+
+                                                if (str_contains($dutyText, ': ')) {
+                                                    [$dutyTitle, $dutyBody] = explode(': ', $dutyText, 2);
+                                                }
+                                                if (preg_match('/^(.*?)(\s*\(Checked by EA[^)]*\))\s*$/u', $dutyBody, $m)) {
+                                                    $dutyBody = trim($m[1]);
+                                                    $dutyNote = trim($m[2]);
+                                                }
+                                            @endphp
                                             <li class="d-flex align-items-start gap-2" style="font-size: 13px; line-height: 1.5; color: #f4ebe6;">
                                                 <span style="color: #DDA29E; font-weight: 700; margin-top: 1px;">&bull;</span>
-                                                <span>{{ $duty }}</span>
+                                                <span>
+                                                    @if ($dutyTitle !== null)
+                                                        <strong style="color: #ffffff; font-weight: 600;">{{ $dutyTitle }}:</strong>
+                                                    @endif
+                                                    {{ $dutyBody }}
+                                                    @if ($dutyNote !== null)
+                                                        <em style="color: #d4a373; font-style: italic;"> {{ $dutyNote }}</em>
+                                                    @endif
+                                                </span>
                                             </li>
                                         @endforeach
                                     </ul>

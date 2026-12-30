@@ -358,6 +358,25 @@ class EaRosterAndKpiTelemetryService
      *   responsibilities: list<string>
      * }>
      */
+    /**
+     * Canonical ongoing Non-KPI operational ownership items for Laden (`sales_coordinator`).
+     * Single source of truth shared across `nonKpiOperationalOwnershipMap()`, `roleKpiStructure()`,
+     * `CrmOperationalBible` prompts, and the `/kpis` Ownership Map view (zero DB recursion).
+     *
+     * @return list<string>
+     */
+    public static function salesCoordinatorNonKpiOwnership(): array
+    {
+        return [
+            'Offer Readiness: Make sure every active offer has its graphic post and Offer Workflow ready in the CRM before ads go live.',
+            'Google Reviews (Old Airport & Al Wakrah): Reply to all reviews within 48 hours. Log any 1–3 star review in Complaints for Ahana or Rhea to handle. (Checked by EA every Mon & Thu at 10:00 AM AST.)',
+            'Backup Chat Coverage: Step in and cover chats whenever Zoya or Areeba are away or during busy spikes.',
+            'Weekend CRM Coverage (Fri–Sat): Keep the CRM active on peak weekend days—make sure leads are assigned, agents have backup, and urgent booking or calendar gaps are fixed the same day.',
+            'Hiring & Recruitment: When we are hiring, post the job, filter CVs, shortlist the best candidates, and schedule interviews with Afnan or Sundus.',
+            'Marketing Coordination (with Ayan): Share real client questions and objections with Ayan to improve ads, and flag immediately if a campaign is bringing low-quality leads.',
+        ];
+    }
+
     public function nonKpiOperationalOwnershipMap(?Carbon $asOfQatar = null): array
     {
         $managers = $this->activeBranchManagers($asOfQatar);
@@ -370,12 +389,7 @@ class EaRosterAndKpiTelemetryService
                 'role_label' => 'Sales & Chat Coordinator',
                 'owners' => ['Laden'],
                 'routing_channel' => 'ea_management_inbox',
-                'responsibilities' => [
-                    'Missing Offer Graphic Posts & Offer CRM Workflows',
-                    'Google Business Profile Reviews (48-hour response SLA)',
-                    'Mandatory backup chat coverage during agent absences or peak overflow',
-                    'Weekend CRM, recruitment, and marketing coordination',
-                ],
+                'responsibilities' => self::salesCoordinatorNonKpiOwnership(),
                 'monthly_prep_cadence' => '24th of every month at 10:00 AM AST (48h hard deadline) — 3-point Sales & CS brief: last month wins, customer feedback & service strategy, and next month\'s sales plan.',
             ],
             'marketing_specialist' => [
@@ -797,13 +811,8 @@ class EaRosterAndKpiTelemetryService
             'sales_coordinator' => [
                 'role' => 'sales_coordinator',
                 'label' => 'Sales & Chat Coordinator / Google Reviews',
-                'responsibilities' => 'Sales & chat coordination across 4 active 25% KPI pillars (Team Booking Pulse 26/day, Agent Chat QA >= 85%, Lead Conversion >= 30%, Company-Wide Complaints SLA <= 48h), plus Missing Offer Graphic Posts & CRM Workflows, Google Business Profile Reviews (48h SLA), mandatory backup chat coverage, and weekend CRM/recruitment/marketing coordination.',
-                'non_kpi_ownership' => [
-                    'Missing Offer Graphic Posts & Offer CRM Workflows',
-                    'Google Business Profile Reviews (48-hour response SLA)',
-                    'Mandatory backup chat coverage during agent absences or peak overflow',
-                    'Weekend CRM, recruitment, and marketing coordination',
-                ],
+                'responsibilities' => 'Sales & chat coordination across 4 active 25% KPI pillars (Team Booking Pulse 26/day, Agent Chat QA >= 85%, Lead Conversion >= 30%, Company-Wide Complaints SLA <= 48h), plus Offer Readiness, Google Reviews (48h SLA, checked Mon & Thu 10:00 AM AST), Backup Chat Coverage, Weekend CRM Coverage (Fri–Sat), Hiring & Recruitment, and Marketing Coordination with Ayan.',
+                'non_kpi_ownership' => self::salesCoordinatorNonKpiOwnership(),
                 'scoring_formula' => 'Equal 4-pillar average (25% each: Team Booking Pulse + Agent Chat QA + Lead Conversion Rate + Company-Wide Complaints Resolution SLA).',
                 'pass_rule' => '4/4 pillars passing.',
                 'metrics' => [

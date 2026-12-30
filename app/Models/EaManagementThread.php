@@ -19,6 +19,7 @@ class EaManagementThread extends Model
     public const CATEGORY_KPI_REVIEW = 'kpi_review';
     public const CATEGORY_BLOCKER = 'blocker';
     public const CATEGORY_MONTHLY_PREP = 'monthly_prep';
+    public const CATEGORY_GOOGLE_REVIEWS_CHECKIN = 'google_reviews_checkin';
 
     public const CATEGORIES = [
         self::CATEGORY_MORNING_BRIEF => 'Morning Shift Brief',
@@ -29,6 +30,7 @@ class EaManagementThread extends Model
         self::CATEGORY_KPI_REVIEW => 'Weekly KPI Review',
         self::CATEGORY_BLOCKER => 'Staff Blocker',
         self::CATEGORY_MONTHLY_PREP => 'Monthly Sales & Marketing Prep',
+        self::CATEGORY_GOOGLE_REVIEWS_CHECKIN => 'Google Reviews Check-In',
     ];
 
     public const STATUS_ACTION_REQUIRED = 'action_required';

@@ -141,27 +141,36 @@ class EaOwnershipMonthlyPrepMemoryAndInboxRedesignTest extends TestCase
         $this->assertArrayHasKey('marketing_specialist', $map);
         $this->assertArrayHasKey('salon_manager', $map);
 
-        $this->assertContains('Missing Offer Graphic Posts & Offer CRM Workflows', $map['sales_coordinator']['responsibilities']);
-        $this->assertContains('Google Business Profile Reviews (48-hour response SLA)', $map['sales_coordinator']['responsibilities']);
-        $this->assertContains('Mandatory backup chat coverage during agent absences or peak overflow', $map['sales_coordinator']['responsibilities']);
-        $this->assertContains('Weekend CRM, recruitment, and marketing coordination', $map['sales_coordinator']['responsibilities']);
+        $expectedLadenItems = [
+            'Offer Readiness: Make sure every active offer has its graphic post and Offer Workflow ready in the CRM before ads go live.',
+            'Google Reviews (Old Airport & Al Wakrah): Reply to all reviews within 48 hours. Log any 1–3 star review in Complaints for Ahana or Rhea to handle. (Checked by EA every Mon & Thu at 10:00 AM AST.)',
+            'Backup Chat Coverage: Step in and cover chats whenever Zoya or Areeba are away or during busy spikes.',
+            'Weekend CRM Coverage (Fri–Sat): Keep the CRM active on peak weekend days—make sure leads are assigned, agents have backup, and urgent booking or calendar gaps are fixed the same day.',
+            'Hiring & Recruitment: When we are hiring, post the job, filter CVs, shortlist the best candidates, and schedule interviews with Afnan or Sundus.',
+            'Marketing Coordination (with Ayan): Share real client questions and objections with Ayan to improve ads, and flag immediately if a campaign is bringing low-quality leads.',
+        ];
+        $this->assertSame($expectedLadenItems, $map['sales_coordinator']['responsibilities']);
 
         $this->assertContains('Offer ad readiness, pre-launch creative/tracking verification, and monthly ad research', $map['marketing_specialist']['responsibilities']);
 
         $this->assertContains('Front-desk POS checkout discipline (0 unpaid gaps before same-night Blind EOD Close)', $map['salon_manager']['responsibilities']);
         $this->assertContains('Branch floor chain-of-command and facility/equipment readiness', $map['salon_manager']['responsibilities']);
 
-        // Exposed in Staff KPI telemetry + role structures
+        // Exposed in Staff KPI telemetry + role structures (exact 1-to-1 single source of truth)
         $kpiResp = $rosterSvc->buildStaffKpiResponse();
         $this->assertArrayHasKey('non_kpi_operational_ownership', $kpiResp);
-        $this->assertNotEmpty($rosterSvc->roleKpiStructure('sales_coordinator')['non_kpi_ownership'] ?? []);
+        $this->assertSame($expectedLadenItems, $rosterSvc->roleKpiStructure('sales_coordinator')['non_kpi_ownership'] ?? []);
         $this->assertNotEmpty($rosterSvc->roleKpiStructure('marketing_specialist')['non_kpi_ownership'] ?? []);
         $this->assertNotEmpty($rosterSvc->roleKpiStructure('salon_manager')['non_kpi_ownership'] ?? []);
 
         // Injected across ALL 4 prompt channels (Executive, Voice, MeetStream, Routine)
         foreach ([$bible->forExecutivePrompt(), $bible->forVoicePrompt(), $bible->meetStreamSystemPrompt()] as $prompt) {
-            $this->assertStringContainsString('Missing Offer Graphic Posts & Offer CRM Workflows', $prompt);
-            $this->assertStringContainsString('backup chat coverage', $prompt);
+            $this->assertStringContainsString('Offer Readiness', $prompt);
+            $this->assertStringContainsString('Backup Chat Coverage', $prompt);
+            $this->assertStringContainsString('Weekend CRM Coverage (Fri–Sat)', $prompt);
+            $this->assertStringContainsString('Hiring & Recruitment', $prompt);
+            $this->assertStringContainsString('Marketing Coordination', $prompt);
+            $this->assertStringContainsString('Mon & Thu', $prompt);
             $this->assertStringContainsString('pre-launch creative/tracking verification, and monthly ad research', $prompt);
             $this->assertStringContainsString('Front-desk POS checkout discipline', $prompt);
             $this->assertStringContainsString('facility/equipment readiness', $prompt);
@@ -170,8 +179,97 @@ class EaOwnershipMonthlyPrepMemoryAndInboxRedesignTest extends TestCase
 
         $routine = $bible->forRoutineClassificationPrompt();
         $this->assertStringContainsString('Non-KPI Ownership:', $routine);
-        $this->assertStringContainsString('Offer Graphics/Workflows', $routine);
+        $this->assertStringContainsString('Offer Readiness', $routine);
+        $this->assertStringContainsString('Mon & Thu 10:00 AM AST', $routine);
         $this->assertLessThan(1200, mb_strlen($routine));
+    }
+
+    // =========================================================================
+    // 1B. AUTOMATED GOOGLE REVIEWS CHECK-IN (MON & THU 10:00 AST, 24H DEADLINE)
+    // =========================================================================
+
+    public function test_google_reviews_checkin_command_is_idempotent_sets_24h_deadline_renders_in_profile_inbox_and_escalates(): void
+    {
+        // Confirm console schedule registration for Mon & Thu at 10:00 AM AST
+        $consoleSrc = file_get_contents(base_path('routes/console.php')) ?: '';
+        $this->assertStringContainsString("Schedule::command('ea:google-reviews-checkin')", $consoleSrc);
+        $this->assertStringContainsString('MONDAY', $consoleSrc);
+        $this->assertStringContainsString('THURSDAY', $consoleSrc);
+        $this->assertStringContainsString("->at('10:00')", $consoleSrc);
+
+        $monMorning = Carbon::create(2026, 12, 28, 10, 0, 0, 'Asia/Qatar');
+        Carbon::setTestNow($monMorning);
+
+        // 1. Run `ea:google-reviews-checkin` -> creates 1 thread for Laden with 24h deadline
+        $exitCode = Artisan::call('ea:google-reviews-checkin');
+        $this->assertSame(0, $exitCode);
+
+        $threads = EaManagementThread::query()
+            ->production()
+            ->where('category', EaManagementThread::CATEGORY_GOOGLE_REVIEWS_CHECKIN)
+            ->get();
+
+        $this->assertCount(1, $threads);
+        $thread = $threads->first();
+        $this->assertSame($this->laden->id, (int) $thread->staff_user_id);
+        $this->assertSame('google_reviews_checkin:2026-12-28', $thread->idempotency_key);
+        $this->assertSame(EaManagementThread::STATUS_ACTION_REQUIRED, $thread->status);
+        $this->assertSame(EaManagementThread::PRIORITY_HIGH, $thread->priority);
+        $this->assertSame(
+            '2026-12-29 10:00:00',
+            $thread->due_at->copy()->timezone(OpsAuditService::TIMEZONE)->format('Y-m-d H:i:s'),
+            'Hard deadline must be exactly 24 hours ahead (Tue 10:00 AM AST).'
+        );
+
+        $openingMsg = $thread->messages()->firstOrFail();
+        $this->assertStringContainsString('100% of new Old Airport & Al Wakrah Google reviews from the last 48 hours', $openingMsg->body);
+        $this->assertStringContainsString('exact count of Google reviews', $openingMsg->body);
+        $this->assertStringContainsString('1–3 star reviews were logged in the Complaints module for Ahana or Rhea', $openingMsg->body);
+
+        // 2. Re-running on same date is strictly idempotent (zero duplicates)
+        Artisan::call('ea:google-reviews-checkin');
+        $this->assertSame(
+            1,
+            EaManagementThread::query()
+                ->production()
+                ->where('category', EaManagementThread::CATEGORY_GOOGLE_REVIEWS_CHECKIN)
+                ->where('idempotency_key', 'google_reviews_checkin:2026-12-28')
+                ->count()
+        );
+
+        // 3. Visible inside Laden's Staff Profile EA Inbox tab
+        $this->actingAs($this->laden)
+            ->get('/my-profile?tab=ea_inbox')
+            ->assertOk()
+            ->assertSee('Google Reviews Check-In')
+            ->assertSee('Old Airport &amp; Al Wakrah', false);
+
+        // 4. Missed 24-hour deadline automatically triggers standard escalation sweep + Owner DM alert
+        Http::fake([
+            'api.telegram.org/*' => Http::response(['ok' => true, 'result' => ['message_id' => 919]], 200),
+        ]);
+
+        $afterDeadline = Carbon::create(2026, 12, 29, 10, 15, 0, 'Asia/Qatar');
+        Carbon::setTestNow($afterDeadline);
+
+        $sweep = app(EaManagementTriggerService::class)->runEscalationSweep($afterDeadline);
+        $this->assertContains($thread->id, $sweep['escalated_thread_ids']);
+        $this->assertSame(EaManagementThread::STATUS_ESCALATED, $thread->fresh()->status);
+
+        Http::assertSent(fn (HttpClientRequest $req) => str_contains($req->url(), '/sendMessage')
+            && (int) ($req->data()['chat_id'] ?? 0) === 9171548773);
+
+        // 5. Running on Thursday (`--date=2026-12-31`) creates a fresh idempotent thread for that date
+        $thuMorning = Carbon::create(2026, 12, 31, 10, 0, 0, 'Asia/Qatar');
+        Carbon::setTestNow($thuMorning);
+        Artisan::call('ea:google-reviews-checkin');
+
+        $this->assertDatabaseHas('ea_management_threads', [
+            'staff_user_id' => $this->laden->id,
+            'category' => EaManagementThread::CATEGORY_GOOGLE_REVIEWS_CHECKIN,
+            'idempotency_key' => 'google_reviews_checkin:2026-12-31',
+            'is_test' => false,
+        ]);
     }
 
     // =========================================================================

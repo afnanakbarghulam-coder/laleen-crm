@@ -642,6 +642,9 @@ class EaManagementChatService
         } elseif ($thread->category === EaManagementThread::CATEGORY_MONTHLY_PREP && ! $isQuestionOnly && mb_strlen($cleanReply) >= 40) {
             $guardrailMode = 'monthly_prep_submitted';
             $nextStatus = EaManagementThread::STATUS_RESOLVED;
+        } elseif ($thread->category === EaManagementThread::CATEGORY_GOOGLE_REVIEWS_CHECKIN && ! $isQuestionOnly && mb_strlen($cleanReply) >= 20) {
+            $guardrailMode = 'google_reviews_confirmed';
+            $nextStatus = EaManagementThread::STATUS_RESOLVED;
         } elseif (in_array($thread->category, [EaManagementThread::CATEGORY_MORNING_BRIEF, EaManagementThread::CATEGORY_KPI_REVIEW], true) && $isQuestionOnly) {
             $guardrailMode = 'question_needs_plan';
             $nextStatus = EaManagementThread::STATUS_ACTION_REQUIRED;
