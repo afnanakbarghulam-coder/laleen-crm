@@ -820,7 +820,27 @@ class StaffController extends Controller
         // 4. Paid Ads & Growth (Ayan)
         $ayanUser = $crmUsers->first(fn (array $u) => in_array('marketing_specialist', (array) $u['roles'], true) || stripos((string) $u['name'], 'ayan') !== false);
 
-        // 5. Legal & Compliance (Shaukat)
+        // 5. Social Media (Active Social Media Agents — e.g. Minal Abid Hussain)
+        $socialMediaUsers = $crmUsers
+            ->filter(function (array $u): bool {
+                $roles = (array) ($u['roles'] ?? []);
+                if (in_array('admin', $roles, true)) {
+                    return false;
+                }
+
+                return in_array('social_media_agent', $roles, true)
+                    || in_array('social_media_editor', $roles, true)
+                    || in_array('social_media_specialist', $roles, true);
+            })
+            ->values();
+        $socialMediaLead = $socialMediaUsers->first();
+        $socialMediaReports = $socialMediaUsers
+            ->slice(1)
+            ->map(fn (array $u) => $makeUserNode($u, in_array('social_media_agent', (array) $u['roles'], true) ? 'Social Media Agent' : 'Social Media'))
+            ->values()
+            ->all();
+
+        // 6. Legal & Compliance (Shaukat)
         $shaukatUser = $crmUsers->first(fn (array $u) => in_array('legal_team', (array) $u['roles'], true) || stripos((string) $u['name'], 'shaukat') !== false);
 
         $departments = [
@@ -855,6 +875,17 @@ class StaffController extends Controller
                 'lead' => $ayanUser ? $makeUserNode($ayanUser, 'Marketing Specialist') : null,
                 'reports_label' => null,
                 'reports' => [],
+            ],
+            [
+                'key' => 'social_media',
+                'title' => 'Social Media',
+                'headcount' => $socialMediaUsers->count(),
+                'lead' => $socialMediaLead ? $makeUserNode(
+                    $socialMediaLead,
+                    in_array('social_media_agent', (array) $socialMediaLead['roles'], true) ? 'Social Media Agent' : 'Social Media'
+                ) : null,
+                'reports_label' => ! empty($socialMediaReports) ? 'Social Media Agents' : null,
+                'reports' => $socialMediaReports,
             ],
             [
                 'key' => 'legal',

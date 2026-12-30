@@ -29,6 +29,7 @@ class EaInboxOrgChartOwnershipMapAndOpsRemovalTest extends TestCase
     private User $zoya;
     private User $areeba;
     private User $ayan;
+    private User $minal;
     private User $shaukat;
     private Staff $ahanaStaff;
     private Staff $oaStylist;
@@ -92,6 +93,14 @@ class EaInboxOrgChartOwnershipMapAndOpsRemovalTest extends TestCase
             'role' => 'marketing_specialist',
             'is_active' => true,
             'permissions' => User::defaultPermissionsForRole('marketing_specialist'),
+        ]);
+
+        $this->minal = User::factory()->create([
+            'name' => 'Minal Abid Hussain',
+            'email' => 'minal@laleen.qa',
+            'role' => 'social_media_agent',
+            'is_active' => true,
+            'permissions' => User::defaultPermissionsForRole('social_media_agent'),
         ]);
 
         $this->shaukat = User::factory()->create([
@@ -356,6 +365,16 @@ class EaInboxOrgChartOwnershipMapAndOpsRemovalTest extends TestCase
             'is_active' => true,
         ]);
 
+        // Seed an unread EA Inbox thread for Minal so her live EA Inbox unread badge renders on the Org Chart
+        EaManagementThread::create([
+            'staff_user_id' => $this->minal->id,
+            'category' => EaManagementThread::CATEGORY_KPI_REVIEW,
+            'title' => 'Confirm weekly influencer outreach pipeline',
+            'status' => EaManagementThread::STATUS_ACTION_REQUIRED,
+            'priority' => EaManagementThread::PRIORITY_HIGH,
+            'is_test' => false,
+        ]);
+
         $resp = $this->actingAs($this->admin)
             ->get(route('staffs.index', ['tab' => 'org_chart']))
             ->assertOk();
@@ -375,6 +394,9 @@ class EaInboxOrgChartOwnershipMapAndOpsRemovalTest extends TestCase
             ->assertSee('Zoya Agent')
             ->assertSee('Areeba Agent')
             ->assertSee('Ayan Ads')
+            ->assertSee('Social Media')
+            ->assertSee('Minal Abid Hussain')
+            ->assertSee('Social Media Agent')
             ->assertSee('Shaukat Legal')
             ->assertDontSee('Retired Ex-Manager');
 
@@ -395,6 +417,13 @@ class EaInboxOrgChartOwnershipMapAndOpsRemovalTest extends TestCase
         $this->assertSame('Sundus', $orgChartData['leadership'][1]['name'] ?? null);
         $this->assertSame('S', $orgChartData['leadership'][1]['initials'] ?? null);
         $this->assertSame('Co-Owner', $orgChartData['leadership'][1]['role_label'] ?? null);
+        $this->assertCount(6, $orgChartData['departments'] ?? []);
+        $smDept = collect($orgChartData['departments'])->firstWhere('key', 'social_media');
+        $this->assertNotNull($smDept);
+        $this->assertSame('Minal Abid Hussain', $smDept['lead']['name'] ?? null);
+        $this->assertSame('Social Media Agent', $smDept['lead']['role_label'] ?? null);
+        $this->assertSame(1, (int) ($smDept['lead']['ea_unread'] ?? 0));
+        $this->assertSame(route('portal.admin-preview-user', ['user' => $this->minal->id]), $smDept['lead']['profile_url'] ?? null);
         $orgChartJson = json_encode($orgChartData, JSON_UNESCAPED_UNICODE);
         $this->assertStringNotContainsString('Retired Ex-Manager', $orgChartJson);
         $this->assertStringNotContainsString('Arbab Legacy', $orgChartJson);
@@ -411,9 +440,10 @@ class EaInboxOrgChartOwnershipMapAndOpsRemovalTest extends TestCase
         $this->assertStringContainsString('Ayan Ads', $orgChartJson);
         $this->assertStringContainsString('Shaukat Legal', $orgChartJson);
 
-        // Clickable staff profile links present for both floor and remote staff
+        // Clickable staff profile links present for floor and remote staff (including Minal)
         $resp->assertSee(route('portal.admin-preview', ['staff' => $this->ahanaStaff->id]), false);
         $resp->assertSee(route('portal.admin-preview-user', ['user' => $this->laden->id]), false);
+        $resp->assertSee(route('portal.admin-preview-user', ['user' => $this->minal->id]), false);
     }
 
     // =========================================================================

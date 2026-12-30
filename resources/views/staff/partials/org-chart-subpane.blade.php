@@ -171,11 +171,11 @@
         white-space: nowrap;
     }
 
-    /* 5-Department Grid */
+    /* 6-Department Responsive Grid */
     .oc-dept-grid {
         display: grid;
-        grid-template-columns: repeat(5, minmax(0, 1fr));
-        gap: 14px;
+        grid-template-columns: repeat(6, minmax(0, 1fr));
+        gap: 12px;
         align-items: start;
     }
     .oc-dept-col {
@@ -228,10 +228,13 @@
         background: rgba(255, 255, 255, 0.02);
     }
 
-    @media (max-width: 1200px) {
+    @media (max-width: 1440px) {
         .oc-dept-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
     }
-    @media (max-width: 768px) {
+    @media (max-width: 900px) {
+        .oc-dept-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    @media (max-width: 640px) {
         .oc-dept-grid { grid-template-columns: 1fr; }
         .oc-branch-bar { display: none; }
         .oc-node { width: 100%; }
@@ -297,10 +300,10 @@
 
     <div class="oc-branch-bar" aria-hidden="true"></div>
 
-    {{-- Tier 3 (Bottom): 5 Functional & Branch Pillars --}}
+    {{-- Tier 3 (Bottom): 6 Functional & Branch Pillars --}}
     <div class="oc-dept-grid" data-org-tier="departments">
         @foreach ($departments as $dept)
-            <div class="oc-dept-col">
+            <div class="oc-dept-col" data-org-dept="{{ $dept['key'] ?? '' }}">
                 <div class="oc-dept-title">
                     <span>{{ $dept['title'] }}</span>
                     @if (!empty($dept['headcount']))
@@ -312,22 +315,22 @@
                 @if (!empty($dept['lead']))
                     @php $lead = $dept['lead']; @endphp
                     @if (!empty($lead['profile_url']))
-                        <a href="{{ $lead['profile_url'] }}" class="oc-node" style="min-width: 0; width: 100%;">
+                        <a href="{{ $lead['profile_url'] }}" class="oc-node" style="min-width: 0; width: 100%;" title="{{ $lead['name'] }}">
                             <div class="oc-avatar">{{ $lead['initials'] }}</div>
                             <div class="min-w-0">
-                                <div class="oc-name">{{ $lead['name'] }}</div>
-                                <div class="oc-role">{{ $lead['role_label'] }}</div>
+                                <div class="oc-name text-truncate">{{ $lead['name'] }}</div>
+                                <div class="oc-role text-truncate">{{ $lead['role_label'] }}</div>
                             </div>
                             @if (($lead['ea_unread'] ?? 0) > 0)
                                 <span class="oc-ea-dot" title="Active EA Inbox items">{{ $lead['ea_unread'] }}</span>
                             @endif
                         </a>
                     @else
-                        <div class="oc-node" style="min-width: 0; width: 100%;">
+                        <div class="oc-node" style="min-width: 0; width: 100%;" title="{{ $lead['name'] }}">
                             <div class="oc-avatar">{{ $lead['initials'] }}</div>
                             <div class="min-w-0">
-                                <div class="oc-name">{{ $lead['name'] }}</div>
-                                <div class="oc-role">{{ $lead['role_label'] }}</div>
+                                <div class="oc-name text-truncate">{{ $lead['name'] }}</div>
+                                <div class="oc-role text-truncate">{{ $lead['role_label'] }}</div>
                             </div>
                         </div>
                     @endif
