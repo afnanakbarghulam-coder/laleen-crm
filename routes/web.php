@@ -658,19 +658,11 @@ Route::middleware(['auth', 'active', 'portal-isolated'])->group(function () {
         Route::get('/graphic-posts', [SocialMediaKpiController::class, 'contentExecution'])->name('marketing.content.graphic-posts');
         Route::get('/asset-management', [SocialMediaKpiController::class, 'assetManagement']);
         Route::get('/dm-management', [SocialMediaKpiController::class, 'dmManagement']);
-        Route::get('/influencers', [SocialMediaKpiController::class, 'influencers']);
-        Route::get('/influencers/create', [SocialMediaKpiController::class, 'createInfluencer']);
-        Route::get('/influencers/{collab}', [SocialMediaKpiController::class, 'showInfluencer'])->whereNumber('collab');
-        Route::get('/influencers/{collab}/edit', [SocialMediaKpiController::class, 'editInfluencer'])->whereNumber('collab');
         Route::get('/inbound-queries', [SocialMediaKpiController::class, 'inboundQueries']);
         Route::get('/content-calendar', [ContentCalendarController::class, 'index']);
     });
     Route::prefix('marketing/social-media-management')->group(function () {
         Route::get('/', [SocialMediaKpiController::class, 'socialMediaManagement'])->name('marketing.social-media-management.index');
-        Route::get('/influencers', [SocialMediaKpiController::class, 'influencers']);
-        Route::get('/influencers/create', [SocialMediaKpiController::class, 'createInfluencer']);
-        Route::get('/influencers/{collab}', [SocialMediaKpiController::class, 'showInfluencer'])->whereNumber('collab');
-        Route::get('/influencers/{collab}/edit', [SocialMediaKpiController::class, 'editInfluencer'])->whereNumber('collab');
         Route::get('/dm-management', [SocialMediaKpiController::class, 'dmManagement']);
         Route::get('/inbound-queries', [SocialMediaKpiController::class, 'inboundQueries']);
     });
@@ -680,7 +672,6 @@ Route::middleware(['auth', 'active', 'portal-isolated'])->group(function () {
         Route::get('/content-execution', [SocialMediaKpiController::class, 'contentExecution']);
         Route::get('/graphic-posts', [SocialMediaKpiController::class, 'contentExecution']);
         Route::get('/dm-management', [SocialMediaKpiController::class, 'dmManagement']);
-        Route::get('/influencers', [SocialMediaKpiController::class, 'influencers']);
         Route::get('/inbound-queries', [SocialMediaKpiController::class, 'inboundQueries']);
         Route::get('/content-calendar', [ContentCalendarController::class, 'index']);
     });
@@ -703,10 +694,6 @@ Route::middleware(['auth', 'active', 'portal-isolated'])->group(function () {
             Route::get('/content-execution', [SocialMediaKpiController::class, 'contentExecution'])->name('content-execution');
             Route::get('/graphic-posts', [SocialMediaKpiController::class, 'contentExecution'])->name('graphic-posts');
             Route::get('/dm-management', [SocialMediaKpiController::class, 'dmManagement'])->name('dm-management');
-            Route::get('/influencers', [SocialMediaKpiController::class, 'influencers'])->name('influencers');
-            Route::get('/influencers/create', [SocialMediaKpiController::class, 'createInfluencer'])->name('influencers.create');
-            Route::get('/influencers/{collab}', [SocialMediaKpiController::class, 'showInfluencer'])->whereNumber('collab')->name('influencers.show');
-            Route::get('/influencers/{collab}/edit', [SocialMediaKpiController::class, 'editInfluencer'])->whereNumber('collab')->name('influencers.edit');
             Route::get('/inbound-queries', [SocialMediaKpiController::class, 'inboundQueries'])->name('inbound-queries');
             Route::get('/content-calendar', [ContentCalendarController::class, 'index'])->name('content-calendar');
 
@@ -727,11 +714,6 @@ Route::middleware(['auth', 'active', 'portal-isolated'])->group(function () {
                 ->name('graphic-posts.file');
             Route::post('/dm-checks', [SocialMediaKpiController::class, 'storeDmSpotCheck'])->name('dm-checks.store');
             Route::delete('/dm-checks/{check}', [SocialMediaKpiController::class, 'destroyDmSpotCheck'])->name('dm-checks.destroy');
-            Route::post('/influencers', [SocialMediaKpiController::class, 'storeInfluencer'])->name('influencers.store');
-            Route::match(['put', 'patch'], '/influencers/{collab}', [SocialMediaKpiController::class, 'updateInfluencer'])->whereNumber('collab')->name('influencers.update');
-            Route::patch('/influencers/{collab}/approve', [SocialMediaKpiController::class, 'toggleInfluencerApproval'])->whereNumber('collab')->name('influencers.approve');
-            Route::post('/influencers/{collab}/decision', [SocialMediaKpiController::class, 'decideInfluencerApproval'])->whereNumber('collab')->name('influencers.decision');
-            Route::delete('/influencers/{collab}', [SocialMediaKpiController::class, 'destroyInfluencer'])->whereNumber('collab')->name('influencers.destroy');
             Route::post('/inbound-queries', [SocialMediaKpiController::class, 'storeInboundQuery'])->name('inbound-queries.store');
             Route::delete('/inbound-queries/{query}', [SocialMediaKpiController::class, 'destroyInboundQuery'])->name('inbound-queries.destroy');
         });

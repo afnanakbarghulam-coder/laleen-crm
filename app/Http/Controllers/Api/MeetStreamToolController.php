@@ -588,19 +588,9 @@ class MeetStreamToolController extends Controller
             $recordCount += $bookings + $openLeads + $bookedLeads;
         }
 
-        // Sales & Chat Coordinator / Google Reviews (4 active 25% KPI pillars: Bookings, Chat QA, Lead Conversion, Company-Wide Complaints SLA)
+        // Sales & Chat Coordinator / Google Reviews (3 active 33.3% KPI pillars: Bookings, Chat QA, Lead Conversion)
         if ($isCoordinator) {
             $metrics['role'] = $metrics['role'] ?? 'Sales Coordinator';
-            $complaintsInPeriod = 0;
-            $resolvedComplaints = 0;
-            if (Schema::hasTable('staff_complaints')) {
-                $complaints = StaffComplaint::query()
-                    ->whereBetween('created_at', [$windowStart, $windowEnd])
-                    ->get(['resolved_at']);
-                $complaintsInPeriod = $complaints->count();
-                $resolvedComplaints = $complaints->filter(fn ($c) => $c->resolved_at !== null)->count();
-            }
-
             $chatEvalsCount = 0;
             $chatEvalsAvgPct = 0.0;
             if (Schema::hasTable('kpi_chat_evaluations')) {
@@ -614,11 +604,9 @@ class MeetStreamToolController extends Controller
                     : 0.0;
             }
 
-            $metrics['complaints_logged_in_period'] = $complaintsInPeriod;
-            $metrics['complaints_resolved_in_period'] = $resolvedComplaints;
             $metrics['chat_evaluations_count'] = $chatEvalsCount;
             $metrics['chat_evaluations_avg_pct'] = $chatEvalsAvgPct;
-            $recordCount += $complaintsInPeriod + $chatEvalsCount;
+            $recordCount += $chatEvalsCount;
         }
 
         // Paid Ads / Marketing Specialist

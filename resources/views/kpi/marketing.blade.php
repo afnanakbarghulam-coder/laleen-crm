@@ -44,7 +44,7 @@
             <a href="{{ route('marketing.social-media-management.index') }}" class="kpi-hub-card mkt-pillar-card">
                 <div class="kpi-hub-icon"><i class="bx bx-chat"></i></div>
                 <h6 class="mb-2">Social Media Management</h6>
-                <p class="text-muted small mb-0">Influencer collaborations, DM &amp; comment checks, and qualified inbound queries.</p>
+                <p class="text-muted small mb-0">DM &amp; comment checks and qualified inbound queries.</p>
             </a>
         @endif
 

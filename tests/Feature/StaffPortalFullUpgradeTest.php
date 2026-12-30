@@ -229,7 +229,7 @@ class StaffPortalFullUpgradeTest extends TestCase
         $salesPerf->assertSee('Daily Booking Quota');
         $salesPerf->assertSee('Agent Chat Quality');
         $salesPerf->assertSee('Lead Conversion Rate');
-        $salesPerf->assertSee('Complaint Resolution SLA');
+        $salesPerf->assertDontSee('Complaint Resolution SLA');
         $salesPerf->assertSee('luxe-kpi-card');
         $salesPerf->assertDontSee('Back to All Staff Scorecards');
 
@@ -900,17 +900,17 @@ class StaffPortalFullUpgradeTest extends TestCase
         }
 
         // 3. Strict Isolation & Permission-Safe Links:
-        // When a user lacks `staff` module access, Complaint Resolution SLA card must NOT link to /staffs (no 403 links!)
+        // Laden's performance view has 3 KPI cards (Complaints moved to Branch Managers) & respects permission-safe links
         $restrictedPerms = $ladenUser->permissions;
         $restrictedPerms['staff'] = 'none';
         $ladenUser->update(['permissions' => $restrictedPerms]);
 
         $ladenSelf = $this->actingAs($ladenUser->fresh())->get('/my-profile?tab=performance')->assertOk();
         $ladenSelfVm = $ladenSelf->viewData('performanceScorecard');
+        $this->assertCount(3, $ladenSelfVm['cards']);
         $complaintCard = collect($ladenSelfVm['cards'])->firstWhere('label', 'Complaint Resolution SLA');
         $leadCard = collect($ladenSelfVm['cards'])->firstWhere('label', 'Lead Conversion Rate');
-        $this->assertNotNull($complaintCard);
-        $this->assertNull($complaintCard['tag_url'], 'Restricted user without staff access must not receive clickable /staffs link');
+        $this->assertNull($complaintCard, 'Laden scorecard must not include Complaint Resolution SLA');
         $this->assertNotNull($leadCard['tag_url'], 'User with leads access should keep clickable /leads link');
         $leadDeltaText = implode('', array_column($leadCard['delta_segments'], 'text'));
         $this->assertSame('Target: ≥ 30.0% (1/2) • 1 Overdue', $leadDeltaText);

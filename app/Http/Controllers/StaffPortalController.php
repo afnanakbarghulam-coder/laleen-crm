@@ -639,7 +639,7 @@ class StaffPortalController extends Controller
                 'ops_lead' => 'Remote Operations & SLA Oversight',
                 'marketing_specialist' => 'Performance Ads & Growth Marketing',
                 'social_media_editor' => 'Social Content Calendar, Graphics & Assets',
-                'social_media_agent' => 'Influencers, DM SLA & Organic Social Leads',
+                'social_media_agent' => 'DM SLA & Organic Social Leads',
                 'social_media_specialist' => 'Social Content & Community',
                 'legal_team' => 'Legal Compliance & Documentation Vault',
                 default => 'Laleen Remote Operations Team',

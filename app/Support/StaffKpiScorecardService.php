@@ -992,11 +992,13 @@ class StaffKpiScorecardService
     }
 
     /**
-     * Build Sales & Chat Coordinator (Laden) 4 equal-weighted (25% each) executive KPIs:
+     * Build Sales & Chat Coordinator (Laden) 3 equal-weighted (33.3% each) executive KPIs:
      *   1. Team Booking Pulse: 26/day MTD across all chat agents.
      *   2. Agent Chat QA: >= 85.0% average (`kpi_chat_evaluations`).
      *   3. Lead Conversion Rate: >= 30.0% booked (`leads`).
-     *   4. Company-Wide Complaints Resolution SLA: <= 48h across all branches (`staff_complaints`, with carry-over).
+     *
+     * Customer Complaints SLA belongs strictly to Branch Managers (Ahana & Rhea); Laden's
+     * non-KPI ownership covers logging `What Happened` accurately on every customer complaint.
      */
     private function buildLadenSection(
         Carbon $periodStart,
@@ -1071,45 +1073,21 @@ class StaffKpiScorecardService
             ? Lead::query()->overdue()->count()
             : 0;
 
-        // KPI 4: Complaint Resolution SLA (<= 48 Hours) — includes unresolved complaints carried over from prior months
-        $complaintStats = $this->computeComplaintSlaMetrics(
-            periodStart: $periodStart,
-            periodEnd: $periodEnd,
-            isCurrentMonth: $isCurrentMonth,
-            branch: null,
-            requireZeroOpenToPass: false
-        );
-
-        $totalComplaintsCount = $complaintStats['total_complaints_count'];
-        $carriedOverComplaintsCount = $complaintStats['carried_over_complaints_count'];
-        $carriedOverOpenCount = $complaintStats['carried_over_open_complaints_count'];
-        $resolvedWithin48hCount = $complaintStats['resolved_within_48h_count'];
-        $breachingResolvedCount = $complaintStats['breaching_resolved_count'];
-        $openWithin48hCount = $complaintStats['open_within_48h_count'];
-        $openComplaintsCount = $complaintStats['open_complaints_count'];
-        $breachingOpenCount = $complaintStats['breaching_open_count'];
-        $oldestOpenAgeHours = $complaintStats['oldest_open_age_hours'];
-        $compliantComplaintsCount = $complaintStats['compliant_complaints_count'];
-        $complaintSlaPct = $complaintStats['complaint_sla_pct'];
-        $ladenComplaintPassing = $complaintStats['complaint_passing'];
-
         $ladenPassingCount = ($ladenBookingPassing ? 1 : 0)
             + ($ladenChatPassing ? 1 : 0)
-            + ($ladenLeadConvPassing ? 1 : 0)
-            + ($ladenComplaintPassing ? 1 : 0);
-        $ladenTotalKpis = 4;
+            + ($ladenLeadConvPassing ? 1 : 0);
+        $ladenTotalKpis = 3;
         $ladenFailingCount = $ladenTotalKpis - $ladenPassingCount;
 
         $ladenOverallScorePct = round((
             $mtdBookingQuotaPct +
             $chatEvalAchievementPct +
-            $leadConvAchievementPct +
-            $complaintSlaPct
-        ) / 4, 1);
+            $leadConvAchievementPct
+        ) / 3, 1);
 
         return [
             'owner' => 'Laden',
-            'role' => 'Customer Service, Bookings, Chat Quality & Complaints SLA',
+            'role' => 'Customer Service, Bookings & Chat Quality',
             'daily_booking_target' => $dailyTarget,
             'today_bookings_count' => $todayBookingsCount,
             'today_booking_quota_pct' => $todayBookingQuotaPct,
@@ -1135,21 +1113,6 @@ class StaffKpiScorecardService
             'lead_status_label' => $leadStatusLabel,
             'lead_conv_passing' => $ladenLeadConvPassing,
             'overdue_followups_count' => $overdueFollowupsCount,
-            'complaint_sla_hours' => self::LADEN_COMPLAINT_SLA_HOURS,
-            'total_complaints_count' => $totalComplaintsCount,
-            'carried_over_complaints_count' => $carriedOverComplaintsCount,
-            'carried_over_open_complaints_count' => $carriedOverOpenCount,
-            'resolved_within_48h_count' => $resolvedWithin48hCount,
-            'breaching_resolved_count' => $breachingResolvedCount,
-            'open_within_48h_count' => $openWithin48hCount,
-            'open_complaints_count' => $openComplaintsCount,
-            'breaching_open_count' => $breachingOpenCount,
-            'oldest_open_age_hours' => $oldestOpenAgeHours,
-            'complaint_sla_pct' => $complaintSlaPct,
-            'complaint_sla_label' => $totalComplaintsCount === 0
-                ? '100% — 0 Complaints'
-                : "{$compliantComplaintsCount} / {$totalComplaintsCount} Within 48h SLA ({$complaintSlaPct}%)",
-            'complaint_passing' => $ladenComplaintPassing,
             'overall_score_pct' => $ladenOverallScorePct,
             'passing_kpis_count' => $ladenPassingCount,
             'total_kpis_count' => $ladenTotalKpis,
@@ -1883,25 +1846,18 @@ class StaffKpiScorecardService
             icon: 'trending-up'
         );
 
-        // 2. Customer Service & Sales Lead (Laden — 4 CS/Sales KPIs including carried-over complaints; rolls up chat agents without double-counting)
+        // 2. Customer Service & Sales Lead (Laden — 3 CS/Sales KPIs; rolls up chat agents without double-counting)
         $ladenPct = (float) ($ladenData['overall_score_pct'] ?? 0.0);
         $ladenPassing = !empty($ladenData['is_passing_all']);
-        $openCmp = (int) ($ladenData['open_complaints_count'] ?? 0);
-        $carriedOpenCmp = (int) ($ladenData['carried_over_open_complaints_count'] ?? 0);
-        $ladenGap = 'All 4 CS & Sales KPIs passing';
+        $ladenGap = 'All 3 CS & Sales KPIs passing';
         if (!$ladenPassing) {
-            if (empty($ladenData['complaint_passing']) && $openCmp > 0) {
-                $ladenGap = "{$openCmp} Open " . Str::plural('Complaint', $openCmp)
-                    . ($carriedOpenCmp > 0 ? " ({$carriedOpenCmp} carried over)" : '');
-            } elseif (empty($ladenData['booking_passing'])) {
+            if (empty($ladenData['booking_passing'])) {
                 $ladenGap = 'Bookings ' . (int) ($ladenData['mtd_bookings_count'] ?? 0)
                     . '/' . (int) ($ladenData['mtd_target_bookings'] ?? 0) . ' MTD';
             } elseif (empty($ladenData['chat_passing'])) {
                 $ladenGap = 'Chat QA ' . number_format((float) ($ladenData['chat_eval_avg_pct'] ?? 0), 1) . '% (Target ≥ 85%)';
-            } elseif (empty($ladenData['lead_conv_passing'])) {
-                $ladenGap = 'Lead Conv ' . number_format((float) ($ladenData['lead_conversion_pct'] ?? 0), 1) . '% (Target ≥ 30%)';
             } else {
-                $ladenGap = 'Complaint SLA ' . number_format((float) ($ladenData['complaint_sla_pct'] ?? 0), 0) . '%';
+                $ladenGap = 'Lead Conv ' . number_format((float) ($ladenData['lead_conversion_pct'] ?? 0), 1) . '% (Target ≥ 30%)';
             }
         }
         $remoteTeams[] = $this->formatRemoteTeamRow(
@@ -2080,7 +2036,7 @@ class StaffKpiScorecardService
     private function resolveSocialMediaAgentGap(array $smRow, bool $passing): string
     {
         if ($passing) {
-            return 'Target Met · Queries, Influencers & DM SLA on track';
+            return 'Target Met · Queries & DM SLA on track';
         }
 
         $pillars = $smRow['pillars'] ?? [];
@@ -2091,15 +2047,6 @@ class StaffKpiScorecardService
             $candidates[] = [
                 'pct' => (float) $pInbound['pct'],
                 'text' => 'Queries ' . (int) ($pInbound['total_qualified'] ?? 0) . '/' . (int) ($pInbound['target'] ?? 0),
-            ];
-        }
-
-        $pInf = $pillars['influencers'] ?? [];
-        if (!empty($pInf['scored']) && $pInf['pct'] !== null) {
-            $totalTarget = max(2, (int) ($pInf['total_target'] ?? 4));
-            $candidates[] = [
-                'pct' => (float) $pInf['pct'],
-                'text' => 'Influencers ' . (int) ($pInf['qualified_capped'] ?? 0) . "/{$totalTarget}",
             ];
         }
 
@@ -2255,7 +2202,7 @@ class StaffKpiScorecardService
     /**
      * Dynamically build split 100-point scorecards for:
      *   1. Social Media Editor (50% Laleen Beauty Salon Content Plan + 50% Laleen Rituals Content Plan)
-     *   2. Social Media Agent  (45% Inbound Queries + 30% Influencers + 25% DM SLA)
+     *   2. Social Media Agent  (60% Inbound Queries + 40% DM SLA)
      *
      * Returns an empty list only when zero Social Media team users exist (preserving the legacy Sana fallback).
      * When at least one Editor, Agent, or legacy Specialist is active, emits BOTH distinct role scorecard blocks
@@ -2936,17 +2883,7 @@ class StaffKpiScorecardService
             'start_date' => $ctx['period_start'],
             'end_date' => $ctx['period_end'],
         ]);
-        $complaintsParams = ['tab' => 'complaints'];
-        if ($carriedOverOpen === 0) {
-            $complaintsParams['complaints_from'] = $ctx['period_start'];
-            $complaintsParams['complaints_to'] = $ctx['period_end'];
-        }
-        $complaintsUrl = $this->safeUrl($viewer, 'staff', 'staffs.index', $complaintsParams);
         $kpiHubUrl = $this->safeUrl($viewer, 'kpis', 'kpi.hub', ['month' => $ctx['month']]);
-
-        $openCmpText = $carriedOverOpen > 0
-            ? "{$openCmp} Open ({$carriedOverOpen} carried over)"
-            : "{$openCmp} Open";
 
         return [
             'owner_key' => 'laden',
@@ -2961,7 +2898,7 @@ class StaffKpiScorecardService
             'overall_badge' => number_format($overallPct, 1) . "% Overall ({$passing}/{$total} Passing)",
             'orb_class' => self::healthOrbClass($overallPct),
             'tag_class' => $passing === $total ? 'tag-pass' : 'tag-laden',
-            'columns' => 2,
+            'columns' => 3,
             'action_label' => $kpiHubUrl ? 'Open Executive KPIs' : null,
             'action_url' => $kpiHubUrl,
             'cards' => [
@@ -3027,26 +2964,6 @@ class StaffKpiScorecardService
                     'bar_class' => $leadPass ? 'fill-emerald' : 'fill-champagne',
                     'scale_left' => '0%',
                     'scale_right' => '30% Target',
-                ],
-                [
-                    'owner_key' => 'laden',
-                    'icon' => 'shield-check',
-                    'orb_class' => $cmpPass ? 'orb-emerald' : 'orb-ruby',
-                    'tag_label' => 'LADEN',
-                    'tag_class' => 'tag-laden',
-                    'tag_url' => $complaintsUrl,
-                    'tag_title' => 'Resolve Complaints',
-                    'label' => 'Complaint Resolution SLA',
-                    'hero_main' => number_format($cmpPct, 0) . '%',
-                    'hero_unit' => null,
-                    'delta_segments' => [
-                        ['text' => $openCmpText, 'class' => $openCmp === 0 ? 'hl-emerald' : ($cmpPass ? 'hl-champagne' : 'hl-ruby')],
-                        ['text' => ' • ≤ 48h resolution'],
-                    ],
-                    'bar_pct' => min(100.0, max(4.0, $cmpPct)),
-                    'bar_class' => $cmpPass ? 'fill-emerald' : 'fill-rose-gold',
-                    'scale_left' => '0%',
-                    'scale_right' => '100% SLA',
                 ],
             ],
         ];
@@ -3231,13 +3148,12 @@ class StaffKpiScorecardService
         $isAssigned = array_key_exists('is_assigned', $sm) ? (bool) $sm['is_assigned'] : ($specialistId !== null);
         $overallScore = (float) ($sm['overall_score'] ?? 0.0);
         $passing = (int) ($sm['passing_kpis_count'] ?? 0);
-        $total = (int) ($sm['total_kpis_count'] ?? 3);
+        $total = (int) ($sm['total_kpis_count'] ?? 2);
         $band = $sm['band'] ?? SocialMediaKpiScoreService::gradeBand($overallScore);
         $stageLabel = (string) ($sm['employment_stage_label'] ?? '2-Week Free Trial');
 
         $pillars = $sm['pillars'] ?? [];
         $pInbound = $pillars['inbound_queries'] ?? [];
-        $pInf = $pillars['influencers'] ?? [];
         $pDm = $pillars['dm_management'] ?? [];
 
         $canOpenWorkspace = !$viewer
@@ -3254,9 +3170,8 @@ class StaffKpiScorecardService
             'specialist' => $specialistId,
         ]);
 
-        $workspaceUrl = $canOpenWorkspace ? route('kpi.social-media.index', $baseParams) : null;
+        $workspaceUrl = $canOpenWorkspace ? route('marketing.social-media-management.index', $baseParams) : null;
         $inboundUrl = $canOpenWorkspace ? route('kpi.social-media.inbound-queries', $baseParams) : null;
-        $infUrl = $canOpenWorkspace ? route('kpi.social-media.influencers', $baseParams) : null;
         $dmUrl = $canOpenWorkspace ? route('kpi.social-media.dm-management', $baseParams) : null;
 
         $bandTagClass = match ($band['tone'] ?? 'rose') {
@@ -3283,20 +3198,18 @@ class StaffKpiScorecardService
         $tInbound = $isBaseline
             ? ['orb' => 'orb-champagne', 'bar' => 'fill-champagne', 'hl' => 'hl-champagne']
             : $pillarTone($pInbound['pct'] ?? null, !empty($pInbound['scored']));
-        $tInf = $pillarTone($pInf['pct'] ?? null, !empty($pInf['scored']));
         $tDm = $pillarTone($pDm['pct'] ?? null, !empty($pDm['scored']));
 
         $igQ = (int) ($pInbound['platforms']['instagram']['total'] ?? 0);
         $ttQ = (int) ($pInbound['platforms']['tiktok']['total'] ?? 0);
         $fbQ = (int) ($pInbound['platforms']['facebook']['total'] ?? 0);
 
-        $oaTarget = max(1, (int) ($pInf['old_airport_target'] ?? 2));
-        $wkTarget = max(1, (int) ($pInf['wakrah_target'] ?? 2));
-        $totalInfTarget = max(2, (int) ($pInf['total_target'] ?? ($oaTarget + $wkTarget)));
+        $inboundWeight = SocialMediaKpiScoreService::AGENT_WEIGHT_INBOUND_QUERIES;
+        $dmWeight = SocialMediaKpiScoreService::AGENT_WEIGHT_DM_SLA;
 
         $roleSubtitle = $isAssigned
-            ? "Social Media Agent · {$stageLabel} — 3-Pillar 100-Point Scorecard"
-            : 'Social Media Agent · Unassigned — 3-Pillar 100-Point Scorecard';
+            ? "Social Media Agent · {$stageLabel} — 2-Pillar 100-Point Scorecard"
+            : 'Social Media Agent · Unassigned — 2-Pillar 100-Point Scorecard';
 
         return [
             'owner_key' => $ownerKey,
@@ -3313,15 +3226,15 @@ class StaffKpiScorecardService
             'overall_badge' => number_format($overallScore, 1) . ' / 100 · ' . ($band['label'] ?? 'Underperforming'),
             'orb_class' => self::healthOrbClass($overallScore),
             'tag_class' => $bandTagClass,
-            'columns' => 3,
-            'action_label' => $workspaceUrl ? 'Open Content Workspace' : null,
+            'columns' => 2,
+            'action_label' => $workspaceUrl ? 'Open Social Media Workspace' : null,
             'action_url' => $workspaceUrl,
             'cards' => [
                 [
                     'owner_key' => $ownerKey,
                     'icon' => 'trending-up',
                     'orb_class' => $tInbound['orb'],
-                    'tag_label' => $isBaseline ? 'BASELINE' : '45% · QUERIES',
+                    'tag_label' => $isBaseline ? 'BASELINE' : "{$inboundWeight}% · QUERIES",
                     'tag_class' => $isBaseline ? 'tag-champagne' : (!empty($pInbound['passing']) ? 'tag-pass' : 'tag-sana'),
                     'tag_url' => $inboundUrl,
                     'tag_title' => 'Open Qualified Inbound Queries',
@@ -3329,7 +3242,7 @@ class StaffKpiScorecardService
                     'hero_main' => number_format((int) ($pInbound['total_qualified'] ?? 0)),
                     'hero_unit' => $isBaseline
                         ? 'Baseline Month'
-                        : ('/' . number_format((int) ($pInbound['target'] ?? 0)) . ' · ' . number_format((float) ($pInbound['points'] ?? 0), 1) . '/45 pts'),
+                        : ('/' . number_format((int) ($pInbound['target'] ?? 0)) . ' · ' . number_format((float) ($pInbound['points'] ?? 0), 1) . "/{$inboundWeight} pts"),
                     'delta_segments' => [
                         ['text' => "IG {$igQ} · TT {$ttQ} · FB {$fbQ}", 'class' => $tInbound['hl']],
                         ['text' => $isBaseline ? ' • Month 1 Baseline (non-penalizing)' : (' • ' . number_format((float) ($pInbound['pct'] ?? 0), 1) . '% of target')],
@@ -3339,39 +3252,19 @@ class StaffKpiScorecardService
                         : max(4.0, min(100.0, (float) ($pInbound['pct'] ?? 0))),
                     'bar_class' => $tInbound['bar'],
                     'scale_left' => $isBaseline ? 'Baseline' : '0%',
-                    'scale_right' => $isBaseline ? '45% (Month 2+)' : '45 pts max',
-                ],
-                [
-                    'owner_key' => $ownerKey,
-                    'icon' => 'users-check',
-                    'orb_class' => $tInf['orb'],
-                    'tag_label' => '30% · COLLABS',
-                    'tag_class' => !empty($pInf['passing']) ? 'tag-pass' : 'tag-sana',
-                    'tag_url' => $infUrl,
-                    'tag_title' => 'Open Influencer Collaborations',
-                    'label' => 'Influencer Collaborations',
-                    'hero_main' => (string) ($pInf['qualified_capped'] ?? 0) . '/' . $totalInfTarget,
-                    'hero_unit' => !empty($pInf['scored']) ? (number_format((float) $pInf['points'], 1) . '/30 pts') : '0/30 pts',
-                    'delta_segments' => [
-                        ['text' => 'Old Airport ' . ($pInf['old_airport_qualified'] ?? 0) . "/{$oaTarget} · Al Wakrah " . ($pInf['wakrah_qualified'] ?? 0) . "/{$wkTarget}", 'class' => $tInf['hl']],
-                        ['text' => ' • 3-step verified'],
-                    ],
-                    'bar_pct' => !empty($pInf['scored']) ? max(4.0, min(100.0, (float) $pInf['pct'])) : 0.0,
-                    'bar_class' => $tInf['bar'],
-                    'scale_left' => '0/' . $totalInfTarget,
-                    'scale_right' => '30 pts max',
+                    'scale_right' => $isBaseline ? "{$inboundWeight}% (Month 2+)" : "{$inboundWeight} pts max",
                 ],
                 [
                     'owner_key' => $ownerKey,
                     'icon' => 'message-circle',
                     'orb_class' => $tDm['orb'],
-                    'tag_label' => '25% · DM SLA',
+                    'tag_label' => "{$dmWeight}% · DM SLA",
                     'tag_class' => !empty($pDm['passing']) ? 'tag-pass' : 'tag-sana',
                     'tag_url' => $dmUrl,
                     'tag_title' => 'Open DM & Comment Spot Checks',
                     'label' => 'DM & Comment Management SLA',
                     'hero_main' => !empty($pDm['scored']) ? (number_format((float) $pDm['pct'], 1) . '%') : '—',
-                    'hero_unit' => !empty($pDm['scored']) ? (number_format((float) $pDm['points'], 1) . '/25 pts') : null,
+                    'hero_unit' => !empty($pDm['scored']) ? (number_format((float) $pDm['points'], 1) . "/{$dmWeight} pts") : null,
                     'delta_segments' => !empty($pDm['scored'])
                         ? [
                             ['text' => ($pDm['passed_checks'] ?? 0) . '/' . ($pDm['total_checks'] ?? 0) . ' spot checks passed', 'class' => $tDm['hl']],
@@ -3379,12 +3272,12 @@ class StaffKpiScorecardService
                         ]
                         : [
                             ['text' => 'No twice-weekly spot checks yet', 'class' => 'hl-champagne'],
-                            ['text' => ' • 25% pillar weight'],
+                            ['text' => " • {$dmWeight}% pillar weight"],
                         ],
                     'bar_pct' => !empty($pDm['scored']) ? max(4.0, min(100.0, (float) $pDm['pct'])) : 0.0,
                     'bar_class' => $tDm['bar'],
                     'scale_left' => '0%',
-                    'scale_right' => '25 pts max',
+                    'scale_right' => "{$dmWeight} pts max",
                 ],
             ],
         ];

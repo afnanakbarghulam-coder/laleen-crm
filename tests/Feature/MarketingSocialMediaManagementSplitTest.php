@@ -76,7 +76,7 @@ class MarketingSocialMediaManagementSplitTest extends TestCase
                 $resp->assertSee('Manage content production, social media management, and paid advertising campaigns.')
                     ->assertSeeInOrder(['Content', 'Social Media Management', 'Ads'])
                     ->assertSee('Monthly content calendar for Laleen Beauty Salon and Laleen Rituals.')
-                    ->assertSee('Influencer collaborations, DM &amp; comment checks, and qualified inbound queries.', false)
+                    ->assertSee('DM &amp; comment checks and qualified inbound queries.', false)
                     ->assertSee('Paid ad conversion reports and monthly creative testing plans.')
                     ->assertSee(route('kpi.social-media.index'), false)
                     ->assertSee(route('marketing.social-media-management.index'), false)
@@ -188,31 +188,30 @@ class MarketingSocialMediaManagementSplitTest extends TestCase
             ->assertOk();
 
         $respA->assertSee('<h1 class="sm-display-title">Social Media Management</h1>', false)
-            ->assertSee('Manage influencer collaborations, DM &amp; comment checks, and qualified inbound queries.', false)
-            ->assertSeeInOrder(['Influencer Collaborations', 'DM &amp; Comment Management', 'Qualified Inbound Queries'], false)
+            ->assertSee('Manage DM &amp; comment checks and qualified inbound queries.', false)
+            ->assertSeeInOrder(['DM &amp; Comment Management', 'Qualified Inbound Queries'], false)
+            ->assertDontSee('Influencer Collaborations')
             ->assertDontSee('Weekly Content Calendar')
             ->assertDontSee('Graphic Posts')
             ->assertDontSee('Asset Management')
-            ->assertSee('Old Airport 1/2 · Al Wakrah 0/2')
             ->assertSee('2 checks this month')
             ->assertSee('3 qualified queries')
             ->assertSee('Aya Agent')
             ->assertSee('Lina Agent')
-            ->assertSee(route('kpi.social-media.influencers', ['month' => $month, 'specialist' => $this->agentA->id]))
             ->assertSee(route('kpi.social-media.dm-management', ['month' => $month, 'specialist' => $this->agentA->id]))
             ->assertSee(route('kpi.social-media.inbound-queries', ['month' => $month, 'specialist' => $this->agentA->id]))
             ->assertSee(route('kpi.hub', ['month' => $month, 'specialist' => $this->agentA->id]));
 
-        $this->assertSame(3, substr_count($respA->getContent(), 'sm-ws-card"'));
+        $this->assertSame(2, substr_count($respA->getContent(), 'sm-ws-card"'));
 
         // Switching to Agent B updates counters & card links cleanly
         $respB = $this->actingAs($this->admin)
             ->get(route('marketing.social-media-management.index', ['month' => $month, 'specialist' => $this->agentB->id]))
             ->assertOk();
 
-        $respB->assertSee('Old Airport 0/2 · Al Wakrah 0/2')
-            ->assertSee('1 check this month')
-            ->assertSee(route('kpi.social-media.influencers', ['month' => $month, 'specialist' => $this->agentB->id]));
+        $respB->assertSee('1 check this month')
+            ->assertDontSee('Influencer Collaborations')
+            ->assertSee(route('kpi.social-media.dm-management', ['month' => $month, 'specialist' => $this->agentB->id]));
 
         // Saving Settings from Social Media Management redirects back to Social Media Management preserving month & staff
         $this->actingAs($this->admin)
@@ -239,10 +238,8 @@ class MarketingSocialMediaManagementSplitTest extends TestCase
         ]);
 
         foreach ([
-            route('kpi.social-media.influencers', ['month' => $month, 'specialist' => $this->agentB->id]),
             route('kpi.social-media.dm-management', ['month' => $month, 'specialist' => $this->agentB->id]),
             route('kpi.social-media.inbound-queries', ['month' => $month, 'specialist' => $this->agentB->id]),
-            '/marketing/social-media-management/influencers?month=' . $month . '&specialist=' . $this->agentB->id,
             '/marketing/social-media-management/dm-management?month=' . $month . '&specialist=' . $this->agentB->id,
             '/marketing/social-media-management/inbound-queries?month=' . $month . '&specialist=' . $this->agentB->id,
         ] as $movedUrl) {
@@ -252,6 +249,11 @@ class MarketingSocialMediaManagementSplitTest extends TestCase
                 ->assertSee('<i class="bx bx-left-arrow-alt"></i> Social Media Management', false)
                 ->assertSee($expectedSmmBack);
         }
+
+        // Retired Influencer Outreach URLs return 404
+        $this->actingAs($this->admin)->get('/kpis/social-media-kpis/influencers')->assertNotFound();
+        $this->actingAs($this->admin)->get('/marketing/social-media-management/influencers')->assertNotFound();
+        $this->actingAs($this->agentA)->get('/marketing/social-media-management/influencers/create')->assertNotFound();
 
         // Content sub-modules still point back to Content preserving month & selected editor
         $expectedContentBack = route('kpi.social-media.index', [
@@ -269,14 +271,5 @@ class MarketingSocialMediaManagementSplitTest extends TestCase
                 ->assertSee('<i class="bx bx-left-arrow-alt"></i> Content', false)
                 ->assertSee($expectedContentBack);
         }
-
-        // Existing role write permissions remain intact: Editor cannot create influencers (403), Agent can (200)
-        $this->actingAs($this->editor)
-            ->get(route('kpi.social-media.influencers.create', ['month' => $month]))
-            ->assertForbidden();
-
-        $this->actingAs($this->agentA)
-            ->get(route('kpi.social-media.influencers.create', ['month' => $month]))
-            ->assertOk();
     }
 }

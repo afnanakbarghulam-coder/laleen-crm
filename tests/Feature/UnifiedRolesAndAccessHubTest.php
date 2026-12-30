@@ -369,9 +369,23 @@ class UnifiedRolesAndAccessHubTest extends TestCase
         $this->assertStringNotContainsString('Zoya Ali', $oaTable[0]);
         $this->assertStringNotContainsString('Areeba Remote', $oaTable[0]);
 
-        // Shifts & Ops, Payroll, and Deductions tabs render 200 OK with Remote (null branch) staff present
-        $this->actingAs($this->admin)->get(route('staffs.index', ['tab' => 'shifts']))->assertOk()->assertSee('Remote');
-        $this->actingAs($this->admin)->get(route('staffs.index', ['tab' => 'shifts', 'shift_branch' => 'remote']))->assertOk()->assertSee('Zoya Ali');
+        // Shifts & Ops scopes strictly to physical branch salon staff (excludes Remote team members & removes Remote pill);
+        // Payroll and Deductions still render 200 OK with Remote staff present
+        $shiftsHtml = $this->actingAs($this->admin)
+            ->get(route('staffs.index', ['tab' => 'shifts']))
+            ->assertOk()
+            ->assertDontSee('shift_branch=remote', false)
+            ->getContent();
+        preg_match('/<table class="roster-table">.*?<\/table>/s', $shiftsHtml, $rosterTable);
+        $this->assertNotEmpty($rosterTable[0] ?? '');
+        $this->assertStringContainsString('Aasma Stylist', $rosterTable[0]);
+        $this->assertStringNotContainsString('Zoya Ali', $rosterTable[0]);
+        $this->assertStringNotContainsString('Areeba Remote', $rosterTable[0]);
+        preg_match('/<select[^>]*id="shiftStaffPicker"[^>]*>.*?<\/select>/s', $shiftsHtml, $pickerHtml);
+        $this->assertNotEmpty($pickerHtml[0] ?? '');
+        $this->assertStringContainsString('Aasma Stylist', $pickerHtml[0]);
+        $this->assertStringNotContainsString('Zoya Ali', $pickerHtml[0]);
+        $this->assertStringNotContainsString('Areeba Remote', $pickerHtml[0]);
         $this->actingAs($this->admin)->get(route('staffs.index', ['tab' => 'payroll']))->assertOk();
         $this->actingAs($this->admin)->get(route('staffs.index', ['tab' => 'deductions']))->assertOk();
 

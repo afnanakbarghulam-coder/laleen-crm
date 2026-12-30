@@ -473,7 +473,7 @@ class ContentCalendarEditorTargetsUpgradeTest extends TestCase
 
         $smmResp->assertSee('Month 1 Baseline Mode')
             ->assertSee('Month 2+ Inbound Queries Target')
-            ->assertSee('Influencers / Branch Target')
+            ->assertDontSee('Influencers / Branch Target')
             ->assertDontSee('Monthly Videos Target')
             ->assertDontSee('Daily Stories Target')
             ->assertDontSee('Min Offer Stories / Day');

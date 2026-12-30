@@ -99,13 +99,9 @@
                                         </label>
                                         <p class="sm-muted mb-3">Inbound Queries are recorded without penalizing the Social Media Agent KPI score while enabled.</p>
                                         <div class="row g-3">
-                                            <div class="col-md-6">
+                                            <div class="col-12">
                                                 <label class="sm-field-lbl" for="sm_inbound_target">Month 2+ Inbound Queries Target</label>
                                                 <input id="sm_inbound_target" type="number" name="inbound_queries_target" min="1" max="100000" value="{{ old('inbound_queries_target', $setting->inbound_queries_target) }}" placeholder="e.g. 120" class="form-control sm-control">
-                                            </div>
-                                            <div class="col-md-6">
-                                                <label class="sm-field-lbl" for="sm_inf_branch_target">Influencers / Branch Target</label>
-                                                <input id="sm_inf_branch_target" type="number" name="influencers_per_branch_target" min="1" max="20" value="{{ old('influencers_per_branch_target', $setting->influencers_per_branch_target ?? 2) }}" class="form-control sm-control" required>
                                             </div>
                                         </div>
                                     </div>

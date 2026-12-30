@@ -47,7 +47,7 @@ class CrmGuideModuleTest extends TestCase
         $guideRoles = [
             'admin' => 'Company Governance &amp; Branch Execution Audits',
             'ops_lead' => 'Remote Teams Attainment (Strict 100% Pass Rule)',
-            'sales_coordinator' => '4 Equal Pillars (25% Each)',
+            'sales_coordinator' => '3 Equal Pillars (33.3% Each)',
             'salon_manager' => '4 Equal Branch Pillars (25% Each; 33.3% If Stock Unconfigured)',
             'agent' => '13 Confirmed Bookings/Day &amp; Chat Quality',
             'marketing_specialist' => '3 Equal Paid Ads Pillars (33.3% Each on Executive KPIs)',
@@ -195,15 +195,15 @@ class CrmGuideModuleTest extends TestCase
     {
         $admin = $this->makeActiveUserForRole('admin', 'kpi.audit.admin@laleen.qa');
 
-        // Default Social Media Editor (25 videos/mo, 4 stories/day, 45/35/20, moodboard, hooks/captions/CTA, 48h Drive, creatives)
+        // Default Social Media Editor (Dual-Brand 50/50 Content Execution, 25 videos/mo, 4 stories/day, moodboard, hooks/captions/CTA, 48h Drive, creatives)
         $this->actingAs($admin)
             ->get(route('guide.index', ['role' => 'social_media_editor']))
             ->assertOk()
             ->assertSee('25 Videos/Mo')
             ->assertSee('4 Stories/Day')
-            ->assertSee('45%')
-            ->assertSee('35%')
-            ->assertSee('20%')
+            ->assertSee('Laleen Beauty Salon Content Plan')
+            ->assertSee('Laleen Rituals Content Plan')
+            ->assertSee('50%')
             ->assertSee('No Reel (Stories Only)')
             ->assertSee('Stories Plan')
             ->assertSee('brand moodboard')
@@ -218,22 +218,18 @@ class CrmGuideModuleTest extends TestCase
             ->assertSee('85 – 100')
             ->assertDontSee('Bonus Eligible');
 
-        // Default Social Media Agent (45/30/25, 15 min SLA, 100% WhatsApp routing, Doha female audience, Creator Screening, 72h, offer feedback)
+        // Default Social Media Agent (60/40 2-pillar, 15 min SLA, 100% WhatsApp routing, offer feedback, NO Influencer KPI)
         $this->actingAs($admin)
             ->get(route('guide.index', ['role' => 'social_media_agent']))
             ->assertOk()
-            ->assertSee('45%')
-            ->assertSee('30%')
-            ->assertSee('25%')
+            ->assertSee('60%')
+            ->assertSee('40%')
+            ->assertSee('2-Pillar 100-Point Scorecard')
             ->assertSee('15 minutes')
             ->assertSee('≤ 15 Min')
             ->assertSee('100% WhatsApp routing')
-            ->assertSee('real Doha female audience')
-            ->assertSee('2 Old Airport + 2 Al Wakrah')
-            ->assertSee('Creator Screening &amp; Shoot Details', false)
-            ->assertSee('Shoot Dress Code')
-            ->assertSee('72 hours')
-            ->assertSee('clean video files')
+            ->assertDontSee('Influencer Collaborations')
+            ->assertDontSee('Creator Screening &amp; Shoot Details', false)
             ->assertSee('DM customer feedback and competitor insights')
             ->assertSee('monthly offer planning')
             ->assertDontSee('Bonus Eligible');
@@ -278,7 +274,7 @@ class CrmGuideModuleTest extends TestCase
             ->assertSee('Management grades the chats; the Sales Coordinator coaches agents and makes sure mistakes are fixed.')
             ->assertSee('Review management&#039;s completed 15-point Chat QA evaluations', false)
             ->assertSee('≥ 30.0%')
-            ->assertSee('100% Within 48 Hours')
+            ->assertSee('What Happened')
             ->assertSee('Saturday Evening (4:30 PM – 12:00 AM PKT)')
             ->assertSee('Sunday Morning (9:00 AM – 4:30 PM PKT)')
             ->assertSee('Marketing &amp; Paid Ads Coordination', false)
@@ -289,7 +285,7 @@ class CrmGuideModuleTest extends TestCase
             ->assertSee('Appointment Calendar')
             ->assertSee('Ads Lists')
             ->assertSee('Agent Daily Target Reports')
-            ->assertSee('Core Operational Standards')
+            ->assertSee('Ongoing Operational Ownership')
             ->assertDontSee('Log routine 15-point Chat QA evaluations')
             ->assertDontSee('never 0 graded')
             ->assertDontSee('Never 0 Graded')
@@ -360,7 +356,7 @@ class CrmGuideModuleTest extends TestCase
         $this->actingAs($admin)
             ->get(route('guide.index', ['role' => 'social_media_agent']))
             ->assertOk()
-            ->assertSee('6/Month (3 Old Airport + 3 Al Wakrah)')
+            ->assertDontSee('Influencer Collaborations')
             ->assertSee('120 Qualified Queries / Month');
     }
 
@@ -507,8 +503,14 @@ class CrmGuideModuleTest extends TestCase
             ->assertDontSee(route('guide.index'), false)
             ->assertDontSee(route('kpi.hub'), false)
             ->assertDontSee(route('appointments.revenue.index'), false)
-            ->assertDontSee(route('stock.index'), false)
-            ->assertDontSee(route('portal.profile'), false);
+            ->assertDontSee(route('stock.index'), false);
+
+        // Role Manuals drawer itself must NOT leak `/my-profile` link for legal_team (EA Inbox nav pill is outside the drawer)
+        $legalHtml = $legalResp->getContent();
+        $drawerStart = strpos($legalHtml, 'id="roleManualsDrawer"');
+        $this->assertNotFalse($drawerStart);
+        $drawerSlice = substr($legalHtml, $drawerStart, 80000);
+        $this->assertStringNotContainsString('href="' . route('portal.profile') . '"', $drawerSlice);
     }
 
     public function test_role_manual_builder_covers_exact_active_roles_registry(): void

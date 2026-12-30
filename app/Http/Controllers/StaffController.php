@@ -176,25 +176,22 @@ class StaffController extends Controller
         }
         $shiftWeekEnd = $shiftWeekStart->copy()->addDays(6);
         $shiftDays = collect(range(0, 6))->map(fn ($i) => $shiftWeekStart->copy()->addDays($i));
-        $shiftBranch = $request->filled('shift_branch') && in_array($request->shift_branch, ['old_airport', 'wakrah', 'both', 'remote'], true)
+        $shiftBranch = $request->filled('shift_branch') && in_array($request->shift_branch, ['old_airport', 'wakrah', 'both'], true)
             ? $request->shift_branch
             : '';
 
-        $shiftStaffMembers = $shiftBranch !== ''
-            ? $allStaff->filter(function (Staff $s) use ($shiftBranch) {
-                if ($shiftBranch === 'remote') {
-                    return $s->isRemote();
-                }
+        // Strictly scope Scheduled Shifts to physical branch salon staff (Old Airport & Al Wakrah — exclude all remote team)
+        $branchSalonStaff = $allStaff->filter(fn (Staff $s) => $s->isBranchSalonStaff())->values();
 
-                return !$s->isRemote() && in_array($s->branch, [$shiftBranch, 'both'], true);
-            })->values()
-            : $allStaff;
+        $shiftStaffMembers = $shiftBranch !== ''
+            ? $branchSalonStaff->filter(fn (Staff $s) => in_array($s->branch, [$shiftBranch, 'both'], true))->values()
+            : $branchSalonStaff;
 
         $shiftRoster = [];
         $rawShiftDayTotals = array_fill_keys($shiftDays->map->format('Y-m-d')->all(), 0);
         $shiftConfigs = [];
 
-        foreach ($allStaff as $member) {
+        foreach ($branchSalonStaff as $member) {
             $activePatternNow = $member->activePatternFor(Carbon::now());
             $shiftConfigs[$member->id] = [
                 'name' => $member->name,
@@ -612,7 +609,7 @@ class StaffController extends Controller
             'activeStaffForDeductions', 'canManageManualDeductions',
             'staffWorkspaceOptions', 'selectedWorkspaceStaffId',
             'payrollBranch', 'payrollFrom', 'payrollTo', 'payrollRows',
-            'shiftWeekStart', 'shiftWeekEnd', 'shiftDays', 'shiftRoster', 'shiftDayTotals', 'shiftConfigs', 'shiftBranch',
+            'shiftWeekStart', 'shiftWeekEnd', 'shiftDays', 'shiftRoster', 'shiftDayTotals', 'shiftConfigs', 'shiftBranch', 'branchSalonStaff',
             'attendanceDate', 'attendanceBranch', 'attendanceScopedBranch', 'isAttendanceToday',
             'attendanceStaffMembers', 'attendanceMap', 'attendanceShiftsByStaffId',
             'qatarServerEpochMs', 'qatarClockInitialLabel',

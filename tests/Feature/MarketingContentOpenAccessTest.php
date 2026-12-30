@@ -34,7 +34,6 @@ class MarketingContentOpenAccessTest extends TestCase
             '/kpis/social-media-kpis/content-execution',
             '/kpis/social-media-kpis/graphic-posts',
             '/kpis/social-media-kpis/dm-management',
-            '/kpis/social-media-kpis/influencers',
             '/kpis/social-media-kpis/inbound-queries',
             '/kpis/social-media-kpis/content-calendar',
             '/kpis/content-calendar',
@@ -101,8 +100,6 @@ class MarketingContentOpenAccessTest extends TestCase
             '/kpis/social-media-kpis/content-execution',
             '/kpis/social-media-kpis/graphic-posts',
             '/kpis/social-media-kpis/dm-management',
-            '/kpis/social-media-kpis/influencers',
-            '/kpis/social-media-kpis/influencers/' . $collab->id,
             '/kpis/social-media-kpis/inbound-queries',
             '/kpis/social-media-kpis/content-calendar',
             '/kpis/content-calendar',
@@ -245,10 +242,6 @@ class MarketingContentOpenAccessTest extends TestCase
 
             $this->actingAs($readOnlyUser)
                 ->post(route('kpi.social-media.graphic-posts.store'), ['service_name' => 'Keratin'])
-                ->assertForbidden();
-
-            $this->actingAs($readOnlyUser)
-                ->post(route('kpi.social-media.influencers.store'), ['influencer_name' => 'Test'])
                 ->assertForbidden();
 
             $this->actingAs($readOnlyUser)

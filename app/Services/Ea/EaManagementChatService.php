@@ -330,6 +330,23 @@ class EaManagementChatService
         }
         $scopeBoundary = "{$staffUser->name} (" . implode(' · ', $scopeParts) . ') — Own metrics & Ops Tasks only; other staff KPIs & Owner P&L strictly excluded.';
 
+        $scopedKpiStructures = $member['kpi_structures'];
+        if (in_array($branchKey, ['old_airport', 'wakrah'], true)) {
+            foreach ($scopedKpiStructures as &$kpiStruct) {
+                if (!empty($kpiStruct['non_kpi_ownership']) && is_array($kpiStruct['non_kpi_ownership'])) {
+                    $kpiStruct['non_kpi_ownership'] = array_map(
+                        static fn (string $item): string => str_replace(
+                            'Old Airport and Al Wakrah salon staff only',
+                            "{$branchLabel} salon staff only",
+                            $item
+                        ),
+                        $kpiStruct['non_kpi_ownership']
+                    );
+                }
+            }
+            unset($kpiStruct);
+        }
+
         return $this->rosterService->scrubSensitiveData([
             'as_of_ast' => $now->format('D, j M Y, H:i') . ' AST',
             'staff_user_id' => (int) $staffUser->id,
@@ -339,7 +356,7 @@ class EaManagementChatService
             'branch_key' => $branchKey,
             'branch_label' => $branchLabel,
             'scope_boundary' => $scopeBoundary,
-            'kpi_structure' => $member['kpi_structures'],
+            'kpi_structure' => $scopedKpiStructures,
             'metrics' => $metrics,
             'own_ops_tasks' => $ownOps,
         ]);

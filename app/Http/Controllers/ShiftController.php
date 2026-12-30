@@ -22,24 +22,16 @@ class ShiftController extends Controller
 
         $days = collect(range(0, 6))->map(fn ($i) => $weekStart->copy()->addDays($i));
 
-        $query = Staff::with([
-            'shiftPatterns.blocks',
-            'timeOffs' => fn ($q) => $q->where('start_date', '<=', $weekEnd)->where('end_date', '>=', $weekStart),
-        ]);
+        $query = Staff::query()
+            ->branchSalonStaff()
+            ->with([
+                'user:id,role,additional_roles',
+                'shiftPatterns.blocks',
+                'timeOffs' => fn ($q) => $q->where('start_date', '<=', $weekEnd)->where('end_date', '>=', $weekStart),
+            ]);
 
-        if ($request->filled('branch')) {
-            if ($request->branch === 'remote') {
-                $query->where(function ($q) {
-                    $q->where('is_remote', true)
-                        ->orWhereNull('branch')
-                        ->orWhere('branch', 'remote');
-                });
-            } else {
-                $query->whereIn('branch', [$request->branch, 'both'])
-                    ->where(function ($q) {
-                        $q->where('is_remote', false)->orWhereNull('is_remote');
-                    });
-            }
+        if ($request->filled('branch') && in_array($request->branch, Staff::PHYSICAL_BRANCHES, true)) {
+            $query->whereIn('branch', [$request->branch, 'both']);
         }
 
         $staff = $query->orderBy('name')->get();
@@ -128,7 +120,8 @@ class ShiftController extends Controller
             'dayTotals' => $dayTotalsFormatted,
             'weekStart' => $weekStart,
             'weekEnd' => $weekEnd,
-            'allStaff' => Staff::orderBy('name')->get(['id', 'name', 'branch']),
+            'allStaff' => Staff::query()->branchSalonStaff()->orderBy('name')->get(['id', 'name', 'branch', 'is_remote', 'user_id']),
+            'branchSalonStaff' => Staff::query()->branchSalonStaff()->orderBy('name')->get(['id', 'name', 'branch', 'is_remote', 'user_id']),
             'shiftConfigs' => $shiftConfigs,
         ]);
     }

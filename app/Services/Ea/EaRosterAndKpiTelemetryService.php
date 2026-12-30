@@ -374,6 +374,24 @@ class EaRosterAndKpiTelemetryService
             'Weekend CRM Coverage (Fri–Sat): Keep the CRM active on peak weekend days—make sure leads are assigned, agents have backup, and urgent booking or calendar gaps are fixed the same day.',
             'Hiring & Recruitment: When we are hiring, post the job, filter CVs, shortlist the best candidates, and schedule interviews with Afnan or Sundus.',
             'Marketing Coordination (with Ayan): Share real client questions and objections with Ayan to improve ads, and flag immediately if a campaign is bringing low-quality leads.',
+            'Customer Complaints Logging: Fill out the What Happened section accurately for every logged customer complaint.',
+        ];
+    }
+
+    /**
+     * Canonical ongoing Non-KPI operational ownership items for Salon Managers (Ahana & Rhea).
+     * Single source of truth shared across `nonKpiOperationalOwnershipMap()`, `roleKpiStructure()`,
+     * `CrmOperationalBible` prompts, and the `/kpis` Ownership Map view.
+     *
+     * @return list<string>
+     */
+    public static function salonManagerNonKpiOwnership(): array
+    {
+        return [
+            'Front-desk POS checkout discipline (0 unpaid gaps before same-night Blind EOD Close)',
+            'Branch floor chain-of-command and facility/equipment readiness',
+            'Customer Complaints Resolution: Fill out Corrective Action to Be Taken and Manager\'s Feedback for every customer complaint at their branch.',
+            'Salon Staff Scheduling & Leave Management (Branch Staff Only): Assign weekly shift timings, off days, and sick leave updates in the CRM for Old Airport and Al Wakrah salon staff only (does not apply to remote teams).',
         ];
     }
 
@@ -407,10 +425,7 @@ class EaRosterAndKpiTelemetryService
                 'role_label' => 'Branch Managers (Old Airport & Al Wakrah)',
                 'owners' => [$oaMgr, $wkMgr],
                 'routing_channel' => 'ea_management_inbox',
-                'responsibilities' => [
-                    'Front-desk POS checkout discipline (0 unpaid gaps before same-night Blind EOD Close)',
-                    'Branch floor chain-of-command and facility/equipment readiness',
-                ],
+                'responsibilities' => self::salonManagerNonKpiOwnership(),
                 'monthly_prep_cadence' => 'Supports the 24th-of-month prep cycle with branch floor capacity, POS discipline, complaint trends, and service-demand inputs.',
             ],
         ];
@@ -777,14 +792,13 @@ class EaRosterAndKpiTelemetryService
         $smImp = (int) round(SocialMediaKpiScoreService::IMPROVEMENT_THRESHOLD_PCT);
 
         $agInb = SocialMediaKpiScoreService::AGENT_WEIGHT_INBOUND_QUERIES;
-        $agInf = SocialMediaKpiScoreService::AGENT_WEIGHT_INFLUENCERS;
         $agDm = SocialMediaKpiScoreService::AGENT_WEIGHT_DM_SLA;
 
         return [
             'admin' => [
                 'role' => 'admin',
                 'label' => 'Owner / Admin',
-                'responsibilities' => 'Company KPI governance, Finance P&L, Blind EOD verification, Offer/Influencer approvals, final Ops Tracker closure.',
+                'responsibilities' => 'Company KPI governance, Finance P&L, Blind EOD verification, Offer approvals, final Ops Tracker closure.',
                 'scoring_formula' => 'Executive company health across all branches, leads, content, and ads.',
                 'pass_rule' => 'All branch & operational pillars green.',
                 'metrics' => [
@@ -795,10 +809,7 @@ class EaRosterAndKpiTelemetryService
                 'role' => 'salon_manager',
                 'label' => 'Salon Manager',
                 'responsibilities' => 'Branch-isolated floor operations, POS paid checkout logging, Blind EOD Close, Monday staff evaluations, branch complaints recovery, stock control, stylist upsell coaching.',
-                'non_kpi_ownership' => [
-                    'Front-desk POS checkout discipline (0 unpaid gaps before same-night Blind EOD Close)',
-                    'Branch floor chain-of-command and facility/equipment readiness',
-                ],
+                'non_kpi_ownership' => self::salonManagerNonKpiOwnership(),
                 'scoring_formula' => 'Equal average of active branch pillars (3 x 33.3% when stock tracked: Monday Staff Evaluations + Branch Complaints SLA + Branch Stock Health; 2 x 50% otherwise).',
                 'pass_rule' => 'All active branch pillars passing (0 below-floor KPIs).',
                 'metrics' => [
@@ -811,15 +822,14 @@ class EaRosterAndKpiTelemetryService
             'sales_coordinator' => [
                 'role' => 'sales_coordinator',
                 'label' => 'Sales & Chat Coordinator / Google Reviews',
-                'responsibilities' => 'Sales & chat coordination across 4 active 25% KPI pillars (Team Booking Pulse 26/day, Agent Chat QA >= 85%, Lead Conversion >= 30%, Company-Wide Complaints SLA <= 48h), plus Offer Readiness, Google Reviews (48h SLA, checked Mon & Thu 10:00 AM AST), Backup Chat Coverage, Weekend CRM Coverage (Fri–Sat), Hiring & Recruitment, and Marketing Coordination with Ayan.',
+                'responsibilities' => 'Sales & chat coordination across 3 active 33.3% KPI pillars (Team Booking Pulse 26/day, Agent Chat QA >= 85%, Lead Conversion >= 30%), plus Offer Readiness, Google Reviews (48h SLA, checked Mon & Thu 10:00 AM AST), Backup Chat Coverage, Weekend CRM Coverage (Fri–Sat), Hiring & Recruitment, Marketing Coordination with Ayan, and accurate Customer Complaints Logging (What Happened).',
                 'non_kpi_ownership' => self::salesCoordinatorNonKpiOwnership(),
-                'scoring_formula' => 'Equal 4-pillar average (25% each: Team Booking Pulse + Agent Chat QA + Lead Conversion Rate + Company-Wide Complaints Resolution SLA).',
-                'pass_rule' => '4/4 pillars passing.',
+                'scoring_formula' => 'Equal 3-pillar average (33.3% each: Team Booking Pulse + Agent Chat QA + Lead Conversion Rate).',
+                'pass_rule' => '3/3 pillars passing.',
                 'metrics' => [
-                    ['name' => 'Team Booking Pulse', 'target' => "{$teamDaily}/day ({$teamDaily} x days_elapsed MTD)", 'frequency' => 'Daily / MTD', 'weight' => '25%', 'pass_rule' => 'mtd_bookings >= mtd_target'],
-                    ['name' => 'Agent Chat QA', 'target' => ">= {$chatQa}% avg", 'frequency' => 'Weekly / MTD', 'weight' => '25%', 'pass_rule' => "evals > 0 and avg >= {$chatQa}%"],
-                    ['name' => 'Lead Conversion Rate', 'target' => ">= {$leadConv}% booked", 'frequency' => 'MTD', 'weight' => '25%', 'pass_rule' => "leads > 0 and conversion >= {$leadConv}%"],
-                    ['name' => 'Company-Wide Complaints Resolution SLA', 'target' => "<= {$complaintSla}h across all branches", 'frequency' => 'Continuous / MTD', 'weight' => '25%', 'pass_rule' => "0 unresolved > {$complaintSla}h or carried-over open"],
+                    ['name' => 'Team Booking Pulse', 'target' => "{$teamDaily}/day ({$teamDaily} x days_elapsed MTD)", 'frequency' => 'Daily / MTD', 'weight' => '33.3%', 'pass_rule' => 'mtd_bookings >= mtd_target'],
+                    ['name' => 'Agent Chat QA', 'target' => ">= {$chatQa}% avg", 'frequency' => 'Weekly / MTD', 'weight' => '33.3%', 'pass_rule' => "evals > 0 and avg >= {$chatQa}%"],
+                    ['name' => 'Lead Conversion Rate', 'target' => ">= {$leadConv}% booked", 'frequency' => 'MTD', 'weight' => '33.3%', 'pass_rule' => "leads > 0 and conversion >= {$leadConv}%"],
                 ],
             ],
             'agent' => [
@@ -862,13 +872,12 @@ class EaRosterAndKpiTelemetryService
             'social_media_agent' => [
                 'role' => 'social_media_agent',
                 'label' => 'Social Media Agent',
-                'responsibilities' => 'Organic IG/TikTok/FB DM & comment routing to WhatsApp, influencer collab execution.',
-                'scoring_formula' => "100-pt weighted sum: Inbound Queries ({$agInb}%) + Influencers ({$agInf}%) + DM SLA ({$agDm}%). Bands: >= {$smPass} Target Met, {$smImp}–" . ($smPass - 1) . " Needs Improvement, < {$smImp} Underperforming.",
+                'responsibilities' => 'Organic IG/TikTok/FB DM & comment routing to WhatsApp within 15 minutes and phone-deduplicated Qualified Inbound Queries.',
+                'scoring_formula' => "2-Pillar 100-Point Scorecard: Qualified Inbound Queries ({$agInb}%) + DM & Comment Management SLA ({$agDm}%). Month 1 Baseline Mode keeps Inbound Queries non-penalizing (DM SLA scales cleanly to 100%). Bands: >= {$smPass} Target Met, {$smImp}–" . ($smPass - 1) . " Needs Improvement, < {$smImp} Underperforming.",
                 'pass_rule' => "Total score >= {$smPass}/100.",
                 'metrics' => [
-                    ['name' => 'Qualified Inbound Queries', 'target' => 'Phone-deduplicated IG/TT/FB organic leads', 'frequency' => 'MTD', 'weight' => "{$agInb}%", 'pass_rule' => 'Meets monthly inbound quota'],
-                    ['name' => 'Influencer Collabs', 'target' => '4/mo (2 Old Airport + 2 Al Wakrah, Admin-approved, <= 72h post + Drive)', 'frequency' => 'Monthly', 'weight' => "{$agInf}%", 'pass_rule' => '4/4 completed per branch cap'],
-                    ['name' => 'DM & Comment SLA', 'target' => '<= 15 min reply & 100% WhatsApp routing', 'frequency' => 'Twice-Weekly Spot Checks', 'weight' => "{$agDm}%", 'pass_rule' => '100% pass on spot checks'],
+                    ['name' => 'Qualified Inbound Queries', 'target' => 'Phone-deduplicated IG/TT/FB organic leads (Month 1 non-penalizing baseline supported)', 'frequency' => 'MTD', 'weight' => "{$agInb}%", 'pass_rule' => 'Meets monthly inbound quota (or Baseline Month)'],
+                    ['name' => 'DM & Comment Management SLA', 'target' => '<= 15 min reply & 100% WhatsApp routing', 'frequency' => 'Twice-Weekly Spot Checks', 'weight' => "{$agDm}%", 'pass_rule' => '>= 85% pass on spot checks'],
                 ],
             ],
             'salon_staff' => [

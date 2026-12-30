@@ -116,6 +116,51 @@ class Staff extends Model
         return $rawBranch === '' || $rawBranch === 'remote';
     }
 
+    /**
+     * Whether this staff member is physical branch salon staff (Old Airport / Al Wakrah / Both)
+     * eligible for Scheduled Shifts — strictly excluding Remote team members and remote-only CRM roles.
+     */
+    public function isBranchSalonStaff(): bool
+    {
+        if ($this->isRemote()) {
+            return false;
+        }
+
+        $rawBranch = strtolower(trim((string) ($this->attributes['branch'] ?? '')));
+        if (!in_array($rawBranch, self::PHYSICAL_BRANCHES, true)) {
+            return false;
+        }
+
+        if ($this->user_id) {
+            $linkedUser = $this->relationLoaded('user') ? $this->user : $this->user()->first(['id', 'role', 'additional_roles']);
+            if ($linkedUser) {
+                if ($linkedUser->isAdmin()) {
+                    return false;
+                }
+                if (self::isRemoteRole($linkedUser->role)) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Scope strictly to physical branch salon staff (Old Airport & Al Wakrah), excluding all remote team members.
+     */
+    public function scopeBranchSalonStaff($query)
+    {
+        return $query
+            ->where(function ($q) {
+                $q->where('is_remote', false)->orWhereNull('is_remote');
+            })
+            ->whereIn('branch', self::PHYSICAL_BRANCHES)
+            ->whereDoesntHave('user', function ($uq) {
+                $uq->whereIn(DB::raw("LOWER(TRIM(COALESCE(role, '')))"), array_merge(self::REMOTE_ROLES, ['admin', 'owner', 'super_admin']));
+            });
+    }
+
     public function getLocationLabelAttribute(): string
     {
         if ($this->isRemote()) {

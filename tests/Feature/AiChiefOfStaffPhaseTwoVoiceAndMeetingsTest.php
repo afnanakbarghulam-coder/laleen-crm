@@ -2343,7 +2343,7 @@ class AiChiefOfStaffPhaseTwoVoiceAndMeetingsTest extends TestCase
             'is_test' => true,
         ]);
 
-        // --- ASSERT PART 1: KPI Retirements, Laden 4 Active 25% Pillars & Chat Agent QA Cleanup ---
+        // --- ASSERT PART 1: KPI Retirements, Laden 3 Active 33.3% Pillars & Chat Agent QA Cleanup ---
         $hubResp = $this->actingAs($afnanNoAddRole)
             ->get(route('kpi.hub', ['month' => '2026-12']))
             ->assertOk()
@@ -2353,22 +2353,25 @@ class AiChiefOfStaffPhaseTwoVoiceAndMeetingsTest extends TestCase
             ->assertDontSee('Branch Mystery Shopper Score')
             ->assertSee('Daily Booking Quota')
             ->assertSee('Agent Chat Quality')
-            ->assertSee('Lead Conversion Rate')
-            ->assertSee('Complaint Resolution SLA');
+            ->assertSee('Lead Conversion Rate');
 
         $sc = $hubResp->viewData('scorecard');
         $this->assertArrayNotHasKey('arbab', $sc);
         $this->assertArrayNotHasKey('sundus', $sc);
         $this->assertArrayNotHasKey('sana', $sc);
 
-        // Laden's 4 active equal-weighted (25% each) KPI pillars are live & intact
-        $this->assertSame(4, $sc['laden']['total_kpis_count']);
+        // Laden's 3 active equal-weighted (33.3% each) KPI pillars are live & intact (Complaints moved to Branch Managers + Ownership Map)
+        $this->assertSame(3, $sc['laden']['total_kpis_count']);
         $this->assertSame(26, $sc['laden']['daily_booking_target']);
         $this->assertSame(1, $sc['laden']['chat_evals_count']);
         $this->assertSame(92.0, (float) $sc['laden']['chat_eval_avg_pct']);
         $this->assertTrue($sc['laden']['chat_passing']);
-        $this->assertSame(1, $sc['laden']['total_complaints_count']);
-        $this->assertSame(1, $sc['laden']['open_complaints_count']);
+        $this->assertArrayNotHasKey('total_complaints_count', $sc['laden']);
+        $this->assertArrayNotHasKey('open_complaints_count', $sc['laden']);
+
+        $ladenVm = $hubResp->viewData('scorecardViewModels')['laden'];
+        $this->assertCount(3, $ladenVm['cards']);
+        $this->assertNull(collect($ladenVm['cards'])->firstWhere('label', 'Complaint Resolution SLA'));
 
         $rosterSvc = app(\App\Services\Ea\EaRosterAndKpiTelemetryService::class);
         $agentCatalogJson = json_encode($rosterSvc->roleKpiStructure('agent'), JSON_UNESCAPED_SLASHES);
@@ -2381,32 +2384,30 @@ class AiChiefOfStaffPhaseTwoVoiceAndMeetingsTest extends TestCase
             'Team Booking Pulse',
             'Agent Chat QA',
             'Lead Conversion Rate',
-            'Company-Wide Complaints Resolution SLA',
         ], $ladenMetricNames);
-        $this->assertSame(['25%', '25%', '25%', '25%'], array_column($ladenCatalog['metrics'] ?? [], 'weight'));
+        $this->assertSame(['33.3%', '33.3%', '33.3%'], array_column($ladenCatalog['metrics'] ?? [], 'weight'));
 
-        // MeetStream `POST /api/ea/tools/staff-kpi` returns Laden's complaints + Chat QA metrics
+        // MeetStream `POST /api/ea/tools/staff-kpi` returns Laden's Chat QA metrics (complaints excluded from Laden's KPI payload)
         config()->set('services.meetstream.tools_token', 'laden-parity-token');
         $this->withToken('laden-parity-token')
             ->postJson('/api/ea/tools/staff-kpi', ['staff_name' => 'Laden', 'period' => '7d'])
             ->assertOk()
             ->assertJsonPath('ok', true)
-            ->assertJsonPath('period_metrics.complaints_logged_in_period', 1)
-            ->assertJsonPath('period_metrics.complaints_resolved_in_period', 0)
+            ->assertJsonMissingPath('period_metrics.complaints_logged_in_period')
             ->assertJsonPath('period_metrics.chat_evaluations_count', 1)
             ->assertJsonPath('period_metrics.chat_evaluations_avg_pct', 92);
 
-        // --- ASSERT PART 2: CrmOperationalBible & Console Schedule Switched to CRM EA Management Inbox + Laden 4-Pillar Sync ---
+        // --- ASSERT PART 2: CrmOperationalBible & Console Schedule Switched to CRM EA Management Inbox + Laden 3-Pillar Sync ---
         $bible = app(CrmOperationalBible::class);
         $execBible = $bible->forExecutivePrompt();
         $voiceBible = $bible->forVoicePrompt();
         $routineBible = $bible->forRoutineClassificationPrompt();
 
-        $this->assertStringContainsString('Team Booking Pulse 26/day, Agent Chat QA ≥85%, Lead Conversion ≥30%, Company-Wide Complaints SLA ≤48h', $execBible);
-        $this->assertStringContainsString('Google Reviews 48h SLA & backup chat coverage', $execBible);
-        $this->assertStringContainsString('Team Booking Pulse 26/day, Agent Chat QA ≥85%, Lead Conversion ≥30%, Company-Wide Complaints SLA ≤48h', $voiceBible);
-        $this->assertStringContainsString('Team Bookings 26/day, Chat QA >=85%, Lead Conv >=30%, Complaints SLA <=48h', $routineBible);
-        $this->assertStringContainsString('Google Reviews (48h SLA) & backup chat', $routineBible);
+        $this->assertStringContainsString('Team Booking Pulse 26/day, Agent Chat QA ≥85%, Lead Conversion ≥30%', $execBible);
+        $this->assertStringContainsString('Google Reviews 48h SLA, backup chat coverage & accurate complaint logging', $execBible);
+        $this->assertStringContainsString('Team Booking Pulse 26/day, Agent Chat QA ≥85%, Lead Conversion ≥30%', $voiceBible);
+        $this->assertStringContainsString('Team Bookings 26/day, Chat QA >=85%, Lead Conv >=30%', $routineBible);
+        $this->assertStringContainsString('Google Reviews (48h SLA), backup chat & complaint logging (What Happened)', $routineBible);
         $this->assertLessThan(1200, mb_strlen($routineBible));
 
         $this->assertStringContainsString('CRM EA MANAGEMENT INBOX CADENCE', $voiceBible);

@@ -148,6 +148,7 @@ class EaOwnershipMonthlyPrepMemoryAndInboxRedesignTest extends TestCase
             'Weekend CRM Coverage (Fri–Sat): Keep the CRM active on peak weekend days—make sure leads are assigned, agents have backup, and urgent booking or calendar gaps are fixed the same day.',
             'Hiring & Recruitment: When we are hiring, post the job, filter CVs, shortlist the best candidates, and schedule interviews with Afnan or Sundus.',
             'Marketing Coordination (with Ayan): Share real client questions and objections with Ayan to improve ads, and flag immediately if a campaign is bringing low-quality leads.',
+            'Customer Complaints Logging: Fill out the What Happened section accurately for every logged customer complaint.',
         ];
         $this->assertSame($expectedLadenItems, $map['sales_coordinator']['responsibilities']);
 
@@ -155,6 +156,8 @@ class EaOwnershipMonthlyPrepMemoryAndInboxRedesignTest extends TestCase
 
         $this->assertContains('Front-desk POS checkout discipline (0 unpaid gaps before same-night Blind EOD Close)', $map['salon_manager']['responsibilities']);
         $this->assertContains('Branch floor chain-of-command and facility/equipment readiness', $map['salon_manager']['responsibilities']);
+        $this->assertContains("Customer Complaints Resolution: Fill out Corrective Action to Be Taken and Manager's Feedback for every customer complaint at their branch.", $map['salon_manager']['responsibilities']);
+        $this->assertContains('Salon Staff Scheduling & Leave Management (Branch Staff Only): Assign weekly shift timings, off days, and sick leave updates in the CRM for Old Airport and Al Wakrah salon staff only (does not apply to remote teams).', $map['salon_manager']['responsibilities']);
 
         // Exposed in Staff KPI telemetry + role structures (exact 1-to-1 single source of truth)
         $kpiResp = $rosterSvc->buildStaffKpiResponse();
@@ -174,6 +177,9 @@ class EaOwnershipMonthlyPrepMemoryAndInboxRedesignTest extends TestCase
             $this->assertStringContainsString('pre-launch creative/tracking verification, and monthly ad research', $prompt);
             $this->assertStringContainsString('Front-desk POS checkout discipline', $prompt);
             $this->assertStringContainsString('facility/equipment readiness', $prompt);
+            $this->assertStringContainsString('What Happened', $prompt);
+            $this->assertStringContainsString('Corrective Action to Be Taken', $prompt);
+            $this->assertStringContainsString('Salon Staff Scheduling & Leave Management', $prompt);
             $this->assertStringContainsString('EXECUTIVE MEMORY', $prompt);
         }
 

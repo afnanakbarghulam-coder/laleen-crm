@@ -270,36 +270,39 @@ class StaffKpiUpgradesTest extends TestCase
         $novCarriedOpen->forceFill(['created_at' => Carbon::parse('2026-11-27 12:00:00', 'Asia/Qatar')])->saveQuietly();
 
         // Check December 2026 scorecard with ZERO December complaints:
-        // Carried-over unresolved Nov complaint MUST appear as 1 Open (1 carried over), SLA = 0%, NOT 100% · 0 Open!
+        // Laden has NO Complaints KPI (3 equal-weighted KPIs only), while carried-over unresolved Nov Wakrah complaint
+        // MUST appear on Rhea's (Wakrah Branch Manager) Branch Complaints SLA as 1 Open (1 carried over), SLA = 0%!
         $decResp = $this->actingAs($this->admin)
             ->get(route('kpi.hub', ['month' => $decMonth]))
             ->assertOk();
 
         $laden = $decResp->viewData('scorecard')['laden'];
-        $this->assertSame(1, $laden['total_complaints_count']);
-        $this->assertSame(1, $laden['carried_over_complaints_count']);
-        $this->assertSame(1, $laden['carried_over_open_complaints_count']);
-        $this->assertSame(1, $laden['open_complaints_count']);
-        $this->assertSame(1, $laden['breaching_open_count']);
-        $this->assertSame(0.0, (float) $laden['complaint_sla_pct']);
-        $this->assertFalse($laden['complaint_passing']);
+        $this->assertSame(3, $laden['total_kpis_count']);
+        $this->assertArrayNotHasKey('complaint_sla_pct', $laden);
 
         $ladenVm = $decResp->viewData('scorecardViewModels')['laden'];
-        $cmpCard = collect($ladenVm['cards'])->firstWhere('label', 'Complaint Resolution SLA');
+        $this->assertCount(3, $ladenVm['cards']);
+        $this->assertNull(collect($ladenVm['cards'])->firstWhere('label', 'Complaint Resolution SLA'));
+
+        $rhea = $decResp->viewData('scorecard')['rhea'];
+        $this->assertSame(1, $rhea['total_complaints_count']);
+        $this->assertSame(1, $rhea['carried_over_complaints_count']);
+        $this->assertSame(1, $rhea['carried_over_open_complaints_count']);
+        $this->assertSame(1, $rhea['open_complaints_count']);
+        $this->assertSame(1, $rhea['breaching_open_count']);
+        $this->assertSame(0.0, (float) $rhea['complaint_sla_pct']);
+        $this->assertFalse($rhea['complaint_passing']);
+
+        $rheaVm = $decResp->viewData('scorecardViewModels')['rhea'];
+        $cmpCard = collect($rheaVm['cards'])->firstWhere('label', 'Branch Complaints');
         $this->assertSame('0%', $cmpCard['hero_main']);
         $this->assertSame('1 Open (1 carried over)', $cmpCard['delta_segments'][0]['text']);
 
-        // Portal view matches identically
-        $this->actingAs($this->ladenUser)
-            ->get('/my-profile?tab=performance')
-            ->assertOk()
-            ->assertSee('1 Open (1 carried over)');
-
-        // 3. Add a fresh December complaint resolved within 48h -> 2 total (1 compliant + 1 carried-over open = 50%, still failing)
+        // 3. Add a fresh December Wakrah complaint resolved within 48h -> 2 total (1 compliant + 1 carried-over open = 50%, still failing)
         $decResolved = StaffComplaint::create([
             'complaint_date' => '2026-12-01',
             'complaint_time' => '09:00:00',
-            'branch' => 'old_airport',
+            'branch' => 'wakrah',
             'customer_name' => 'Quick Dec Client',
             'customer_phone' => '+97455200003',
             'category' => 'Wait Time',
@@ -309,14 +312,14 @@ class StaffKpiUpgradesTest extends TestCase
         ]);
         $decResolved->forceFill(['created_at' => Carbon::parse('2026-12-01 09:00:00', 'Asia/Qatar')])->saveQuietly();
 
-        $midLaden = $this->actingAs($this->admin)
+        $midRhea = $this->actingAs($this->admin)
             ->get(route('kpi.hub', ['month' => $decMonth]))
-            ->viewData('scorecard')['laden'];
-        $this->assertSame(2, $midLaden['total_complaints_count']);
-        $this->assertSame(1, $midLaden['open_complaints_count']);
-        $this->assertSame(1, $midLaden['carried_over_open_complaints_count']);
-        $this->assertSame(50.0, (float) $midLaden['complaint_sla_pct']);
-        $this->assertFalse($midLaden['complaint_passing']);
+            ->viewData('scorecard')['rhea'];
+        $this->assertSame(2, $midRhea['total_complaints_count']);
+        $this->assertSame(1, $midRhea['open_complaints_count']);
+        $this->assertSame(1, $midRhea['carried_over_open_complaints_count']);
+        $this->assertSame(50.0, (float) $midRhea['complaint_sla_pct']);
+        $this->assertFalse($midRhea['complaint_passing']);
 
         // 4. Resolve a carried-over complaint from Nov 30 (created 20h ago) within 48h on Dec 1 -> open count drops to 0 & passes!
         $novCarriedOpen->delete();
@@ -334,11 +337,11 @@ class StaffKpiUpgradesTest extends TestCase
         $novRecent->forceFill(['created_at' => Carbon::parse('2026-11-30 18:00:00', 'Asia/Qatar')])->saveQuietly();
 
         // Still open on Dec 1 -> carried over open prevents passing until resolved!
-        $stillOpenLaden = $this->actingAs($this->admin)
+        $stillOpenRhea = $this->actingAs($this->admin)
             ->get(route('kpi.hub', ['month' => $decMonth]))
-            ->viewData('scorecard')['laden'];
-        $this->assertSame(1, $stillOpenLaden['carried_over_open_complaints_count']);
-        $this->assertFalse($stillOpenLaden['complaint_passing']);
+            ->viewData('scorecard')['rhea'];
+        $this->assertSame(1, $stillOpenRhea['carried_over_open_complaints_count']);
+        $this->assertFalse($stillOpenRhea['complaint_passing']);
 
         // Resolve it on Dec 1 at 13:00 (19 hours total <= 48h SLA) -> 0 Open & 100% SLA Passing!
         $novRecent->update([
@@ -346,14 +349,14 @@ class StaffKpiUpgradesTest extends TestCase
             'resolved_at' => Carbon::parse('2026-12-01 13:00:00', 'Asia/Qatar'),
         ]);
 
-        $resolvedLaden = $this->actingAs($this->admin)
+        $resolvedRhea = $this->actingAs($this->admin)
             ->get(route('kpi.hub', ['month' => $decMonth]))
-            ->viewData('scorecard')['laden'];
-        $this->assertSame(0, $resolvedLaden['open_complaints_count']);
-        $this->assertSame(0, $resolvedLaden['carried_over_open_complaints_count']);
-        $this->assertSame(2, $resolvedLaden['resolved_within_48h_count']);
-        $this->assertSame(100.0, (float) $resolvedLaden['complaint_sla_pct']);
-        $this->assertTrue($resolvedLaden['complaint_passing']);
+            ->viewData('scorecard')['rhea'];
+        $this->assertSame(0, $resolvedRhea['open_complaints_count']);
+        $this->assertSame(0, $resolvedRhea['carried_over_open_complaints_count']);
+        $this->assertSame(2, $resolvedRhea['resolved_within_48h_count']);
+        $this->assertSame(100.0, (float) $resolvedRhea['complaint_sla_pct']);
+        $this->assertTrue($resolvedRhea['complaint_passing']);
     }
 
     public function test_ops_lead_remote_team_kpi_attainment_rolls_up_all_four_remote_teams_with_strict_pass_rule(): void
@@ -558,11 +561,16 @@ class StaffKpiUpgradesTest extends TestCase
         $this->assertArrayNotHasKey('arbab', $vmsFail);
         $this->assertSame(100.0, (float) $scFail['ayan']['overall_score_pct']);
         $this->assertTrue($scFail['ayan']['is_passing_all']);
-        $this->assertSame(4, $scFail['laden']['total_kpis_count']);
+        // Laden has 3 equal-weighted KPIs (Complaints belong to Branch Managers, so Laden passes 3/3 = 100%)
+        $this->assertSame(3, $scFail['laden']['total_kpis_count']);
         $this->assertSame(3, $scFail['laden']['passing_kpis_count']);
-        $this->assertFalse($scFail['laden']['is_passing_all']);
+        $this->assertSame(100.0, (float) $scFail['laden']['overall_score_pct']);
+        $this->assertTrue($scFail['laden']['is_passing_all']);
+        // Open Old Airport complaint drags Ahana's Branch Complaints SLA instead of Laden
+        $this->assertSame(1, $scFail['ahana']['open_complaints_count']);
+        $this->assertFalse($scFail['ahana']['complaint_passing']);
 
-        // Resolving the carried-over complaint within 48h flips Laden cleanly to 4/4 (100% passing)!
+        // Resolving the carried-over Old Airport complaint within 48h flips Ahana's Branch Complaints SLA to passing!
         $carriedComplaint->update([
             'is_staff_mistake' => false,
             'resolved_at' => Carbon::parse('2026-12-01 13:30:00', 'Asia/Qatar'),
@@ -571,8 +579,7 @@ class StaffKpiUpgradesTest extends TestCase
         $scPass = $this->actingAs($this->admin)
             ->get(route('kpi.hub', ['month' => $month]))
             ->viewData('scorecard');
-        $this->assertSame(4, $scPass['laden']['passing_kpis_count']);
-        $this->assertSame(100.0, (float) $scPass['laden']['overall_score_pct']);
-        $this->assertTrue($scPass['laden']['is_passing_all']);
+        $this->assertSame(0, $scPass['ahana']['open_complaints_count']);
+        $this->assertTrue($scPass['ahana']['complaint_passing']);
     }
 }

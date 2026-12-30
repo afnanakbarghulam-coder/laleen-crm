@@ -279,7 +279,7 @@
                                         <option value="salon_staff">Salon Staff — Branch · Self-service portal only (/my-profile)</option>
                                         <option value="marketing_specialist">Marketing Specialist — Remote · Ads, Ecommerce &amp; Leads</option>
                                         <option value="social_media_editor">Social Media Editor — Remote · Calendar, Graphics &amp; Assets</option>
-                                        <option value="social_media_agent">Social Media Agent — Remote · Influencers, DMs &amp; Social Leads</option>
+                                        <option value="social_media_agent">Social Media Agent — Remote · DMs &amp; Social Leads</option>
                                     </select>
                                 </div>
                                 <div class="row g-3">

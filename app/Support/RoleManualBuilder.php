@@ -2,7 +2,6 @@
 
 namespace App\Support;
 
-use App\Models\SocialMediaInfluencerCollab;
 use App\Models\SocialMediaKpiSetting;
 use App\Models\StaffAttendance;
 use App\Models\User;
@@ -283,15 +282,12 @@ class RoleManualBuilder
             ? SocialMediaKpiSetting::resolveEffective($monthKey, null)
             : SocialMediaKpiSetting::defaultInstance($monthKey, null);
 
-        $infPerBranch = max(1, (int) ($setting->influencers_per_branch_target ?? SocialMediaInfluencerCollab::BRANCH_MONTHLY_TARGET));
         $inboundTarget = $setting->inbound_queries_target;
         $isBaseline = (bool) $setting->is_baseline_month || $inboundTarget === null || (int) $inboundTarget <= 0;
 
         return [
             'monthly_videos_target' => $setting->monthlyVideosTarget(),
             'daily_stories_target' => $setting->dailyStoriesTarget(),
-            'inf_per_branch_target' => $infPerBranch,
-            'inf_total_target' => $infPerBranch * 2,
             'inbound_queries_target' => $isBaseline ? null : (int) $inboundTarget,
             'is_baseline_month' => $isBaseline,
             'editor_weight_calendar' => SocialMediaKpiScoreService::EDITOR_WEIGHT_CALENDAR,
@@ -301,7 +297,6 @@ class RoleManualBuilder
             'editor_weight_graphics' => SocialMediaKpiScoreService::EDITOR_WEIGHT_GRAPHICS,
             'editor_weight_assets' => SocialMediaKpiScoreService::EDITOR_WEIGHT_ASSETS,
             'agent_weight_inbound' => SocialMediaKpiScoreService::AGENT_WEIGHT_INBOUND_QUERIES,
-            'agent_weight_influencers' => SocialMediaKpiScoreService::AGENT_WEIGHT_INFLUENCERS,
             'agent_weight_dm' => SocialMediaKpiScoreService::AGENT_WEIGHT_DM_SLA,
             'branch_ad_target_qar' => (int) round(StaffKpiScorecardService::AYAN_BRANCH_AD_REVENUE_TARGET_QAR),
             'combined_ad_target_qar' => (int) round(StaffKpiScorecardService::AYAN_COMBINED_AD_REVENUE_TARGET_QAR),
@@ -479,26 +474,20 @@ class RoleManualBuilder
                 ],
             ],
             'kpi' => [
-                'headline' => '100-Point Monthly Scorecard',
-                'formula_note' => 'All 3 pillars combine to a 0–100 monthly score synced automatically with live CRM Settings.',
+                'headline' => 'Dual-Brand Content Execution — 100-Point Scorecard',
+                'formula_note' => 'Both brand content plans carry equal 50% weight (100 points total), synced live from the Monthly Content Calendar.',
                 'pillars' => [
                     [
-                        'name' => 'Content Plan & Execution',
-                        'weight' => "{$t['editor_weight_calendar']}%",
-                        'target' => "{$videosTarget} Videos/Mo · {$storiesTarget} Stories/Day · 100% On-Time",
-                        'details' => "{$t['editor_weight_videos']} pts Edited Videos ({$videosTarget}/month, tracked daily across the month) + {$t['editor_weight_stories']} pts Daily Stories ({$storiesTarget}/day, 7 days/week, capped at {$storiesTarget}/day) + {$t['editor_weight_on_time']} pts On-Time Plan Execution (No Reel (Stories Only) days excluded from video penalty).",
+                        'name' => 'Laleen Beauty Salon Content Plan',
+                        'weight' => '50%',
+                        'target' => "{$videosTarget} Videos/Mo · {$storiesTarget} Stories/Day · On-Time Execution",
+                        'details' => '50 points max — pulled live from the Laleen Beauty Salon Monthly Content Calendar (Videos/Reels completed, Daily Stories completed, and On-Time execution %; No Reel (Stories Only) days excluded from video penalty).',
                     ],
                     [
-                        'name' => 'Graphic Posts & Creatives',
-                        'weight' => "{$t['editor_weight_graphics']}%",
-                        'target' => '100% On-Time & Zero Errors (≥ 85% Pass)',
-                        'details' => '100% of requested graphic posts, offer flyers, price cards, story visuals, and paid ad creatives delivered on time with zero errors (≥ 85% pass threshold).',
-                    ],
-                    [
-                        'name' => 'Asset Management',
-                        'weight' => "{$t['editor_weight_assets']}%",
-                        'target' => 'Within 48 Hours · 0 Unfiled Clips (≥ 85% Pass)',
-                        'details' => '100% of raw and final clips renamed and filed in Google Drive (Branch → Month → Raw / Final) within 48 hours with 0 unfiled or unnamed clips on Friday Drive audits (≥ 85% pass threshold).',
+                        'name' => 'Laleen Rituals Content Plan',
+                        'weight' => '50%',
+                        'target' => '30-Day Reels & Daily Stories · On-Time Execution',
+                        'details' => '50 points max — pulled live from the Laleen Rituals Monthly Content Calendar (Videos/Reels completed, Daily Stories completed, and On-Time execution %).',
                     ],
                 ],
                 'bands' => [
@@ -530,30 +519,25 @@ class RoleManualBuilder
 
     private function buildSocialMediaAgentManual(User $viewer, array $t): array
     {
-        $infBranch = $t['inf_per_branch_target'];
-        $infTotal = $t['inf_total_target'];
         $inboundTargetText = $t['is_baseline_month']
             ? 'Baseline Month Mode (Volume Logged; Remaining Pillars Scale to 100%)'
             : number_format((int) $t['inbound_queries_target']) . ' Qualified Queries / Month (≥ 85%)';
 
         return [
-            'mission' => "Manages Instagram, TikTok, and Facebook DMs/comments within 15 minutes, logs qualified organic leads, and coordinates {$infTotal} local Doha influencer collaborations every month (6 days/week · 1 weekly off).",
-            'crm_hub' => 'Marketing → Social Media Management (Influencer Collaborations, DM & Comment Management, Qualified Inbound Queries) · Leads (Organic Social)',
+            'mission' => 'Manages Instagram, TikTok, and Facebook DMs/comments within 15 minutes and logs qualified organic social leads every month (6 days/week · 1 weekly off).',
+            'crm_hub' => 'Marketing → Social Media Management (DM & Comment Management, Qualified Inbound Queries) · Leads (Organic Social)',
             'routine' => [
                 'daily' => [
                     'Reply promptly to all comments and DMs on Instagram, TikTok, and Facebook within 15 minutes during shift hours.',
                     'Direct 100% of price, location, and booking inquiries cleanly to WhatsApp.',
                     'Log every genuine organic inquiry accurately in [[Organic Social Leads]] (Instagram, TikTok, Facebook) for handover to the booking team.',
-                    'Update active [[Influencer Collaborations]] statuses and follow up on pending shoot bookings or 72-hour deliverables.',
                 ],
                 'weekly' => [
-                    'Source local Doha female influencers with a real Doha female audience, complete all [[Creator Screening & Shoot Details]] (Brand Fit, Hair Length, Spoken Language, [[Shoot Dress Code]] + [[Confirmed]]), and submit for management approval.',
-                    'Coordinate approved influencer visits with Old Airport and Al Wakrah branch managers, verify posting within 72 hours with tracked links/codes, and collect clean video files for Google Drive.',
                     'Review twice-weekly DM & Comment SLA spot-check results and fix any reply speed or routing gaps immediately.',
                 ],
                 'monthly' => [
-                    'Share DM customer feedback and competitor insights with management and Ops Lead during monthly offer planning.',
-                    "Hit the monthly Qualified Inbound Queries target and complete {$infTotal} qualified influencer collaborations ({$infBranch} Old Airport + {$infBranch} Al Wakrah).",
+                    'Share DM customer feedback and competitor insights with management during monthly offer planning.',
+                    'Hit the monthly Qualified Inbound Queries target and keep DM & Comment Management SLA at >= 85%.',
                 ],
             ],
             'workflows' => [
@@ -584,19 +568,6 @@ class RoleManualBuilder
                     'action' => $this->authorizeLink($viewer, 'Open Inbound Queries ↗', 'kpi.social-media.inbound-queries', 'content_hub', null, [], 'bx-conversation'),
                 ],
                 [
-                    'id' => 'sma-influencers',
-                    'icon' => 'bx-star',
-                    'title' => 'Influencer Collaborations + Creator Screening',
-                    'crm_path' => 'Marketing → Social Media Management → Influencer Collaborations',
-                    'target' => "{$infTotal}/Mo ({$infBranch} Old Airport + {$infBranch} Al Wakrah)",
-                    'steps' => [
-                        ['title' => 'Complete Creator Screening', 'desc' => 'Verify a real Doha female audience and fill all [[Creator Screening & Shoot Details]] (Brand Fit, Hair Length, Spoken Language, [[Shoot Dress Code]] + [[Confirmed]]).'],
-                        ['title' => 'Get Management Approval', 'desc' => 'Wait for management [[Approved]] status before coordinating the salon visit with Old Airport or Al Wakrah branch managers.'],
-                        ['title' => 'Verify 72h Post & Clean Video', 'desc' => 'Confirm live posting within 72 hours with tracked links/codes and upload clean video files to Google Drive.'],
-                    ],
-                    'action' => $this->authorizeLink($viewer, 'Open Influencers ↗', 'kpi.social-media.influencers', 'content_hub', null, [], 'bx-star'),
-                ],
-                [
                     'id' => 'sma-offer-feedback',
                     'icon' => 'bx-bulb',
                     'title' => 'Monthly Offer Feedback & Competitor Insights',
@@ -605,26 +576,20 @@ class RoleManualBuilder
                     'steps' => [
                         ['title' => 'Track DM Customer Feedback', 'desc' => 'Note repeated pricing questions, requested services, and client objections coming through social DMs and comments.'],
                         ['title' => 'Monitor Doha Competitors', 'desc' => 'Watch trending local salon offers, seasonal packages, and content angles across Doha beauty pages.'],
-                        ['title' => 'Share During Monthly Planning', 'desc' => 'Present your DM customer feedback and competitor insights to management and Ops Lead for next month\'s offers.'],
+                        ['title' => 'Share During Monthly Planning', 'desc' => 'Present your DM customer feedback and competitor insights to management for next month\'s offers.'],
                     ],
                     'action' => $this->authorizeLink($viewer, 'Open Social Media Mgmt ↗', 'marketing.social-media-management.index', 'content_hub', null, [], 'bx-group'),
                 ],
             ],
             'kpi' => [
-                'headline' => '100-Point Monthly Scorecard',
-                'formula_note' => 'All 3 pillars combine to a 0–100 monthly score (when Baseline Month Mode is active, remaining pillars scale cleanly to 100%).',
+                'headline' => '2-Pillar 100-Point Scorecard',
+                'formula_note' => 'Both pillars combine to a 0–100 monthly score (when Month 1 Baseline Mode is active, DM SLA scales cleanly to 100%).',
                 'pillars' => [
                     [
                         'name' => 'Qualified Inbound Queries',
                         'weight' => "{$t['agent_weight_inbound']}%",
                         'target' => $inboundTargetText,
                         'details' => 'Phone-deduplicated real booking inquiries from Instagram, TikTok, and Facebook logged in CRM vs monthly target (or Baseline Month Mode when active).',
-                    ],
-                    [
-                        'name' => 'Influencer Collaborations',
-                        'weight' => "{$t['agent_weight_influencers']}%",
-                        'target' => "{$infTotal}/Month ({$infBranch} Old Airport + {$infBranch} Al Wakrah)",
-                        'details' => "{$infTotal} approved influencers/month ({$infBranch} Old Airport + {$infBranch} Al Wakrah, strict per-branch cap) with a real Doha female audience, posted within 72 hours using tracked links/codes, and clean video files uploaded to Google Drive.",
                     ],
                     [
                         'name' => 'DM & Comment Management SLA',
@@ -641,14 +606,11 @@ class RoleManualBuilder
             ],
             'rules' => [
                 ['type' => 'do', 'text' => 'Reply to every comment and DM within 15 minutes during shift hours and route 100% of booking/price/location questions to WhatsApp.'],
-                ['type' => 'do', 'text' => 'Complete all Creator Screening fields and get management approval before confirming any influencer visit with branch managers.'],
-                ['type' => 'do', 'text' => 'Verify every influencer posts within 72 hours with a tracked link/code and sends clean video files for Google Drive.'],
                 ['type' => 'do', 'text' => 'Share useful DM feedback and competitor insights during monthly offer planning.'],
-                ['type' => 'dont', 'text' => 'Never log fake/duplicate leads or confirm an influencer without verifying a real Doha female audience and management approval.'],
+                ['type' => 'dont', 'text' => 'Never log fake or duplicate organic leads.'],
             ],
             'quick_links' => $this->compactLinks([
                 $this->authorizeLink($viewer, 'Social Media Mgmt Hub', 'marketing.social-media-management.index', 'content_hub', null, [], 'bx-group'),
-                $this->authorizeLink($viewer, 'Influencer Collabs', 'kpi.social-media.influencers', 'content_hub', null, [], 'bx-star'),
                 $this->authorizeLink($viewer, 'DM & Comment SLA', 'kpi.social-media.dm-management', 'content_hub', null, [], 'bx-message-check'),
                 $this->authorizeLink($viewer, 'Inbound Queries', 'kpi.social-media.inbound-queries', 'content_hub', null, [], 'bx-conversation'),
                 $this->authorizeLink($viewer, 'Social Leads', 'leads.index', 'module_view', 'leads', [], 'bx-user-plus'),
@@ -911,7 +873,7 @@ class RoleManualBuilder
                     "Track the chat team's daily pace toward {$teamQuota} bookings/day across all active Chat Agents.",
                     'Assign all new leads quickly and clear overdue follow-ups every day.',
                     'Check live agent chats, help agents fix booking issues, and keep CRM records accurate (Daily Bookings, Appointment Calendar, Leads & Follow-Ups, Ads Lists, Client Complaints, and Agent Daily Target Reports).',
-                    "Check Google Reviews and resolve customer complaints across both branches within {$slaHours} hours.",
+                    'Check Google Reviews within 48 hours and log the What Happened section accurately for every customer complaint so branch managers can handle resolution.',
                 ],
                 'weekly' => [
                     'Cover live customer chat shifts on Saturday Evening (4:30 PM – 12:00 AM PKT) and Sunday Morning (9:00 AM – 4:30 PM PKT).',
@@ -969,47 +931,41 @@ class RoleManualBuilder
                     'icon' => 'bx-shield-quarter',
                     'title' => 'Complaints, Google Reviews & Hiring',
                     'crm_path' => 'Operations → Complaints · Services · Staff Management',
-                    'target' => "≤ {$slaHours}h Resolution · Ready Team",
+                    'target' => 'Accurate Logging · 48h Reviews · Ready Team',
                     'steps' => [
-                        ['title' => "Close Complaints In {$slaHours}h", 'desc' => 'Resolve customer complaints across both branches within 48 hours so nothing carries over open.'],
-                        ['title' => 'Address Google Reviews', 'desc' => 'Check Google Reviews daily and work with branch managers to resolve negative reviews quickly.'],
+                        ['title' => 'Log Complaint What Happened', 'desc' => 'Fill out the [[What Happened]] section accurately in [[Complaints]] for every customer complaint so branch managers can complete corrective action.'],
+                        ['title' => 'Address Google Reviews', 'desc' => 'Reply to Google Reviews within 48 hours and log any 1–3 star review in Complaints for branch managers to handle.'],
                         ['title' => 'Keep CRM & Team Ready', 'desc' => 'Report CRM bugs or needed updates, and recruit, onboard, and train replacement chat agents whenever needed.'],
                     ],
                     'action' => $this->authorizeLink($viewer, 'Open Complaints ↗', 'staffs.index', 'module_view', 'staff', ['tab' => 'complaints'], 'bx-error-circle'),
                 ],
             ],
             'kpi' => [
-                'headline' => '4 Equal Pillars (25% Each)',
-                'formula_note' => 'All 4 pillars carry equal 25% weight in Executive KPIs; passing requires hitting every target.',
+                'headline' => '3 Equal Pillars (33.3% Each)',
+                'formula_note' => 'All 3 pillars carry equal 33.3% weight in Executive KPIs; passing requires hitting every target.',
                 'pillars' => [
                     [
                         'name' => 'Team Daily Booking Target',
-                        'weight' => '25%',
+                        'weight' => '33.3%',
                         'target' => "{$teamQuota} / Day ({$monthlyTeamQuota} per 30-Day Month)",
                         'details' => "{$teamQuota} bookings/day combined across all Chat Agents ({$monthlyTeamQuota} per 30-day month, tracked daily across the month; cancelled, soft-deleted, and Salon Staff bookings excluded).",
                     ],
                     [
                         'name' => 'Agent Chat Quality',
-                        'weight' => '25%',
+                        'weight' => '33.3%',
                         'target' => "≥ {$chatQa}.0% Team Average",
                         'details' => "≥ {$chatQa}.0% average team score on management's 15-point Chat QA evaluations. Management grades the chats; the Sales Coordinator coaches agents and makes sure mistakes are fixed.",
                     ],
                     [
                         'name' => 'Lead Conversion & Clean Follow-Ups',
-                        'weight' => '25%',
+                        'weight' => '33.3%',
                         'target' => "≥ {$leadConv}.0% Booked · No Backlog",
                         'details' => "≥ {$leadConv}.0% of CRM leads converted into bookings, with all new leads assigned quickly and no backlog of overdue follow-ups.",
                     ],
-                    [
-                        'name' => 'Complaint Resolution Speed',
-                        'weight' => '25%',
-                        'target' => "100% Within {$slaHours} Hours",
-                        'details' => "100% of complaints resolved within {$slaHours} hours (including open complaints carried over from the previous month), paired with quick follow-up on negative Google Reviews.",
-                    ],
                 ],
-                'standards_note' => 'Core Operational Standards: Strong personal booking conversion, fast replies, and accurate bookings during Saturday/Sunday backup shifts; timely hiring and training of replacement agents; active coordination with Marketing and CRM updates.',
+                'standards_note' => 'Ongoing Operational Ownership: Offer Readiness, Google Reviews (48h SLA, checked Mon & Thu 10:00 AM AST), Backup Chat Coverage, Weekend CRM Coverage (Fri–Sat), Hiring & Recruitment, Marketing Coordination with Paid Ads, and logging What Happened accurately for every customer complaint.',
                 'bands' => [
-                    ['range' => '≥ 80% / 4 of 4 Pass', 'label' => 'On Track (Emerald)', 'tone' => 'emerald'],
+                    ['range' => '≥ 80% / 3 of 3 Pass', 'label' => 'On Track (Emerald)', 'tone' => 'emerald'],
                     ['range' => '50% – 79.9%', 'label' => 'Needs Attention (Amber)', 'tone' => 'amber'],
                     ['range' => '< 50%', 'label' => 'Below Target (Rose)', 'tone' => 'rose'],
                 ],
@@ -1019,7 +975,7 @@ class RoleManualBuilder
                 ['type' => 'do', 'text' => 'Act immediately on every management Chat QA evaluation — coach the agent, fix the mistake, and stop it from happening again.'],
                 ['type' => 'do', 'text' => 'Cover Saturday Evening (4:30 PM – 12:00 AM PKT) and Sunday Morning (9:00 AM – 4:30 PM PKT) live chat shifts with fast, accurate bookings.'],
                 ['type' => 'do', 'text' => 'Stay closely aligned with Marketing on ad results and with branch managers on Google Review recovery.'],
-                ['type' => 'dont', 'text' => 'Never let complaints pass 48 hours or leave shift gaps when replacing a chat agent.'],
+                ['type' => 'dont', 'text' => 'Never skip logging What Happened on a customer complaint or leave shift gaps when replacing a chat agent.'],
             ],
             'quick_links' => $this->compactLinks([
                 $this->authorizeLink($viewer, 'Leads Queue', 'leads.index', 'module_view', 'leads', [], 'bx-user-plus'),
@@ -1101,7 +1057,7 @@ class RoleManualBuilder
                     'steps' => [
                         ['title' => 'Update Weekly Stock Sheet', 'desc' => 'Open [[Stock]] for your branch, count closing quantities against par levels, and flag shortages early.'],
                         ['title' => 'Log Branch Complaints Same Day', 'desc' => 'Record any service issue under [[Complaints]] with involved staff, service, and factual notes.'],
-                        ['title' => 'Resolve Within 48 Hours', 'desc' => 'Complete client redo/recovery and mark [[Resolved]] so open branch complaints return to 0.'],
+                        ['title' => 'Complete Resolution & Feedback', 'desc' => 'Fill out [[Corrective Action to Be Taken]] and [[Manager\'s Feedback]] for every branch complaint and mark [[Resolved]] within 48 hours.'],
                     ],
                     'action' => $this->authorizeLink($viewer, 'Open Branch Stock ↗', 'stock.index', 'module_view', 'stock', [], 'bx-box'),
                 ],
@@ -1237,20 +1193,20 @@ class RoleManualBuilder
                     [
                         'name' => '2. Customer Service & Sales Lead',
                         'weight' => '25% (1 of 4 Teams)',
-                        'target' => '4 / 4 CS & Sales KPIs Passing',
-                        'details' => '26/day Team Bookings + ≥ 85% Chat QA + ≥ 30% Lead Conversion + 100% ≤ 48h Complaint SLA.',
+                        'target' => '3 / 3 CS & Sales KPIs Passing',
+                        'details' => '26/day Team Bookings + ≥ 85% Chat QA + ≥ 30% Lead Conversion (Complaints logging tracked via Ownership Map).',
                     ],
                     [
                         'name' => '3. Social Media Editor',
                         'weight' => '25% (1 of 4 Teams)',
                         'target' => '≥ 85 / 100 (Target Met)',
-                        'details' => '45% Content Calendar (25 videos/mo + 4 stories/day + on-time) + 35% Graphics + 20% Drive Audits.',
+                        'details' => '50% Laleen Beauty Salon Content Plan + 50% Laleen Rituals Content Plan.',
                     ],
                     [
                         'name' => '4. Social Media Agent',
                         'weight' => '25% (1 of 4 Teams)',
                         'target' => '≥ 85 / 100 (Target Met)',
-                        'details' => '45% Qualified Inbound Queries + 30% Influencers (2+2 branch capped) + 25% DM Spot Checks.',
+                        'details' => '60% Qualified Inbound Queries + 40% DM & Comment Management SLA (Month 1 baseline non-penalizing).',
                     ],
                 ],
                 'bands' => [
@@ -1262,7 +1218,6 @@ class RoleManualBuilder
             'rules' => [
                 ['type' => 'do', 'text' => 'Log Friday Drive Audits and twice-weekly DM Spot Checks consistently so Social Media scorecards stay live.'],
                 ['type' => 'do', 'text' => 'Use this Role Manuals page to train new staff and align cross-department handoffs.'],
-                ['type' => 'dont', 'text' => 'Never approve Influencer Collaborations on Admin\'s behalf — brief approvals remain Admin-only.'],
                 ['type' => 'dont', 'text' => 'Never wait until month-end to escalate an underperforming remote team — 1 failing team fails the Ops Lead target.'],
             ],
             'quick_links' => $this->compactLinks([
@@ -1491,12 +1446,11 @@ class RoleManualBuilder
         $auditsPerWeek = $t['weekly_branch_audits_target'];
 
         return [
-            'mission' => 'Govern company-wide KPIs, approve Influencer Collaborations & Monthly Offers, execute Branch Mystery Shopper audits, oversee Finance P&L, and manage Staff Access.',
+            'mission' => 'Govern company-wide KPIs, approve Monthly Offers, oversee Finance P&L, and manage Staff Access.',
             'crm_hub' => 'Dashboard · Executive KPIs · Marketing (Content / SMM / Ads) · Finance · Operations · Staff & Access · Stock · Legal Tasks',
             'routine' => [
                 'daily' => [
                     'Scan Home Dashboard Split Scorecards (bottleneck-first sorted) and Command Center telemetry.',
-                    'Approve or request changes on pending Influencer Collaborations after checking screening & dress code.',
                     'Verify Blind EOD Close submissions and branch cash/card reconciliation in Finance.',
                 ],
                 'weekly' => [
@@ -1527,15 +1481,14 @@ class RoleManualBuilder
                 [
                     'id' => 'adm-approvals',
                     'icon' => 'bx-check-shield',
-                    'title' => 'Influencer Approvals, Offers & Overrides',
-                    'crm_path' => 'Marketing → Social Media Management → Influencers · Services → Monthly Offers',
+                    'title' => 'Monthly Offers & Package Overrides',
+                    'crm_path' => 'Services → Monthly Offers · Clients',
                     'target' => 'Admin Gate',
                     'steps' => [
-                        ['title' => 'Approve Screened Creators', 'desc' => 'Inspect Brand Fit, Hair Length, Spoken Language, and [[Shoot Dress Code]] before clicking [[Approve]].'],
                         ['title' => 'Publish Monthly Offers', 'desc' => 'Create or toggle active salon offers in [[Monthly Offers]] so all staff and chat agents stay aligned.'],
                         ['title' => 'Handle Package Overrides', 'desc' => 'Use [[Manage / Extend]] on a Client 360 profile (with audit reason) when approving expired Combo extensions.'],
                     ],
-                    'action' => $this->authorizeLink($viewer, 'Open Influencers ↗', 'kpi.social-media.influencers', 'admin', null, [], 'bx-star'),
+                    'action' => $this->authorizeLink($viewer, 'Open Monthly Offers ↗', 'services.index', 'admin', null, [], 'bx-star'),
                 ],
                 [
                     'id' => 'adm-finance-access',
@@ -1581,7 +1534,6 @@ class RoleManualBuilder
                 ],
             ],
             'rules' => [
-                ['type' => 'do', 'text' => 'Inspect Creator Screening & Shoot Dress Code before approving any Influencer Collaboration brief.'],
                 ['type' => 'do', 'text' => 'Deactivate departed staff accounts in Roles & Access instead of deleting them to preserve audit history.'],
                 ['type' => 'dont', 'text' => 'Never share Admin credentials with branch, chat, or remote staff — assign their exact role preset.'],
                 ['type' => 'dont', 'text' => 'Never leave a month with 0 Branch Mystery Shopper evaluations — un-audited branches default to 0%.'],

@@ -5,7 +5,6 @@
 @php
     $pillars = $scorecard['pillars'];
     $pDm = $pillars['dm_management'];
-    $pInf = $pillars['influencers'];
     $pInbound = $pillars['inbound_queries'];
     $setting = $scorecard['agent_scorecard']['setting'] ?? $scorecard['setting'];
 
@@ -28,13 +27,6 @@
         : (number_format($inboundCount) . ' qualified ' . \Illuminate\Support\Str::plural('query', $inboundCount));
 
     $workspaceCards = [
-        [
-            'icon' => 'bx-group',
-            'title' => 'Influencer Collaborations',
-            'desc' => 'Manage Doha influencer approvals, branch visits, deliverables, and Drive files.',
-            'meta' => 'Old Airport ' . $pInf['old_airport_qualified'] . '/' . max(1, (int) ($pInf['old_airport_target'] ?? 2)) . ' · Al Wakrah ' . $pInf['wakrah_qualified'] . '/' . max(1, (int) ($pInf['wakrah_target'] ?? 2)),
-            'url' => route('kpi.social-media.influencers', $cardQuery),
-        ],
         [
             'icon' => 'bx-message-rounded-dots',
             'title' => 'DM & Comment Management',
@@ -69,7 +61,7 @@
             @endif
             <h1 class="sm-display-title">Social Media Management</h1>
             <p class="sm-subtitle">
-                Manage influencer collaborations, DM &amp; comment checks, and qualified inbound queries.
+                Manage DM &amp; comment checks and qualified inbound queries.
             </p>
         </div>
 
@@ -104,9 +96,9 @@
     </header>
 
     {{-- =====================================================================
-         2. 3 EQUAL-HEIGHT SOCIAL MEDIA MANAGEMENT CARDS (Balanced 3-Column Grid)
+         2. 2 EQUAL-HEIGHT SOCIAL MEDIA MANAGEMENT CARDS
          ===================================================================== --}}
-    <section class="sm-hub-grid" aria-label="Social Media Management Modules">
+    <section class="sm-hub-grid" style="grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));" aria-label="Social Media Management Modules">
         @foreach ($workspaceCards as $card)
             <a href="{{ $card['url'] }}" class="sm-ws-card">
                 <div>

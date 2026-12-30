@@ -67,18 +67,9 @@
         $leadPass = !empty($laden['lead_conv_passing']);
         $overdueCnt = (int) ($laden['overdue_followups_count'] ?? 0);
 
-        $cmpPct = (float) ($laden['complaint_sla_pct'] ?? 100);
-        $cmpPass = !empty($laden['complaint_passing']);
-        $openCmp = (int) ($laden['open_complaints_count'] ?? 0);
-        $carriedOverOpenCmp = (int) ($laden['carried_over_open_complaints_count'] ?? 0);
-
-        $ladenSelectedMonth = $selectedMonth ?? ($scorecard['month'] ?? now()->format('Y-m'));
-        $ladenPeriodStart = $scorecard['period_start'] ?? $monthCarbon->copy()->startOfMonth()->toDateString();
-        $ladenPeriodEnd = $scorecard['period_end'] ?? now()->toDateString();
-
         $ladenOverallPct = (float) ($laden['overall_score_pct'] ?? 0);
         $ladenPassingCount = (int) ($laden['passing_kpis_count'] ?? 0);
-        $ladenTotalKpis = (int) ($laden['total_kpis_count'] ?? 4);
+        $ladenTotalKpis = (int) ($laden['total_kpis_count'] ?? 3);
 
         $isAdminUser = (bool) (auth()->user()?->isAdmin());
         $lateCount = 0;
@@ -432,8 +423,8 @@
                 </div>
 
                 <div class="luxe-staff-overview-grid">
-                    {{-- LADEN --}}
-                    <article class="luxe-kpi-card luxe-staff-master-card" data-select-owner="laden" role="button" tabindex="0" title="Click to inspect Laden's 4 KPIs">
+                    {{-- LADEN (3 EQUAL-WEIGHTED CS & SALES KPIs) --}}
+                    <article class="luxe-kpi-card luxe-staff-master-card" data-select-owner="laden" role="button" tabindex="0" title="Click to inspect Laden's 3 KPIs">
                         <div class="luxe-card-top">
                             <div class="luxe-icon-orb {{ $healthOrbClass($ladenOverallPct) }} luxe-avatar-initials">
                                 LA
@@ -455,10 +446,7 @@
                         <div class="luxe-card-delta">
                             <span class="{{ $bkPass ? 'hl-emerald' : 'hl-champagne' }}">{{ $mtdBk }}/{{ $mtdBkTarget }} Bookings MTD ({{ $todayBk }}/{{ $ladenDailyBkTarget }} Today)</span> &bull;
                             <span class="{{ $chatPass ? 'hl-emerald' : 'hl-rose' }}">{{ number_format($chatAvg, 1) }}% Chat QA</span> &bull;
-                            <span class="{{ $leadPass ? 'hl-emerald' : 'hl-champagne' }}">{{ number_format($leadConv, 1) }}% Lead Conv</span> &bull;
-                            <span class="{{ $cmpPass ? 'hl-emerald' : 'hl-ruby' }}">
-                                {{ number_format($cmpPct, 0) }}% SLA{{ $openCmp > 0 ? " ({$openCmp} Open)" : '' }}
-                            </span>
+                            <span class="{{ $leadPass ? 'hl-emerald' : 'hl-champagne' }}">{{ number_format($leadConv, 1) }}% Lead Conv</span>
                         </div>
 
                         <div class="luxe-card-viz viz-bar">
@@ -511,7 +499,7 @@
                         </div>
                     </article>
 
-                    {{-- SPLIT SOCIAL MEDIA SCORECARDS (DUAL-BRAND 50/50 EDITOR + 45/30/25 AGENT) --}}
+                    {{-- SPLIT SOCIAL MEDIA SCORECARDS (DUAL-BRAND 50/50 EDITOR + 2-PILLAR 60/40 AGENT) --}}
                     @foreach ($socialMediaList as $sm)
                         @php
                             $smScore = (float) ($sm['overall_score'] ?? 0);
@@ -528,15 +516,13 @@
                             $smSalon = $smPillars[\App\Support\ContentCalendarBrand::SALON] ?? [];
                             $smRituals = $smPillars[\App\Support\ContentCalendarBrand::RITUALS] ?? [];
                             $smInbound = $smPillars['inbound_queries'] ?? [];
-                            $smInf = $smPillars['influencers'] ?? [];
                             $smDm = $smPillars['dm_management'] ?? [];
-                            $smInfTotalTarget = max(2, (int) ($smInf['total_target'] ?? 4));
                         @endphp
                         <article class="luxe-kpi-card luxe-staff-master-card"
                                  data-select-owner="{{ $sm['owner_key'] }}"
                                  role="button"
                                  tabindex="0"
-                                 title="Click to inspect {{ $sm['name'] }}'s {{ $isAgentRoleCard ? '3-pillar' : 'dual-brand' }} {{ $smRoleTitle }} scorecard">
+                                 title="Click to inspect {{ $sm['name'] }}'s {{ $isAgentRoleCard ? '2-pillar' : 'dual-brand' }} {{ $smRoleTitle }} scorecard">
                             <div class="luxe-card-top">
                                 <div class="luxe-icon-orb {{ $healthOrbClass($smScore) }} luxe-avatar-initials">
                                     {{ $sm['initials'] }}
@@ -566,9 +552,6 @@
                                     <span>
                                         Queries {{ number_format((int) ($smInbound['total_qualified'] ?? 0)) }}{{ !empty($smInbound['is_baseline']) ? ' (Baseline)' : ('/' . number_format((int) ($smInbound['target'] ?? 0))) }}
                                     </span> &bull;
-                                    <span class="{{ !empty($smInf['passing']) ? 'hl-emerald' : 'hl-rose' }}">
-                                        Influencers {{ (int) ($smInf['qualified_capped'] ?? 0) }}/{{ $smInfTotalTarget }}
-                                    </span> &bull;
                                     <span class="{{ !empty($smDm['passing']) ? 'hl-emerald' : 'hl-champagne' }}">
                                         DM SLA {{ !empty($smDm['scored']) ? (number_format((float) $smDm['pct'], 0) . '%') : '—' }}
                                     </span>
@@ -589,7 +572,7 @@
                                 <div class="luxe-bar-scale">
                                     <span>0</span>
                                     <span class="luxe-click-hint">
-                                        {{ $isAgentRoleCard ? 'Click to inspect 3 KPI pillars →' : 'Click to inspect 2 brand content pillars →' }}
+                                        {{ $isAgentRoleCard ? 'Click to inspect 2 KPI pillars →' : 'Click to inspect 2 brand content pillars →' }}
                                     </span>
                                     <span>100</span>
                                 </div>

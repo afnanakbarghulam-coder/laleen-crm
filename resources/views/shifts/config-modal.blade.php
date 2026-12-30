@@ -11,7 +11,7 @@
                     <label class="form-label">Team member</label>
                     <select id="shiftStaffPicker" class="form-select">
                         <option value="">Select a team member</option>
-                        @foreach ($allStaff as $s)
+                        @foreach (($branchSalonStaff ?? $allStaff->filter(fn ($m) => $m->isBranchSalonStaff())) as $s)
                             <option value="{{ $s->id }}">{{ $s->name }}</option>
                         @endforeach
                     </select>

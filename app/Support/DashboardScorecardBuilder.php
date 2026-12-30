@@ -407,7 +407,7 @@ class DashboardScorecardBuilder
 
     /**
      * Build a live Home Dashboard Split Scorecard card for an active `social_media_agent`
-     * (45% Inbound Queries + 30% Influencers + 25% DM SLA = 100%).
+     * (2-Pillar 100-Point Scorecard: 60% Inbound Queries + 40% DM SLA = 100%).
      *
      * @param  array<string, mixed>  $sm
      * @return array<string, mixed>
@@ -415,12 +415,9 @@ class DashboardScorecardBuilder
     private function buildSocialMediaAgentCard(array $sm, User $agent, string $key): array
     {
         $pInbound = $sm['pillars']['inbound_queries'] ?? [];
-        $pInf = $sm['pillars']['influencers'] ?? [];
         $pDm = $sm['pillars']['dm_management'] ?? [];
 
         $isBaseline = !empty($pInbound['is_baseline']);
-        $infPct = !empty($pInf['scored']) ? (float) $pInf['pct'] : 0.0;
-        $infTotalTarget = max(2, (int) ($pInf['total_target'] ?? 4));
         $dmPct = !empty($pDm['scored']) ? (float) $pDm['pct'] : 0.0;
 
         $kpis = [
@@ -437,11 +434,6 @@ class DashboardScorecardBuilder
                     (float) ($pInbound['pct'] ?? 0.0),
                     true
                 ),
-            $this->makeKpiBar(
-                'Influencers',
-                ($pInf['qualified_capped'] ?? 0) . ' / ' . $infTotalTarget,
-                $infPct
-            ),
             $this->makeKpiBar(
                 'DM & Comment SLA',
                 !empty($pDm['scored']) ? (((int) round($dmPct)) . '%') : '—',

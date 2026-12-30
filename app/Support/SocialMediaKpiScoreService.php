@@ -11,7 +11,6 @@ use App\Models\SocialMediaContentLog;
 use App\Models\SocialMediaDmSpotCheck;
 use App\Models\SocialMediaDriveAudit;
 use App\Models\SocialMediaGraphicRequest;
-use App\Models\SocialMediaInfluencerCollab;
 use App\Models\SocialMediaKpiSetting;
 use App\Models\User;
 use Illuminate\Support\Carbon;
@@ -25,10 +24,9 @@ use Illuminate\Support\Facades\Schema;
  *      - Pillar 1: Laleen Beauty Salon Content Plan: 50% (50 pts max)
  *      - Pillar 2: Laleen Rituals Content Plan:      50% (50 pts max)
  *
- * 2. Social Media Agent (`social_media_agent`) — 100% Total:
- *      - Qualified Inbound Queries (CRM Organic Social Leads): 45%
- *      - Influencer Collaborations (Per-Branch Capped): 30%
- *      - DM & Comment Management SLA (Twice-Weekly Spot Checks): 25%
+ * 2. Social Media Agent (`social_media_agent`) — 2-Pillar 100-Point Scorecard (100% Total):
+ *      - Qualified Inbound Queries (CRM Organic Social Leads): 60% (non-penalizing in Month 1 Baseline Mode)
+ *      - DM & Comment Management SLA (Twice-Weekly Spot Checks): 40%
  *
  * Used identically by:
  *   - Marketing -> Content (`/marketing/content`)
@@ -51,10 +49,10 @@ class SocialMediaKpiScoreService
     public const EDITOR_WEIGHT_GRAPHICS = 0;
     public const EDITOR_WEIGHT_ASSETS = 0;
 
-    // Social Media Agent 100-Point Weights (45 + 30 + 25 = 100)
-    public const AGENT_WEIGHT_INBOUND_QUERIES = 45;
-    public const AGENT_WEIGHT_INFLUENCERS = 30;
-    public const AGENT_WEIGHT_DM_SLA = 25;
+    // Social Media Agent 2-Pillar 100-Point Weights (60 + 40 = 100; Influencers retired)
+    public const AGENT_WEIGHT_INBOUND_QUERIES = 60;
+    public const AGENT_WEIGHT_INFLUENCERS = 0;
+    public const AGENT_WEIGHT_DM_SLA = 40;
 
     // Legacy aliases retained for safe backward compatibility
     public const WEIGHT_DRIVE_AUDITS = self::EDITOR_WEIGHT_ASSETS;
@@ -428,7 +426,8 @@ class SocialMediaKpiScoreService
     }
 
     /**
-     * Compute the 100-Point Social Media Agent KPI Scorecard (45% Inbound Queries + 30% Influencers + 25% DM SLA).
+     * Compute the 2-Pillar 100-Point Social Media Agent KPI Scorecard (60% Inbound Queries + 40% DM SLA).
+     * Preserves Month 1 non-penalizing baseline behavior for Inbound Queries (scaling DM SLA cleanly to 100%).
      *
      * @return array<string, mixed>
      */
@@ -564,33 +563,7 @@ class SocialMediaKpiScoreService
         }
 
         // ---------------------------------------------------------------------
-        // Agent Pillar 2 — Influencer Collaborations (30% Weight, Per-Branch Cap)
-        // ---------------------------------------------------------------------
-        $influencers = Schema::hasTable('social_media_influencer_collabs')
-            ? $scopeAgent(
-                SocialMediaInfluencerCollab::with(['approver:id,name', 'specialist:id,name', 'creator:id,name'])
-                    ->where('month_key', $cleanMonth)
-            )
-                ->orderByDesc('visit_date')
-                ->orderByDesc('id')
-                ->get()
-            : collect();
-
-        $branchTarget = max(1, (int) ($setting->influencers_per_branch_target ?? SocialMediaInfluencerCollab::BRANCH_MONTHLY_TARGET));
-        $totalInfTarget = $branchTarget * 2;
-
-        $oaCollabs = $influencers->where('branch', 'old_airport')->values();
-        $wkCollabs = $influencers->where('branch', 'wakrah')->values();
-        $oaQualified = $oaCollabs->filter(fn (SocialMediaInfluencerCollab $c) => $c->is_qualified)->count();
-        $wkQualified = $wkCollabs->filter(fn (SocialMediaInfluencerCollab $c) => $c->is_qualified)->count();
-
-        $oaCapped = min($oaQualified, $branchTarget);
-        $wkCapped = min($wkQualified, $branchTarget);
-        $qualifiedCapped = $oaCapped + $wkCapped;
-        $qualifiedRaw = $oaQualified + $wkQualified;
-
-        // ---------------------------------------------------------------------
-        // Agent Pillar 3 — DM & Comment Management SLA (25% Weight)
+        // Agent Pillar 2 — DM & Comment Management SLA (40% Weight)
         // ---------------------------------------------------------------------
         $dmChecks = Schema::hasTable('social_media_dm_spot_checks')
             ? $scopeAgent(
@@ -614,15 +587,8 @@ class SocialMediaKpiScoreService
         $dmPassing = $dmScored && $dmPct >= self::PASSING_THRESHOLD_PCT;
 
         $hasAnyActivity = $dmTotal > 0
-            || $influencers->isNotEmpty()
             || $inboundLogs->isNotEmpty()
             || (!$isBaselineMode && $inboundTarget > 0);
-
-        $influencerScored = $influencers->isNotEmpty() || $hasAnyActivity;
-        $influencerRatio = $totalInfTarget > 0 ? ($qualifiedCapped / $totalInfTarget) : 0.0;
-        $influencerPct = round($influencerRatio * 100.0, 1);
-        $influencerPoints = round($influencerRatio * self::AGENT_WEIGHT_INFLUENCERS, 2);
-        $influencerPassing = $qualifiedCapped >= $totalInfTarget;
 
         $pillars = [
             'inbound_queries' => [
@@ -648,33 +614,9 @@ class SocialMediaKpiScoreService
                 'duplicate_count' => $inboundDuplicateCount,
                 'platforms' => $inboundByPlatform,
             ],
-            'influencers' => [
-                'key' => 'influencers',
-                'number' => 2,
-                'title' => 'Influencer Collaborations',
-                'short_title' => 'Influencers',
-                'weight' => self::AGENT_WEIGHT_INFLUENCERS,
-                'scored' => $influencerScored,
-                'pct' => $influencerScored ? $influencerPct : null,
-                'points' => $influencerScored ? $influencerPoints : null,
-                'passing' => $influencerScored && $influencerPassing,
-                'total_logged' => $influencers->count(),
-                'old_airport_total' => $oaCollabs->count(),
-                'old_airport_qualified' => $oaQualified,
-                'old_airport_capped' => $oaCapped,
-                'old_airport_target' => $branchTarget,
-                'wakrah_total' => $wkCollabs->count(),
-                'wakrah_qualified' => $wkQualified,
-                'wakrah_capped' => $wkCapped,
-                'wakrah_target' => $branchTarget,
-                'branch_target' => $branchTarget,
-                'qualified_raw' => $qualifiedRaw,
-                'qualified_capped' => $qualifiedCapped,
-                'total_target' => $totalInfTarget,
-            ],
             'dm_management' => [
                 'key' => 'dm_management',
-                'number' => 3,
+                'number' => 2,
                 'title' => 'DM & Comment Management',
                 'short_title' => 'DM SLA',
                 'weight' => self::AGENT_WEIGHT_DM_SLA,
@@ -695,6 +637,7 @@ class SocialMediaKpiScoreService
         return array_merge($summary, [
             'role_key' => 'social_media_agent',
             'role_label' => 'Social Media Agent',
+            'scorecard_subtitle' => '2-Pillar 100-Point Scorecard',
             'month_key' => $cleanMonth,
             'month_label' => $monthStart->format('F Y'),
             'is_current_month' => $isCurrentMonth,
@@ -710,7 +653,6 @@ class SocialMediaKpiScoreService
             'pillars' => $pillars,
             'records' => [
                 'dm_checks' => $dmChecks,
-                'influencers' => $influencers,
                 'inbound_queries' => $inboundLogs,
             ],
         ]);
@@ -751,7 +693,6 @@ class SocialMediaKpiScoreService
         $pSalon = $editorScorecard['pillars'][ContentCalendarBrand::SALON];
         $pRituals = $editorScorecard['pillars'][ContentCalendarBrand::RITUALS];
         $pInbound = $agentScorecard['pillars']['inbound_queries'];
-        $pInf = $agentScorecard['pillars']['influencers'];
         $pDm = $agentScorecard['pillars']['dm_management'];
 
         // Legacy workspace sub-pages (`/asset-management`, `/graphic-posts`) read records/stats
@@ -790,7 +731,6 @@ class SocialMediaKpiScoreService
                 'graphic_posts' => $legacyWorkspace['graphic_posts_stats'],
                 'content_execution' => $legacyWorkspace['content_execution_stats'],
                 'dm_management' => $pDm,
-                'influencers' => $pInf,
                 'inbound_queries' => $pInbound,
             ],
             'records' => [
@@ -798,7 +738,6 @@ class SocialMediaKpiScoreService
                 'content_logs' => $legacyWorkspace['content_logs'],
                 'graphic_requests' => $legacyWorkspace['graphic_requests'],
                 'dm_checks' => $agentScorecard['records']['dm_checks'],
-                'influencers' => $agentScorecard['records']['influencers'],
                 'inbound_queries' => $agentScorecard['records']['inbound_queries'],
             ],
         ];

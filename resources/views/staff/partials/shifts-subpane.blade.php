@@ -148,10 +148,6 @@
            class="shift-branch-pill {{ $selectedBranch === 'both' ? 'active' : '' }}">
             Both Branches
         </a>
-        <a href="{{ route('staffs.index', ['tab' => 'shifts', 'shift_branch' => 'remote', 'shift_week' => $wStart->format('Y-m-d')]) }}"
-           class="shift-branch-pill {{ $selectedBranch === 'remote' ? 'active' : '' }}">
-            Remote
-        </a>
     </div>
 
     <div class="d-flex align-items-center gap-2">

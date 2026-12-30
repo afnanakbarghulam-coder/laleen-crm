@@ -349,7 +349,8 @@ class KpiExecutiveScorecardTest extends TestCase
         $response->assertSee('Daily Booking Quota');
         $response->assertSee('Agent Chat Quality');
         $response->assertSee('Lead Conversion Rate');
-        $response->assertSee('Complaint Resolution SLA');
+        $response->assertDontSee('Complaint Resolution SLA');
+        $response->assertSee('Branch Complaints');
         $response->assertDontSee('Organic Content Plan (MTD)');
         $response->assertSee('Select Staff Scorecard');
         $response->assertDontSee('>Ads Kanban<', false);
@@ -393,7 +394,7 @@ class KpiExecutiveScorecardTest extends TestCase
         $this->assertSame($expectedWkMtdPct, (float) $scorecard['ayan']['wakrah_mtd_pct']);
         $this->assertSame(round((100.0 + $expectedWkMtdPct + 100.0) / 3, 1), (float) $scorecard['ayan']['overall_score_pct']);
 
-        // Assert Laden's metrics (26/day team bookings prorated MTD, 85% chat eval, 30% lead conversion, 48h complaint SLA)
+        // Assert Laden's metrics (3 equal-weighted 33.3% KPIs: 26/day team bookings prorated MTD, 85% chat eval, 30% lead conversion; Complaints moved to Branch Managers)
         $this->assertSame(26, $scorecard['laden']['daily_booking_target']);
         $this->assertSame($expectedLadenMtdBookingsTarget, $scorecard['laden']['mtd_target_bookings']);
         $this->assertSame(19, $scorecard['laden']['today_bookings_count']);
@@ -408,16 +409,13 @@ class KpiExecutiveScorecardTest extends TestCase
         $this->assertTrue($scorecard['laden']['lead_conv_passing']);
         $this->assertArrayNotHasKey('unassigned_leads_count', $scorecard['laden']);
         $this->assertArrayHasKey('overdue_followups_count', $scorecard['laden']);
-        $this->assertSame(2, $scorecard['laden']['total_complaints_count']);
-        $this->assertSame(1, $scorecard['laden']['resolved_within_48h_count']);
-        $this->assertSame(50.0, (float) $scorecard['laden']['complaint_sla_pct']);
-        $this->assertSame(1, $scorecard['laden']['open_complaints_count']);
-        $this->assertGreaterThanOrEqual(60, $scorecard['laden']['oldest_open_age_hours']);
+        $this->assertArrayNotHasKey('total_complaints_count', $scorecard['laden']);
+        $this->assertArrayNotHasKey('complaint_sla_pct', $scorecard['laden']);
 
-        $this->assertSame(4, $scorecard['laden']['total_kpis_count']);
+        $this->assertSame(3, $scorecard['laden']['total_kpis_count']);
         $this->assertSame(2, $scorecard['laden']['passing_kpis_count']);
         $expectedMtdBkPct = min(100.0, round(($scorecard['laden']['mtd_bookings_count'] / max(1, $expectedLadenMtdBookingsTarget)) * 100, 1));
-        $this->assertSame(round(($expectedMtdBkPct + 100.0 + 100.0 + 50.0) / 4, 1), (float) $scorecard['laden']['overall_score_pct']);
+        $this->assertSame(round(($expectedMtdBkPct + 100.0 + 100.0) / 3, 1), (float) $scorecard['laden']['overall_score_pct']);
 
         // Assert Ahana's metrics (Old Airport Branch Manager: 50% Monday Staff Eval Compliance + 50% Branch Complaints SLA; Mystery Shopper retired)
         $nowQatar = now('Asia/Qatar');
@@ -731,9 +729,7 @@ class KpiExecutiveScorecardTest extends TestCase
             ->viewData('scorecard');
 
         $this->assertSame(2, $scorecard['laden']['overdue_followups_count'], 'Open cancelled lead with overdue follow-up date must be counted while closed lead is excluded');
-        $this->assertSame(1, $scorecard['laden']['resolved_within_48h_count'], 'resolved_at must protect complaint 48h SLA from later note edits');
-        $this->assertTrue($scorecard['laden']['complaint_passing']);
-        $this->assertSame(1, $scorecard['ahana']['resolved_within_48h_count']);
+        $this->assertSame(1, $scorecard['ahana']['resolved_within_48h_count'], 'resolved_at must protect branch manager complaint 48h SLA from later note edits');
         $this->assertTrue($scorecard['ahana']['complaint_passing']);
     }
 }

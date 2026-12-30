@@ -426,13 +426,13 @@ class StaffAccessRolesAndModulePermissionsTest extends TestCase
         $smmHub = $this->actingAs($agent)
             ->get(route('marketing.social-media-management.index'))
             ->assertOk()
-            ->assertSee('Influencer Collaborations')
+            ->assertDontSee('Influencer Collaborations')
             ->assertSee('DM &amp; Comment Management', false)
             ->assertSee('Qualified Inbound Queries')
             ->assertDontSee('Weekly Content Calendar')
             ->assertDontSee('Graphic Posts')
             ->assertDontSee('Asset Management');
-        $this->assertSame(3, substr_count($smmHub->getContent(), 'sm-ws-card"'));
+        $this->assertSame(2, substr_count($smmHub->getContent(), 'sm-ws-card"'));
 
         // 3. Weekly Content Calendar is readable (`200 OK`) but read-only (`403` on mutations)
         $weekStart = now('Asia/Qatar')->startOfWeek(Carbon::MONDAY)->toDateString();
