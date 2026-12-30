@@ -995,10 +995,12 @@
             flex-wrap: nowrap;
             align-items: center;
             overflow-x: auto;
+            overflow-y: hidden;
             -webkit-overflow-scrolling: touch;
+            touch-action: pan-x;
             scrollbar-width: none;
             gap: 6px;
-            padding: 4px;
+            padding: 4px 1rem 4px 4px;
             border-radius: 14px;
             background: rgba(255, 255, 255, 0.03);
             border: 1px solid rgba(255, 255, 255, 0.08);
@@ -1009,7 +1011,7 @@
         .cc-tab-bar {
             display: inline-flex;
             flex-wrap: nowrap;
-            flex-shrink: 0;
+            flex: 0 0 auto;
             width: auto !important;
             max-width: none !important;
             background: transparent !important;
@@ -1022,12 +1024,12 @@
             min-height: 40px;
             padding: 7px 14px;
             white-space: nowrap;
-            flex-shrink: 0;
+            flex: 0 0 auto;
         }
         .em-trigger-btn {
             min-height: 40px;
             white-space: nowrap;
-            flex-shrink: 0;
+            flex: 0 0 auto;
         }
     }
 

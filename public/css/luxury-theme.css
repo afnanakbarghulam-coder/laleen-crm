@@ -1037,7 +1037,10 @@ select option {
     .layout-wrapper,
     .layout-container,
     .layout-page,
-    .content-wrapper {
+    .content-wrapper,
+    .container-xxl,
+    .container-fluid,
+    .container-p-y {
         overflow-x: clip !important;
         max-width: 100% !important;
         min-width: 0 !important;
@@ -1442,7 +1445,13 @@ select option {
         font-size: 0.8rem;
     }
 
-    /* Clean dark modal close button & crisp select chevron alignment on mobile */
+    /* Clean dark modal close button, max-height scroll, & crisp select chevron alignment on mobile */
+    .modal-body {
+        max-height: 85vh;
+        overflow-y: auto;
+        -webkit-overflow-scrolling: touch;
+    }
+
     .modal-header .btn-close {
         background-color: transparent !important;
         box-shadow: none !important;

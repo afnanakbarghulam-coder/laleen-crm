@@ -1986,20 +1986,24 @@
                 gap: 8px;
             }
             .luxe-owner-pills {
+                display: flex;
                 width: 100%;
                 max-width: 100%;
+                min-width: 0;
                 flex-wrap: nowrap;
                 overflow-x: auto;
+                overflow-y: hidden;
                 -webkit-overflow-scrolling: touch;
+                touch-action: pan-x;
                 scrollbar-width: none;
                 gap: 7px;
-                padding-bottom: 2px;
+                padding: 0 1rem 2px 0;
             }
             .luxe-owner-pills::-webkit-scrollbar {
                 display: none;
             }
             .luxe-owner-pill {
-                flex-shrink: 0;
+                flex: 0 0 auto;
                 white-space: nowrap;
                 min-height: 40px;
                 padding: 7px 13px;
@@ -2046,17 +2050,24 @@
                 justify-content: space-between;
             }
             .luxe-branch-subpills {
+                display: flex;
+                width: 100%;
                 max-width: 100%;
+                min-width: 0;
+                flex-wrap: nowrap;
                 overflow-x: auto;
+                overflow-y: hidden;
                 -webkit-overflow-scrolling: touch;
+                touch-action: pan-x;
                 scrollbar-width: none;
+                padding-right: 1rem;
             }
             .luxe-branch-subpills::-webkit-scrollbar {
                 display: none;
             }
             .luxe-branch-pill {
                 white-space: nowrap;
-                flex-shrink: 0;
+                flex: 0 0 auto;
                 min-height: 32px;
             }
 

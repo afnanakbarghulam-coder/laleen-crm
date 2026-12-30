@@ -49,19 +49,24 @@
     @media (max-width: 1023.98px) {
         .so-subnav-bar {
             display: flex;
+            width: 100%;
+            max-width: 100%;
+            min-width: 0;
             flex-wrap: nowrap;
             overflow-x: auto;
+            overflow-y: hidden;
             -webkit-overflow-scrolling: touch;
+            touch-action: pan-x;
             scrollbar-width: none;
             gap: 6px;
-            padding-bottom: 10px;
+            padding: 0 1rem 10px 0;
             margin-bottom: 14px;
         }
         .so-subnav-bar::-webkit-scrollbar {
             display: none;
         }
         .so-sub-pill {
-            flex-shrink: 0;
+            flex: 0 0 auto;
             white-space: nowrap;
             min-height: 38px;
         }

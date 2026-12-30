@@ -70,12 +70,15 @@
         .laleen-staff-pill-bar {
             width: 100%;
             max-width: 100%;
+            min-width: 0;
             flex-wrap: nowrap;
             overflow-x: auto;
+            overflow-y: hidden;
             -webkit-overflow-scrolling: touch;
+            touch-action: pan-x;
             scrollbar-width: none;
             border-radius: 14px;
-            padding: 5px;
+            padding: 5px 1rem 5px 5px;
             gap: 6px;
             margin-bottom: 14px;
         }
@@ -83,7 +86,7 @@
             display: none;
         }
         .laleen-staff-pill-bar .ui-chip.staff-nav-pill {
-            flex-shrink: 0;
+            flex: 0 0 auto;
             white-space: nowrap;
             min-height: 40px;
             padding: 7px 14px;

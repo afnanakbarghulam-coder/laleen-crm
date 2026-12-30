@@ -144,17 +144,21 @@
         }
         [aria-label="Branch Shift Selector"] {
             width: 100%;
+            max-width: 100%;
+            min-width: 0;
             flex-wrap: nowrap !important;
             overflow-x: auto;
+            overflow-y: hidden;
             -webkit-overflow-scrolling: touch;
+            touch-action: pan-x;
             scrollbar-width: none;
-            padding-bottom: 2px;
+            padding: 0 1rem 2px 0;
         }
         [aria-label="Branch Shift Selector"]::-webkit-scrollbar {
             display: none;
         }
         .shift-branch-pill {
-            flex-shrink: 0;
+            flex: 0 0 auto;
             white-space: nowrap;
             min-height: 36px;
         }

@@ -834,13 +834,91 @@
         overflow: visible;
     }
 
-    @media (max-width: 991.98px) {
-        .clients-table-card .table-responsive {
-            overflow-x: auto;
+    @media (max-width: 1023.98px) {
+        .clients-toolbar,
+        .clients-toolbar-top,
+        .clients-toolbar-bottom {
+            width: 100%;
+            max-width: 100%;
+            min-width: 0;
+        }
+        .clients-toolbar-top {
+            flex-direction: column;
+            align-items: stretch;
+            gap: 10px;
+        }
+        .clients-branch-switcher,
+        .clients-tabs {
+            display: flex !important;
+            flex-wrap: nowrap !important;
+            width: 100% !important;
+            max-width: 100% !important;
+            min-width: 0 !important;
+            overflow-x: auto !important;
+            overflow-y: hidden !important;
             -webkit-overflow-scrolling: touch;
+            touch-action: pan-x;
+            scrollbar-width: none;
+            gap: 6px;
+            padding-right: 1rem;
+        }
+        .clients-branch-switcher::-webkit-scrollbar,
+        .clients-tabs::-webkit-scrollbar {
+            display: none;
+        }
+        .clients-branch-pill,
+        .clients-tab {
+            flex: 0 0 auto !important;
+            white-space: nowrap !important;
+            min-height: 38px;
+        }
+        .clients-search-form {
+            width: 100%;
+            display: flex;
+            gap: 8px;
+        }
+        .clients-search-wrap {
+            flex: 1 1 auto;
+            min-width: 0;
+            width: 100%;
+        }
+        .clients-search-input {
+            width: 100% !important;
+            min-height: 42px;
+            font-size: 16px !important;
+        }
+        .clients-table-card {
+            max-width: 100%;
+            overflow: hidden;
+        }
+        .clients-table-card .table-responsive {
+            overflow-x: auto !important;
+            -webkit-overflow-scrolling: touch;
+            touch-action: pan-x;
+            max-width: 100%;
         }
         .clients-tabs-divider {
             display: none;
+        }
+    }
+
+    @media (max-width: 767.98px) {
+        .clients-outbound-strip {
+            flex-direction: column;
+            align-items: stretch;
+            gap: 8px;
+        }
+        #clientsImportCsvBtn,
+        .clients-search-form .btn {
+            min-height: 42px;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+        }
+        #clientAiScriptModal .modal-body,
+        #promoteToLeadModal .modal-body {
+            max-height: 80vh;
+            overflow-y: auto;
         }
     }
 

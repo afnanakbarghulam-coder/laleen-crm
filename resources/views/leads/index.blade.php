@@ -1596,9 +1596,62 @@
         }
     }
 
-    /* ---- Phase 2: Mobile-Only Lead Card View & Responsive Filters (< 768px) ---- */
+    /* ---- Phase 2: Mobile-Only Lead Card View & Responsive Filters (< 1024px / < 768px) ---- */
     .lm-mobile-cards {
         display: none;
+    }
+
+    @media (max-width: 1023.98px) {
+        .lm-page {
+            max-width: 100%;
+            min-width: 0;
+        }
+
+        .lm-nav-bar {
+            width: 100%;
+            max-width: 100%;
+            min-width: 0;
+            flex-direction: column;
+            align-items: stretch;
+            gap: 10px;
+            padding-bottom: 10px;
+            margin-bottom: 14px;
+        }
+
+        .lm-tabs {
+            display: flex !important;
+            flex-wrap: nowrap !important;
+            width: 100% !important;
+            max-width: 100% !important;
+            min-width: 0 !important;
+            overflow-x: auto !important;
+            overflow-y: hidden !important;
+            -webkit-overflow-scrolling: touch;
+            touch-action: pan-x;
+            scrollbar-width: none;
+            gap: 6px;
+            padding: 2px 1rem 4px 0;
+        }
+
+        .lm-tabs::-webkit-scrollbar {
+            display: none;
+        }
+
+        .lm-tab {
+            flex: 0 0 auto !important;
+            white-space: nowrap !important;
+            min-height: 38px;
+            padding: 6px 12px;
+        }
+
+        .lm-tab.is-active::after {
+            display: none;
+        }
+
+        .lm-tab.is-active {
+            border: 1px solid rgba(221, 162, 158, 0.38);
+            background: rgba(221, 162, 158, 0.14);
+        }
     }
 
     @media (max-width: 767.98px) {
@@ -1647,6 +1700,9 @@
         }
 
         .lm-nav-bar {
+            width: 100%;
+            max-width: 100%;
+            min-width: 0;
             flex-direction: column;
             align-items: stretch;
             gap: 10px;
@@ -1655,12 +1711,18 @@
         }
 
         .lm-tabs {
-            flex-wrap: nowrap;
-            overflow-x: auto;
+            display: flex !important;
+            flex-wrap: nowrap !important;
+            width: 100% !important;
+            max-width: 100% !important;
+            min-width: 0 !important;
+            overflow-x: auto !important;
+            overflow-y: hidden !important;
             -webkit-overflow-scrolling: touch;
+            touch-action: pan-x;
             scrollbar-width: none;
             gap: 6px;
-            padding-bottom: 2px;
+            padding: 2px 1rem 4px 0;
         }
 
         .lm-tabs::-webkit-scrollbar {
@@ -1668,9 +1730,10 @@
         }
 
         .lm-tab {
+            flex: 0 0 auto !important;
+            white-space: nowrap !important;
             min-height: 38px;
             padding: 6px 12px;
-            flex-shrink: 0;
         }
 
         .lm-tab.is-active::after {

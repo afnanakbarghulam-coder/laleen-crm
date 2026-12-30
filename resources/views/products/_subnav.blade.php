@@ -101,6 +101,39 @@
         opacity: 1;
     }
 
+    @media (max-width: 1023.98px) {
+        .laleen-prod-header {
+            width: 100%;
+            max-width: 100%;
+            min-width: 0;
+            gap: 10px;
+        }
+        .laleen-prod-tabs {
+            display: flex;
+            flex-wrap: nowrap;
+            width: 100%;
+            max-width: 100%;
+            min-width: 0;
+            overflow-x: auto;
+            overflow-y: hidden;
+            -webkit-overflow-scrolling: touch;
+            touch-action: pan-x;
+            scrollbar-width: none;
+            gap: 18px;
+            padding-right: 1rem;
+        }
+        .laleen-prod-tabs::-webkit-scrollbar {
+            display: none;
+        }
+        .laleen-prod-tab {
+            flex: 0 0 auto;
+            white-space: nowrap;
+            min-height: 40px;
+            display: inline-flex;
+            align-items: center;
+        }
+    }
+
     @media print {
         .no-print {
             display: none !important;

@@ -1022,18 +1022,23 @@
         }
         .ov-mode-pills {
             width: 100%;
+            max-width: 100%;
+            min-width: 0;
             justify-content: flex-start;
             overflow-x: auto;
+            overflow-y: hidden;
             -webkit-overflow-scrolling: touch;
+            touch-action: pan-x;
             flex-wrap: nowrap;
             scrollbar-width: none;
+            padding-right: 1rem;
         }
         .ov-mode-pills::-webkit-scrollbar {
             display: none;
         }
         .ov-mode-pill {
             min-height: 40px;
-            flex-shrink: 0;
+            flex: 0 0 auto;
             white-space: nowrap;
         }
         .ov-auto-toggle-form {
@@ -1076,13 +1081,18 @@
             overflow: hidden;
         }
         .ov-rail-pills {
+            width: 100%;
+            max-width: 100%;
+            min-width: 0;
             justify-content: flex-start;
             overflow-x: auto;
+            overflow-y: hidden;
             -webkit-overflow-scrolling: touch;
+            touch-action: pan-x;
             flex-wrap: nowrap !important;
             scrollbar-width: none;
             gap: 6px;
-            padding-bottom: 2px;
+            padding: 0 1rem 2px 0;
         }
         .ov-rail-pills::-webkit-scrollbar {
             display: none;
@@ -1091,7 +1101,8 @@
             min-height: 36px;
             padding: 5px 11px;
             font-size: 0.74rem;
-            flex-shrink: 0;
+            flex: 0 0 auto;
+            white-space: nowrap;
         }
         .ov-group-head {
             min-height: 48px;
@@ -1240,13 +1251,24 @@
             font-size: 0.74rem;
         }
         .ov-quick-chips {
+            width: 100%;
+            max-width: 100%;
+            min-width: 0;
             flex-wrap: nowrap;
             overflow-x: auto;
+            overflow-y: hidden;
             -webkit-overflow-scrolling: touch;
+            touch-action: pan-x;
             scrollbar-width: none;
-            padding-bottom: 4px;
+            padding: 0 1rem 4px 0;
         }
         .ov-quick-chips::-webkit-scrollbar {
+            display: none;
+        }
+        .ov-quick-chips .ov-qchip {
+            flex: 0 0 auto;
+            white-space: nowrap;
+        }
             display: none;
         }
         .ov-qchip {

@@ -384,17 +384,24 @@
             gap: 8px;
         }
         .fin-preset-group {
+            display: flex;
             width: 100%;
+            max-width: 100%;
+            min-width: 0;
             flex-wrap: nowrap;
             overflow-x: auto;
+            overflow-y: hidden;
             -webkit-overflow-scrolling: touch;
+            touch-action: pan-x;
             scrollbar-width: none;
+            padding-right: 1rem;
         }
         .fin-preset-group::-webkit-scrollbar {
             display: none;
         }
         .fin-preset-btn {
-            flex-shrink: 0;
+            flex: 0 0 auto;
+            white-space: nowrap;
             min-height: 36px;
         }
         .fin-filter-divider {

@@ -8,6 +8,7 @@ use App\Models\EaManagementMessage;
 use App\Models\EaManagementThread;
 use App\Models\Expense;
 use App\Models\Lead;
+use App\Models\Product;
 use App\Models\Sale;
 use App\Models\Service;
 use App\Models\Staff;
@@ -328,5 +329,66 @@ class MobileShellAndPwaSupportTest extends TestCase
             ->assertSee('id="financeExpensesMobileList"', false)
             ->assertSee('Mariam Al-Kuwari')
             ->assertSee('Keratin replenishment bottles');
+    }
+
+    public function test_leads_touch_scroll_tab_bar_and_remaining_sidebar_modules_are_mobile_responsive(): void
+    {
+        $admin = User::factory()->create([
+            'name' => 'Afnan Akbar',
+            'email' => 'afnan.phase4@laleen.qa',
+            'role' => 'admin',
+            'is_active' => true,
+        ]);
+
+        Product::create([
+            'name' => 'Laleen Hair Elixir Serum',
+            'sku' => 'LLN-SER-01',
+            'price' => 145,
+            'stock_quantity' => 12,
+            'low_stock_threshold' => 3,
+        ]);
+
+        // 1. Leads tab bar enforces pan-x touch scroll + min-width: 0 + flex: 0 0 auto
+        $this->actingAs($admin)
+            ->get(route('leads.index'))
+            ->assertOk()
+            ->assertSee('id="leadQuickFilterBar"', false)
+            ->assertSee('touch-action: pan-x;', false)
+            ->assertSee('overflow-x: auto !important;', false)
+            ->assertSee('flex: 0 0 auto !important;', false)
+            ->assertSee('id="overdueLeadsPill"', false)
+            ->assertSee('id="bookedLeadsPill"', false);
+
+        // 2. Clients (/clients & /customers)
+        $this->actingAs($admin)
+            ->get(route('customers.index'))
+            ->assertOk()
+            ->assertSee('clients-branch-switcher', false)
+            ->assertSee('clients-tabs', false)
+            ->assertSee('touch-action: pan-x;', false);
+
+        // 3. Services (/services)
+        $this->actingAs($admin)
+            ->get(route('services.index'))
+            ->assertOk()
+            ->assertSee('svc-top-tabs', false)
+            ->assertSee('svc-cat-rail', false)
+            ->assertSee('touch-action: pan-x;', false);
+
+        // 4. Products (/products) — desktop table preserved + mobile product cards
+        $this->actingAs($admin)
+            ->get(route('products.index'))
+            ->assertOk()
+            ->assertSee('prod-desktop-table-wrap', false)
+            ->assertSee('id="productsMobileCardList"', false)
+            ->assertSee('Laleen Hair Elixir Serum')
+            ->assertSee('touch-action: pan-x;', false);
+
+        // 5. Stock (/stock) — touch-scroll tabs + sticky item col + responsive table wrapper
+        $this->actingAs($admin)
+            ->get(route('stock.index'))
+            ->assertOk()
+            ->assertSee('stk-tabs', false)
+            ->assertSee('touch-action: pan-x;', false);
     }
 }

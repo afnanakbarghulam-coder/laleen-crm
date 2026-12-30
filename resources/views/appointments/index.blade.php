@@ -888,10 +888,13 @@
 
         .bk-tab-bar {
             width: 100%;
+            max-width: 100%;
+            min-width: 0;
             display: grid;
             grid-template-columns: repeat(2, minmax(0, 1fr));
             gap: 4px;
             margin-bottom: 14px;
+            touch-action: pan-x;
         }
 
         .bk-tab-pill {

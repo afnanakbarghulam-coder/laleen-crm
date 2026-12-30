@@ -1661,11 +1661,15 @@
             display: flex !important;
             width: 100%;
             max-width: 100%;
+            min-width: 0;
             flex-wrap: nowrap !important;
             overflow-x: auto;
+            overflow-y: hidden;
             -webkit-overflow-scrolling: touch;
+            touch-action: pan-x;
             scrollbar-width: none;
             gap: 6px;
+            padding-right: 1rem;
         }
         .dir-inline-switch::-webkit-scrollbar,
         .hr-subnav-bar::-webkit-scrollbar {
@@ -1673,7 +1677,7 @@
         }
         .dir-sub-pill,
         .hr-sub-pill {
-            flex-shrink: 0;
+            flex: 0 0 auto;
             white-space: nowrap;
             min-height: 40px;
         }

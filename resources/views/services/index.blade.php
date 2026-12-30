@@ -614,6 +614,102 @@
             background: rgba(27, 19, 21, 0.22);
             color: #1b1315;
         }
+
+        /* Phase 4: Mobile-Responsive Services Catalog (< 1024px / < 768px — Desktop untouched) */
+        @media (max-width: 1023.98px) {
+            .svc-top-tabs {
+                display: flex !important;
+                flex-wrap: nowrap !important;
+                width: 100% !important;
+                max-width: 100% !important;
+                min-width: 0 !important;
+                overflow-x: auto !important;
+                overflow-y: hidden !important;
+                -webkit-overflow-scrolling: touch;
+                touch-action: pan-x;
+                scrollbar-width: none;
+                gap: 6px;
+                padding-right: 1rem;
+            }
+            .svc-top-tabs::-webkit-scrollbar {
+                display: none;
+            }
+            .svc-top-tab {
+                flex: 0 0 auto !important;
+                white-space: nowrap !important;
+                min-height: 40px;
+                padding: 7px 14px;
+            }
+        }
+
+        @media (max-width: 767.98px) {
+            .svc-tab-action {
+                width: 100%;
+                min-height: 42px;
+                justify-content: center;
+            }
+            .svc-cat-rail {
+                display: flex !important;
+                flex-wrap: nowrap !important;
+                width: 100% !important;
+                max-width: 100% !important;
+                min-width: 0 !important;
+                overflow-x: auto !important;
+                overflow-y: hidden !important;
+                -webkit-overflow-scrolling: touch;
+                touch-action: pan-x;
+                scrollbar-width: none;
+                gap: 6px;
+                padding: 8px 1rem 8px 8px !important;
+            }
+            .svc-cat-rail::-webkit-scrollbar {
+                display: none;
+            }
+            .svc-cat-row {
+                flex: 0 0 auto !important;
+                white-space: nowrap !important;
+                gap: 8px;
+                min-height: 36px;
+                border-radius: 999px !important;
+                padding: 6px 12px !important;
+            }
+            .combo-card,
+            .svc-card {
+                flex-direction: column;
+                align-items: stretch;
+                gap: 10px;
+                padding: 13px 14px;
+            }
+            .svc-bulk-bar {
+                flex-direction: column;
+                align-items: stretch !important;
+                gap: 8px;
+                left: 12px !important;
+                right: 12px !important;
+                width: auto !important;
+                transform: none !important;
+            }
+            .svc-bulk-select {
+                width: 100% !important;
+                min-width: 0 !important;
+                max-width: 100% !important;
+                min-height: 42px;
+                font-size: 16px !important;
+            }
+            #tab-services .input-group .form-control,
+            #tab-services .input-group .btn {
+                min-height: 42px;
+                font-size: 16px !important;
+            }
+            #serviceModal .modal-body,
+            #comboModal .modal-body,
+            #freebieModal .modal-body,
+            #categoryModal .modal-body,
+            #offerModal .modal-body {
+                max-height: 80vh;
+                overflow-y: auto;
+            }
+        }
     </style>
     @php
         $initialCatalogTab = in_array(request('tab'), ['services', 'combos', 'freebies', 'offers'], true) ? request('tab') : 'services';

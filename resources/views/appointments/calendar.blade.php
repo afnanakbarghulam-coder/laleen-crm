@@ -2853,16 +2853,25 @@
             min-height: 40px;
         }
         .cal-legend {
+            display: flex;
+            width: 100%;
+            max-width: 100%;
+            min-width: 0;
             flex-wrap: nowrap;
             overflow-x: auto;
+            overflow-y: hidden;
             -webkit-overflow-scrolling: touch;
+            touch-action: pan-x;
             scrollbar-width: none;
             margin-top: 10px;
-            padding-top: 10px;
-            padding-bottom: 2px;
+            padding: 10px 1rem 2px 0;
         }
         .cal-legend::-webkit-scrollbar {
             display: none;
+        }
+        .cal-legend > span {
+            flex: 0 0 auto;
+            white-space: nowrap;
         }
 
         /* Readable Schedule Grid with Sticky Time Axis */
