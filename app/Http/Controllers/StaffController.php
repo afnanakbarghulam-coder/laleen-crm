@@ -705,7 +705,46 @@ class StaffController extends Controller
             ];
         };
 
-        $makeFloorNode = static function (array $s) use ($initialsFor, $profileUrlFor, $eaUnreadByUserId): array {
+        $normalizeFloorRoleLabel = static function (?string $raw): string {
+            $clean = trim((string) $raw);
+            if ($clean === '') {
+                return 'Salon Staff';
+            }
+
+            $slug = strtolower(preg_replace('/[\s\-]+/', '_', $clean));
+            $genericEmploymentSlugs = [
+                'full_time',
+                'part_time',
+                'freelance',
+                'freelancer',
+                'contract',
+                'contractor',
+                'intern',
+                'temporary',
+                'temp',
+                'commissioned',
+                'commission',
+                'salaried',
+                'salary',
+                'hourly',
+                'salon_staff',
+                'staff',
+                'employee',
+            ];
+
+            if (in_array($slug, $genericEmploymentSlugs, true)) {
+                return 'Salon Staff';
+            }
+
+            // Convert any raw underscore slug (e.g. senior_stylist) to readable Title Case
+            if (str_contains($clean, '_')) {
+                return ucwords(str_replace('_', ' ', strtolower($clean)));
+            }
+
+            return $clean;
+        };
+
+        $makeFloorNode = static function (array $s) use ($initialsFor, $profileUrlFor, $eaUnreadByUserId, $normalizeFloorRoleLabel): array {
             $uid = isset($s['user_id']) && $s['user_id'] ? (int) $s['user_id'] : null;
             $sid = (int) $s['staff_id'];
 
@@ -714,7 +753,7 @@ class StaffController extends Controller
                 'user_id' => $uid,
                 'name' => (string) $s['name'],
                 'initials' => $initialsFor((string) $s['name']),
-                'role_label' => trim((string) ($s['employment_type'] ?: 'Salon Staff')),
+                'role_label' => $normalizeFloorRoleLabel($s['employment_type'] ?? null),
                 'ea_unread' => $uid !== null ? (int) ($eaUnreadByUserId[$uid] ?? 0) : 0,
                 'profile_url' => $profileUrlFor($uid, $sid),
             ];

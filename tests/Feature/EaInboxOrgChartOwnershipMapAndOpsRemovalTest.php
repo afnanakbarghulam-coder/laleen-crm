@@ -131,7 +131,7 @@ class EaInboxOrgChartOwnershipMapAndOpsRemovalTest extends TestCase
         $this->oaStylist = Staff::create([
             'name' => 'Maya Stylist',
             'branch' => 'old_airport',
-            'employment_type' => 'Senior Hair Stylist',
+            'employment_type' => 'full_time',
             'is_remote' => false,
             'bookable' => true,
         ]);
@@ -139,7 +139,7 @@ class EaInboxOrgChartOwnershipMapAndOpsRemovalTest extends TestCase
         $this->wkStylist = Staff::create([
             'name' => 'Nadia Nail Tech',
             'branch' => 'wakrah',
-            'employment_type' => 'Nail Specialist',
+            'employment_type' => 'part_time',
             'is_remote' => false,
             'bookable' => true,
         ]);
@@ -385,10 +385,26 @@ class EaInboxOrgChartOwnershipMapAndOpsRemovalTest extends TestCase
             ->assertSee('Shaukat Legal')
             ->assertDontSee('Retired Ex-Manager');
 
+        // Confirm 3-tier vertical hierarchy order: Tier 1 (Executive) -> Tier 2 (Laleen EA Bridge) -> Tier 3 (5 Departments)
+        $html = $resp->getContent();
+        $tier1Pos = strpos($html, 'data-org-tier="executive"');
+        $tier2Pos = strpos($html, 'data-org-tier="operations-bridge"');
+        $tier3Pos = strpos($html, 'data-org-tier="departments"');
+        $this->assertNotFalse($tier1Pos);
+        $this->assertNotFalse($tier2Pos);
+        $this->assertNotFalse($tier3Pos);
+        $this->assertLessThan($tier2Pos, $tier1Pos, 'Tier 1 Executive Leadership must render above Tier 2 Operations Bridge.');
+        $this->assertLessThan($tier3Pos, $tier2Pos, 'Tier 2 Laleen EA Operations Bridge must render above Tier 3 Departments.');
+
         // Confirm Org Chart payload strictly excludes both inactive and retired legacy accounts
-        $orgChartJson = json_encode($resp->viewData('orgChartData'), JSON_UNESCAPED_UNICODE);
+        // AND normalizes raw employment slugs (`full_time`, `part_time`) to `Salon Staff`
+        $orgChartData = $resp->viewData('orgChartData');
+        $orgChartJson = json_encode($orgChartData, JSON_UNESCAPED_UNICODE);
         $this->assertStringNotContainsString('Retired Ex-Manager', $orgChartJson);
         $this->assertStringNotContainsString('Arbab Legacy', $orgChartJson);
+        $this->assertStringNotContainsString('full_time', $orgChartJson);
+        $this->assertStringNotContainsString('part_time', $orgChartJson);
+        $this->assertStringContainsString('"role_label":"Salon Staff"', $orgChartJson);
         $this->assertStringContainsString('Ahana Sharma', $orgChartJson);
         $this->assertStringContainsString('Maya Stylist', $orgChartJson);
         $this->assertStringContainsString('Rhea Jacob', $orgChartJson);

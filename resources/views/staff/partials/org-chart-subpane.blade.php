@@ -45,7 +45,7 @@
         margin-bottom: 10px;
     }
 
-    /* Executive Leadership Tier + EA Advisory Connector */
+    /* Tier 1: Executive Leadership (Centered Co-Owners) */
     .oc-exec-row {
         display: flex;
         align-items: center;
@@ -59,24 +59,30 @@
         align-items: stretch;
         justify-content: center;
         flex-wrap: wrap;
-        gap: 12px;
+        gap: 14px;
     }
-    .oc-ea-connector {
-        width: 28px;
-        height: 1px;
-        border-top: 1px dashed rgba(221, 162, 158, 0.45);
+    /* Tier 2: Operations Bridge (Laleen EA centered on its own row) */
+    .oc-ea-row {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
     }
     .oc-trunk {
         width: 1px;
-        height: 28px;
+        height: 24px;
         margin: 0 auto;
-        background: linear-gradient(180deg, rgba(221, 162, 158, 0.55), rgba(221, 162, 158, 0.22));
+        background: linear-gradient(180deg, rgba(221, 162, 158, 0.58), rgba(221, 162, 158, 0.24));
+    }
+    .oc-trunk.is-bridge {
+        height: 22px;
+        background: linear-gradient(180deg, rgba(212, 163, 115, 0.58), rgba(221, 162, 158, 0.30));
     }
     .oc-branch-bar {
         height: 1px;
-        width: 86%;
-        margin: 0 auto 22px;
-        background: linear-gradient(90deg, transparent 0%, rgba(221, 162, 158, 0.32) 12%, rgba(221, 162, 158, 0.32) 88%, transparent 100%);
+        width: 84%;
+        margin: 0 auto 20px;
+        background: linear-gradient(90deg, transparent 0%, rgba(221, 162, 158, 0.34) 10%, rgba(221, 162, 158, 0.34) 90%, transparent 100%);
     }
 
     /* Staff Node Cards */
@@ -227,7 +233,7 @@
     }
     @media (max-width: 768px) {
         .oc-dept-grid { grid-template-columns: 1fr; }
-        .oc-ea-connector, .oc-branch-bar { display: none; }
+        .oc-branch-bar { display: none; }
         .oc-node { width: 100%; }
     }
 </style>
@@ -243,33 +249,40 @@
         </span>
     </div>
 
-    {{-- Tier 1: Executive Leadership + Laleen EA --}}
-    <div class="oc-tier-label">Executive Leadership</div>
-    <div class="oc-exec-row">
-        <div class="oc-exec-pair">
-            @foreach ($leaders as $leader)
-                @if (!empty($leader['profile_url']))
-                    <a href="{{ $leader['profile_url'] }}" class="oc-node is-exec">
-                        <div class="oc-avatar">{{ $leader['initials'] }}</div>
-                        <div class="min-w-0">
-                            <div class="oc-name">{{ $leader['name'] }}</div>
-                            <div class="oc-role">{{ $leader['role_label'] }}</div>
+    {{-- Tier 1 (Top): Executive Leadership — Co-Owners centered side-by-side --}}
+    <div data-org-tier="executive">
+        <div class="oc-tier-label">Executive Leadership</div>
+        <div class="oc-exec-row">
+            <div class="oc-exec-pair">
+                @foreach ($leaders as $leader)
+                    @if (!empty($leader['profile_url']))
+                        <a href="{{ $leader['profile_url'] }}" class="oc-node is-exec">
+                            <div class="oc-avatar">{{ $leader['initials'] }}</div>
+                            <div class="min-w-0">
+                                <div class="oc-name">{{ $leader['name'] }}</div>
+                                <div class="oc-role">{{ $leader['role_label'] }}</div>
+                            </div>
+                        </a>
+                    @else
+                        <div class="oc-node is-exec">
+                            <div class="oc-avatar">{{ $leader['initials'] }}</div>
+                            <div class="min-w-0">
+                                <div class="oc-name">{{ $leader['name'] }}</div>
+                                <div class="oc-role">{{ $leader['role_label'] }}</div>
+                            </div>
                         </div>
-                    </a>
-                @else
-                    <div class="oc-node is-exec">
-                        <div class="oc-avatar">{{ $leader['initials'] }}</div>
-                        <div class="min-w-0">
-                            <div class="oc-name">{{ $leader['name'] }}</div>
-                            <div class="oc-role">{{ $leader['role_label'] }}</div>
-                        </div>
-                    </div>
-                @endif
-            @endforeach
+                    @endif
+                @endforeach
+            </div>
         </div>
+    </div>
 
-        @if ($eaNode)
-            <div class="oc-ea-connector" aria-hidden="true"></div>
+    {{-- Vertical line from Tier 1 -> Tier 2 --}}
+    <div class="oc-trunk" aria-hidden="true"></div>
+
+    {{-- Tier 2 (Middle): Operations Bridge — Laleen EA centered directly beneath Co-Owners --}}
+    @if ($eaNode)
+        <div class="oc-ea-row" data-org-tier="operations-bridge">
             <a href="{{ $eaNode['profile_url'] }}" class="oc-node is-ea">
                 <div class="oc-avatar"><i class="bx bx-radar fs-5"></i></div>
                 <div class="min-w-0">
@@ -277,14 +290,15 @@
                     <div class="oc-role">{{ $eaNode['role_label'] }}</div>
                 </div>
             </a>
-        @endif
-    </div>
+        </div>
+        {{-- Vertical line from Laleen EA -> Tier 3 Departments --}}
+        <div class="oc-trunk is-bridge" aria-hidden="true"></div>
+    @endif
 
-    <div class="oc-trunk" aria-hidden="true"></div>
     <div class="oc-branch-bar" aria-hidden="true"></div>
 
-    {{-- Tier 2: 5 Functional & Branch Pillars --}}
-    <div class="oc-dept-grid">
+    {{-- Tier 3 (Bottom): 5 Functional & Branch Pillars --}}
+    <div class="oc-dept-grid" data-org-tier="departments">
         @foreach ($departments as $dept)
             <div class="oc-dept-col">
                 <div class="oc-dept-title">
