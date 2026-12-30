@@ -452,17 +452,14 @@ class EaInboxOrgChartOwnershipMapAndOpsRemovalTest extends TestCase
         $resp->assertSee(route('portal.admin-preview-user', ['user' => $this->laden->id]), false);
         $resp->assertSee(route('portal.admin-preview-user', ['user' => $this->minal->id]), false);
 
-        // Verify redesigned zero-overflow luxury theme, motion graphics, SVG connectors,
-        // department accent tints, interactive controls, and click-to-inspect drawer markup
-        $resp->assertSee('id="ocToolbar"', false)
-            ->assertSee('data-oc-filter="all"', false)
-            ->assertSee('data-oc-filter="leadership"', false)
-            ->assertSee('data-oc-filter="old_airport"', false)
-            ->assertSee('data-oc-filter="al_wakrah"', false)
-            ->assertSee('data-oc-filter="remote"', false)
-            ->assertSee('id="ocSearchInput"', false)
-            ->assertSee('id="ocToggleFloorBtn"', false)
-            ->assertSee('data-oc-layout="panorama"', false)
+        // Verify redesigned single-viewport 6-column luxury layout, equal-height executive cards,
+        // 6-branch SVG connectors, department accent tints, click-to-inspect drawer, and removal of top toolbar
+        $resp->assertDontSee('id="ocToolbar"', false)
+            ->assertDontSee('id="ocSearchInput"', false)
+            ->assertDontSee('id="ocToggleFloorBtn"', false)
+            ->assertDontSee('data-oc-layout="panorama"', false)
+            ->assertDontSee('id="ocZoomToggleBtn"', false)
+            ->assertSee('grid-template-columns: repeat(6, minmax(0, 1fr))', false)
             ->assertSee('id="ocSvgExecToEa"', false)
             ->assertSee('id="ocSvgEaToDepts"', false)
             ->assertSee('id="ocInspectorDrawer"', false)

@@ -1117,9 +1117,21 @@ class StaffController extends Controller
 
         $oaLeadNodeId = $oaManager ? ('user-' . (int) $oaManager['user_id']) : 'ea-hub';
         $wkLeadNodeId = $wkManager ? ('user-' . (int) $wkManager['user_id']) : 'ea-hub';
+        $oaManagerNameLower = $oaManager ? strtolower(trim((string) $oaManager['name'])) : '';
+        $wkManagerNameLower = $wkManager ? strtolower(trim((string) $wkManager['name'])) : '';
 
         $oaFloor = $floorStaff
             ->filter(fn (array $s) => in_array($s['branch_key'], ['old_airport', 'both'], true))
+            ->reject(function (array $s) use ($oaManager, $oaManagerNameLower): bool {
+                if (! $oaManager) {
+                    return false;
+                }
+                if (! empty($s['user_id']) && (int) $s['user_id'] === (int) $oaManager['user_id']) {
+                    return true;
+                }
+
+                return $oaManagerNameLower !== '' && strtolower(trim((string) ($s['name'] ?? ''))) === $oaManagerNameLower;
+            })
             ->map(fn (array $s) => $makeFloorNode($s, [
                 'filter_group' => 'old_airport',
                 'department_key' => 'old_airport',
@@ -1133,6 +1145,16 @@ class StaffController extends Controller
 
         $wkFloor = $floorStaff
             ->filter(fn (array $s) => in_array($s['branch_key'], ['al_wakrah', 'both'], true))
+            ->reject(function (array $s) use ($wkManager, $wkManagerNameLower): bool {
+                if (! $wkManager) {
+                    return false;
+                }
+                if (! empty($s['user_id']) && (int) $s['user_id'] === (int) $wkManager['user_id']) {
+                    return true;
+                }
+
+                return $wkManagerNameLower !== '' && strtolower(trim((string) ($s['name'] ?? ''))) === $wkManagerNameLower;
+            })
             ->map(fn (array $s) => $makeFloorNode($s, [
                 'filter_group' => 'al_wakrah',
                 'department_key' => 'al_wakrah',
