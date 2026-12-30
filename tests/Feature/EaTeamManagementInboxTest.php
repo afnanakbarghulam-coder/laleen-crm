@@ -684,6 +684,17 @@ class EaTeamManagementInboxTest extends TestCase
         $simThread = EaManagementThread::findOrFail($simId);
         $this->assertTrue($simThread->is_test);
 
+        // Full-width Simulator view omits both the active test thread switcher dropdown and the right-hand Diagnostics rail
+        $this->actingAs($this->admin)
+            ->get(route('command-center.index', ['tab' => 'oversight', 'view' => 'simulator', 'sim_thread' => $simId]))
+            ->assertOk()
+            ->assertSee('id="ovSimShell"', false)
+            ->assertDontSee('id="ovSimThreadSwitcher"', false)
+            ->assertDontSee('id="ovSimInspector"', false)
+            ->assertDontSee('id="ovSimToggleInspector"', false)
+            ->assertDontSee('Live DB Verification')
+            ->assertDontSee('Telegram Escalation Preview');
+
         // Admin resets scenario -> replaces old test thread cleanly with a fresh one
         $this->actingAs($this->admin)
             ->post(route('ai-ea.simulator.reset', $simThread))

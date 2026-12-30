@@ -210,21 +210,31 @@
         border-radius: 14px;
         overflow: hidden;
     }
-    .ov-sim-split {
-        display: grid;
-        grid-template-columns: minmax(0, 7fr) minmax(258px, 3fr);
-        grid-template-rows: minmax(0, 1fr);
+    .ov-sim-shell {
+        display: flex;
+        flex-direction: column;
+        width: 100%;
         height: clamp(540px, calc(100vh - 215px), 780px);
         background: #111111;
         border: 1px solid rgba(255, 255, 255, 0.08);
         border-radius: 14px;
         overflow: hidden;
     }
-    .ov-sim-split.is-inspector-hidden {
-        grid-template-columns: minmax(0, 1fr) 0px;
+    .ov-sim-shell .ov-messages {
+        padding: 22px 28px;
     }
-    .ov-sim-split.is-inspector-hidden .ov-inspector {
-        display: none;
+    .ov-sim-messages-inner {
+        width: 100%;
+        max-width: 880px;
+        margin: 0 auto;
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+    }
+    .ov-sim-composer-inner {
+        width: 100%;
+        max-width: 880px;
+        margin: 0 auto;
     }
 
     /* Left Rail */
@@ -888,14 +898,8 @@
         font-weight: 700;
         font-style: normal;
     }
-    .ov-sim-select.is-staff { width: 210px; max-width: 235px; }
-    .ov-sim-select.is-scenario { width: 245px; max-width: 270px; }
-    .ov-sim-select.is-threads {
-        width: auto;
-        max-width: 190px;
-        border-color: rgba(245, 158, 11, 0.28) !important;
-        color: #fcd882 !important;
-    }
+    .ov-sim-select.is-staff { width: 225px; max-width: 250px; }
+    .ov-sim-select.is-scenario { width: 270px; max-width: 300px; }
     .ov-sim-bar-right {
         display: inline-flex;
         align-items: center;
@@ -968,71 +972,6 @@
         font-size: 0.72rem;
         color: #b8a29a;
     }
-    .ov-sim-diag-toggle {
-        display: inline-flex;
-        align-items: center;
-        gap: 4px;
-        padding: 3px 9px;
-        border-radius: 999px;
-        border: 1px solid rgba(255, 255, 255, 0.09);
-        background: rgba(255, 255, 255, 0.025);
-        color: #cbb8b0;
-        font-size: 0.68rem;
-        font-weight: 600;
-        cursor: pointer;
-        transition: border-color 0.14s ease, color 0.14s ease;
-    }
-    .ov-sim-diag-toggle:hover {
-        border-color: rgba(221, 162, 158, 0.36);
-        color: #f8efe6;
-    }
-
-    /* Slim Quiet Diagnostics Rail (~30%) */
-    .ov-inspector {
-        border-left: 1px solid rgba(255, 255, 255, 0.06);
-        background: #151110;
-        display: flex;
-        flex-direction: column;
-        height: 100%;
-        min-height: 0;
-        overflow-y: auto;
-        scrollbar-width: thin;
-        scrollbar-color: rgba(221, 162, 158, 0.22) transparent;
-    }
-    .ov-ins-card {
-        border-bottom: 1px solid rgba(255, 255, 255, 0.055);
-    }
-    .ov-ins-card:last-child { border-bottom: none; }
-    .ov-ins-summary {
-        list-style: none;
-        padding: 11px 14px;
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 6px;
-        cursor: pointer;
-        font-size: 0.66rem;
-        font-weight: 700;
-        text-transform: uppercase;
-        letter-spacing: 0.07em;
-        color: #b79c92;
-        user-select: none;
-    }
-    .ov-ins-summary::-webkit-details-marker { display: none; }
-    .ov-ins-body {
-        padding: 0 14px 12px;
-    }
-    .ov-ins-copy { font-size: 0.75rem; color: #dcd0ca; line-height: 1.5; }
-    .ov-tg-preview {
-        margin-top: 6px;
-        padding: 8px 10px;
-        border-left: 2px solid rgba(212, 163, 115, 0.65);
-        background: rgba(255, 255, 255, 0.02);
-        font-size: 0.72rem;
-        line-height: 1.52;
-        color: #ece0da;
-    }
-    .ov-tg-line + .ov-tg-line { margin-top: 3px; }
 
     @media (max-width: 1100px) {
         .ov-sim-bar { flex-wrap: wrap; }
@@ -1040,10 +979,12 @@
     }
 
     @media (max-width: 960px) {
-        .ov-split,
-        .ov-sim-split {
+        .ov-split {
             grid-template-columns: 1fr;
             grid-template-rows: auto auto;
+            height: auto;
+        }
+        .ov-sim-shell {
             height: auto;
         }
         .ov-rail {
@@ -1053,11 +994,6 @@
             max-height: 360px;
         }
         .ov-detail {
-            height: auto;
-        }
-        .ov-inspector {
-            border-left: none;
-            border-top: 1px solid rgba(255, 255, 255, 0.08);
             height: auto;
         }
         .ov-detail-head {
@@ -1415,23 +1351,6 @@
                     <span>Launch</span>
                 </button>
             </form>
-
-            @if ($ovTestThreads->count() > 1)
-                <select id="ovSimThreadSwitcher"
-                        aria-label="Switch active test thread"
-                        class="form-select form-select-sm ov-sim-select is-threads"
-                        onchange="if (this.value) window.location.href = this.value;">
-                    @foreach ($ovTestThreads->take(10) as $tt)
-                        @php
-                            $isAct = $ovActiveSim && (int) $ovActiveSim->id === (int) $tt->id;
-                            $tUrl = route('command-center.index', ['tab' => 'oversight', 'view' => 'simulator', 'sim_thread' => $tt->id, 'sim_staff' => $tt->staff_user_id]);
-                        @endphp
-                        <option value="{{ $tUrl }}" {{ $isAct ? 'selected' : '' }}>
-                            #{{ $tt->id }} {{ explode(' ', (string) ($tt->staffUser?->name ?? 'Staff'))[0] }} · {{ $tt->categoryLabel() }}
-                        </option>
-                    @endforeach
-                </select>
-            @endif
         </div>
 
         <div class="ov-sim-bar-right">
@@ -1460,8 +1379,7 @@
             $cleanSimTitle = preg_replace('/^\[SIM\]\s*/i', '', (string) $ovActiveSim->title);
             $cleanSimTitle = preg_replace('/\s*—\s*' . preg_quote((string) $ovInspector['staff_name'], '/') . '$/i', '', (string) $cleanSimTitle);
         @endphp
-        <div class="ov-sim-split" id="ovSimSplit">
-            {{-- Left (~70%): Clean Impersonated Chat --}}
+        <div class="ov-sim-shell w-full" id="ovSimShell">
             <div class="ov-detail">
                 <div class="ov-sim-head">
                     <div class="ov-sim-head-left">
@@ -1482,137 +1400,60 @@
                                 <i class="bx bx-check-circle"></i> Target Met
                             </span>
                         @endif
-                        <button type="button" id="ovSimToggleInspector" class="ov-sim-diag-toggle" aria-expanded="true" title="Show or hide Diagnostics rail">
-                            <i class="bx bx-sidebar"></i>
-                            <span>Diagnostics</span>
-                        </button>
                     </div>
                 </div>
 
                 <div class="ov-messages" id="ovSimMessages">
-                    @foreach ($ovActiveSim->messages as $msg)
-                        @php
-                            $mClass = $msg->sender_type === 'staff' ? 'is-staff' : ($msg->sender_type === 'owner' ? 'is-owner' : 'is-ea');
-                            $mLabel = $msg->sender_type === 'staff' ? ($ovInspector['staff_name'] . ' (Simulated)') : $msg->senderLabel();
-                            $mTime = $msg->metadata['sent_at_ast'] ?? $msg->created_at?->copy()->timezone('Asia/Qatar')->format('H:i') . ' AST';
-                        @endphp
-                        <div class="ov-msg {{ $mClass }}">
-                            <div class="ov-msg-sender">{{ $mLabel }}</div>
-                            <div class="ov-bubble">{{ $msg->body }}</div>
-                            <div class="ov-msg-meta ea-num">{{ $mTime }}</div>
-                        </div>
-                    @endforeach
+                    <div class="ov-sim-messages-inner" id="ovSimMessagesInner">
+                        @foreach ($ovActiveSim->messages as $msg)
+                            @php
+                                $mClass = $msg->sender_type === 'staff' ? 'is-staff' : ($msg->sender_type === 'owner' ? 'is-owner' : 'is-ea');
+                                $mLabel = $msg->sender_type === 'staff' ? ($ovInspector['staff_name'] . ' (Simulated)') : $msg->senderLabel();
+                                $mTime = $msg->metadata['sent_at_ast'] ?? $msg->created_at?->copy()->timezone('Asia/Qatar')->format('H:i') . ' AST';
+                            @endphp
+                            <div class="ov-msg {{ $mClass }}">
+                                <div class="ov-msg-sender">{{ $mLabel }}</div>
+                                <div class="ov-bubble">{{ $msg->body }}</div>
+                                <div class="ov-msg-meta ea-num">{{ $mTime }}</div>
+                            </div>
+                        @endforeach
+                    </div>
                 </div>
 
                 <div class="ov-composer">
-                    <div class="ov-quick-chips">
-                        <button type="button" class="ov-qchip" data-sim-prompt="Okay, on it">Okay, on it</button>
-                        <button type="button" class="ov-qchip" data-sim-prompt="Working on it">Working on it</button>
-                        <button type="button" class="ov-qchip" data-sim-prompt="Done, all cleared">Done, all cleared</button>
-                        <button type="button" class="ov-qchip" data-sim-prompt="Only Afnan can approve this refund exception">Report blocker</button>
-                    </div>
-
-                    <form id="ovSimReplyForm" action="{{ route('ai-ea.simulator.reply', $ovActiveSim) }}" method="POST">
-                        @csrf
-                        <div class="d-flex align-items-end gap-2">
-                            <textarea
-                                id="ovSimReplyInput"
-                                name="body"
-                                rows="1"
-                                required
-                                class="form-control ea-p2-input"
-                                style="resize: none; background: #111111 !important;"
-                                placeholder="Reply as {{ $ovInspector['staff_name'] }}..."
-                            ></textarea>
-                            <button type="submit" id="ovSimReplyBtn" class="ea-p2-btn-primary" style="white-space: nowrap;">
-                                <i class="bx bx-send"></i> Reply as {{ explode(' ', $ovInspector['staff_name'])[0] }}
-                            </button>
+                    <div class="ov-sim-composer-inner">
+                        <div class="ov-quick-chips">
+                            <button type="button" class="ov-qchip" data-sim-prompt="Okay, on it">Okay, on it</button>
+                            <button type="button" class="ov-qchip" data-sim-prompt="Working on it">Working on it</button>
+                            <button type="button" class="ov-qchip" data-sim-prompt="Done, all cleared">Done, all cleared</button>
+                            <button type="button" class="ov-qchip" data-sim-prompt="Only Afnan can approve this refund exception">Report blocker</button>
                         </div>
 
-                        <label class="d-inline-flex align-items-center gap-2 mt-2" style="font-size: 0.71rem; color: #9e8c85; cursor: pointer;">
-                            <input type="checkbox" id="ovSimRealTelegram" name="send_real_telegram" value="1" class="form-check-input m-0">
-                            <span>Send real Telegram ping on escalation (unchecked = dry-run preview)</span>
-                        </label>
-                    </form>
+                        <form id="ovSimReplyForm" action="{{ route('ai-ea.simulator.reply', $ovActiveSim) }}" method="POST">
+                            @csrf
+                            <div class="d-flex align-items-end gap-2">
+                                <textarea
+                                    id="ovSimReplyInput"
+                                    name="body"
+                                    rows="1"
+                                    required
+                                    class="form-control ea-p2-input"
+                                    style="resize: none; background: #111111 !important;"
+                                    placeholder="Reply as {{ $ovInspector['staff_name'] }}..."
+                                ></textarea>
+                                <button type="submit" id="ovSimReplyBtn" class="ea-p2-btn-primary" style="white-space: nowrap;">
+                                    <i class="bx bx-send"></i> Reply as {{ explode(' ', $ovInspector['staff_name'])[0] }}
+                                </button>
+                            </div>
+
+                            <label class="d-inline-flex align-items-center gap-2 mt-2" style="font-size: 0.71rem; color: #9e8c85; cursor: pointer;">
+                                <input type="checkbox" id="ovSimRealTelegram" name="send_real_telegram" value="1" class="form-check-input m-0">
+                                <span>Send real Telegram ping on escalation (unchecked = dry-run preview)</span>
+                            </label>
+                        </form>
+                    </div>
                 </div>
             </div>
-
-            {{-- Right (~30%): Quiet Collapsible Diagnostics Rail --}}
-            <aside class="ov-inspector" id="ovSimInspector" aria-label="Simulator Diagnostics">
-                <details class="ov-ins-card" open>
-                    <summary class="ov-ins-summary">
-                        <span>Role &amp; Scope</span>
-                        <span class="ov-pill-badge is-amber">Isolated</span>
-                    </summary>
-                    <div class="ov-ins-body">
-                        <div class="ov-ins-copy" id="ovInsScope">
-                            {{ $ovInspector['role_scope'] }}
-                        </div>
-                    </div>
-                </details>
-
-                <details class="ov-ins-card" open>
-                    <summary class="ov-ins-summary">
-                        <span>Live DB Verification</span>
-                        @php $dbv = $ovInspector['db_verification'] ?? []; @endphp
-                        <span id="ovInsDbBadge" class="ov-status {{ ($dbv['verified'] ?? false) ? 'is-resolved' : 'is-escalated' }}">
-                            {{ $dbv['status_label'] ?? 'Checked' }}
-                        </span>
-                    </summary>
-                    <div class="ov-ins-body">
-                        <div class="ov-ins-copy" id="ovInsDbDetail">
-                            {{ $dbv['detail'] ?? 'Live check ready.' }}
-                        </div>
-                        <div class="ea-num mt-1" id="ovInsDbTime" style="font-size: 0.66rem; color: #827069;">
-                            Checked {{ $dbv['checked_at'] ?? '' }}
-                        </div>
-                    </div>
-                </details>
-
-                <details class="ov-ins-card" open>
-                    <summary class="ov-ins-summary">
-                        <span>Thread Status</span>
-                        <span id="ovInsStatusBadge" class="ov-status is-{{ $ovInspector['thread_status'] }}">
-                            {{ $ovInspector['thread_status_label'] }}
-                        </span>
-                    </summary>
-                    <div class="ov-ins-body">
-                        <div class="ov-ins-copy" id="ovInsEscalationReason">
-                            @if (!empty($ovInspector['escalation_reason']))
-                                <strong style="color: #fda4af;">Escalated:</strong> {{ $ovInspector['escalation_reason'] }}
-                            @else
-                                Active — no escalation triggered.
-                            @endif
-                        </div>
-                        <div class="mt-1" id="ovInsGuardrail" style="font-size: 0.68rem; color: #8f7b74;">
-                            Rule: {{ $ovInspector['last_guardrail'] ?? 'scenario_opened' }}
-                        </div>
-                    </div>
-                </details>
-
-                <details class="ov-ins-card" open>
-                    <summary class="ov-ins-summary">
-                        <span>Telegram Escalation Preview</span>
-                        @php $tgp = $ovInspector['telegram_preview'] ?? []; @endphp
-                        <span id="ovInsTgBadge" class="ov-pill-badge {{ !empty($tgp['sent']) ? 'is-ruby' : 'is-amber' }}">
-                            @if (!empty($tgp['sent']))
-                                Sent
-                            @elseif (!empty($tgp['triggered']))
-                                Dry-Run
-                            @else
-                                Ready
-                            @endif
-                        </span>
-                    </summary>
-                    <div class="ov-ins-body">
-                        <div class="ov-tg-preview" id="ovInsTgLines">
-                            @foreach (($tgp['plain_lines'] ?? []) as $line)
-                                <div class="ov-tg-line">{{ $line }}</div>
-                            @endforeach
-                        </div>
-                    </div>
-                </details>
-            </aside>
         </div>
     @else
         <div class="ea-p2-surface">
@@ -1796,15 +1637,6 @@
         });
     }
 
-    const diagToggle = document.getElementById('ovSimToggleInspector');
-    const simSplit = document.getElementById('ovSimSplit');
-    if (diagToggle && simSplit) {
-        diagToggle.addEventListener('click', () => {
-            const hidden = simSplit.classList.toggle('is-inspector-hidden');
-            diagToggle.setAttribute('aria-expanded', hidden ? 'false' : 'true');
-        });
-    }
-
     ['ovLiveMessages', 'ovSimMessages'].forEach((id) => {
         const el = document.getElementById(id);
         if (el) el.scrollTop = el.scrollHeight;
@@ -1822,6 +1654,7 @@
     const simForm = document.getElementById('ovSimReplyForm');
     const simBtn = document.getElementById('ovSimReplyBtn');
     const simMsgs = document.getElementById('ovSimMessages');
+    const simMsgsInner = document.getElementById('ovSimMessagesInner');
     const realTgBox = document.getElementById('ovSimRealTelegram');
 
     if (simForm && simInput && simBtn && simMsgs) {
@@ -1840,7 +1673,7 @@
             wrap.appendChild(sender);
             wrap.appendChild(bubble);
             wrap.appendChild(meta);
-            simMsgs.appendChild(wrap);
+            (simMsgsInner || simMsgs).appendChild(wrap);
             simMsgs.scrollTop = simMsgs.scrollHeight;
         };
 
@@ -1877,59 +1710,6 @@
                 }
                 if (data.ea_message) {
                     appendSimMsg('ea', 'Laleen EA', data.ea_message.body, data.ea_message.time_ast);
-                }
-
-                const ins = data.inspector || {};
-                if (ins.role_scope) {
-                    const el = document.getElementById('ovInsScope');
-                    if (el) el.textContent = ins.role_scope;
-                }
-                if (ins.db_verification) {
-                    const b = document.getElementById('ovInsDbBadge');
-                    const d = document.getElementById('ovInsDbDetail');
-                    const t = document.getElementById('ovInsDbTime');
-                    if (b) {
-                        b.className = 'ov-status ' + (ins.db_verification.verified ? 'is-resolved' : 'is-escalated');
-                        b.textContent = ins.db_verification.status_label || 'Checked';
-                    }
-                    if (d) d.textContent = ins.db_verification.detail || '';
-                    if (t) t.textContent = 'Checked ' + (ins.db_verification.checked_at || '');
-                }
-                if (ins.thread_status) {
-                    const sb = document.getElementById('ovInsStatusBadge');
-                    if (sb) {
-                        sb.className = 'ov-status is-' + ins.thread_status;
-                        sb.textContent = ins.thread_status_label || ins.thread_status;
-                    }
-                }
-                const er = document.getElementById('ovInsEscalationReason');
-                if (er) {
-                    if (ins.escalation_reason) {
-                        er.innerHTML = '<strong style="color: #fda4af;">Escalated:</strong> ' + ins.escalation_reason.replace(/</g, '&lt;');
-                    } else {
-                        er.textContent = 'No escalation triggered yet.';
-                    }
-                }
-                if (data.ea_message && data.ea_message.guardrail_triggered) {
-                    const gr = document.getElementById('ovInsGuardrail');
-                    if (gr) gr.textContent = 'Rule: ' + data.ea_message.guardrail_triggered;
-                }
-                if (ins.telegram_preview) {
-                    const tgb = document.getElementById('ovInsTgBadge');
-                    const tgl = document.getElementById('ovInsTgLines');
-                    if (tgb) {
-                        tgb.className = 'ov-pill-badge ' + (ins.telegram_preview.sent ? 'is-ruby' : 'is-amber');
-                        tgb.textContent = ins.telegram_preview.sent ? 'Sent to Owner DM' : 'Dry-Run Preview';
-                    }
-                    if (tgl && Array.isArray(ins.telegram_preview.plain_lines)) {
-                        tgl.innerHTML = '';
-                        ins.telegram_preview.plain_lines.forEach((line) => {
-                            const div = document.createElement('div');
-                            div.className = 'ov-tg-line';
-                            div.textContent = line;
-                            tgl.appendChild(div);
-                        });
-                    }
                 }
 
                 simInput.value = '';
