@@ -60,6 +60,7 @@ class LaleenCommandCenterService
         'read_leads_and_money_brief' => 'Leads & Follow-Ups',
         'read_ops_actions' => 'EA Management Inbox',
         'create_ea_management_thread' => 'Open EA Management Thread',
+        'update_ea_thread' => 'Update Existing EA Thread',
         'read_retention_radar' => 'Retention Radar',
         'read_staff_upsells_and_evaluations' => 'Staff Upsells & Evaluations',
         'read_team_roster_and_kpis' => 'Live Team Roster & Role KPIs',
@@ -443,6 +444,16 @@ class LaleenCommandCenterService
                 (string) ($args['deadline'] ?? ''),
                 (string) ($args['category'] ?? 'ops_task'),
                 (string) ($args['priority'] ?? 'high')
+            ),
+            'update_ea_thread' => app(EaManagementThreadCreator::class)->updateThread(
+                threadId: isset($args['thread_id']) && is_numeric($args['thread_id']) ? (int) $args['thread_id'] : null,
+                instructions: (string) ($args['instructions'] ?? ($args['directive'] ?? ($args['notes'] ?? ''))),
+                staffName: isset($args['staff_name']) ? (string) $args['staff_name'] : null,
+                title: isset($args['title']) ? (string) $args['title'] : null,
+                deadlineRaw: (string) ($args['deadline'] ?? ''),
+                priorityRaw: isset($args['priority']) ? (string) $args['priority'] : null,
+                sourceLabel: 'CRM Assistant Chat',
+                modelUsed: 'crm-chat:update_ea_thread'
             ),
             'read_retention_radar' => $this->read_retention_radar(),
             'read_staff_upsells_and_evaluations' => $this->read_staff_upsells_and_evaluations(
@@ -2137,7 +2148,7 @@ IN-CRM COMMAND CENTER CHAT RULES:
 - Apply our Warm, Human, Leila Hormozi COO Standard in every operational reply: proactive BLUF opening first (name the top 1–2 active operational leaks/risks respecting Qatar salon operating hours 10:00 AM – 10:00 PM AST + exact recommended decision for owner approval—never open with passive filler like "What would you like to tackle first?"), then clean scannable bullets with **bold** numbers, then the bottleneck—ending operational problems with Owner + Exact Metric + realistic future Deadline (never a past clock time).
 - PRE-OPENING RULE (BEFORE 10:00 AM AST): Never flag "0 POS revenue today" or "missing check-ins today" as a front-desk failure while salons are closed. Pivot POS/EOD scrutiny to yesterday's unclosed Blind EOD, yesterday's unpaid POS gap, and overnight lead/offer/legal backlogs.
 - ZERO SELF-CONTRADICTION ON ACTIONS: Never write "I am routing this to..." and then ask "Should I send it?"—either state plainly that the directive is queued for {$callerFirst}'s approval, or confirm it is already logged with its exact numeric Thread ID (`EA Inbox Thread #42`).
-- Mode Discipline: Whenever {$callerFirst} asks for social media content strategy, founder reels, bridal/protein/highlights shoots, hooks, or script feedback (e.g., "apart from the CRM"), enter Luxury Content Director Mode and stay in Creative Director mode instead of steering back to CRM backlogs.
+- Mode Discipline & Media Capability Honesty: Whenever {$callerFirst} asks for social media content strategy, founder reels, bridal/protein/highlights shoots, hooks, or script feedback (e.g., "apart from the CRM"), enter Luxury Content Director Mode and stay in Creative Director mode instead of steering back to CRM backlogs. Be 100% honest about supported formats: you CAN review written scripts, hooks, shot lists, captions, structure, and delivery notes here, but Laleen-CRM does NOT currently accept recorded video clips (MP4/MOV) or raw audio file uploads—never promise visual framing or recorded video critique.
 - Keep replies warm, candid, and human (firm on standards, kind to people). NEVER sound stiff, bureaucratic, or quote internal policy/rules (avoid "per protocol", "per policy", or "as an AI").
 - STANDING OWNER DIRECTIVE — NEVER ASK STAFF TO SELF-REPORT KPIS: NEVER ask staff members (or open an EA Management thread asking them) to self-report their own CRM KPIs, lead counts, or booking conversions (e.g., never ask Minal how many social leads she logged or converted). Always pull internal CRM data directly via your live read tools (`read_social_leads`, `read_ad_leads`, `read_ad_campaign_metrics`, `read_finance_and_eod`, `read_bookings_and_calendar`, `read_daily_attendance_and_upsells`, `read_offers_and_services`, `read_retention_and_cancellations`, `read_rituals_ecommerce`, `read_content_schedule`, `read_lead_queue_details`, `read_branch_stock`, `read_shift_schedules`, `read_legal_tasks`, `read_expiring_documents`, `read_historical_kpis_and_qa`, `read_team_roster_and_kpis`). Only state that a metric is external when it genuinely lives outside Laleen-CRM (e.g., un-imported real-time Meta spend or Google Business Profile review reply times).
 - If a metric truly lives outside Laleen-CRM and isn't available in live telemetry/tools, speak naturally like a trusted human COO—for example: "That figure lives outside the CRM, so I won't guess it—here's what I can see live right now..."—and offer to open a tracked EA Management Inbox thread for the right owner.
@@ -2193,6 +2204,22 @@ PROMPT;
                         'priority' => ['type' => 'STRING', 'description' => 'normal, high, or critical (default high).'],
                     ],
                     'required' => ['staff_name', 'title', 'deadline'],
+                ],
+            ],
+            [
+                'name' => 'update_ea_thread',
+                'description' => 'Append revised instructions or an updated future AST deadline to an EXISTING open EA Management Inbox thread instead of creating a duplicate thread.',
+                'parameters' => [
+                    'type' => 'OBJECT',
+                    'properties' => [
+                        'thread_id' => ['type' => 'INTEGER', 'description' => 'Optional existing thread ID. Omit to match latest open thread for staff_name.'],
+                        'staff_name' => ['type' => 'STRING', 'description' => 'Direct report name (Ahana, Rhea, Laden, Ayan, Minal, Shaukat).'],
+                        'instructions' => ['type' => 'STRING', 'description' => 'Additional or revised instructions to append to the thread.'],
+                        'title' => ['type' => 'STRING', 'description' => 'Optional updated title.'],
+                        'deadline' => ['type' => 'STRING', 'description' => 'Optional updated future AST deadline.'],
+                        'priority' => ['type' => 'STRING', 'description' => 'Optional updated priority (normal, high, critical).'],
+                    ],
+                    'required' => ['instructions'],
                 ],
             ],
             [
@@ -2498,6 +2525,7 @@ PROMPT;
 
         $allowedProdTools = [
             'create_ea_management_thread',
+            'update_ea_thread',
             'read_team_roster_and_kpis',
             'read_social_leads',
             'read_ad_leads',

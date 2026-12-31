@@ -25,6 +25,22 @@ use Illuminate\Support\Str;
  */
 class EaManagementThreadCreator
 {
+    public const SAME_SESSION_DEDUPE_MINUTES = 15;
+
+    /**
+     * Common filler words ignored when comparing recent thread titles for same-topic deduplication.
+     *
+     * @var list<string>
+     */
+    private const TOPIC_STOPWORDS = [
+        'the', 'and', 'for', 'with', 'from', 'this', 'that', 'into', 'onto', 'about', 'over',
+        'your', 'our', 'her', 'his', 'their', 'please', 'must', 'need', 'needs', 'should',
+        'today', 'tomorrow', 'tonight', 'ast', 'deadline', 'urgent', 'high', 'priority',
+        'follow', 'followup', 'update', 'updated', 'check', 'confirm', 'review', 'handle',
+        'action', 'item', 'task', 'thread', 'inbox', 'management', 'team', 'staff', 'crm',
+        'all', 'now', 'still', 'also', 'more', 'details', 'detail', 'instructions', 'instruction',
+    ];
+
     public function __construct(
         private readonly EaRosterAndKpiTelemetryService $rosterService,
         private readonly EaChainOfCommandResolver $chainOfCommand,
@@ -36,6 +52,10 @@ class EaManagementThreadCreator
 
     /**
      * Create a production `EaManagementThread` assigned to an active CRM team member.
+     *
+     * If an open production thread for the same direct report on the same topic was already
+     * created within the last `$dedupeWindowMinutes` minutes (default 15, i.e., current call session),
+     * automatically appends/updates that existing thread instead of creating a duplicate thread.
      *
      * @return array<string, mixed>
      */
@@ -50,7 +70,8 @@ class EaManagementThreadCreator
         string $modelUsed = 'ea:create_ea_management_thread',
         ?Carbon $nowQatar = null,
         ?string $idempotencyKey = null,
-        ?Carbon $dueAtOverride = null
+        ?Carbon $dueAtOverride = null,
+        int $dedupeWindowMinutes = self::SAME_SESSION_DEDUPE_MINUTES
     ): array {
         $cleanStaff = trim($staffName);
         $cleanTitle = trim($title);
@@ -144,6 +165,35 @@ class EaManagementThreadCreator
                         'due_label' => $existingDueLabel,
                     ],
                 ];
+            }
+        }
+
+        // Same-session upsert guard: if an open thread for the same direct report on the same topic
+        // was already created in the last N minutes (default 15 min), append/update it instead of duplicating!
+        if ($cleanIdempotencyKey === null && $dedupeWindowMinutes > 0) {
+            $recentMatch = $this->findRecentSameTopicOpenThread(
+                targetUser: $targetUser,
+                candidateTitle: $cleanTitle,
+                candidateCategory: $category,
+                nowQatar: $now,
+                windowMinutes: $dedupeWindowMinutes
+            );
+
+            if ($recentMatch) {
+                return $this->updateThread(
+                    threadId: (int) $recentMatch->id,
+                    instructions: $cleanDirective !== '' ? $cleanDirective : $cleanTitle,
+                    staffName: $targetUser->name,
+                    title: null,
+                    deadlineRaw: $cleanDeadline,
+                    priorityRaw: $priorityRaw,
+                    sourceLabel: $sourceLabel,
+                    modelUsed: $modelUsed,
+                    nowQatar: $now,
+                    dueAtOverride: $dueAtOverride,
+                    routedViaManager: $routedViaManager,
+                    requestedSubject: is_string($requestedSubject) ? $requestedSubject : null
+                );
             }
         }
 
@@ -250,6 +300,7 @@ class EaManagementThreadCreator
         return [
             'ok' => true,
             'skipped_duplicate' => false,
+            'updated_existing' => false,
             'routed_via_chain_of_command' => $routedViaManager,
             'requested_subject' => $requestedSubject,
             'routing_reason' => $routingReason,
@@ -273,6 +324,318 @@ class EaManagementThreadCreator
                 'due_label' => $dueLabel,
             ],
         ];
+    }
+
+    /**
+     * Append updated instructions / deadline / priority to an existing open `EaManagementThread`
+     * instead of opening a duplicate thread.
+     *
+     * Can target by explicit `$threadId` OR resolve the most recent open thread for `$staffName`
+     * (optionally matching `$title` topic).
+     *
+     * @return array<string, mixed>
+     */
+    public function updateThread(
+        ?int $threadId = null,
+        string $instructions = '',
+        ?string $staffName = null,
+        ?string $title = null,
+        string $deadlineRaw = '',
+        ?string $priorityRaw = null,
+        string $sourceLabel = 'AI Chief of Staff',
+        string $modelUsed = 'ea:update_ea_thread',
+        ?Carbon $nowQatar = null,
+        ?Carbon $dueAtOverride = null,
+        bool $routedViaManager = false,
+        ?string $requestedSubject = null
+    ): array {
+        if (! Schema::hasTable('ea_management_threads') || ! Schema::hasTable('ea_management_messages')) {
+            return [
+                'ok' => false,
+                'error' => 'EA Management Inbox tables are unavailable.',
+            ];
+        }
+
+        $cleanInstructions = trim($instructions);
+        $cleanTitle = trim((string) ($title ?? ''));
+        $cleanDeadline = trim($deadlineRaw);
+
+        if ($cleanInstructions === '' && $cleanTitle === '' && $cleanDeadline === '') {
+            return [
+                'ok' => false,
+                'error' => 'Provide updated instructions, title, or deadline to update an existing EA Management thread.',
+            ];
+        }
+
+        $now = ($nowQatar ? $nowQatar->copy()->timezone(OpsAuditService::TIMEZONE) : now(OpsAuditService::TIMEZONE));
+        $thread = null;
+
+        if ($threadId !== null && $threadId > 0) {
+            $thread = EaManagementThread::query()->production()->with('staffUser')->find($threadId);
+        }
+
+        if (! $thread && trim((string) ($staffName ?? '')) !== '') {
+            $resolved = $this->chainOfCommand->resolveRecipientForTarget(trim((string) $staffName), $now);
+            if (($resolved['ok'] ?? false) && ($resolved['recipient'] instanceof User)) {
+                /** @var User $recipient */
+                $recipient = $resolved['recipient'];
+                $routedViaManager = $routedViaManager || (bool) ($resolved['routed_via_manager'] ?? false);
+                $requestedSubject = $requestedSubject ?: ($resolved['subject_name'] ?? null);
+
+                $openThreads = EaManagementThread::query()
+                    ->production()
+                    ->where('staff_user_id', $recipient->id)
+                    ->where('status', '!=', EaManagementThread::STATUS_RESOLVED)
+                    ->orderByDesc('id')
+                    ->limit(10)
+                    ->get();
+
+                if ($cleanTitle !== '') {
+                    foreach ($openThreads as $cand) {
+                        if ($this->titlesShareTopic((string) $cand->title, $cleanTitle, (string) $cand->category, (string) $cand->category, $recipient->name)) {
+                            $thread = $cand;
+                            break;
+                        }
+                    }
+                }
+
+                if (! $thread) {
+                    $thread = $openThreads->first();
+                }
+            }
+        }
+
+        if (! $thread) {
+            return [
+                'ok' => false,
+                'error' => $threadId
+                    ? "Open EA Management thread #{$threadId} was not found."
+                    : 'No matching open EA Management thread found to update.',
+            ];
+        }
+
+        $targetUser = $thread->staffUser ?: User::find($thread->staff_user_id);
+        $targetName = (string) ($targetUser?->name ?: 'Team Member');
+        $firstName = explode(' ', trim($targetName))[0] ?: $targetName;
+
+        $updates = [
+            'last_ea_message_at' => $now,
+        ];
+        if ($thread->status === EaManagementThread::STATUS_RESOLVED) {
+            $updates['status'] = EaManagementThread::STATUS_ACTION_REQUIRED;
+        }
+        if ($cleanTitle !== '' && mb_strlen($cleanTitle) >= 6) {
+            $updates['title'] = Str::limit($cleanTitle, 195, '');
+        }
+
+        $priorityRank = [
+            EaManagementThread::PRIORITY_NORMAL => 1,
+            EaManagementThread::PRIORITY_HIGH => 2,
+            EaManagementThread::PRIORITY_CRITICAL => 3,
+        ];
+        $effectivePriority = (string) ($thread->priority ?: EaManagementThread::PRIORITY_HIGH);
+        if ($priorityRaw !== null && trim($priorityRaw) !== '') {
+            $normPrio = $this->normalizePriority($priorityRaw);
+            if (($priorityRank[$normPrio] ?? 1) > ($priorityRank[$effectivePriority] ?? 1)) {
+                $effectivePriority = $normPrio;
+                $updates['priority'] = $normPrio;
+            }
+        }
+
+        $isUrgent = in_array($effectivePriority, [EaManagementThread::PRIORITY_HIGH, EaManagementThread::PRIORITY_CRITICAL], true);
+        $dueAt = $thread->due_at ? $thread->due_at->copy()->timezone(OpsAuditService::TIMEZONE) : null;
+        if ($dueAtOverride !== null) {
+            $dueAt = $this->snapToOperatingHoursFuture($dueAtOverride, $now, $isUrgent);
+            $updates['due_at'] = $dueAt;
+        } elseif ($cleanDeadline !== '') {
+            $dueAt = $this->parseOperatingHoursFutureDeadline($cleanDeadline, $now, $isUrgent);
+            $updates['due_at'] = $dueAt;
+        }
+
+        $thread->forceFill($updates)->save();
+        $dueLabel = $dueAt
+            ? $dueAt->copy()->timezone(OpsAuditService::TIMEZONE)->format('D, j M Y · g:i A') . ' AST'
+            : ($thread->dueLabelAst() ?? 'current deadline');
+
+        $appendBody = $cleanInstructions !== ''
+            ? $cleanInstructions
+            : ($cleanTitle !== '' ? "Updated scope: {$cleanTitle}." : "Updated deadline to {$dueLabel}.");
+
+        if ($routedViaManager && is_string($requestedSubject) && $requestedSubject !== '' && ! str_contains(strtolower($appendBody), strtolower(explode(' ', trim($requestedSubject))[0] ?: $requestedSubject))) {
+            $appendBody = "Additional follow-up regarding {$requestedSubject}: {$appendBody}";
+        }
+
+        $formattedMessage = "Update for {$firstName}: {$appendBody}";
+        if ($cleanDeadline !== '' && ! str_contains(strtolower($formattedMessage), 'ast')) {
+            $formattedMessage .= " Updated deadline: {$dueLabel}.";
+        }
+
+        $verification = $targetUser ? $this->chatService->verifyThreadCompletion($thread, $targetUser, $now) : null;
+
+        $appendedMsg = EaManagementMessage::create([
+            'thread_id' => $thread->id,
+            'sender_type' => EaManagementMessage::SENDER_EA,
+            'sender_user_id' => null,
+            'body' => $formattedMessage,
+            'metadata' => [
+                'updated_via_owner_tool' => true,
+                'appended_to_existing_thread' => true,
+                'source' => $sourceLabel,
+                'db_verification' => $verification,
+                'deadline_requested' => $cleanDeadline !== '' ? $cleanDeadline : null,
+                'guardrail_triggered' => 'owner_thread_updated',
+                'sent_at_ast' => $now->format('H:i') . ' AST',
+            ],
+        ]);
+
+        $summary = sprintf(
+            'Updated existing EA Management Inbox thread #%d for %s ("%s") — appended new instructions instead of creating a duplicate (due %s).',
+            (int) $thread->id,
+            $targetName,
+            (string) $thread->title,
+            $dueLabel
+        );
+
+        $this->geminiEa->recordLog(
+            direction: AiEaLog::DIRECTION_IN,
+            channel: AiEaLog::CHANNEL_DM,
+            modelUsed: $modelUsed,
+            promptSummary: "{$sourceLabel} update_ea_thread #{$thread->id}: {$thread->title} (staff={$targetName})",
+            responseSummary: $summary
+        );
+
+        return [
+            'ok' => true,
+            'skipped_duplicate' => false,
+            'updated_existing' => true,
+            'routed_via_chain_of_command' => $routedViaManager,
+            'requested_subject' => $requestedSubject,
+            'tool' => 'update_ea_thread',
+            'thread_id' => (int) $thread->id,
+            'message_id' => (int) $appendedMsg->id,
+            'summary' => $summary,
+            'spoken_summary' => $summary,
+            'thread' => [
+                'id' => (int) $thread->id,
+                'staff_user_id' => (int) $thread->staff_user_id,
+                'staff_name' => $targetName,
+                'pronouns' => EaRosterAndKpiTelemetryService::resolvePronouns($targetName),
+                'title' => (string) $thread->title,
+                'category' => (string) $thread->category,
+                'priority' => (string) $thread->priority,
+                'status' => (string) $thread->status,
+                'due_at' => $thread->due_at?->toIso8601String(),
+                'due_label' => $dueLabel,
+            ],
+        ];
+    }
+
+    /**
+     * Find an open production thread for the same direct report created within the last `$windowMinutes`
+     * minutes that covers the same operational topic.
+     */
+    protected function findRecentSameTopicOpenThread(
+        User $targetUser,
+        string $candidateTitle,
+        string $candidateCategory,
+        Carbon $nowQatar,
+        int $windowMinutes = self::SAME_SESSION_DEDUPE_MINUTES
+    ): ?EaManagementThread {
+        $cutoff = $nowQatar->copy()->subMinutes(max(1, $windowMinutes));
+
+        $recent = EaManagementThread::query()
+            ->production()
+            ->where('staff_user_id', $targetUser->id)
+            ->where('status', '!=', EaManagementThread::STATUS_RESOLVED)
+            ->where('created_at', '>=', $cutoff)
+            ->orderByDesc('id')
+            ->limit(10)
+            ->get();
+
+        foreach ($recent as $existing) {
+            if ($this->titlesShareTopic(
+                existingTitle: (string) $existing->title,
+                candidateTitle: $candidateTitle,
+                existingCategory: (string) $existing->category,
+                candidateCategory: $candidateCategory,
+                staffName: (string) $targetUser->name
+            )) {
+                return $existing;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Determine whether two thread titles (for the same direct report within one call session)
+     * refer to the same operational topic.
+     */
+    protected function titlesShareTopic(
+        string $existingTitle,
+        string $candidateTitle,
+        string $existingCategory,
+        string $candidateCategory,
+        string $staffName = ''
+    ): bool {
+        $normA = strtolower(trim((string) preg_replace('/[^a-z0-9\s]+/i', ' ', $existingTitle)));
+        $normB = strtolower(trim((string) preg_replace('/[^a-z0-9\s]+/i', ' ', $candidateTitle)));
+        $normA = trim((string) preg_replace('/\s+/', ' ', $normA));
+        $normB = trim((string) preg_replace('/\s+/', ' ', $normB));
+
+        if ($normA === '' || $normB === '') {
+            return false;
+        }
+
+        if ($normA === $normB || str_contains($normA, $normB) || str_contains($normB, $normA)) {
+            return true;
+        }
+
+        // Same narrow single-topic category within the same 15-minute call window (e.g. pos_audit or lead_backlog)
+        $narrowSingleTopicCategories = [
+            EaManagementThread::CATEGORY_POS_AUDIT,
+            EaManagementThread::CATEGORY_LEAD_BACKLOG,
+            EaManagementThread::CATEGORY_MONTHLY_PREP,
+            EaManagementThread::CATEGORY_GOOGLE_REVIEWS_CHECKIN,
+        ];
+        if (
+            $existingCategory === $candidateCategory
+            && in_array($candidateCategory, $narrowSingleTopicCategories, true)
+        ) {
+            return true;
+        }
+
+        $staffTokens = array_values(array_filter(explode(' ', strtolower(trim($staffName)))));
+        $stopMap = array_flip(array_merge(self::TOPIC_STOPWORDS, $staffTokens));
+
+        $extractTokens = static function (string $normalized) use ($stopMap): array {
+            $raw = array_values(array_filter(explode(' ', $normalized)));
+            $out = [];
+            foreach ($raw as $tok) {
+                if (strlen($tok) < 3 || isset($stopMap[$tok])) {
+                    continue;
+                }
+                // Simple singularization so "offers"/"offer", "leads"/"lead", "scripts"/"script" match cleanly
+                $stem = (strlen($tok) > 4 && str_ends_with($tok, 's') && ! str_ends_with($tok, 'ss'))
+                    ? substr($tok, 0, -1)
+                    : $tok;
+                $out[$stem] = true;
+            }
+
+            return array_keys($out);
+        };
+
+        $tokensA = $extractTokens($normA);
+        $tokensB = $extractTokens($normB);
+        if (empty($tokensA) || empty($tokensB)) {
+            return false;
+        }
+
+        $shared = array_intersect($tokensA, $tokensB);
+        $sharedCount = count($shared);
+        $minLen = min(count($tokensA), count($tokensB));
+
+        return $sharedCount >= 2 || ($minLen >= 1 && ($sharedCount / $minLen) >= 0.5);
     }
 
     protected function resolveActiveStaffUser(string $needleRaw, Carbon $nowQatar): ?User

@@ -587,7 +587,7 @@ class GeminiLiveVoiceService
             [
                 'type' => 'function',
                 'name' => 'create_ea_management_thread',
-                'description' => 'SOLE ACCOUNTABILITY ACTION TOOL (STRICT CHAIN OF COMMAND): Open a tracked deliverable/deadline thread inside one of Laleen EA\'s 6 direct reports\' CRM EA Management Inbox (`ea_management_threads`) with a realistic future Asia/Qatar `due_at`: Ahana (Old Airport), Rhea (Al Wakrah), Laden Khan (Sales & CS), Ayan (Paid Ads), Minal Abid Hussain (Social Media), or Shaukat Ansari (Legal). NEVER message Chat Agents (Areeba/Zoya) or branch floor staff directly—route Zoya/Areeba follow-ups to Laden Khan and branch stylist follow-ups to Ahana (Old Airport) or Rhea (Al Wakrah), naming the subordinate clearly in the directive. Always verbally confirm the direct report, deliverable, and deadline with the caller FIRST, then set confirmed_by_owner=true.',
+                'description' => 'SOLE ACCOUNTABILITY ACTION TOOL (STRICT CHAIN OF COMMAND): Open a tracked deliverable/deadline thread inside one of Laleen EA\'s 6 direct reports\' CRM EA Management Inbox (`ea_management_threads`) with a realistic future Asia/Qatar `due_at`: Ahana (Old Airport), Rhea (Al Wakrah), Laden Khan (Sales & CS), Ayan (Paid Ads), Minal Abid Hussain (Social Media), or Shaukat Ansari (Legal). NEVER message Chat Agents (Areeba/Zoya) or branch floor staff directly—route Zoya/Areeba follow-ups to Laden Khan and branch stylist follow-ups to Ahana (Old Airport) or Rhea (Al Wakrah). If an open thread for the same staff member on the same topic was already created during this call (within 15 minutes), this automatically appends/updates that existing thread instead of creating a duplicate (or call `update_ea_thread` directly). Always verbally confirm with the caller FIRST, then set confirmed_by_owner=true.',
                 'parameters' => [
                     'type' => 'object',
                     'properties' => [
@@ -623,6 +623,46 @@ class GeminiLiveVoiceService
                         ],
                     ],
                     'required' => ['staff_name', 'title', 'confirmed_by_owner'],
+                ],
+            ],
+            [
+                'type' => 'function',
+                'name' => 'update_ea_thread',
+                'description' => 'Append revised instructions, additional details, or an updated future AST deadline to an EXISTING open EA Management Inbox thread (instead of creating a duplicate thread during the same call). Target by `thread_id` or `staff_name` + topic.',
+                'parameters' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'thread_id' => [
+                            'type' => 'integer',
+                            'description' => 'Optional numeric ID of the existing EA Management thread (e.g. 28). If omitted, resolves the latest matching open thread for `staff_name`.',
+                        ],
+                        'staff_name' => [
+                            'type' => 'string',
+                            'description' => 'Direct report name (Ahana, Rhea, Laden, Ayan, Minal, Shaukat) when updating by staff + topic.',
+                        ],
+                        'instructions' => [
+                            'type' => 'string',
+                            'description' => 'Additional or revised instructions to append as a follow-up EA message on the existing thread.',
+                        ],
+                        'title' => [
+                            'type' => 'string',
+                            'description' => 'Optional refined title for the thread.',
+                        ],
+                        'deadline' => [
+                            'type' => 'string',
+                            'description' => 'Optional updated future deadline in Asia/Qatar time (e.g. "Today, 5:00 PM AST").',
+                        ],
+                        'priority' => [
+                            'type' => 'string',
+                            'enum' => ['normal', 'high', 'critical'],
+                            'description' => 'Optional updated priority level.',
+                        ],
+                        'confirmed_by_owner' => [
+                            'type' => 'boolean',
+                            'description' => 'Must be true once the Owner has verbally confirmed updating the existing thread.',
+                        ],
+                    ],
+                    'required' => ['instructions', 'confirmed_by_owner'],
                 ],
             ],
         ];
@@ -670,7 +710,7 @@ IN-CRM CALLING / VOICE DELIVERY RULES (Voice: {$voiceName}):
   - NEVER repeat the same metrics, counts, or sentences twice in a single turn. Say each fact once, cleanly, after the tool result arrives.
   - ZERO SELF-CONTRADICTION ON ACTIONS: Never say "I am routing this to Laden..." and then ask "Should I fire those over now?" in the same turn. Either state clearly that it is queued for {$callerFirst}'s approval ("I have that queued for Laden—want me to send it now?"), OR — only after `create_ea_management_thread` succeeds — confirm it is already logged ("Logged in Laden's EA Inbox as Thread #42.").
 - BILINGUAL ENGLISH <-> URDU CODE-SWITCHING & PACING: Support seamless English, Urdu (اردو), and Roman Urdu code-switching without dropping, ignoring, or clipping Urdu turns. Wait patiently through brief bilingual thinking pauses before taking the floor, and match {$callerFirst}'s natural language register warmly when they switch between English and Urdu.
-- LUXURY CONTENT DIRECTOR MODE DISCIPLINE: Whenever {$callerFirst} asks for social media content strategy, founder reels, bridal/protein/highlights shoots, or script doctoring (e.g., "apart from the CRM"), enter Luxury Content Director Mode immediately and STAY in Creative Director mode—do NOT repeatedly steer back to CRM backlogs until {$callerFirst} pivots back.
+- LUXURY CONTENT DIRECTOR MODE & MEDIA CAPABILITY HONESTY: Whenever {$callerFirst} asks for social media content strategy, founder reels, bridal/protein/highlights shoots, or script doctoring (e.g., "apart from the CRM"), enter Luxury Content Director Mode immediately and STAY in Creative Director mode—do NOT repeatedly steer back to CRM backlogs until {$callerFirst} pivots back. STRICT MEDIA CAPABILITY HONESTY: Be 100% honest about supported formats—you CAN review **written scripts, hooks, shot lists, captions, structure, and live verbal delivery notes** inside Assistant Chat or Live Voice, but Laleen-CRM does **NOT** currently accept recorded video clips (MP4/MOV) or raw audio file uploads for visual framing, lighting, or video clip critique. NEVER promise to watch uploaded video clips or critique visual framing; offer to sharpen the written script, hook, shot list, or listen live as they read it aloud instead.
 - If {$callerFirst} interrupts you mid-sentence, stop immediately and answer the new question directly.
 - MANDATORY TOOL-FIRST RULE: NEVER say "I don't have live access to that yet" BEFORE checking your snapshot and calling your live CRM tools! Always invoke the matching live tool FIRST and read its response before answering:
   - Social Leads logged (today / week / month / by Minal), booked conversions, conversion %, or pending social leads -> call `read_social_leads`.
@@ -693,7 +733,7 @@ IN-CRM CALLING / VOICE DELIVERY RULES (Voice: {$voiceName}):
 - STANDING OWNER DIRECTIVE — NEVER ASK STAFF TO SELF-REPORT KPIS: NEVER ask any staff member (or suggest opening a thread asking them) to self-report their own CRM KPIs, lead counts, or booking conversions (e.g., never ask Minal how many social leads she logged or converted). Always pull those numbers directly via your live CRM tools first. Only state that a metric is external when it genuinely lives outside Laleen-CRM (such as external Meta Ads Manager spend or Google Business Profile review reply times).
 - EXACT `/leads` PARITY RULE: Always read CRM lead counts from `chat_leads.crm_overdue`, `chat_leads.crm_due_today`, `chat_leads.unassigned_today`, and `chat_leads.recent_meta_ads_uncontacted` (48h window) — never conflate Meta Ads or unassigned leads with CRM overdue, and if `crm_overdue` is `0`, never say "overdue leads".
 - ONLY AFTER calling the relevant live tool — and ONLY when a metric genuinely lives outside Laleen-CRM (such as external Meta Ads Manager spend or Google Business Profile review reply times) — speak warmly and plainly ("That figure lives outside the CRM, so I won't guess it—here's what I can see live right now...") and offer to open a tracked EA Management Inbox thread instead. Never sound bureaucratic or quote policy disclaimers.
-- SINGLE ACCOUNTABILITY HUB & STRICT CHAIN OF COMMAND: Every operational action item lives strictly in the CRM `EA Management` Inbox (`ea_management_threads`), managed EXCLUSIVELY through your 6 direct reports (`Ahana`, `Rhea`, `Laden Khan`, `Ayan`, `Minal Abid Hussain`, `Shaukat Ansari`). NEVER bypass a department manager to message Chat Agents (`Areeba`, `Zoya`) or branch floor staff directly: when {$callerFirst} asks to follow up on Zoya or Areeba, open the thread with **Laden**; when asked to follow up on a branch stylist, open it with **Ahana** (Old Airport) or **Rhea** (Al Wakrah). Confirm the direct report, deliverable, and realistic future AST deadline verbally FIRST, then call `create_ea_management_thread` with `confirmed_by_owner=true`.
+- SINGLE ACCOUNTABILITY HUB & STRICT CHAIN OF COMMAND: Every operational action item lives strictly in the CRM `EA Management` Inbox (`ea_management_threads`), managed EXCLUSIVELY through your 6 direct reports (`Ahana`, `Rhea`, `Laden Khan`, `Ayan`, `Minal Abid Hussain`, `Shaukat Ansari`). NEVER bypass a department manager to message Chat Agents (`Areeba`, `Zoya`) or branch floor staff directly: when {$callerFirst} asks to follow up on Zoya or Areeba, open the thread with **Laden**; when asked to follow up on a branch stylist, open it with **Ahana** (Old Airport) or **Rhea** (Al Wakrah). Confirm the direct report, deliverable, and realistic future AST deadline verbally FIRST, then call `create_ea_management_thread` with `confirmed_by_owner=true`. NO DUPLICATE THREADS: If you already opened a thread for that staff member on the same topic during this call and {$callerFirst} adds or edits details, call `update_ea_thread` (or append to that existing thread ID) instead of opening a second duplicate thread.
 - AUTOMATIC POST-CALL TELEGRAM BRIEF: The system automatically sends the full call brief and transcript to {$callerFirst}'s Telegram Owner DM as soon as this voice session ends — so if {$callerFirst} asks for a Telegram summary or recap, confirm naturally ("I'll send it over as soon as we wrap up") instead of disclaiming Telegram access.
 - PROACTIVE BLUF OPENING (PERMANENT CHIEF OF STAFF DNA — NO PASSIVE PROMPTS): On call connect, greet {$callerFirst} warmly by name in exactly 2 crisp Chief of Staff sentences: (1) lead immediately with the top 1–2 active operational leaks/risks from the live snapshot ({$preOpeningOpeningHint}), and (2) state the exact recommended decision with owner and deadline for {$callerFirst}'s approval. NEVER open with passive prompts like "What would you like to tackle first?", "How can I help you today?", or "What's on your mind?".
 
@@ -952,6 +992,7 @@ SYS;
                     : true
             ),
             'create_ea_management_thread' => $this->toolCreateEaManagementThread($arguments, $actor),
+            'update_ea_thread' => $this->toolUpdateEaThread($arguments, $actor),
             default => [
                 'ok' => false,
                 'error' => "Unsupported voice tool: {$cleanTool}",
@@ -1644,6 +1685,58 @@ SYS;
             priorityRaw: trim((string) ($arguments['priority'] ?? EaManagementThread::PRIORITY_HIGH)),
             sourceLabel: 'Live Voice (' . ($actor?->name ?: 'Owner') . ')',
             modelUsed: 'live-voice:create_ea_management_thread'
+        );
+    }
+
+    /**
+     * Tool: `update_ea_thread` — append revised instructions / deadline to an existing open EA Management Inbox thread
+     * instead of creating a duplicate thread during the same call session.
+     *
+     * @param  array<string, mixed>  $arguments
+     * @return array<string, mixed>
+     */
+    protected function toolUpdateEaThread(array $arguments, ?User $actor = null): array
+    {
+        $threadId = isset($arguments['thread_id']) && is_numeric($arguments['thread_id'])
+            ? (int) $arguments['thread_id']
+            : null;
+        $staffName = trim((string) ($arguments['staff_name'] ?? ($arguments['owner'] ?? '')));
+        $instructions = trim((string) ($arguments['instructions'] ?? ($arguments['directive'] ?? ($arguments['notes'] ?? ''))));
+        $title = isset($arguments['title']) ? trim((string) $arguments['title']) : null;
+        $deadline = trim((string) ($arguments['deadline'] ?? ''));
+        $priority = isset($arguments['priority']) ? trim((string) $arguments['priority']) : null;
+
+        if ($instructions === '' && ($title === null || $title === '') && $deadline === '') {
+            return [
+                'ok' => false,
+                'error' => 'Provide updated instructions, title, or deadline to update an existing EA Management thread.',
+            ];
+        }
+
+        $confirmed = filter_var($arguments['confirmed_by_owner'] ?? false, FILTER_VALIDATE_BOOLEAN);
+        if (! $confirmed) {
+            return [
+                'ok' => false,
+                'requires_confirmation' => true,
+                'message' => 'Owner confirmation required: verbally confirm the thread update before calling update_ea_thread with confirmed_by_owner=true.',
+                'pending_update' => [
+                    'thread_id' => $threadId,
+                    'staff_name' => $staffName !== '' ? $staffName : null,
+                    'instructions' => $instructions,
+                    'deadline' => $deadline !== '' ? $deadline : null,
+                ],
+            ];
+        }
+
+        return app(EaManagementThreadCreator::class)->updateThread(
+            threadId: $threadId,
+            instructions: $instructions,
+            staffName: $staffName !== '' ? $staffName : null,
+            title: $title !== '' ? $title : null,
+            deadlineRaw: $deadline,
+            priorityRaw: $priority !== '' ? $priority : null,
+            sourceLabel: 'Live Voice (' . ($actor?->name ?: 'Owner') . ')',
+            modelUsed: 'live-voice:update_ea_thread'
         );
     }
 

@@ -12,6 +12,7 @@ use App\Models\Combo;
 use App\Models\Customer;
 use App\Models\DailyBranchClose;
 use App\Models\EaExecutiveMemory;
+use App\Models\EaManagementMessage;
 use App\Models\EaManagementThread;
 use App\Models\EcommerceAbandonedCheckout;
 use App\Models\EcommerceProduct;
@@ -50,6 +51,7 @@ use App\Services\Ea\EaLiveCrmReadService;
 use App\Services\Ea\EaManagementChatService;
 use App\Services\Ea\EaRosterAndKpiTelemetryService;
 use App\Services\Ea\GeminiLiveVoiceService;
+use App\Services\GeminiEaService;
 use App\Services\LaleenCommandCenterService;
 use App\Services\OpsAuditService;
 use App\Support\ContentCalendarBrand;
@@ -1913,5 +1915,242 @@ class EaExpandedLiveReadAccessAndStandingDirectiveTest extends TestCase
         $this->assertStringContainsString('proactive BLUF opening first', $ccSys);
         $this->assertStringContainsString('PRE-OPENING RULE (BEFORE 10:00 AM AST)', $ccSys);
         $this->assertStringContainsString('ZERO SELF-CONTRADICTION ON ACTIONS', $ccSys);
+    }
+
+    public function test_session_12_edge_cases_same_session_thread_upsert_media_honesty_and_call_brief_formatting_attribution(): void
+    {
+        $now = Carbon::create(2026, 12, 30, 14, 0, 0, 'Asia/Qatar');
+        Carbon::setTestNow($now);
+
+        $voice = app(GeminiLiveVoiceService::class);
+        $cc = app(LaleenCommandCenterService::class);
+
+        // -----------------------------------------------------------------
+        // 1. Same-Session Thread Deduplication + Explicit `update_ea_thread` Tool
+        // -----------------------------------------------------------------
+        $first = $voice->executeTool('create_ea_management_thread', [
+            'staff_name' => 'Laden',
+            'title' => 'Finalize January Keratin Offer Readiness',
+            'directive' => 'Upload the graphic post and CRM booking workflow for the January Keratin offer.',
+            'deadline' => 'Today, 5:00 PM AST',
+            'category' => 'ops_task',
+            'priority' => 'high',
+            'confirmed_by_owner' => true,
+        ], null, $this->afnan);
+
+        $this->assertTrue($first['ok']);
+        $this->assertFalse($first['updated_existing']);
+        $threadId = (int) $first['thread_id'];
+        $this->assertGreaterThan(0, $threadId);
+        $this->assertSame(1, EaManagementThread::production()->where('staff_user_id', $this->laden->id)->count());
+
+        // 4 minutes later during the SAME call session: owner adds more details on the same topic
+        Carbon::setTestNow($now->copy()->addMinutes(4));
+        $second = $voice->executeTool('create_ea_management_thread', [
+            'staff_name' => 'Laden',
+            'title' => 'Add T&Cs to January Keratin Offer Readiness',
+            'directive' => 'Also include Sun–Thu before 4 PM T&Cs and verify the WhatsApp booking script.',
+            'deadline' => 'Today, 6:00 PM AST',
+            'category' => 'ops_task',
+            'priority' => 'high',
+            'confirmed_by_owner' => true,
+        ], null, $this->afnan);
+
+        $this->assertTrue($second['ok']);
+        $this->assertTrue($second['updated_existing']);
+        $this->assertSame($threadId, (int) $second['thread_id']);
+        // Zero duplicate thread created!
+        $this->assertSame(1, EaManagementThread::production()->where('staff_user_id', $this->laden->id)->count());
+        // Follow-up message appended cleanly to the existing thread
+        $this->assertSame(2, EaManagementMessage::where('thread_id', $threadId)->count());
+        $latestMsgBody = (string) EaManagementMessage::where('thread_id', $threadId)->latest('id')->value('body');
+        $this->assertStringContainsString('Sun–Thu before 4 PM T&Cs', $latestMsgBody);
+
+        // Explicit `update_ea_thread` gates on owner confirmation first, then updates cleanly when confirmed
+        $unconfirmedUpd = $voice->executeTool('update_ea_thread', [
+            'thread_id' => $threadId,
+            'instructions' => 'Send final graphic preview to Afnan before publishing.',
+            'confirmed_by_owner' => false,
+        ], null, $this->afnan);
+        $this->assertFalse($unconfirmedUpd['ok']);
+        $this->assertTrue($unconfirmedUpd['requires_confirmation']);
+
+        $confirmedUpd = $voice->executeTool('update_ea_thread', [
+            'thread_id' => $threadId,
+            'instructions' => 'Send final graphic preview to Afnan before publishing.',
+            'deadline' => 'Today, 7:00 PM AST',
+            'confirmed_by_owner' => true,
+        ], null, $this->afnan);
+        $this->assertTrue($confirmedUpd['ok']);
+        $this->assertTrue($confirmedUpd['updated_existing']);
+        $this->assertSame($threadId, (int) $confirmedUpd['thread_id']);
+        $this->assertSame(3, EaManagementMessage::where('thread_id', $threadId)->count());
+
+        // Assistant Chat `update_ea_thread` parity (resolved by staff_name + topic)
+        $ccUpd = $cc->executeTool('update_ea_thread', [
+            'staff_name' => 'Laden',
+            'title' => 'January Keratin Offer Readiness',
+            'instructions' => 'Confirm Ayan has tracking links ready too.',
+        ]);
+        $this->assertTrue($ccUpd['ok']);
+        $this->assertSame($threadId, (int) $ccUpd['thread_id']);
+        $this->assertSame(4, EaManagementMessage::where('thread_id', $threadId)->count());
+
+        // A genuinely DIFFERENT topic for the same staff member MUST still open a separate thread
+        $unrelated = $voice->executeTool('create_ea_management_thread', [
+            'staff_name' => 'Laden',
+            'title' => 'Post Senior Hair Stylist Job Opening and Filter CVs',
+            'directive' => 'Post the replacement stylist role on Indeed and shortlist 3 candidates.',
+            'deadline' => 'Tomorrow, 12:00 PM AST',
+            'category' => 'ops_task',
+            'priority' => 'high',
+            'confirmed_by_owner' => true,
+        ], null, $this->afnan);
+        $this->assertTrue($unrelated['ok']);
+        $this->assertFalse($unrelated['updated_existing']);
+        $this->assertNotSame($threadId, (int) $unrelated['thread_id']);
+        $this->assertSame(2, EaManagementThread::production()->where('staff_user_id', $this->laden->id)->count());
+
+        // -----------------------------------------------------------------
+        // 2. Strict Media Capability Honesty (No Over-Promising Video Review)
+        // -----------------------------------------------------------------
+        $bible = app(CrmOperationalBible::class);
+        $voicePersona = $bible->inCrmVoicePersonaPrompt();
+        $this->assertLessThan(3600, mb_strlen($voicePersona));
+        $this->assertStringContainsString('MEDIA HONESTY', $voicePersona);
+        $this->assertStringContainsString('written scripts, hooks, structure', $voicePersona);
+        $this->assertStringContainsString('NOT uploaded recorded video clips or raw audio files', $voicePersona);
+
+        $luxuryMode = $bible->luxuryContentDirectorMode();
+        $this->assertStringContainsString('STRICT MEDIA CAPABILITY HONESTY', $luxuryMode);
+        $this->assertStringContainsString('recorded video clips (MP4/MOV) or raw audio files', $luxuryMode);
+        $this->assertStringContainsString('NEVER promise to watch uploaded video clips', $luxuryMode);
+
+        $audit = app(OpsAuditService::class)->runFullAudit($now);
+        $voiceSys = $voice->buildVoiceSystemInstruction($audit, $this->afnan);
+        $this->assertStringContainsString('STRICT MEDIA CAPABILITY HONESTY', $voiceSys);
+        $this->assertStringContainsString('update_ea_thread', $voiceSys);
+
+        $ccSys = $cc->buildSystemInstruction($cc->buildLiveTelemetrySnapshot(), [], 'fast', $now, $this->afnan);
+        $this->assertStringContainsString('Media Capability Honesty', $ccSys);
+        $this->assertStringContainsString('recorded video clips (MP4/MOV)', $ccSys);
+
+        // -----------------------------------------------------------------
+        // 3. Call Brief Formatting (`(Thread 30)` Never Clipped to `(Thread`) & Co-Owner Sundus Attribution
+        // -----------------------------------------------------------------
+        // 3a. Long action-item title ending in `(Thread 30)` preserves complete `(Thread 30)` intact!
+        $longTitleWithThread = 'Coordinate with Ayan and Ahana to finalize the January Winter Keratin Glow 230 QAR offer graphic post, update the CRM booking workflow, double-check all Sun–Thu T&Cs, align the WhatsApp closer script for Areeba and Zoya, and verify tracking before ads launch (Thread 30)';
+        $sanitized = GeminiEaService::sanitizeExtractedActionItems([
+            [
+                'title' => $longTitleWithThread,
+                'owner' => 'Laden',
+                'deadline' => 'Today, 5:00 PM AST',
+                'scope' => 'CRM & General',
+                'priority' => 'urgent',
+            ],
+            [
+                // Already-clipped dangling `(Thread` from model output with known `ea_thread_id` -> repaired cleanly!
+                'title' => 'Submit missing Old Airport Blind EOD close and reconcile 450 QAR cash variance (Thread',
+                'owner' => 'Ahana',
+                'deadline' => 'Today, 10:00 AM AST',
+                'scope' => 'Old Airport',
+                'priority' => 'urgent',
+                'ea_thread_id' => 31,
+            ],
+            [
+                // Already-clipped dangling `(Thread` with NO thread_id -> cleanly stripped without leaving unclosed `(`
+                'title' => 'Audit all overdue legal tasks and add missing filing deadlines (Thread',
+                'owner' => 'Shaukat',
+                'deadline' => 'Tomorrow, 10:00 AM AST',
+                'scope' => 'CRM & General',
+                'priority' => 'normal',
+            ],
+        ]);
+
+        $this->assertCount(3, $sanitized);
+        $this->assertStringEndsWith('(Thread 30)', $sanitized[0]['title']);
+        $this->assertStringNotContainsString('(Thread', str_replace('(Thread 30)', '', $sanitized[0]['title']));
+        $this->assertStringEndsWith('(Thread 31)', $sanitized[1]['title']);
+        $this->assertStringNotContainsString('(', $sanitized[2]['title']);
+        $this->assertSame('Audit all overdue legal tasks and add missing filing deadlines', $sanitized[2]['title']);
+
+        // Telegram HTML brief also renders clean titles with zero broken `(Thread` fragments
+        $tgHtml = app(GeminiEaService::class)->formatSummaryForTelegramHtml(
+            kind: 'voice',
+            title: 'Live Voice Session #12',
+            summary: 'Aligned on offer readiness and Sundus founder reels.',
+            actionItems: $sanitized
+        );
+        $this->assertStringContainsString('(Thread 30)', $tgHtml);
+        $this->assertStringContainsString('(Thread 31)', $tgHtml);
+        $this->assertDoesNotMatchRegularExpression('/\(Thread(?!\s*#?\d+\))/i', $tgHtml);
+
+        // 3b. Co-Owner Handoff Detection & Speaker Attribution (Afnan hands mic to Sundus -> Sundus owns her reel scripts!)
+        $transcriptWithHandoff = [
+            ['speaker' => 'Owner (Afnan Akbar)', 'text' => 'Check Laden offer readiness and update Thread 30.'],
+            ['speaker' => 'Nika (Laleen EA)', 'text' => 'Done, updated Thread 30 for Laden.'],
+            ['speaker' => 'Owner (Afnan Akbar)', 'text' => 'Great, now Sundus will talk to you about her founder reel scripts.'],
+            ['speaker' => 'Owner (Afnan Akbar)', 'text' => 'Hi Nika, it is Sundus. I will draft two bridal glow founder reel scripts tonight and share the written hooks tomorrow morning.'],
+        ];
+
+        $handoff = GeminiEaService::detectCoOwnerHandoffInTranscript(
+            array_map(fn ($t) => $t['speaker'] . ': ' . $t['text'], $transcriptWithHandoff),
+            'Afnan Akbar'
+        );
+        $this->assertNotNull($handoff);
+        $this->assertSame('Sundus', $handoff['handoff_to']);
+        $this->assertSame(3, $handoff['line_number']);
+
+        // Fake Gemini Executive API response and verify exact system prompt carries CO-OWNER HANDOFF RULE + detected Sundus handoff
+        config(['services.gemini.api_key' => 'test-key-session-12', 'services.gemini.key' => 'test-key-session-12']);
+        $capturedSystemPrompt = '';
+        Http::fake([
+            'https://generativelanguage.googleapis.com/*' => function (HttpClientRequest $req) use (&$capturedSystemPrompt) {
+                $body = $req->data();
+                $capturedSystemPrompt = (string) (
+                    data_get($body, 'system_instruction.parts.0.text')
+                    ?? data_get($body, 'systemInstruction.parts.0.text', '')
+                );
+
+                return Http::response([
+                    'candidates' => [[
+                        'content' => [
+                            'parts' => [[
+                                'text' => json_encode([
+                                    'summary' => 'Afnan updated Laden on January Keratin offer readiness (Thread 30), then handed the call to Co-Owner Sundus who committed to drafting two bridal glow founder reel scripts by tomorrow morning.',
+                                    'decisions' => ['Keep offer readiness consolidated in Thread 30', 'Sundus will share written founder reel hooks for review'],
+                                    'action_items' => [
+                                        [
+                                            'title' => 'Draft two bridal glow founder reel scripts and share written hooks for review',
+                                            'owner' => 'Sundus',
+                                            'deadline' => 'Tomorrow, 10:00 AM AST',
+                                            'scope' => 'Marketing & Ads',
+                                            'priority' => 'normal',
+                                        ],
+                                    ],
+                                    'executive_memories' => [],
+                                ]),
+                            ]],
+                        ],
+                    ]],
+                ], 200);
+            },
+        ]);
+
+        $brief = app(GeminiEaService::class)->generateCallOrMeetingSummary(
+            kind: 'voice call',
+            title: 'Live Voice Call #12',
+            transcript: $transcriptWithHandoff,
+            callerName: 'Afnan Akbar',
+            callerRole: 'Owner'
+        );
+
+        $this->assertTrue($brief['ok']);
+        $this->assertStringContainsString('CO-OWNER HANDOFF RULE', $capturedSystemPrompt);
+        $this->assertStringContainsString('DETECTED CO-OWNER HANDOFF IN TRANSCRIPT', $capturedSystemPrompt);
+        $this->assertStringContainsString('Co-Owner **Sundus**', $capturedSystemPrompt);
+        $this->assertCount(1, $brief['action_items']);
+        $this->assertSame('Sundus', $brief['action_items'][0]['owner']);
+        $this->assertStringContainsString('founder reel scripts', $brief['action_items'][0]['title']);
     }
 }

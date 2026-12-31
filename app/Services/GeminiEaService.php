@@ -551,8 +551,17 @@ SYS;
         $joinedTranscript = Str::limit(implode("\n", $lines), 180000);
         $bible = $this->operationalBible()->forExecutivePrompt();
         $timeRule = $this->operationalBible()->timeAndDeadlineRule();
+        $handoffDetected = self::detectCoOwnerHandoffInTranscript($lines, $resolvedCallerName);
+        $handoffNote = $handoffDetected !== null
+            ? "- DETECTED CO-OWNER HANDOFF IN TRANSCRIPT: Line #{$handoffDetected['line_number']} explicitly hands the mic to Co-Owner **{$handoffDetected['handoff_to']}** (\"{$handoffDetected['excerpt']}\"). Attribute ALL statements, creative decisions, founder reel scripts, and personal commitments from that point onward to **{$handoffDetected['handoff_to']}**—NEVER lump {$handoffDetected['handoff_to']}'s commitments under {$resolvedCallerName}.\n"
+            : '';
+
         $callerAttributionBlock = $resolvedCallerName !== ''
-            ? "ACTIVE CALLER / HOST ATTRIBUTION:\n- The logged-in admin on this {$kind} is {$resolvedCallerName}" . ($resolvedCallerRole !== '' ? " ({$resolvedCallerRole})" : '') . ".\n- Attribute all executive decisions, approvals, and directives made by this caller to {$resolvedCallerName}—NEVER attribute them to another owner.\n\n"
+            ? "ACTIVE CALLER / CO-OWNER SPEAKER ATTRIBUTION:\n"
+                . "- The logged-in host who started this {$kind} is {$resolvedCallerName}" . ($resolvedCallerRole !== '' ? " ({$resolvedCallerRole})" : '') . ".\n"
+                . "- Attribute executive decisions, approvals, and directives made directly by {$resolvedCallerName} to {$resolvedCallerName}.\n"
+                . "- CO-OWNER HANDOFF RULE (CRITICAL): If the transcript explicitly indicates a handoff to the other Co-Owner (for example, \"Sundus will talk to you\", \"here's Sundus\", \"this is Sundus\", or handing over to Afnan), attribute all subsequent comments, creative directions, and personal commitments (such as Sundus's founder reel scripts, content shoots, or brand approvals) strictly to **Sundus** (or **Afnan** if handed back), setting `\"owner\": \"Sundus\"` on Sundus's action items—NEVER misattribute Sundus's commitments to Afnan.\n"
+                . $handoffNote . "\n"
             : '';
 
         $system = <<<SYS
@@ -589,6 +598,7 @@ STRICT ACTION ITEM RULES:
 - NEVER extract questions, interrogative sentences, casual brainstorming, or conversational prompts (e.g., "So, what would you send him...", "Should we...", "Can you check...").
 - NEVER use generic placeholder owners like "Ops Team", "Team", or "Staff".
 - If no concrete commitments with an owner were agreed on the call, return "action_items": [].
+- Keep every action item `title` crisp and complete (under 180 characters). If referencing an EA Inbox thread ID (e.g., `(Thread 30)`), always write the full closing parenthesis cleanly—never truncate mid-parenthesis.
 - Keep action_items thorough and focused (0 to 10 items). Never fabricate numbers or mention salaries/PINs.
 STRICT EXECUTIVE MEMORY RULES:
 - Extract 0 to 2 HIGH-SIGNAL durable executive context facts ONLY (e.g., onboarding exceptions, standing chain-of-command directives, temporary overrides, or concrete strategic decisions). Return "executive_memories": [] when nothing durable was decided.
@@ -809,8 +819,14 @@ SYS;
             $scope = in_array($rawScope, $allowedScopes, true) ? $rawScope : 'CRM & General';
             $priority = strtolower(trim((string) ($item['priority'] ?? 'normal'))) === 'urgent' ? 'urgent' : 'normal';
 
+            $itemThreadId = ! empty($item['ea_thread_id'])
+                ? (int) $item['ea_thread_id']
+                : (! empty($item['thread_id']) ? (int) $item['thread_id'] : (! empty($item['ops_task_id']) ? (int) $item['ops_task_id'] : null));
+
+            $cleanTitle = self::cleanActionItemTitle($title, $itemThreadId, 280);
+
             $entry = [
-                'title' => Str::limit($title, 200, ''),
+                'title' => $cleanTitle,
                 'owner' => Str::limit($owner, 80, ''),
                 'scope' => $scope,
                 'priority' => $priority,
@@ -818,6 +834,9 @@ SYS;
 
             if ($deadline !== '') {
                 $entry['deadline'] = Str::limit($deadline, 80, '');
+            }
+            if ($itemThreadId !== null && $itemThreadId > 0) {
+                $entry['ea_thread_id'] = $itemThreadId;
             }
 
             $clean[] = $entry;
@@ -828,6 +847,98 @@ SYS;
         }
 
         return $clean;
+    }
+
+    /**
+     * Clean and safely bound an action-item title so trailing parenthetical thread references
+     * like `(Thread 30)` or `(EA #30)` are NEVER sliced mid-token into `(Thread`.
+     * Also repairs already-truncated trailing open parentheses cleanly.
+     */
+    public static function cleanActionItemTitle(string $rawTitle, ?int $knownThreadId = null, int $maxLength = 280): string
+    {
+        $title = trim((string) preg_replace('/\s+/', ' ', $rawTitle));
+        if ($title === '') {
+            return '';
+        }
+
+        // 1. Repair dangling/unclosed trailing parenthetical thread references (e.g. "... (Thread" or "... (EA #")
+        if (preg_match('/\s*\((?:EA\s+(?:Inbox\s+)?)?(?:Thread|Inbox|EA)\s*#?$/i', $title) === 1) {
+            $base = rtrim((string) preg_replace('/\s*\((?:EA\s+(?:Inbox\s+)?)?(?:Thread|Inbox|EA)\s*#?$/i', '', $title));
+            $title = ($knownThreadId !== null && $knownThreadId > 0)
+                ? "{$base} (Thread {$knownThreadId})"
+                : $base;
+        } elseif (substr_count($title, '(') > substr_count($title, ')')) {
+            // Strip any other broken unclosed trailing "(..." fragment
+            $lastOpen = strrpos($title, '(');
+            if ($lastOpen !== false && strrpos($title, ')') < $lastOpen) {
+                $tail = substr($title, $lastOpen);
+                if (preg_match('/^\((?:EA\s+)?(?:Thread|Inbox)\b/i', $tail) === 1 && $knownThreadId !== null && $knownThreadId > 0) {
+                    $title = rtrim(substr($title, 0, $lastOpen)) . " (Thread {$knownThreadId})";
+                } else {
+                    $title = rtrim(substr($title, 0, $lastOpen));
+                }
+            }
+        }
+
+        if (mb_strlen($title) <= $maxLength) {
+            return $title;
+        }
+
+        // 2. Preserve any complete trailing parenthetical thread tag intact when truncating long titles
+        $trailingTag = '';
+        $body = $title;
+        if (preg_match('/(\s*\((?:EA\s+(?:Inbox\s+)?)?(?:Thread|Inbox|EA)\s*#?\d+\))\s*$/i', $title, $m) === 1) {
+            $trailingTag = ' ' . trim($m[1]);
+            $body = rtrim(substr($title, 0, -strlen($m[0])));
+        }
+
+        $budget = max(24, $maxLength - mb_strlen($trailingTag));
+        if (mb_strlen($body) > $budget) {
+            $sliced = mb_substr($body, 0, $budget);
+            // Cut cleanly at last word boundary if reasonable so we never split words or open parentheses
+            $lastSpace = mb_strrpos($sliced, ' ');
+            if ($lastSpace !== false && $lastSpace >= (int) floor($budget * 0.65)) {
+                $sliced = mb_substr($sliced, 0, $lastSpace);
+            }
+            $body = rtrim($sliced, " \t\n\r\0\x0B,;:(-–—");
+            // Ensure no unclosed parenthesis remains in truncated body
+            if (substr_count($body, '(') > substr_count($body, ')')) {
+                $openPos = mb_strrpos($body, '(');
+                if ($openPos !== false) {
+                    $body = rtrim(mb_substr($body, 0, $openPos), " \t\n\r\0\x0B,;:-–—");
+                }
+            }
+        }
+
+        return trim($body . $trailingTag);
+    }
+
+    /**
+     * Detect an explicit mid-call Co-Owner mic handoff in the transcript
+     * (e.g. Afnan saying "Sundus will talk to you" or Sundus introducing herself).
+     *
+     * @param  list<string>  $lines
+     * @return array{handoff_to: string, line_number: int, excerpt: string}|null
+     */
+    public static function detectCoOwnerHandoffInTranscript(array $lines, string $initialCallerName = ''): ?array
+    {
+        $initialLower = strtolower(trim($initialCallerName));
+        $otherCoOwner = str_contains($initialLower, 'sundus') ? 'Afnan' : 'Sundus';
+        $pattern = $otherCoOwner === 'Sundus'
+            ? '/\b(sundus\s+(?:will|is\s+going\s+to|wants\s+to|is\s+here|speaking|talking)|(?:hand(?:ing)?|pass(?:ing)?|give|giving)\b[^.\n]{0,25}\bsundus|(?:here\'?s|this\s+is|i\'?m|it\'?s)\s+sundus|talk\s+to\s+sundus)\b/i'
+            : '/\b(afnan\s+(?:will|is\s+going\s+to|wants\s+to|is\s+here|speaking|talking)|(?:hand(?:ing)?|pass(?:ing)?|give|giving)\b[^.\n]{0,25}\bafnan|(?:here\'?s|this\s+is|i\'?m|it\'?s)\s+afnan|talk\s+to\s+afnan)\b/i';
+
+        foreach ($lines as $idx => $line) {
+            if (preg_match($pattern, $line) === 1) {
+                return [
+                    'handoff_to' => $otherCoOwner,
+                    'line_number' => $idx + 1,
+                    'excerpt' => Str::limit(trim($line), 140),
+                ];
+            }
+        }
+
+        return null;
     }
 
     /**
@@ -862,17 +973,21 @@ SYS;
             $lines[] = '';
             $lines[] = '<b>Action Items (' . count($actionItems) . ')</b>';
             foreach (array_slice($actionItems, 0, 10) as $item) {
-                $t = e((string) ($item['title'] ?? 'Task'));
+                $itemTid = ! empty($item['ea_thread_id'])
+                    ? (int) $item['ea_thread_id']
+                    : (! empty($item['thread_id']) ? (int) $item['thread_id'] : (! empty($item['ops_task_id']) ? (int) $item['ops_task_id'] : null));
+                $rawTitle = self::cleanActionItemTitle((string) ($item['title'] ?? 'Task'), $itemTid, 280);
+                $t = e($rawTitle);
                 $owner = e((string) ($item['owner'] ?? 'Assigned Owner'));
                 $scope = e((string) ($item['scope'] ?? 'CRM & General'));
                 $rawDeadline = trim((string) ($item['deadline'] ?? ''));
-                $deadlinePart = ($rawDeadline !== '' && ! str_contains(strtolower((string) ($item['title'] ?? '')), strtolower($rawDeadline)))
+                $deadlinePart = ($rawDeadline !== '' && ! str_contains(strtolower($rawTitle), strtolower($rawDeadline)))
                     ? ' · Due ' . e($rawDeadline)
                     : '';
                 $urgentTag = (($item['priority'] ?? 'normal') === 'urgent') ? ' 🔥' : '';
-                $opsRef = ! empty($item['thread_id'])
-                    ? ' <code>[Inbox #' . (int) $item['thread_id'] . ']</code>'
-                    : (! empty($item['ops_task_id']) ? ' <code>[Ops #' . (int) $item['ops_task_id'] . ']</code>' : '');
+                $opsRef = $itemTid !== null && $itemTid > 0 && ! str_contains(strtolower($rawTitle), "thread {$itemTid}") && ! str_contains(strtolower($rawTitle), "thread #{$itemTid}")
+                    ? ' <code>[EA #' . $itemTid . ']</code>'
+                    : '';
                 $lines[] = "• {$t}{$deadlinePart}{$urgentTag} — <b>{$owner}</b> ({$scope}){$opsRef}";
             }
         }

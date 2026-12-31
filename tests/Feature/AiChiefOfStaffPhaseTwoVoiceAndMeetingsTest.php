@@ -2453,6 +2453,7 @@ class AiChiefOfStaffPhaseTwoVoiceAndMeetingsTest extends TestCase
             'read_expiring_documents',
             'read_historical_kpis_and_qa',
             'create_ea_management_thread',
+            'update_ea_thread',
         ], $declaredNames);
 
         // Build call-start system instruction and inspect snapshot + Tool-First Rule + Afnan 50/50 + legacy filtering
