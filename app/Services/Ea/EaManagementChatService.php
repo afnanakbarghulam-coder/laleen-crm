@@ -3699,7 +3699,11 @@ SYS;
 
         if (isset($m['branch_ops'])) {
             $b = $m['branch_ops'];
-            $parts[] = "{$b['branch_label']}: {$b['today_bookings']} bookings today (" . number_format((float) $b['today_booked_qar'], 0) . " QAR booked, {$b['today_paid_count']} paid / {$b['today_unpaid_count']} unpaid, {$b['open_branch_complaints']} open complaints)";
+            if (CrmOperationalBible::isSalonFloorPosCheckoutsEnabled()) {
+                $parts[] = "{$b['branch_label']}: {$b['today_bookings']} bookings today (" . number_format((float) $b['today_booked_qar'], 0) . " QAR booked, {$b['today_paid_count']} paid / {$b['today_unpaid_count']} unpaid, {$b['open_branch_complaints']} open complaints)";
+            } else {
+                $parts[] = "{$b['branch_label']}: {$b['today_bookings']} bookings today (" . number_format((float) $b['today_booked_qar'], 0) . " QAR booked, {$b['open_branch_complaints']} open complaints — focus on Weekly Staff Evaluations, 48h Complaints SLA & Branch Stock Health)";
+            }
         }
         if (isset($m['chat_agent'])) {
             $c = $m['chat_agent'];

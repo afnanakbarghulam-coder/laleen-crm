@@ -18,7 +18,7 @@ use Illuminate\Support\Str;
  *
  * Scheduled in `Asia/Qatar` timezone:
  *  - 09:30 AST: Morning Shift Briefs to every active non-admin staff member (resolved dynamically from DB).
- *  - 15:00 AST: Midday SLA Audit (POS 0 QAR checkouts and overdue/unassigned lead backlog).
+ *  - 15:00 AST: Midday SLA Audit (overdue/unassigned chat-team lead backlog -> Laden Khan; POS checkout alerts excluded while Salon Floor POS checkouts are offline).
  *  - Hourly (09:00–22:00 AST): Escalation Sweep (>2h unanswered or past `due_at` unresolved -> `escalated` + 3-line Telegram Owner DM).
  *
  * Deduplicates strictly per-day (never spams duplicate threads) and strictly ignores `is_test = true`
@@ -119,9 +119,11 @@ class EaManagementTriggerService
         $usersById = User::whereIn('id', array_column($roster['crm_users'], 'user_id'))->get()->keyBy('id');
 
         // ---------------------------------------------------------------------
-        // 1. POS Checkout Breach: Active today bookings with 0 QAR paid logged
+        // 1. POS Checkout Breach — EXCLUDED by default under Standing Owner Directive:
+        //    "Salon floor POS checkouts are NOT yet rolled out in Laleen-CRM."
+        //    Only runs if Owner explicitly enables `services.ea.salon_floor_pos_checkouts_enabled`.
         // ---------------------------------------------------------------------
-        if (Schema::hasTable('appointments')) {
+        if (CrmOperationalBible::isSalonFloorPosCheckoutsEnabled() && Schema::hasTable('appointments')) {
             $todayAppts = Appointment::query()
                 ->where(function ($q) use ($todayStr) {
                     $q->whereDate('booking_date', $todayStr)

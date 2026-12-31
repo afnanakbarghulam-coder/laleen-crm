@@ -1712,16 +1712,26 @@ class EaExpandedLiveReadAccessAndStandingDirectiveTest extends TestCase
         $this->assertStringContainsString('PRE-OPENING RULE (BEFORE 10:00 AM AST', $timeRule);
         $this->assertStringContainsString('NEVER flag "0 POS revenue today"', $timeRule);
 
-        // 2. Live Voice `get_branch_pulse` MUST pivot to yesterday's EOD/POS and NEVER flag today's 0 paid as a front-desk miss
+        // 2. Live Voice `get_branch_pulse` respects BOTH Pre-Opening AND Salon Floor POS Offline (default false):
+        //    never flags unpaid POS checkouts while still surfacing yesterday's missing Blind EOD
         $voice = app(GeminiLiveVoiceService::class);
         $pulse = $voice->executeTool('get_branch_pulse', ['branch' => 'all', 'range' => 'today']);
         $this->assertTrue($pulse['ok']);
         $this->assertTrue($pulse['operating_hours']['is_pre_opening']);
+        $this->assertFalse($pulse['salon_floor_pos_checkouts_enabled']);
         $diagText = implode(' ', (array) ($pulse['diagnostics'] ?? []));
         $this->assertStringNotContainsString('likely front desk missed POS checkout logging', $diagText);
+        $this->assertStringNotContainsString('still unclosed from yesterday', $diagText);
+        $this->assertStringContainsString('Salon floor POS checkouts are NOT yet rolled out', $diagText);
         $this->assertStringContainsString('Pre-opening', $diagText);
         $this->assertStringContainsString('Al Wakrah is missing yesterday\'s', $diagText);
-        $this->assertStringContainsString('450 QAR', $diagText);
+
+        // When Owner explicitly enables Salon Floor POS checkouts, yesterday's 450 QAR unpaid gap surfaces cleanly
+        config(['services.ea.salon_floor_pos_checkouts_enabled' => true]);
+        $pulseEnabled = $voice->executeTool('get_branch_pulse', ['branch' => 'all', 'range' => 'today']);
+        $this->assertTrue($pulseEnabled['salon_floor_pos_checkouts_enabled']);
+        $this->assertStringContainsString('450 QAR', implode(' ', (array) ($pulseEnabled['diagnostics'] ?? [])));
+        config(['services.ea.salon_floor_pos_checkouts_enabled' => false]);
 
         // 3. `read_finance_and_eod` & `read_daily_attendance_and_upsells` reflect pre-opening cleanly
         $fin = $voice->executeTool('read_finance_and_eod', ['branch' => 'all', 'date' => 'today']);
@@ -2373,6 +2383,76 @@ class EaExpandedLiveReadAccessAndStandingDirectiveTest extends TestCase
         $this->assertStringContainsString('Shaukat', $voicePersona);
         $this->assertStringContainsString('Net Sales', $voicePersona);
         $this->assertStringContainsString('cpl_qar', $voicePersona);
+
+        Carbon::setTestNow();
+    }
+
+    public function test_live_voice_session_13_fixes_pos_offline_neutral_fillers_org_fact_and_confirmation_wrapup(): void
+    {
+        $now = Carbon::create(2026, 12, 31, 15, 0, 0, 'Asia/Qatar');
+        Carbon::setTestNow($now);
+
+        // Seed an unpaid appointment today at Old Airport so we prove ZERO POS checkout alerts fire while POS is offline
+        Appointment::create([
+            'customer_name' => 'Session 13 Unpaid Client',
+            'phone' => '+97450991313',
+            'branch' => 'old_airport',
+            'booking_date' => $now->toDateString(),
+            'start_time' => '12:00:00',
+            'appointment_datetime' => Carbon::parse($now->toDateString() . ' 12:00:00', 'Asia/Qatar'),
+            'service_name' => 'Keratin Treatment',
+            'price' => 650,
+            'status' => 'confirmed',
+            'paid_at' => null,
+        ]);
+
+        // 1. Standing Directive — Salon Floor POS Checkouts Offline across CrmOperationalBible, Live Voice, Chat, Telegram & Pre-Call Brief
+        $this->assertFalse(CrmOperationalBible::isSalonFloorPosCheckoutsEnabled());
+        $bible = app(CrmOperationalBible::class);
+        foreach ([$bible->forExecutivePrompt(), $bible->forVoicePrompt(), $bible->meetStreamSystemPrompt()] as $prompt) {
+            $this->assertStringContainsString('Salon floor POS checkouts are NOT yet rolled out in Laleen-CRM', $prompt);
+            $this->assertStringContainsString('Exclude POS checkout completion from Branch Manager (Ahana/Rhea) reporting, daily briefs, and alerts until Owner explicitly enables it', $prompt);
+            $this->assertStringContainsString('Weekly Staff Evaluations, 48h Complaints SLA, and Branch Stock Health', $prompt);
+        }
+        $this->assertStringContainsString('POS checkouts offline', $bible->forRoutineClassificationPrompt());
+        $this->assertLessThan(1200, mb_strlen($bible->forRoutineClassificationPrompt()));
+
+        // Live Voice open-hours `get_branch_pulse` omits POS checkout gap alerts while offline
+        $voice = app(GeminiLiveVoiceService::class);
+        $openPulse = $voice->executeTool('get_branch_pulse', ['branch' => 'all', 'range' => 'today']);
+        $this->assertFalse($openPulse['salon_floor_pos_checkouts_enabled']);
+        $openDiag = implode(' ', (array) ($openPulse['diagnostics'] ?? []));
+        $this->assertStringContainsString('Salon floor POS checkouts are NOT yet rolled out in Laleen-CRM', $openDiag);
+        $this->assertStringNotContainsString('likely front desk missed POS checkout logging', $openDiag);
+        $this->assertStringNotContainsString('awaiting POS paid checkout', $openDiag);
+
+        // Deterministic daily Telegram brief omits `Paid: 0` checkout noise while offline
+        $audit = app(OpsAuditService::class)->runFullAudit($now);
+        $detBrief = app(GeminiEaService::class)->buildDeterministicBriefHtml('evening', $audit);
+        $this->assertStringNotContainsString('Paid: <b>0</b>', $detBrief);
+
+        // Owner Command Center chat prompt embeds the POS offline directive
+        $ccSystem = app(LaleenCommandCenterService::class)->buildSystemInstruction([], [], 'fast', $now, $this->afnan);
+        $this->assertStringContainsString('STANDING OWNER DIRECTIVE — SALON FLOOR POS CHECKOUTS OFFLINE', $ccSystem);
+
+        // Midday SLA Audit creates ZERO POS checkout alerts while POS is offline
+        $midday = app(\App\Services\Ea\EaManagementTriggerService::class)->runMiddaySlaAudit($now);
+        $this->assertSame(0, $midday['pos_audit_created']);
+
+        // 2, 3, 4. Live Voice system prompt enforces neutral pre-tool cues, 2 branches / 6 departments fact,
+        //          crisp confirmation before opening/updating threads, and short varied wrap-up goodbyes
+        $voiceSystem = $voice->buildVoiceSystemInstruction($audit, $this->afnan);
+        $this->assertStringContainsString('Checking live metrics now...', $voiceSystem);
+        $this->assertStringContainsString('NEVER guess, predict, or state a directional outcome', $voiceSystem);
+        $this->assertStringContainsString('evaluations are clearing', $voiceSystem);
+
+        $this->assertStringContainsString('LOCKED ORGANIZATION FACT — 2 BRANCHES, 6 DEPARTMENTS', $voiceSystem);
+        $this->assertStringContainsString('NEVER say "six branches"', $voiceSystem);
+
+        $this->assertStringContainsString('Shall I log that now?', $voiceSystem);
+        $this->assertStringContainsString('BEFORE stating you are opening or updating an EA Management Inbox thread', $voiceSystem);
+        $this->assertStringContainsString('CRISP, VARIED WRAP-UP GOODBYES', $voiceSystem);
+        $this->assertStringContainsString('NEVER repeat the exact same boilerplate closing sentence verbatim', $voiceSystem);
 
         Carbon::setTestNow();
     }

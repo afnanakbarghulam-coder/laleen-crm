@@ -266,9 +266,17 @@ CHANNEL & BRIEF FORMATTING RULES (Telegram Owner DM):
 - Keep the brief concise, scannable, and under 2,600 characters. Zero robotic stiffness, corporate fluff, or bureaucratic policy disclaimers.
 SYS;
 
+        $posEnabled = CrmOperationalBible::isSalonFloorPosCheckoutsEnabled();
+        $branchSectionEvening = $posEnabled
+            ? '(4) Old Airport vs Al Wakrah bookings, unpaid checkout logging gaps & 14-day ad attribution revenue'
+            : '(4) Old Airport vs Al Wakrah bookings, Weekly Staff Evaluations, 48h Complaints SLA, Branch Stock Health & 14-day ad attribution revenue (exclude POS checkout completion — salon floor POS checkouts are offline)';
+        $branchSectionMorning = $posEnabled
+            ? '(4) Old Airport vs Al Wakrah bookings, unpaid payment logging gaps & 14-day ad revenue pulse'
+            : '(4) Old Airport vs Al Wakrah bookings, Weekly Staff Evaluations, 48h Complaints SLA, Branch Stock Health & 14-day ad revenue pulse (exclude POS checkout completion — salon floor POS checkouts are offline)';
+
         $focusInstructions = $isEvening
-            ? "Cover: (1) What closed today with verified review remarks vs what slipped, (2) Chat lead follow-up rate, unassigned/stalled leads for Zoya, Areeba & Laden, (3) Content Calendar Execution to Date % & Overdue Reels/Stories for BOTH Laleen Beauty Salon & Laleen Rituals plus Red/Yellow offers, (4) Old Airport vs Al Wakrah bookings, unpaid checkout logging gaps & 14-day ad attribution revenue, (5) Top 3 concrete priorities for tomorrow morning."
-            : "Cover: (1) Today's due, overdue, unassigned & stalled leads (Zoya, Areeba, Laden) + unscheduled bookings, (2) Open/overdue Ops Tracker items & missing review remarks, (3) Content Calendar Execution to Date %, Overdue Reels/Stories & missing covers across BOTH Laleen Beauty Salon & Laleen Rituals + Red/Yellow offers & paid-ad alignment flags, (4) Old Airport vs Al Wakrah bookings, unpaid payment logging gaps & 14-day ad revenue pulse, (5) Immediate Owner decisions or root-cause bottlenecks.";
+            ? "Cover: (1) What closed today with verified review remarks vs what slipped, (2) Chat lead follow-up rate, unassigned/stalled leads for Zoya, Areeba & Laden, (3) Content Calendar Execution to Date % & Overdue Reels/Stories for BOTH Laleen Beauty Salon & Laleen Rituals plus Red/Yellow offers, {$branchSectionEvening}, (5) Top 3 concrete priorities for tomorrow morning."
+            : "Cover: (1) Today's due, overdue, unassigned & stalled leads (Zoya, Areeba, Laden) + unscheduled bookings, (2) Open/overdue Ops Tracker items & missing review remarks, (3) Content Calendar Execution to Date %, Overdue Reels/Stories & missing covers across BOTH Laleen Beauty Salon & Laleen Rituals + Red/Yellow offers & paid-ad alignment flags, {$branchSectionMorning}, (5) Immediate Owner decisions or root-cause bottlenecks.";
 
         $userPrompt = "{$title} ({$auditSnapshot['meta']['date_label']} · Asia/Qatar)\n"
             . "{$focusInstructions}\n\n"
@@ -1077,6 +1085,13 @@ SYS;
                 . ' · Stories ' . (int) ($ex['published_due_stories'] ?? 0) . '/' . (int) ($ex['due_stories'] ?? 0) . ')' . $overdueSuffix;
         };
 
+        $oaPaidPart = CrmOperationalBible::isSalonFloorPosCheckoutsEnabled()
+            ? ' · Paid: <b>' . (int) ($oaBook['paid_count'] ?? 0) . '</b>'
+            : '';
+        $wkPaidPart = CrmOperationalBible::isSalonFloorPosCheckoutsEnabled()
+            ? ' · Paid: <b>' . (int) ($wkBook['paid_count'] ?? 0) . '</b>'
+            : '';
+
         $lines = [
             $header,
             '',
@@ -1095,8 +1110,8 @@ SYS;
             '• Red Offers: <b>' . count($content['red_offers'] ?? []) . '</b> · Yellow Offers: <b>' . count($content['amber_offers'] ?? []) . '</b> · Paid-Ad Alignment Flags: <b>' . count($content['paid_ads_alignment_flags'] ?? []) . '</b>',
             '',
             '<b>4. Branch &amp; 14-Day Paid Ads Pipeline</b>',
-            '• Old Airport: <b>' . (int) ($oaBook['total_bookings'] ?? 0) . '</b> bookings (<b>' . number_format((float) ($oaBook['booked_revenue_qar'] ?? 0), 0) . ' QAR</b> · Paid: <b>' . (int) ($oaBook['paid_count'] ?? 0) . '</b>)',
-            '• Al Wakrah: <b>' . (int) ($wkBook['total_bookings'] ?? 0) . '</b> bookings (<b>' . number_format((float) ($wkBook['booked_revenue_qar'] ?? 0), 0) . ' QAR</b> · Paid: <b>' . (int) ($wkBook['paid_count'] ?? 0) . '</b>)',
+            '• Old Airport: <b>' . (int) ($oaBook['total_bookings'] ?? 0) . '</b> bookings (<b>' . number_format((float) ($oaBook['booked_revenue_qar'] ?? 0), 0) . ' QAR</b>' . $oaPaidPart . ')',
+            '• Al Wakrah: <b>' . (int) ($wkBook['total_bookings'] ?? 0) . '</b> bookings (<b>' . number_format((float) ($wkBook['booked_revenue_qar'] ?? 0), 0) . ' QAR</b>' . $wkPaidPart . ')',
             '• 14d Ad Leads: <b>' . (int) ($ads14['booked_ad_leads'] ?? 0) . '/' . (int) ($ads14['total_ad_leads'] ?? 0) . '</b> booked (<b>' . number_format((float) ($ads14['conversion_rate_pct'] ?? 0), 1) . '%</b>) · Attributed Revenue: <b>' . number_format((float) ($ads14['total_attributed_revenue_qar'] ?? 0), 0) . ' QAR</b>',
         ];
 

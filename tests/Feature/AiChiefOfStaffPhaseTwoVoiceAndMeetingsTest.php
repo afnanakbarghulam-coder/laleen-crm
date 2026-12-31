@@ -272,7 +272,9 @@ class AiChiefOfStaffPhaseTwoVoiceAndMeetingsTest extends TestCase
             ->assertJsonPath('result.branches.old_airport.paid_count', 0)
             ->assertJsonPath('result.branches.old_airport.unpaid_count', 1);
 
-        $this->assertStringContainsString('missed POS checkout logging', json_encode($branchResp->json('result.diagnostics')));
+        $branchDiag = json_encode($branchResp->json('result.diagnostics'));
+        $this->assertStringContainsString('Salon floor POS checkouts are NOT yet rolled out', (string) $branchDiag);
+        $this->assertStringNotContainsString('missed POS checkout logging', (string) $branchDiag);
 
         // Tool 3: get_staff_kpi_status (strictly zero salary/PIN leakage)
         $kpiResp = $this->actingAs($this->admin)
@@ -1846,8 +1848,9 @@ class AiChiefOfStaffPhaseTwoVoiceAndMeetingsTest extends TestCase
                 && data_get($d, 'agent_config_params.meeting_title') === 'Daily Ops Huddle'
                 && ! empty(data_get($d, 'agent_config_params.snapshot_time'))
                 && str_contains($brief, EaPreCallBriefBuilder::LEAD_IN_INSTRUCTION)
-                && str_contains($brief, 'Old Airport (Ahana): 1 bookings, 850 QAR booked vs 0 QAR paid (0 paid), 1 cancel/no-show. [POS GAP')
-                && str_contains($brief, 'Al Wakrah (Rhea): 1 bookings, 300 QAR booked vs 300 QAR paid (1 paid), 0 cancel/no-show.')
+                && str_contains($brief, 'Old Airport (Ahana): 1 bookings, 850 QAR booked, 1 cancel/no-show.')
+                && ! str_contains($brief, '[POS GAP')
+                && str_contains($brief, 'Al Wakrah (Rhea): 1 bookings, 300 QAR booked, 0 cancel/no-show.')
                 && str_contains($brief, 'OVERDUE LEADS: 3 total (Zoya: 1, Areeba: 1, Unassigned: 1).')
                 && str_contains($brief, 'OPEN EA INBOX ACTION ITEMS: 2 (1 overdue, 1 due today)')
                 && str_contains($brief, 'Ahana (Old Airport): 1 bookings')

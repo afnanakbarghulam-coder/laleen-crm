@@ -250,17 +250,17 @@ class EaTeamManagementInboxTest extends TestCase
         $middayTime = Carbon::create(2026, 12, 29, 15, 0, 0, 'Asia/Qatar');
         $audit1 = $triggers->runMiddaySlaAudit($middayTime);
 
-        $this->assertSame(1, $audit1['pos_audit_created']);
+        // Standing Owner Directive: Salon floor POS checkouts are offline by default, so Midday SLA Audit
+        // excludes POS checkout alerts (`pos_audit_created === 0`) while still routing Zoya's overdue leads to Laden Khan.
+        $this->assertSame(0, $audit1['pos_audit_created']);
         $this->assertSame(1, $audit1['lead_backlog_created']);
         $this->assertSame(0, $audit1['ops_task_created']);
 
-        // Confirm exact thread owners (Chain of Command: Zoya's overdue leads route strictly to Laden Khan,
-        // 0 threads on Zoya; zero breach for Rhea since Al Wakrah paid; zero legacy ops_task thread for Laden)
-        $this->assertDatabaseHas('ea_management_threads', [
+        // Confirm exact thread owners (zero POS threads while POS offline; Chain of Command: Zoya's overdue leads
+        // route strictly to Laden Khan, 0 threads on Zoya; zero legacy ops_task thread for Laden)
+        $this->assertDatabaseMissing('ea_management_threads', [
             'staff_user_id' => $this->ahana->id,
             'category' => EaManagementThread::CATEGORY_POS_AUDIT,
-            'status' => EaManagementThread::STATUS_ACTION_REQUIRED,
-            'is_test' => false,
         ]);
         $this->assertDatabaseMissing('ea_management_threads', [
             'staff_user_id' => $this->rhea->id,
@@ -292,7 +292,23 @@ class EaTeamManagementInboxTest extends TestCase
         $this->assertSame(0, $audit2['pos_audit_created']);
         $this->assertSame(0, $audit2['lead_backlog_created']);
         $this->assertSame(0, $audit2['ops_task_created']);
-        $this->assertSame(2, $audit2['skipped_duplicate']);
+        $this->assertSame(1, $audit2['skipped_duplicate']);
+
+        // When Owner explicitly enables Salon Floor POS checkouts, POS checkout alerts activate cleanly for Old Airport only
+        config(['services.ea.salon_floor_pos_checkouts_enabled' => true]);
+        $auditPosEnabled = $triggers->runMiddaySlaAudit($middayTime->copy()->addMinutes(45));
+        $this->assertSame(1, $auditPosEnabled['pos_audit_created']);
+        $this->assertDatabaseHas('ea_management_threads', [
+            'staff_user_id' => $this->ahana->id,
+            'category' => EaManagementThread::CATEGORY_POS_AUDIT,
+            'status' => EaManagementThread::STATUS_ACTION_REQUIRED,
+            'is_test' => false,
+        ]);
+        $this->assertDatabaseMissing('ea_management_threads', [
+            'staff_user_id' => $this->rhea->id,
+            'category' => EaManagementThread::CATEGORY_POS_AUDIT,
+        ]);
+        config(['services.ea.salon_floor_pos_checkouts_enabled' => false]);
 
         // Artisan command executes cleanly across all 3 actions
         $this->artisan('ea:management', ['action' => 'morning-brief'])->assertSuccessful();

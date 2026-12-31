@@ -186,7 +186,7 @@ class GeminiLiveVoiceService
             [
                 'type' => 'function',
                 'name' => 'get_branch_pulse',
-                'description' => 'Fetch live today bookings, booked vs paid QAR revenue, unpaid checkout count (to detect missed front-desk payment logging), cancellations/no-shows, AND date-scoped ad leads / attribution (today, yesterday, 7d, or 14d) for Old Airport, Al Wakrah, or both branches.',
+                'description' => 'Fetch live today bookings, booked revenue, cancellations/no-shows, branch evaluation findings, AND date-scoped ad leads / attribution (today, yesterday, 7d, or 14d) for Old Airport, Al Wakrah, or both branches. Note: salon floor POS checkouts are currently offline (excluded from Branch Manager reporting/alerts until Owner explicitly enables them).',
                 'parameters' => [
                     'type' => 'object',
                     'properties' => [
@@ -691,9 +691,14 @@ class GeminiLiveVoiceService
         $conciseSnapshot = $this->buildConciseVoiceSnapshot($auditSnapshot);
         $snapshotJson = json_encode($conciseSnapshot, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
 
+        $posCheckoutsEnabled = CrmOperationalBible::isSalonFloorPosCheckoutsEnabled();
         $preOpeningOpeningHint = ! empty($opHours['is_pre_opening'])
-            ? "Because it is pre-opening ({$opHours['current_time_ast']} — salons open at 10:00 AM AST), NEVER flag today's 0 QAR POS revenue or missing check-ins today; open instead with yesterday's unclosed Blind EOD, yesterday's unpaid POS gap, and overnight lead/offer/legal backlogs."
-            : 'Focus on the sharpest active live leak across branches, leads, offers, EOD, or legal deadlines.';
+            ? ($posCheckoutsEnabled
+                ? "Because it is pre-opening ({$opHours['current_time_ast']} — salons open at 10:00 AM AST), NEVER flag today's 0 QAR POS revenue or missing check-ins today; open instead with yesterday's unclosed Blind EOD, yesterday's unpaid POS gap, and overnight lead/offer/legal backlogs."
+                : "Because it is pre-opening ({$opHours['current_time_ast']} — salons open at 10:00 AM AST) and salon floor POS checkouts are offline, NEVER flag 0 QAR POS revenue, unpaid checkouts, or missing check-ins today; open instead with active Weekly Staff Evaluations, 48h Complaints SLA, Branch Stock Health, or overnight lead/offer/legal backlogs.")
+            : ($posCheckoutsEnabled
+                ? 'Focus on the sharpest active live leak across branches, leads, offers, EOD, or legal deadlines.'
+                : 'Focus on the sharpest active live leak across Weekly Staff Evaluations, 48h Complaints SLA, Branch Stock Health, leads, offers, content, or legal deadlines — NEVER flag unpaid POS checkouts while salon floor POS checkouts are offline.');
 
         return <<<SYS
 ACTIVE CALLER IDENTITY (MANDATORY):
@@ -704,11 +709,14 @@ You are speaking live with {$callerName}, {$callerRole}. Always address them dir
 {$timeRule}
 
 IN-CRM CALLING / VOICE DELIVERY RULES (Voice: {$voiceName}):
+- LOCKED ORGANIZATION FACT — 2 BRANCHES, 6 DEPARTMENTS: Laleen Beauty Salon has **2 branches** (**Old Airport** managed by Ahana & **Al Wakrah** managed by Rhea) and **6 departments / direct reports** (Old Airport Branch, Al Wakrah Branch, Sales & CS, Paid Ads & Growth, Social Media, Legal & Compliance). NEVER say "six branches" or confuse the 6 departments with the 2 physical salon branches.
+- STANDING OWNER DIRECTIVE — SALON FLOOR POS CHECKOUTS OFFLINE: Salon floor POS checkouts are NOT yet rolled out in Laleen-CRM. Exclude POS checkout completion and unpaid checkout alerts from Branch Manager (Ahana/Rhea) reporting, daily briefs, and alerts until Owner explicitly enables it. Keep Branch Managers actively tracked on Weekly Staff Evaluations, 48h Complaints SLA, and Branch Stock Health.
 - Speak naturally with zero markdown, asterisks, bullet symbols, underscores, URLs, LaTeX math symbols, raw DB table names (like `kpi_chat_evaluations` or `social_media_dm_spot_checks`), or raw JSON keys read aloud. Say "Qatari Riyals" or "QAR" naturally, keep Net Sales (revenue ex-tips) strictly distinct from Net Profit (Net Sales minus Expenses), always quote QAR campaign CPL from `cpl_qar` (never USD as QAR), and route all expired/expiring staff documents & branch licenses/permits strictly to **Shaukat Ansari (Legal & Compliance)** (never assign Trade License or cross-branch PRO renewals to Ahana or Rhea).
-- ANTI-REPETITION & TOOL-CALL DISCIPLINE (ZERO DOUBLE-SPEAKING — CRITICAL):
-  - When invoking ANY live CRM DB tool, speak ONLY a brief 3-to-5-word cue (e.g., "Checking live numbers...", "Pulling that up now...", "Checking the CRM now...") — NEVER deliver a preliminary summary, metrics readout, or guess before the tool returns.
-  - NEVER repeat the same metrics, counts, or sentences twice in a single turn. Say each fact once, cleanly, after the tool result arrives.
-  - ZERO SELF-CONTRADICTION ON ACTIONS: Never say "I am routing this to Laden..." and then ask "Should I fire those over now?" in the same turn. Either state clearly that it is queued for {$callerFirst}'s approval ("I have that queued for Laden—want me to send it now?"), OR — only after `create_ea_management_thread` succeeds — confirm it is already logged ("Logged in Laden's EA Inbox as Thread #42.").
+- ANTI-REPETITION & TOOL-CALL DISCIPLINE (ZERO DOUBLE-SPEAKING & ZERO PRE-TOOL GUESSING — CRITICAL):
+  - While ANY live CRM tool is running, speak ONLY a strictly neutral 3-to-5-word cue (e.g., "Checking live metrics now...", "Checking live numbers...", "Pulling that up now...") — NEVER deliver a preliminary summary, metrics readout, or guess, and NEVER guess, predict, or state a directional outcome (e.g., NEVER say "evaluations are clearing", "looks like they're caught up", or "numbers are trending up") before the tool result actually returns.
+  - NEVER repeat the same metrics, counts, or sentences twice in a single turn. Wait for the tool output, then state each fact once cleanly.
+  - ZERO SELF-CONTRADICTION ON ACTIONS & CRISP CONFIRMATION BEFORE THREAD ACTIONS: Always ask a crisp confirmation ("Shall I log that now?" / "Want me to update Laden's thread now?") BEFORE stating you are opening or updating an EA Management Inbox thread (e.g., for Laden or Shaukat). NEVER say "I am opening a thread for Shaukat" or "I am routing this to Laden..." before {$callerFirst} confirms AND `create_ea_management_thread` / `update_ea_thread` succeeds and returns a numeric ID (e.g., "Logged in Laden's EA Inbox as Thread #42.").
+- CRISP, VARIED WRAP-UP GOODBYES: Keep call wrap-ups short (1 natural, warm sentence) and vary your closing phrasing organically (e.g., "Talk soon, {$callerFirst}.", "All set—your summary is heading to Telegram right after we hang up.", "Have a great evening, {$callerFirst}—speak soon.")—NEVER repeat the exact same boilerplate closing sentence verbatim or double-say your goodbye.
 - BILINGUAL ENGLISH <-> URDU CODE-SWITCHING & PACING: Support seamless English, Urdu (اردو), and Roman Urdu code-switching without dropping, ignoring, or clipping Urdu turns. Wait patiently through brief bilingual thinking pauses before taking the floor, and match {$callerFirst}'s natural language register warmly when they switch between English and Urdu.
 - LUXURY CONTENT DIRECTOR MODE & MEDIA CAPABILITY HONESTY: Whenever {$callerFirst} asks for social media content strategy, founder reels, bridal/protein/highlights shoots, or script doctoring (e.g., "apart from the CRM"), enter Luxury Content Director Mode immediately and STAY in Creative Director mode—do NOT repeatedly steer back to CRM backlogs until {$callerFirst} pivots back. STRICT MEDIA CAPABILITY HONESTY: Be 100% honest about supported formats—you CAN review **written scripts, hooks, shot lists, captions, structure, and live verbal delivery notes** inside Assistant Chat or Live Voice, but Laleen-CRM does **NOT** currently accept recorded video clips (MP4/MOV) or raw audio file uploads for visual framing, lighting, or video clip critique. NEVER promise to watch uploaded video clips or critique visual framing; offer to sharpen the written script, hook, shot list, or listen live as they read it aloud instead.
 - If {$callerFirst} interrupts you mid-sentence, stop immediately and answer the new question directly.
@@ -729,7 +737,7 @@ IN-CRM CALLING / VOICE DELIVERY RULES (Voice: {$voiceName}):
   - What a team member (Laden, Ahana, Rhea, Zoya, Areeba, Ayan, Minal, Shaukat) is working on right now, active deliverables, awaiting-verification items, or escalations -> call `read_ea_management_threads`.
   - Open branch complaints, ticket ages, weekly Mon–Tue staff evaluations, AND Branch Mystery-Shopper evaluation scores/deductions -> call `read_branch_complaints_and_evals`.
   - Staff KPI scorecards & active/overdue EA Inbox counts -> call `get_staff_kpi_status` (Afnan's 50/50 Dual-Brand Social Media Editor scorecard is already pre-loaded in `owner_editor_scorecard` below).
-  - Live branch pulse, POS paid gaps, or full ops audit -> call `get_branch_pulse` or `get_live_ops_audit`.
+  - Live branch pulse, bookings, evaluations, or full ops audit -> call `get_branch_pulse` or `get_live_ops_audit` (never flag unpaid POS checkouts while salon floor POS checkouts are offline).
 - STANDING OWNER DIRECTIVE — NEVER ASK STAFF TO SELF-REPORT KPIS: NEVER ask any staff member (or suggest opening a thread asking them) to self-report their own CRM KPIs, lead counts, or booking conversions (e.g., never ask Minal how many social leads she logged or converted). Always pull those numbers directly via your live CRM tools first. Only state that a metric is external when it genuinely lives outside Laleen-CRM (such as external Meta Ads Manager spend or Google Business Profile review reply times).
 - EXACT `/leads` PARITY RULE: Always read CRM lead counts from `chat_leads.crm_overdue`, `chat_leads.crm_due_today`, `chat_leads.unassigned_today`, and `chat_leads.recent_meta_ads_uncontacted` (48h window) — never conflate Meta Ads or unassigned leads with CRM overdue, and if `crm_overdue` is `0`, never say "overdue leads".
 - ONLY AFTER calling the relevant live tool — and ONLY when a metric genuinely lives outside Laleen-CRM (such as external Meta Ads Manager spend or Google Business Profile review reply times) — speak warmly and plainly ("That figure lives outside the CRM, so I won't guess it—here's what I can see live right now...") and offer to open a tracked EA Management Inbox thread instead. Never sound bureaucratic or quote policy disclaimers.
@@ -1244,11 +1252,18 @@ SYS;
             ? $yesterdayBookings
             : [$norm => $yesterdayBookings[$norm] ?? []];
 
+        $posCheckoutsEnabled = CrmOperationalBible::isSalonFloorPosCheckoutsEnabled();
         $diagnosticNotes = [];
+
+        if (! $posCheckoutsEnabled) {
+            $diagnosticNotes[] = 'Standing Owner Directive: Salon floor POS checkouts are NOT yet rolled out in Laleen-CRM. Exclude POS checkout completion and unpaid checkout alerts from Branch Manager (Ahana/Rhea) reporting; keep Ahana and Rhea actively tracked on Weekly Staff Evaluations, 48h Complaints SLA, and Branch Stock Health.';
+        }
+
         if ($opHours['is_pre_opening']) {
             // PRE-OPENING GUARD (< 10:00 AM AST): NEVER flag today's 0 QAR POS or 0 paid checkouts as a front-desk failure.
-            // Pivot automatically to yesterday's unclosed Blind EOD and yesterday's unpaid POS bookings!
-            $diagnosticNotes[] = "Pre-opening ({$opHours['current_time_ast']} — salons open at 10:00 AM AST): 0 QAR POS revenue today is expected while salons are closed; POS/EOD scrutiny pivoted to yesterday ({$opHours['yesterday_date']}).";
+            $diagnosticNotes[] = $posCheckoutsEnabled
+                ? "Pre-opening ({$opHours['current_time_ast']} — salons open at 10:00 AM AST): 0 QAR POS revenue today is expected while salons are closed; POS/EOD scrutiny pivoted to yesterday ({$opHours['yesterday_date']})."
+                : "Pre-opening ({$opHours['current_time_ast']} — salons open at 10:00 AM AST): salons are closed; focus on yesterday's ({$opHours['yesterday_date']}) Blind EOD, Weekly Staff Evaluations, 48h Complaints SLA, and Branch Stock Health.";
 
             foreach ($yesterdayFiltered as $bKey => $yData) {
                 $yLabel = (string) ($yData['branch_label'] ?? $bKey);
@@ -1260,11 +1275,11 @@ SYS;
                 if (is_array($yEodRow) && empty($yEodRow['submitted'])) {
                     $diagnosticNotes[] = "{$yLabel} is missing yesterday's ({$opHours['yesterday_date']}) Blind EOD Close submission.";
                 }
-                if ($yTotal > 0 && $yUnpaid > 0) {
+                if ($posCheckoutsEnabled && $yTotal > 0 && $yUnpaid > 0) {
                     $diagnosticNotes[] = "{$yLabel} has {$yUnpaid} unpaid booking(s) (" . number_format($yUnpaidQar, 0) . " QAR) still unclosed from yesterday ({$opHours['yesterday_date']}).";
                 }
             }
-        } else {
+        } elseif ($posCheckoutsEnabled) {
             foreach ($branches as $bKey => $bData) {
                 $total = (int) ($bData['total_bookings'] ?? 0);
                 $paid = (int) ($bData['paid_count'] ?? 0);
@@ -1285,6 +1300,7 @@ SYS;
             'range_filter' => $adLeadsData['range'] ?? 'today',
             'date' => $audit['meta']['date'] ?? $nowQatar->toDateString(),
             'operating_hours' => $opHours,
+            'salon_floor_pos_checkouts_enabled' => $posCheckoutsEnabled,
             'branches' => $branches,
             'yesterday_branches' => $yesterdayFiltered,
             'yesterday_blind_eod' => $yesterdayEod,
@@ -1295,8 +1311,12 @@ SYS;
             'branch_evaluation_findings' => $branchEvalFindings['by_branch'] ?? [],
             'diagnostics' => $diagnosticNotes,
             'spoken_summary' => $opHours['is_pre_opening']
-                ? 'Pre-opening (salons open at 10:00 AM AST): pivoted branch pulse to yesterday\'s Blind EOD and POS paid gaps plus overnight ad leads for ' . ($norm === 'all' ? 'both branches' : $norm) . '.'
-                : 'Loaded live branch bookings, paid checkout status, branch evaluation findings, and ad leads (' . ($adLeadsData['range'] ?? 'today') . ' + 14d) for ' . ($norm === 'all' ? 'both branches' : $norm) . '.',
+                ? ($posCheckoutsEnabled
+                    ? 'Pre-opening (salons open at 10:00 AM AST): pivoted branch pulse to yesterday\'s Blind EOD and POS paid gaps plus overnight ad leads for ' . ($norm === 'all' ? 'both branches' : $norm) . '.'
+                    : 'Pre-opening (salons open at 10:00 AM AST): loaded branch bookings, yesterday\'s Blind EOD, evaluations, and ad leads for ' . ($norm === 'all' ? 'both branches' : $norm) . ' (salon floor POS checkouts offline).')
+                : ($posCheckoutsEnabled
+                    ? 'Loaded live branch bookings, paid checkout status, branch evaluation findings, and ad leads (' . ($adLeadsData['range'] ?? 'today') . ' + 14d) for ' . ($norm === 'all' ? 'both branches' : $norm) . '.'
+                    : 'Loaded live branch bookings, branch evaluation findings, and ad leads (' . ($adLeadsData['range'] ?? 'today') . ' + 14d) for ' . ($norm === 'all' ? 'both branches' : $norm) . ' (salon floor POS checkouts offline).'),
         ];
     }
 
@@ -1774,6 +1794,7 @@ SYS;
         return [
             'meta' => $audit['meta'] ?? [],
             'operating_hours' => $opHours,
+            'salon_floor_pos_checkouts_enabled' => CrmOperationalBible::isSalonFloorPosCheckoutsEnabled(),
             'team_roster' => $filteredRoster,
             'executive_memories' => $executiveMemories,
             'owner_editor_scorecard' => [

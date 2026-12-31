@@ -317,6 +317,11 @@ class EaPreCallBriefBuilder
     protected function formatBranchTodayLine(string $label, string $manager, array $stats): string
     {
         $bookedQar = number_format($stats['booked_qar'], 0);
+
+        if (! CrmOperationalBible::isSalonFloorPosCheckoutsEnabled()) {
+            return "- {$label} ({$manager}): {$stats['bookings']} bookings, {$bookedQar} QAR booked, {$stats['cancel_or_noshow']} cancel/no-show.";
+        }
+
         $paidQar = number_format($stats['paid_qar'], 0);
         $gapNote = '';
 

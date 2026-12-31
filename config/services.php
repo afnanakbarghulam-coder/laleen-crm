@@ -99,4 +99,13 @@ return [
         'pkr_per_qar' => (float) env('ECOMMERCE_PKR_PER_QAR', 76.5),
     ],
 
+    'ea' => [
+        // Standing Owner Directive: Salon floor POS checkouts are offline by default
+        // until Owner explicitly enables them in Laleen-CRM.
+        'salon_floor_pos_checkouts_enabled' => filter_var(
+            env('EA_SALON_FLOOR_POS_CHECKOUTS_ENABLED', false),
+            FILTER_VALIDATE_BOOLEAN
+        ),
+    ],
+
 ];
