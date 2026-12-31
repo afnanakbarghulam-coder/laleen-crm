@@ -1001,7 +1001,14 @@ class EaAutonomousFollowUpService
                 ->with('lead:id,needful_done,next_followup_date')
                 ->where(function ($q) {
                     $q->whereNull('branch')
-                        ->orWhereNotIn('branch', array_keys(AdLeadEntry::BRANCHES));
+                        ->orWhereNotIn('branch', array_keys(AdLeadEntry::BRANCHES))
+                        ->orWhere(function ($explicitPending) {
+                            $explicitPending->whereIn('status', ['pending', 'follow_up', 'will_let_you_know'])
+                                ->where(function ($zeroTicket) {
+                                    $zeroTicket->whereNull('ticket_amount')->orWhere('ticket_amount', '<=', 0);
+                                })
+                                ->whereNull('lead_id');
+                        });
                 })
                 ->where(function ($q) {
                     $q->whereNull('status')
@@ -1017,6 +1024,14 @@ class EaAutonomousFollowUpService
                 });
 
             $activeRecentAds = $recentAdQuery->get()->filter(function (AdLeadEntry $entry): bool {
+                $isExplicitPendingZeroTicket = in_array((string) $entry->status, ['pending', 'follow_up', 'will_let_you_know'], true)
+                    && (float) ($entry->ticket_amount ?? 0) <= 0.0
+                    && $entry->lead_id === null;
+
+                if ($isExplicitPendingZeroTicket) {
+                    return true;
+                }
+
                 return ! in_array($entry->effectiveStatusKey(), ['booked', 'lost', 'contacted'], true);
             });
 

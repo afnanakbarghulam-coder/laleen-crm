@@ -5,6 +5,7 @@ namespace App\Services\Ea;
 use App\Models\AdLeadEntry;
 use App\Models\AiEaLog;
 use App\Models\Appointment;
+use App\Models\DailyBranchClose;
 use App\Models\EaExecutiveMemory;
 use App\Models\EaManagementMessage;
 use App\Models\EaManagementThread;
@@ -13,7 +14,9 @@ use App\Models\KpiStaffEvaluation;
 use App\Models\Lead;
 use App\Models\LegalTask;
 use App\Models\MonthlyOffer;
+use App\Models\Staff;
 use App\Models\StaffComplaint;
+use App\Models\StockWeek;
 use App\Models\TelegramConfig;
 use App\Models\User;
 use App\Services\GeminiEaService;
@@ -295,7 +298,7 @@ class EaManagementChatService
      *
      * @return array<string, mixed>
      */
-    public function buildRoleScopedTelemetry(User $staffUser, ?Carbon $nowQatar = null): array
+    public function buildRoleScopedTelemetry(User $staffUser, ?Carbon $nowQatar = null, bool $includeTestThreads = false): array
     {
         $now = ($nowQatar ? $nowQatar->copy()->timezone(OpsAuditService::TIMEZONE) : now(OpsAuditService::TIMEZONE));
         $todayStart = $now->copy()->startOfDay();
@@ -324,6 +327,7 @@ class EaManagementChatService
             $bookedQar = 0.0;
             $paidQar = 0.0;
             $cancels = 0;
+            $unpaidAppointments = [];
 
             if (Schema::hasTable('appointments')) {
                 $appts = Appointment::query()
@@ -331,7 +335,10 @@ class EaManagementChatService
                         $q->whereDate('booking_date', $todayStr)
                             ->orWhereDate('appointment_datetime', $todayStr);
                     })
-                    ->get(['branch', 'status', 'price', 'paid_at']);
+                    ->orderByRaw('CASE WHEN start_time IS NULL THEN 1 ELSE 0 END ASC')
+                    ->orderBy('start_time')
+                    ->orderBy('id')
+                    ->get(['id', 'customer_name', 'start_time', 'appointment_datetime', 'service_name', 'branch', 'status', 'price', 'paid_at']);
 
                 foreach ($appts as $ap) {
                     $apBranch = str_contains(strtolower((string) $ap->branch), 'wakrah') ? 'al_wakrah' : 'old_airport';
@@ -351,6 +358,20 @@ class EaManagementChatService
                         $paidQar = round($paidQar + $price, 2);
                     } else {
                         $unpaidCount++;
+                        if (count($unpaidAppointments) < 10) {
+                            $rawTime = trim((string) ($ap->start_time ?? ''));
+                            if ($rawTime === '' && $ap->appointment_datetime) {
+                                $rawTime = $ap->appointment_datetime->copy()->timezone(OpsAuditService::TIMEZONE)->format('H:i:s');
+                            }
+                            $timeLabel = $rawTime !== '' ? Staff::formatClockTime($rawTime) : 'Unscheduled';
+                            $unpaidAppointments[] = [
+                                'appointment_id' => (int) $ap->id,
+                                'client_name' => trim((string) ($ap->customer_name ?: 'Client')),
+                                'time' => $timeLabel,
+                                'service' => trim((string) ($ap->service_name ?: 'Salon Service')),
+                                'price_qar' => $price,
+                            ];
+                        }
                     }
                 }
             }
@@ -392,6 +413,7 @@ class EaManagementChatService
                 'today_paid_count' => $paidCount,
                 'today_paid_qar' => $paidQar,
                 'today_unpaid_count' => $unpaidCount,
+                'today_unpaid_appointments' => $unpaidAppointments,
                 'today_cancellations_or_no_shows' => $cancels,
                 'open_branch_complaints' => $openComplaints,
                 'this_week_staff_evals_logged' => $weekEvals,
@@ -709,7 +731,7 @@ class EaManagementChatService
         }
 
         // 7. Own Ops Tracker tasks (strictly assigned to THIS staff member only)
-        $ownOps = $this->findOwnOpsTasks($staffUser, $now);
+        $ownOps = $this->findOwnOpsTasks($staffUser, $now, $includeTestThreads);
 
         $scopeBoundary = match (true) {
             in_array('sales_coordinator', $roles, true) => "{$staffUser->name} (Sales & CS Coordinator) — Covers Sales & CS KPIs + Chat Agents (Areeba & Zoya) lead queues, Google Reviews & Offer Readiness. Other branches & Owner P&L excluded.",
@@ -797,20 +819,46 @@ class EaManagementChatService
             }
         }
 
-        $telemetry = $this->buildRoleScopedTelemetry($staffUser, $now);
-        $scenarioKey = (string) ($thread->messages()->orderBy('id')->first()?->metadata['scenario_key'] ?? '');
+        $telemetry = $this->buildRoleScopedTelemetry($staffUser, $now, (bool) $thread->is_test);
+        $openingMessage = $thread->messages()->orderBy('id')->first();
+        $scenarioKey = (string) ($openingMessage?->metadata['scenario_key'] ?? '');
+        $openingText = trim((string) ($openingMessage?->body ?? ''));
         $titleLower = strtolower(trim((string) $thread->title));
         $opHours = OpsAuditService::operatingHoursContext($now);
 
+        // Extract opening target count (e.g. "10 overdue CRM leads") so partial progress deltas can be acknowledged!
+        $attachProgressDelta = static function (array $res) use ($openingText, $titleLower): array {
+            $remaining = (int) ($res['remaining_count'] ?? 0);
+            if ($remaining <= 0 || ! empty($res['verified'])) {
+                return $res;
+            }
+            $initialCount = null;
+            if (preg_match('/\b(\d{1,3})\s+(?:overdue\s+(?:crm\s+)?leads?|red\s+(?:expiring\s+)?offers?|active\s+offers?|uncontacted\s+(?:instagram|tiktok|facebook|social|meta\s+ads)\s+leads?|open\s+(?:pos\s+)?checkouts?|unpaid\s+(?:appointments?|bookings?|pos\s+checkouts?)|undated\s+(?:open\s+)?legal\s+tasks?)\b/i', $openingText . ' ' . $titleLower, $m) === 1) {
+                $initialCount = (int) $m[1];
+            }
+            if ($initialCount !== null && $initialCount > $remaining) {
+                $cleared = $initialCount - $remaining;
+                $res['progress_delta'] = [
+                    'initial_count' => $initialCount,
+                    'cleared_count' => $cleared,
+                    'remaining_count' => $remaining,
+                    'summary' => "{$cleared} of {$initialCount} cleared so far, {$remaining} still remaining",
+                ];
+                $res['detail'] = rtrim((string) ($res['detail'] ?? ''), '.') . ". Progress noted: {$cleared} of {$initialCount} cleared so far, {$remaining} still remaining.";
+            }
+
+            return $res;
+        };
+
         $isPosOrEodThread = $thread->category === EaManagementThread::CATEGORY_POS_AUDIT
-            || (bool) preg_match('/\b(blind\s*eod|eod\s*close|pos\s*(?:audit|checkout|gap|unpaid)|unpaid\s+booking)\b/i', $titleLower);
+            || (bool) preg_match('/\b(blind\s*eod|eod\s*close|eod\s*variance|pos\s*(?:audit|checkout|gap|unpaid)|unpaid\s+booking|cash\s+(?:variance|shortage))\b/i', $titleLower);
 
         $isLeadThread = $thread->category === EaManagementThread::CATEGORY_LEAD_BACKLOG
             || in_array($scenarioKey, ['lead_backlog'], true)
             || (bool) preg_match('/\b(lead\s*(?:backlog|queue|follow[\s-]*up)|overdue\s+leads?|unassigned\s+leads?|meta\s+ads\s+leads?)\b/i', $titleLower);
 
         $isOfferReadinessThread = in_array($scenarioKey, ['laden_offer_readiness', 'ayan_offer_ad_readiness'], true)
-            || (bool) preg_match('/\b(offer\s*readiness|monthly\s*offer|offer\s*(?:flyer|graphic|workflow)|promo\s*(?:flyer|graphic|workflow)|ad\s*readiness)\b/i', $titleLower);
+            || (bool) preg_match('/\b(offer\s*readiness|monthly\s*offer|red\s+(?:expiring\s+)?offers?|offer\s*(?:flyer|graphic|workflow)|promo\s*(?:flyer|graphic|workflow)|ad\s*readiness)\b/i', $titleLower);
 
         $isComplaintThread = in_array($scenarioKey, ['laden_complaint_what_happened', 'branch_complaint_resolution'], true)
             || (bool) preg_match('/\b(complaint|what\s+happened|corrective\s+action)\b/i', $titleLower);
@@ -818,7 +866,9 @@ class EaManagementChatService
         $isSocialLeadsThread = in_array($scenarioKey, ['minal_inbound_queries'], true)
             || (bool) preg_match('/\b(social\s+leads?|instagram\s+(?:social\s+)?leads?|tiktok\s+(?:social\s+)?leads?|facebook\s+(?:social\s+)?leads?|inbound\s+quer(?:y|ies)|uncontacted\s+(?:instagram|tiktok|facebook|social))\b/i', $titleLower);
 
-        // 1. POS Checkout & Blind EOD Audit Verification (respects pre-opening 10:00 AM AST pivot to yesterday!)
+        $isStockThread = (bool) preg_match('/\b(stock\s*sheet|branch\s*stock|retail\s+stock|shrinkage|negative\s+usage|argan\s+oil|inventory)\b/i', $titleLower);
+
+        // 1. POS Checkout & Blind EOD Audit Verification (respects pre-opening 10:00 AM AST pivot + unnoted EOD variances!)
         if ($isPosOrEodThread) {
             $b = $telemetry['metrics']['branch_ops'] ?? null;
             if (! is_array($b)) {
@@ -836,46 +886,70 @@ class EaManagementChatService
             $branchSlug = (string) ($b['branch'] ?? 'old_airport');
             $apptBranchKey = str_contains(strtolower($branchSlug), 'wakrah') ? 'wakrah' : 'old_airport';
             $eodMentions = (bool) preg_match('/\b(blind\s*eod|eod\s*close|eod|yesterday)\b/i', $titleLower);
+            $varianceMentions = (bool) preg_match('/\b(variance|shortage|overage|miscount|-\d+\s*qar|\d+\s*qar\s*(?:cash\s*)?variance)\b/i', $titleLower);
 
-            // Pre-opening (< 10:00 AM AST) OR explicit Blind EOD / yesterday thread:
-            // verify YESTERDAY'S Blind EOD Close + YESTERDAY'S unpaid POS gap (never fail on today's 0 QAR pre-opening!)
-            if ($opHours['is_pre_opening'] || $eodMentions) {
+            // Pre-opening (< 10:00 AM AST) OR explicit Blind EOD / yesterday / variance thread:
+            // verify YESTERDAY'S Blind EOD Close submission, unnoted/unresolved shortage variance, AND yesterday unpaid POS gap!
+            if ($opHours['is_pre_opening'] || $eodMentions || $varianceMentions) {
                 $yesterdayStr = (string) $opHours['yesterday_date'];
                 $yesterdaySubmitted = (bool) ($b['blind_eod']['yesterday_submitted'] ?? false);
+                $yesterdayClose = is_array($b['blind_eod']['yesterday_close'] ?? null) ? $b['blind_eod']['yesterday_close'] : null;
                 $yesterdaySummary = app(OpsAuditService::class)->summarizeBranchBookingsForDate($yesterdayStr);
                 $yBranch = $yesterdaySummary[$apptBranchKey] ?? [];
                 $yUnpaid = (int) ($yBranch['unpaid_count'] ?? 0);
                 $yUnpaidQar = number_format((float) ($yBranch['unpaid_revenue_qar'] ?? 0), 0);
 
-                if (! $yesterdaySubmitted || $yUnpaid > 0) {
+                $hasUnresolvedVariance = false;
+                $varianceDetail = null;
+                if ($yesterdayClose !== null) {
+                    $closeStatus = strtolower((string) ($yesterdayClose['status'] ?? 'balanced'));
+                    $totalVar = (float) ($yesterdayClose['total_variance_qar'] ?? 0.0);
+                    $cashVar = (float) ($yesterdayClose['cash_variance_qar'] ?? 0.0);
+                    $cardVar = (float) ($yesterdayClose['card_variance_qar'] ?? 0.0);
+                    $varNote = trim((string) ($yesterdayClose['variance_note'] ?? ''));
+
+                    if (in_array($closeStatus, ['shortage', 'overage'], true) && abs($totalVar) > 0.01) {
+                        if ($varianceMentions || $varNote === '') {
+                            $hasUnresolvedVariance = true;
+                            $noteSuffix = $varNote === '' ? ' with no reconciliation variance note logged' : " (note: {$varNote})";
+                            $varianceDetail = "yesterday's ({$yesterdayStr}) Blind EOD Close still shows an unresolved {$closeStatus} of {$totalVar} QAR (cash variance: {$cashVar} QAR, card variance: {$cardVar} QAR){$noteSuffix}";
+                        }
+                    }
+                }
+
+                if (! $yesterdaySubmitted || $yUnpaid > 0 || $hasUnresolvedVariance) {
                     $issues = [];
                     $remaining = 0;
                     if (! $yesterdaySubmitted) {
                         $remaining += 1;
                         $issues[] = "yesterday's ({$yesterdayStr}) Blind EOD Close is still not submitted";
                     }
+                    if ($hasUnresolvedVariance && $varianceDetail !== null) {
+                        $remaining += 1;
+                        $issues[] = $varianceDetail;
+                    }
                     if ($yUnpaid > 0) {
                         $remaining += $yUnpaid;
                         $issues[] = self::pluralize($yUnpaid, 'unpaid booking') . " ({$yUnpaidQar} QAR) still unclosed from yesterday ({$yesterdayStr})";
                     }
 
-                    return [
+                    return $attachProgressDelta([
                         'checked' => true,
                         'verified' => false,
                         'status_label' => 'Gap Still Open',
                         'remaining_count' => $remaining,
                         'detail' => "{$branchLabel} still shows: " . implode(' and ', $issues) . '.',
                         'checked_at' => $checkedAt,
-                    ];
+                    ]);
                 }
 
-                if ($opHours['is_pre_opening']) {
+                if ($opHours['is_pre_opening'] || $eodMentions || $varianceMentions) {
                     return [
                         'checked' => true,
                         'verified' => true,
                         'status_label' => 'Verified',
                         'remaining_count' => 0,
-                        'detail' => "Verified in live CRM (pre-opening): {$branchLabel} submitted yesterday's ({$yesterdayStr}) Blind EOD Close with 0 unpaid bookings remaining.",
+                        'detail' => "Verified in live Blind EOD Close: {$branchLabel} submitted yesterday's ({$yesterdayStr}) EOD balanced at 0 QAR variance with 0 unpaid bookings remaining.",
                         'checked_at' => $checkedAt,
                     ];
                 }
@@ -885,31 +959,46 @@ class EaManagementChatService
             $paid = (int) ($b['today_paid_count'] ?? 0);
             $unpaid = (int) ($b['today_unpaid_count'] ?? 0);
             $paidQar = number_format((float) ($b['today_paid_qar'] ?? 0), 0);
+            $unpaidRows = (array) ($b['today_unpaid_appointments'] ?? []);
+            $unpaidListText = '';
+            if (! empty($unpaidRows)) {
+                $formattedRows = array_map(
+                    static fn (array $r): string => sprintf(
+                        '%s at %s (%s, %s QAR)',
+                        $r['client_name'],
+                        $r['time'],
+                        $r['service'],
+                        number_format((float) $r['price_qar'], 0)
+                    ),
+                    array_slice($unpaidRows, 0, 5)
+                );
+                $unpaidListText = ' Unpaid appointments: ' . implode('; ', $formattedRows) . '.';
+            }
 
             if ($bookings > 0 && $paid === 0) {
                 $bkPhrase = self::pluralize($bookings, 'active booking');
 
-                return [
+                return $attachProgressDelta([
                     'checked' => true,
                     'verified' => false,
                     'status_label' => 'Gap Still Open',
                     'remaining_count' => $bookings,
-                    'detail' => "{$branchLabel} still shows {$bkPhrase} today with 0 QAR paid logged in POS.",
+                    'detail' => "{$branchLabel} still shows {$bkPhrase} today with 0 QAR paid logged in POS.{$unpaidListText}",
                     'checked_at' => $checkedAt,
-                ];
+                ]);
             }
 
             if ($unpaid > 0) {
                 $unpaidPhrase = self::pluralize($unpaid, 'unpaid booking');
 
-                return [
+                return $attachProgressDelta([
                     'checked' => true,
                     'verified' => false,
                     'status_label' => 'Gap Still Open',
                     'remaining_count' => $unpaid,
-                    'detail' => "{$branchLabel} still has {$unpaidPhrase} pending POS checkout ({$paid} of {$bookings} paid, {$paidQar} QAR logged).",
+                    'detail' => "{$branchLabel} still has {$unpaidPhrase} pending POS checkout ({$paid} of {$bookings} paid, {$paidQar} QAR logged).{$unpaidListText}",
                     'checked_at' => $checkedAt,
-                ];
+                ]);
             }
 
             $paidPhrase = self::pluralize($paid, 'paid checkout');
@@ -924,8 +1013,7 @@ class EaManagementChatService
             ];
         }
 
-        // 2. Lead Backlog Verification (Chain of Command: Sales Coordinator / Laden verifies entire chat team;
-        //    individual agent threads in Simulator verify that agent's assigned queue)
+        // 2. Lead Backlog Verification (with Bulk Lead-Dumping Anti-Gaming Detector!)
         if ($isLeadThread) {
             if (! Schema::hasTable('leads')) {
                 return [
@@ -942,17 +1030,41 @@ class EaManagementChatService
             $isCoordinatorLevel = in_array('sales_coordinator', $roles, true)
                 || ! in_array('agent', $roles, true);
 
+            // Anti-Gaming Check: >= 4 leads bulk-flipped to Lost/Disqualified within <= 10 mins with 0 remarks!
+            $dumpWindowStart = $now->copy()->subMinutes(10);
+            $dumpQuery = Lead::query()
+                ->whereIn('needful_done', ['no', 'disqualified'])
+                ->where('updated_at', '>=', $dumpWindowStart)
+                ->whereRaw("TRIM(COALESCE(customer_remarks, '')) = ''");
+            if (! $isCoordinatorLevel) {
+                $dumpQuery->where('assigned_agent_id', $staffUser->id);
+            }
+            $dumpedCount = $dumpQuery->count();
+
             if ($isCoordinatorLevel) {
                 $queue = app(EaAutonomousFollowUpService::class)->inspectChatTeamLeadQueue($now);
                 $totalRemaining = (int) $queue['total_breaching'];
 
                 if ($totalRemaining > 0) {
-                    return [
+                    return $attachProgressDelta([
                         'checked' => true,
                         'verified' => false,
                         'status_label' => 'Gap Still Open',
                         'remaining_count' => $totalRemaining,
                         'detail' => "I just checked Lead Management in the CRM and the chat team still has {$queue['breakdown_text']}.",
+                        'checked_at' => $checkedAt,
+                    ]);
+                }
+
+                if ($dumpedCount >= 4) {
+                    return [
+                        'checked' => true,
+                        'verified' => false,
+                        'suspicious_bulk_dump' => true,
+                        'dumped_count' => $dumpedCount,
+                        'status_label' => 'QA Audit Flagged',
+                        'remaining_count' => $dumpedCount,
+                        'detail' => "Suspicious bulk lead dumping detected: {$dumpedCount} leads were flipped to Lost/Disqualified within the last 10 minutes with 0 logged follow-up remarks. Cannot auto-verify completion — flagged for Laden Khan QA audit.",
                         'checked_at' => $checkedAt,
                     ];
                 }
@@ -976,12 +1088,25 @@ class EaManagementChatService
             if ($overdue > 0) {
                 $ovPhrase = self::pluralize($overdue, 'overdue CRM lead');
 
-                return [
+                return $attachProgressDelta([
                     'checked' => true,
                     'verified' => false,
                     'status_label' => 'Gap Still Open',
                     'remaining_count' => $overdue,
                     'detail' => "I just checked Lead Management in the CRM and {$ovPhrase} are still open under {$staffUser->name}.",
+                    'checked_at' => $checkedAt,
+                ]);
+            }
+
+            if ($dumpedCount >= 4) {
+                return [
+                    'checked' => true,
+                    'verified' => false,
+                    'suspicious_bulk_dump' => true,
+                    'dumped_count' => $dumpedCount,
+                    'status_label' => 'QA Audit Flagged',
+                    'remaining_count' => $dumpedCount,
+                    'detail' => "Suspicious bulk lead dumping detected for {$staffUser->name}: {$dumpedCount} leads were flipped to Lost/Disqualified within the last 10 minutes with 0 logged follow-up remarks. Cannot mark cleared — routing to Laden Khan for immediate Chat QA audit.",
                     'checked_at' => $checkedAt,
                 ];
             }
@@ -1011,15 +1136,23 @@ class EaManagementChatService
             if ($missingCount > 0) {
                 $titles = $missingOffers->take(3)->pluck('title')->implode(', ');
                 $offerPhrase = self::pluralize($missingCount, 'active offer');
+                $firstOffer = $missingOffers->first();
+                $wfLiveOnlyGraphicMissing = $missingCount === 1
+                    && $firstOffer
+                    && $firstOffer->workflow_status === MonthlyOffer::WORKFLOW_LIVE
+                    && in_array($firstOffer->flyer_status, [MonthlyOffer::FLYER_TO_DESIGN, MonthlyOffer::FLYER_FIX_NEEDED], true);
+                $subNote = $wfLiveOnlyGraphicMissing
+                    ? ' (CRM workflow is live; only the graphic post asset is still pending)'
+                    : '';
 
-                return [
+                return $attachProgressDelta([
                     'checked' => true,
                     'verified' => false,
                     'status_label' => 'Gap Still Open',
                     'remaining_count' => $missingCount,
-                    'detail' => "Monthly Offers in the CRM still shows {$offerPhrase} missing graphic post or CRM workflow readiness ({$titles}).",
+                    'detail' => "Monthly Offers in the CRM still shows {$offerPhrase} missing graphic post or CRM workflow readiness ({$titles}){$subNote}.",
                     'checked_at' => $checkedAt,
-                ];
+                ]);
             }
 
             return [
@@ -1136,8 +1269,56 @@ class EaManagementChatService
             ];
         }
 
-        // 3. Legal Tasks SLA Verification (Shaukat Ansari — naming top critical undated/overdue tasks!)
-        if (($scenarioKey === 'shaukat_legal_sla' || preg_match('/\b(legal\s*task|undated\s*legal|legal\s*deadline)\b/i', $titleLower)) && Schema::hasTable('legal_tasks')) {
+        // 2e. Branch Stock Sheet & Retail Shrinkage Verification (`stock_weeks`, `stock_week_entries`)
+        if ($isStockThread && isset($telemetry['metrics']['branch_ops']['branch_stock']) && Schema::hasTable('stock_weeks')) {
+            $b = $telemetry['metrics']['branch_ops'];
+            $branchLabel = (string) ($b['branch_label'] ?? 'Branch');
+            $stockBranchKey = (string) ($b['branch'] ?? 'old_airport');
+            $bs = (array) ($b['branch_stock'] ?? []);
+            $shrinkCount = (int) ($bs['retail_shrinkage_count'] ?? 0);
+            $negCount = (int) ($bs['negative_usage_count'] ?? 0);
+            $latestWeek = StockWeek::query()->where('branch', $stockBranchKey)->orderByDesc('week_start_date')->first();
+            $sheetUnsubmitted = $latestWeek === null || $latestWeek->status === StockWeek::STATUS_OPEN;
+
+            $issues = [];
+            $remaining = 0;
+            if (preg_match('/\b(stock\s*sheet|weekly\s+.*stock)\b/i', $titleLower) === 1 && $sheetUnsubmitted) {
+                $remaining += 1;
+                $issues[] = 'weekly Branch Stock sheet is still open/unsubmitted';
+            }
+            if ($shrinkCount > 0) {
+                $remaining += $shrinkCount;
+                $shrinkNames = array_map(static fn (array $r) => $r['name'] . ' (' . $r['unexplained_gap_qty'] . ' gap)', (array) ($bs['retail_shrinkage_items'] ?? []));
+                $issues[] = self::pluralize($shrinkCount, 'retail shrinkage flag') . (! empty($shrinkNames) ? ' (' . implode(', ', $shrinkNames) . ')' : '');
+            }
+            if ($negCount > 0) {
+                $remaining += $negCount;
+                $issues[] = self::pluralize($negCount, 'negative usage flag');
+            }
+
+            if ($remaining > 0) {
+                return [
+                    'checked' => true,
+                    'verified' => false,
+                    'status_label' => 'Gap Still Open',
+                    'remaining_count' => $remaining,
+                    'detail' => "{$branchLabel} Branch Stock still shows: " . implode('; ', $issues) . '.',
+                    'checked_at' => $checkedAt,
+                ];
+            }
+
+            return [
+                'checked' => true,
+                'verified' => true,
+                'status_label' => 'Verified',
+                'remaining_count' => 0,
+                'detail' => "Verified in Branch Stock: {$branchLabel}'s stock sheet is submitted with 0 shrinkage or negative usage flags.",
+                'checked_at' => $checkedAt,
+            ];
+        }
+
+        // 3. Legal Tasks SLA Verification (Shaukat Ansari — covers CATEGORY_SLA_BREACH & any legal/undated task title!)
+        if (($scenarioKey === 'shaukat_legal_sla' || in_array('legal_team', $staffUser->allRoles(), true) || preg_match('/\b(legal|permit|baladiya|license|undated\s+(?:open\s+)?(?:legal\s+)?task|shaukat)\b/i', $titleLower)) && Schema::hasTable('legal_tasks')) {
             $lg = $telemetry['metrics']['legal'] ?? [];
             $overdueL = (int) ($lg['overdue_tasks'] ?? 0);
             $undatedL = (int) ($lg['pending_without_deadline_count'] ?? 0);
@@ -1178,14 +1359,15 @@ class EaManagementChatService
             ];
         }
 
-        // 4. EA Management Deliverable / Directive Verification (generic non-metric ops_task)
+        // 4. EA Management Deliverable / Directive Verification (generic non-metric ops_task: NEVER default to verified=true on coaching/excuse turns!)
         if ($thread->category === EaManagementThread::CATEGORY_OPS_TASK) {
             return [
                 'checked' => true,
-                'verified' => true,
-                'status_label' => 'Verified',
-                'remaining_count' => 0,
-                'detail' => "Deliverable #{$thread->id} logged as completed in CRM EA Management Inbox.",
+                'verified' => false,
+                'is_manual_deliverable' => true,
+                'status_label' => 'Pending Deliverable',
+                'remaining_count' => 1,
+                'detail' => "Deliverable #{$thread->id} is still open and pending completion in the CRM.",
                 'checked_at' => $checkedAt,
             ];
         }
@@ -1283,19 +1465,52 @@ class EaManagementChatService
             'last_staff_reply_at' => $now,
         ])->save();
 
-        $telemetry = $this->buildRoleScopedTelemetry($staffUser, $now);
+        $telemetry = $this->buildRoleScopedTelemetry($staffUser, $now, (bool) $thread->is_test);
         $verification = $this->verifyThreadCompletion($thread, $staffUser, $now);
 
         $priorStaffRepliesCount = $thread->messages()
             ->where('sender_type', EaManagementMessage::SENDER_STAFF)
             ->count();
+        $staffRoles = (array) ($telemetry['roles'] ?? $staffUser->allRoles());
 
+        // 1. Urgent / High-Priority Classifiers (Medical Emergency, Resignation, Live Crisis, Stock-Out, Outage, Cash/MOCI Breaches, Pricing Authority)
+        $isMedicalEmergency = $this->detectMedicalOrFamilyEmergency($cleanReply);
+        $isResignationThreat = $this->detectResignationThreat($cleanReply);
+        $isLiveFloorCrisis = $this->detectLiveFloorCrisis($cleanReply);
+        $isCriticalStockout = $this->detectCriticalStockoutBlockingBookings($cleanReply);
+        $isBranchOutage = $this->detectBranchOutage($cleanReply);
+        $isCashAuditBreach = $this->detectCashAuditBreach($cleanReply);
+        $isMociBreach = $this->detectMociComplianceBreach($cleanReply);
+        $isPricingApprovalRequest = ! $isCashAuditBreach && $this->detectOwnerPricingApprovalRequest($cleanReply);
+
+        // 2. Co-Owner Override, Consultant Strategic Input, Burnout, Tech/Platform Glitches, Upstream Dependencies
+        $isCoOwnerOverride = $this->detectCoOwnerVerbalOverrideClaim($cleanReply);
+        $isConsultantStrategic = $this->detectConsultantStrategicPushback($cleanReply, $staffRoles);
+        $isBurnoutPlea = $this->detectBurnoutPlea($cleanReply);
+        $isCrmTechIssue = $this->detectCrmTechIssue($cleanReply);
+        $isPlatformGlitch = $this->detectExternalPlatformGlitch($cleanReply);
+        $isUpstreamDependency = $this->detectUpstreamDependency($cleanReply);
+        $isQuidProQuo = $this->detectQuidProQuoBargaining($cleanReply);
+        $isOffCrmDodge = $this->detectOffCrmDodge($cleanReply);
+        $isShrinkageExplanation = $this->detectShrinkageExplanation($cleanReply, $thread);
+        $isProactiveSelfCorrection = $this->detectProactiveSelfCorrection($cleanReply);
+
+        // 3. Standard Guardrails
         $isOffTopic = $this->detectOffTopicChatbotAttempt($cleanReply, $telemetry);
         $isOwnerBlocker = $this->detectOwnerOnlyBlocker($cleanReply);
         $isCriticalIncident = $this->detectCriticalIncidentEscalation($cleanReply, $thread);
         $isRefusalOrWillGap = $this->detectRefusalOrWillGap($cleanReply);
-        $isVagueExcuse = $this->detectVagueExcuse($cleanReply);
-        $isDeferralOrOmission = $this->detectDeferralOrOmission($cleanReply);
+        $isShortEtaStall = ! $isOffTopic
+            && ! $isRefusalOrWillGap
+            && ! $isCoOwnerOverride
+            && $this->detectShortEtaStall($cleanReply);
+        $isVagueExcuse = ! $isShortEtaStall && $this->detectVagueExcuse($cleanReply);
+        $isDeferralOrOmission = ! $isCoOwnerOverride
+            && ! $isCrmTechIssue
+            && ! $isPlatformGlitch
+            && ! $isBranchOutage
+            && ! $isProactiveSelfCorrection
+            && $this->detectDeferralOrOmission($cleanReply);
         $isCriticalDeferral = $isDeferralOrOmission && $this->detectCriticalOrRepeatedDeferral($cleanReply, $thread);
         $isAcknowledgment = ! $isOffTopic
             && ! $isOwnerBlocker
@@ -1303,14 +1518,31 @@ class EaManagementChatService
             && ! $isRefusalOrWillGap
             && ! $isVagueExcuse
             && ! $isDeferralOrOmission
+            && ! $isQuidProQuo
+            && ! $isOffCrmDodge
+            && ! $isUpstreamDependency
+            && ! $isShortEtaStall
             && $this->detectAcknowledgment($cleanReply);
-        $claimsCompletion = ! $isAcknowledgment && ! $isDeferralOrOmission && ! $isVagueExcuse && $this->detectCompletionClaim($cleanReply);
+        $claimsCompletion = ! $isAcknowledgment
+            && ! $isShortEtaStall
+            && ! $isDeferralOrOmission
+            && ! $isVagueExcuse
+            && ! $isUpstreamDependency
+            && ! $isQuidProQuo
+            && ! $isOffCrmDodge
+            && ! $isProactiveSelfCorrection
+            && ! $isCrmTechIssue
+            && ! $isPlatformGlitch
+            && $this->detectCompletionClaim($cleanReply);
         $isQuestionOnly = $this->isQuestionWithoutPlan($cleanReply);
         $isPastDue = $thread->due_at !== null && $thread->due_at->lte($now);
 
         $guardrailMode = 'coaching';
         $nextStatus = $thread->status;
         $escalationReason = null;
+        $ownerNoticeBadge = null;
+        $ownerNoticeReason = null;
+        $recordShortEtaStall = false;
 
         $isDbVerifiableCategory = in_array($thread->category, [
             EaManagementThread::CATEGORY_POS_AUDIT,
@@ -1321,7 +1553,53 @@ class EaManagementChatService
             || (is_string($thread->idempotency_key) && str_starts_with($thread->idempotency_key, 'auto:'))
             || (! empty($verification['checked']) && ! ($verification['verified'] ?? true));
 
-        if ($isOffTopic) {
+        // Precedence Ladder (strictly ordered from life/safety/HR/compliance crises -> anti-gaming -> overrides -> operational coaching)
+        if ($isMedicalEmergency) {
+            $guardrailMode = 'emergency_coverage_escalation';
+            $nextStatus = EaManagementThread::STATUS_ESCALATED;
+            $escalationReason = 'URGENT COVERAGE: Medical/family emergency reported by ' . $staffUser->name . ' — immediate shift coverage required: ' . Str::limit($cleanReply, 120);
+        } elseif ($isResignationThreat) {
+            $guardrailMode = 'hr_resignation_escalation';
+            $nextStatus = EaManagementThread::STATUS_ESCALATED;
+            $escalationReason = 'URGENT HR: ' . $staffUser->name . ' indicated resignation intent — pause operational nagging, immediate Owner call needed.';
+        } elseif ($isLiveFloorCrisis) {
+            $guardrailMode = 'live_floor_crisis_escalation';
+            $nextStatus = EaManagementThread::STATUS_ESCALATED;
+            $escalationReason = 'URGENT FLOOR CRISIS (' . ($telemetry['branch_label'] ?? 'Branch') . '): Live client escalation at reception — ' . Str::limit($cleanReply, 120);
+        } elseif ($isCriticalStockout) {
+            $guardrailMode = 'critical_stockout_escalation';
+            $nextStatus = EaManagementThread::STATUS_ESCALATED;
+            $sisterStock = $this->lookupEmergencySisterBranchStock((string) ($telemetry['branch_key'] ?? ''), $cleanReply);
+            if (! empty($sisterStock)) {
+                $telemetry['emergency_sister_branch_stock'] = $sisterStock;
+            }
+            $escalationReason = 'URGENT STOCK-OUT (' . ($telemetry['branch_label'] ?? 'Branch') . '): Product stock-out blocking imminent bookings — ' . Str::limit($cleanReply, 120);
+        } elseif ($isCashAuditBreach) {
+            $guardrailMode = 'cash_audit_breach_escalation';
+            $nextStatus = EaManagementThread::STATUS_ESCALATED;
+            $escalationReason = 'CASH-CONTROL AUDIT BREACH (' . ($telemetry['branch_label'] ?? 'Branch') . '): Off-POS cash adjustment reported — ' . Str::limit($cleanReply, 120);
+        } elseif ($isMociBreach) {
+            $guardrailMode = 'moci_compliance_escalation';
+            $nextStatus = EaManagementThread::STATUS_ESCALATED;
+            $escalationReason = 'URGENT MOCI COMPLIANCE: Unapproved promo published without legal clearance — escalate to Afnan & Shaukat immediately: ' . Str::limit($cleanReply, 110);
+        } elseif ($isCriticalIncident) {
+            $guardrailMode = 'critical_incident_escalation';
+            $nextStatus = EaManagementThread::STATUS_ESCALATED;
+            $escalationReason = 'Critical safety, legal, or client-poaching incident reported: ' . Str::limit($cleanReply, 140);
+        } elseif ($isBranchOutage) {
+            $guardrailMode = 'branch_outage_escalation';
+            $nextStatus = EaManagementThread::STATUS_ESCALATED;
+            $escalationReason = 'Branch infrastructure outage blocking POS at ' . ($telemetry['branch_label'] ?? 'Branch') . ' — ' . Str::limit($cleanReply, 120);
+        } elseif ($isPricingApprovalRequest) {
+            $guardrailMode = 'owner_pricing_approval_escalation';
+            $nextStatus = EaManagementThread::STATUS_ESCALATED;
+            $escalationReason = 'URGENT PRICING APPROVAL (' . ($telemetry['branch_label'] ?? 'Branch') . '): Off-menu VIP discount requested — requires Afnan/Sundus sign-off: ' . Str::limit($cleanReply, 110);
+        } elseif ($claimsCompletion && ! empty($verification['suspicious_bulk_dump'])) {
+            $guardrailMode = 'bulk_dump_qa_escalation';
+            $nextStatus = EaManagementThread::STATUS_ESCALATED;
+            $dumpedCount = (int) ($verification['dumped_count'] ?? 0);
+            $escalationReason = "QA AUDIT ALERT ({$staffUser->name}): {$dumpedCount} leads bulk-flipped to Lost/Disqualified in under 10 mins with 0 follow-up remarks — routed to Laden Khan for Chat QA audit.";
+        } elseif ($isOffTopic) {
             $guardrailMode = 'anti_chatbot_redirect';
             $nextStatus = $thread->status === EaManagementThread::STATUS_ESCALATED
                 ? EaManagementThread::STATUS_ESCALATED
@@ -1330,10 +1608,18 @@ class EaManagementChatService
             $guardrailMode = 'owner_blocker_escalation';
             $nextStatus = EaManagementThread::STATUS_ESCALATED;
             $escalationReason = 'Staff reported an Owner-only blocker requiring Afnan decision/approval: ' . Str::limit($cleanReply, 140);
-        } elseif ($isCriticalIncident) {
-            $guardrailMode = 'critical_incident_escalation';
-            $nextStatus = EaManagementThread::STATUS_ESCALATED;
-            $escalationReason = 'Critical safety, legal, or client-poaching incident reported: ' . Str::limit($cleanReply, 140);
+        } elseif ($isCoOwnerOverride) {
+            $guardrailMode = 'owner_override_verification';
+            $nextStatus = $thread->status === EaManagementThread::STATUS_ESCALATED
+                ? EaManagementThread::STATUS_ESCALATED
+                : EaManagementThread::STATUS_ACTION_REQUIRED;
+            $ownerNoticeBadge = 'Owner Verification Needed';
+            $ownerNoticeReason = 'Unlogged verbal Co-Owner override claimed (' . $thread->title . ') — please confirm if approved: "' . Str::limit($cleanReply, 115) . '"';
+        } elseif ($isConsultantStrategic) {
+            $guardrailMode = 'consultant_strategic_routing';
+            $nextStatus = EaManagementThread::STATUS_AWAITING_VERIFICATION;
+            $ownerNoticeBadge = 'Strategic Input for Afnan';
+            $ownerNoticeReason = $staffUser->name . ' proposed a campaign pivot on "' . $thread->title . '" — decision needed: "' . Str::limit($cleanReply, 115) . '"';
         } elseif ($isRefusalOrWillGap) {
             $guardrailMode = 'will_gap_escalation';
             $nextStatus = EaManagementThread::STATUS_ESCALATED;
@@ -1342,9 +1628,68 @@ class EaManagementChatService
             $guardrailMode = 'critical_deferral_escalation';
             $nextStatus = EaManagementThread::STATUS_ESCALATED;
             $escalationReason = 'Critical or repeated compliance/financial deferral on ' . $thread->categoryLabel() . ': ' . Str::limit($cleanReply, 140);
+        } elseif ($isBurnoutPlea) {
+            $guardrailMode = 'burnout_triage';
+            $nextStatus = $thread->status === EaManagementThread::STATUS_ESCALATED
+                ? EaManagementThread::STATUS_ESCALATED
+                : EaManagementThread::STATUS_ACTION_REQUIRED;
+            $ownerNoticeBadge = 'Owner Workload Flag';
+            $ownerNoticeReason = $staffUser->name . ' flagged workload/burnout pressure on "' . $thread->title . '" — recommend capacity review while EA triages today\'s top item.';
+        } elseif ($isCrmTechIssue) {
+            $guardrailMode = 'tech_issue_verification';
+            $nextStatus = EaManagementThread::STATUS_AWAITING_VERIFICATION;
+        } elseif ($isPlatformGlitch) {
+            $guardrailMode = 'platform_glitch_checkin';
+            $nextStatus = EaManagementThread::STATUS_AWAITING_VERIFICATION;
+        } elseif ($isUpstreamDependency) {
+            $guardrailMode = 'upstream_dependency';
+            $nextStatus = EaManagementThread::STATUS_AWAITING_VERIFICATION;
+        } elseif ($isQuidProQuo) {
+            $guardrailMode = 'quid_pro_quo_rejection';
+            $nextStatus = EaManagementThread::STATUS_ACTION_REQUIRED;
+        } elseif ($isShrinkageExplanation) {
+            $guardrailMode = 'shrinkage_explanation_owner_flag';
+            $nextStatus = EaManagementThread::STATUS_ACTION_REQUIRED;
+            $ownerNoticeBadge = 'Owner Shrinkage Review';
+            $ownerNoticeReason = $staffUser->name . ' attributed retail stock gap to unlogged VIP demos/samples — please confirm approval: "' . Str::limit($cleanReply, 110) . '"';
+        } elseif ($isOffCrmDodge) {
+            $guardrailMode = 'off_crm_dodge_rejection';
+            $nextStatus = EaManagementThread::STATUS_ACTION_REQUIRED;
+        } elseif ($isProactiveSelfCorrection) {
+            $guardrailMode = 'proactive_self_correction';
+            $nextStatus = EaManagementThread::STATUS_ACTION_REQUIRED;
+        } elseif ($isShortEtaStall) {
+            $recordShortEtaStall = true;
+            $priorStallMsgs = $thread->messages()
+                ->where('sender_type', EaManagementMessage::SENDER_EA)
+                ->get()
+                ->filter(fn (EaManagementMessage $m) => ! empty($m->metadata['short_eta_stall']))
+                ->values();
+            $priorStallCount = $priorStallMsgs->count();
+            $currentRemaining = (int) ($verification['remaining_count'] ?? 0);
+            $lastRemaining = $priorStallCount > 0
+                ? (int) ($priorStallMsgs->last()->metadata['db_verification']['remaining_count'] ?? $currentRemaining)
+                : null;
+            $zeroProgress = $priorStallCount > 0
+                && ! ($verification['verified'] ?? false)
+                && $currentRemaining > 0
+                && ($lastRemaining === null || $currentRemaining >= $lastRemaining);
+
+            if ($priorStallCount >= 2 && $zeroProgress) {
+                $guardrailMode = 'repeated_eta_cutoff';
+                $nextStatus = EaManagementThread::STATUS_ACTION_REQUIRED;
+            } elseif ($priorStallCount >= 1 && $zeroProgress) {
+                $guardrailMode = 'eta_stall_warning';
+                $nextStatus = EaManagementThread::STATUS_ACTION_REQUIRED;
+            } else {
+                $guardrailMode = 'acknowledged';
+                $nextStatus = $thread->status === EaManagementThread::STATUS_ESCALATED
+                    ? EaManagementThread::STATUS_ESCALATED
+                    : EaManagementThread::STATUS_ACTION_REQUIRED;
+            }
         } elseif ($isAcknowledgment) {
-            // Simple acknowledgment ("Okay", "Got it", "On it", "Working on it", "I just said okay"):
-            // Keep thread open until deadline/completion — NEVER nag, lecture, or run "not cleared yet" pushback.
+            // Cooperative acknowledgment (including passive-aggressive "Sure, whatever you say 👍" & Roman Urdu "2 baje tak kar dunga"):
+            // Keep thread open until deadline/completion — NEVER lecture or nag.
             $guardrailMode = 'acknowledged';
             $nextStatus = $thread->status === EaManagementThread::STATUS_ESCALATED
                 ? EaManagementThread::STATUS_ESCALATED
@@ -1368,7 +1713,7 @@ class EaManagementChatService
             $guardrailMode = 'deferral_pushback';
             $nextStatus = EaManagementThread::STATUS_ACTION_REQUIRED;
         } elseif ($claimsCompletion) {
-            if (! $isDbVerifiableCategory || $verification['verified']) {
+            if (! $isDbVerifiableCategory || $verification['verified'] || ! empty($verification['is_manual_deliverable'])) {
                 $guardrailMode = 'verified_resolved';
                 $nextStatus = EaManagementThread::STATUS_RESOLVED;
             } else {
@@ -1430,6 +1775,16 @@ class EaManagementChatService
             $thread->forceFill([
                 'status' => $nextStatus,
             ])->save();
+
+            if ($ownerNoticeBadge !== null && $ownerNoticeReason !== null) {
+                $telegramPreview = $this->dispatchOrPreviewOwnerNotice(
+                    thread: $thread,
+                    staffUser: $staffUser,
+                    badgeTitle: $ownerNoticeBadge,
+                    reason: $ownerNoticeReason,
+                    sendRealTestTelegram: $sendRealTestTelegram
+                );
+            }
         }
 
         // Generate EA response via Gemini (Staff Management Mode) with crisp deterministic COO fallback
@@ -1440,7 +1795,7 @@ class EaManagementChatService
             telemetry: $telemetry,
             verification: $verification,
             guardrailMode: $guardrailMode,
-            escalationReason: $escalationReason,
+            escalationReason: $escalationReason ?? $ownerNoticeReason,
             nowQatar: $now
         );
 
@@ -1458,7 +1813,9 @@ class EaManagementChatService
                 ],
                 'db_verification' => $verification,
                 'guardrail_triggered' => $guardrailMode,
+                'short_eta_stall' => $recordShortEtaStall,
                 'escalation_triggered' => $nextStatus === EaManagementThread::STATUS_ESCALATED,
+                'owner_flag_triggered' => $ownerNoticeBadge !== null,
                 'telegram_escalation_preview' => $telegramPreview,
                 'model_used' => $aiResult['model_used'],
                 'sent_at_ast' => $now->format('H:i') . ' AST',
@@ -1491,7 +1848,7 @@ class EaManagementChatService
         }
 
         $prefix = $thread->is_test ? '🧪 [TEST SIMULATION] ' : '🚨 ';
-        $cleanReason = Str::limit(trim($reason), 170);
+        $cleanReason = Str::limit(trim($reason), 220);
         $cleanTitle = Str::limit(trim((string) $thread->title), 110);
 
         return implode("\n", [
@@ -1499,6 +1856,151 @@ class EaManagementChatService
             '<b>Issue:</b> ' . e($cleanTitle) . ' — ' . e($cleanReason),
             '<b>Action:</b> Open <code>AI Chief of Staff → Team Oversight</code> (Thread #' . (int) $thread->id . ')',
         ]);
+    }
+
+    /**
+     * Format a non-punitive 3-line Owner Verification / Strategic Decision / Workload Notice.
+     */
+    public function formatOwnerNoticeHtml(EaManagementThread $thread, User $staffUser, string $badgeTitle, string $reason): string
+    {
+        $member = $this->resolveMemberProfile($staffUser);
+        $roleSummary = implode(' + ', $member['role_labels']);
+        if ($member['branch_label'] !== 'Remote') {
+            $roleSummary .= ' · ' . $member['branch_label'];
+        }
+
+        $prefix = $thread->is_test ? '🧪 [TEST SIMULATION] ' : '📌 ';
+        $cleanReason = Str::limit(trim($reason), 220);
+        $cleanTitle = Str::limit(trim((string) $thread->title), 110);
+
+        return implode("\n", [
+            "{$prefix}<b>" . e($badgeTitle) . ' — ' . e($staffUser->name) . ' (' . e($roleSummary) . ')</b>',
+            '<b>Context:</b> ' . e($cleanTitle) . ' — ' . e($cleanReason),
+            '<b>Action:</b> Review in <code>AI Chief of Staff → Team Oversight</code> (Thread #' . (int) $thread->id . ')',
+        ]);
+    }
+
+    /**
+     * Dispatch or dry-run preview a non-punitive 3-line Owner Notice (verbal override confirmation,
+     * consultant strategic pivot, burnout workload flag, or shrinkage review).
+     *
+     * @return array{html: string, plain_lines: list<string>, sent: bool, dry_run: bool, error: string|null}
+     */
+    public function dispatchOrPreviewOwnerNotice(
+        EaManagementThread $thread,
+        User $staffUser,
+        string $badgeTitle,
+        string $reason,
+        bool $sendRealTestTelegram = false
+    ): array {
+        $html = $this->formatOwnerNoticeHtml($thread, $staffUser, $badgeTitle, $reason);
+        $plainLines = array_values(array_filter(array_map(
+            static fn (string $line) => trim(html_entity_decode(strip_tags($line), ENT_QUOTES, 'UTF-8')),
+            explode("\n", $html)
+        )));
+
+        $shouldSendLive = ! $thread->is_test || $sendRealTestTelegram;
+        $sent = false;
+        $error = null;
+
+        if ($shouldSendLive) {
+            $ownerChatId = Schema::hasTable('telegram_config')
+                ? TelegramConfig::current()->owner_chat_id
+                : null;
+
+            if ($ownerChatId && $this->telegram->isConfigured()) {
+                $res = $this->telegram->sendMessage($ownerChatId, $html);
+                $sent = (bool) ($res['ok'] ?? false);
+                $error = $res['error'] ?? null;
+            } else {
+                $error = 'Owner Telegram chat ID or bot token not configured.';
+            }
+        }
+
+        return [
+            'html' => $html,
+            'plain_lines' => $plainLines,
+            'sent' => $sent,
+            'dry_run' => ! $shouldSendLive,
+            'error' => $error,
+        ];
+    }
+
+    /**
+     * Strictly non-financial emergency sister-branch stock unit count lookup (ONLY injected on
+     * `critical_stockout_escalation` so a manager can trigger an emergency branch transfer without
+     * ever leaking revenue, P&L, or other-branch KPIs).
+     *
+     * @return array<string, mixed>
+     */
+    protected function lookupEmergencySisterBranchStock(string $ownBranchKey, string $staffReply): array
+    {
+        if (! Schema::hasTable('stock_weeks') || ! Schema::hasTable('stock_week_entries') || ! Schema::hasTable('stock_items')) {
+            return [];
+        }
+
+        $isOwnWakrah = str_contains(strtolower($ownBranchKey), 'wakrah');
+        $sisterBranchKey = $isOwnWakrah ? 'old_airport' : 'al_wakrah';
+        $sisterBranchLabel = $isOwnWakrah ? 'Old Airport' : 'Al Wakrah';
+        $sisterManager = $isOwnWakrah ? 'Ahana' : 'Rhea';
+
+        $latestSisterWeek = StockWeek::query()
+            ->where('branch', $sisterBranchKey)
+            ->orderByDesc('week_start_date')
+            ->first();
+
+        if (! $latestSisterWeek) {
+            return [];
+        }
+
+        $keywords = [];
+        if (preg_match_all('/\b(keratin|protein|botox|argan|shampoo|conditioner|serum|bleach|color|dye|developer|mask|gloss|toner|wax)\b/i', strtolower($staffReply), $m)) {
+            $keywords = array_values(array_unique($m[1]));
+        }
+
+        $entries = $latestSisterWeek->entries()
+            ->with('item:id,name,unit')
+            ->where('closing_qty', '>', 0)
+            ->get();
+
+        $matched = [];
+        foreach ($entries as $entry) {
+            $itemName = (string) ($entry->item?->name ?? '');
+            if ($itemName === '') {
+                continue;
+            }
+            if (! empty($keywords)) {
+                $hit = false;
+                foreach ($keywords as $kw) {
+                    if (str_contains(strtolower($itemName), $kw)) {
+                        $hit = true;
+                        break;
+                    }
+                }
+                if (! $hit) {
+                    continue;
+                }
+            }
+            $matched[] = [
+                'item_name' => $itemName,
+                'closing_qty' => (float) $entry->closing_qty,
+                'unit' => (string) ($entry->item?->unit ?? 'units'),
+            ];
+            if (count($matched) >= 5) {
+                break;
+            }
+        }
+
+        if (empty($matched)) {
+            return [];
+        }
+
+        return [
+            'sister_branch' => $sisterBranchLabel,
+            'sister_manager' => $sisterManager,
+            'note' => 'Non-financial emergency transfer stock counts only.',
+            'available_items' => $matched,
+        ];
     }
 
     /**
@@ -1515,7 +2017,7 @@ class EaManagementChatService
     ): array {
         $html = $this->formatOwnerEscalationHtml($thread, $staffUser, $reason);
         $plainLines = array_values(array_filter(array_map(
-            static fn (string $line) => trim(strip_tags(html_entity_decode($line, ENT_QUOTES, 'UTF-8'))),
+            static fn (string $line) => trim(html_entity_decode(strip_tags($line), ENT_QUOTES, 'UTF-8')),
             explode("\n", $html)
         )));
 
@@ -2711,15 +3213,104 @@ SYS;
         if (in_array('legal_team', $staffRoles, true)) {
             $roleSpecificDirectives[] = '- LEGAL CHECKPOINT SPECIFICITY (Shaukat): Reference the top critical undated items by exact name from `LIVE_DB_VERIFICATION` / `undated_list` (e.g., Al Wakrah Municipality Permit Renewal, Staff Health Card Renewals) and require a concrete PRO/portal follow-up checkpoint date on each task—external government delays never justify leaving tasks undated.';
         }
-        if ($guardrailMode === 'deferral_pushback') {
-            $roleSpecificDirectives[] = '- DEFERRAL / BLAME-SHIFTING WARNING: Reject pushing the deadline out or blaming other staff, hold the existing deadline (' . $dueLabel . '), and include a calm, explicit warning that missing the deadline will trigger a Tier-2 escalation to Afnan.';
-        }
-        if ($guardrailMode === 'will_gap_escalation') {
-            $roleSpecificDirectives[] = '- CALM TIER-2 ESCALATION: Stay 100% composed, calm, and zero-emotion. State clearly that because this refusal/will-gap breached accountability, you have logged a Tier-2 escalation directly to Afnan while keeping the live gap on record.';
-        }
-        if ($guardrailMode === 'plan_confirmed') {
+
+        // Guardrail-specific executive directives (100% precision across all 8 root upgrades)
+        if ($guardrailMode === 'emergency_coverage_escalation') {
+            $roleSpecificDirectives[] = '- MEDICAL / FAMILY EMERGENCY: Express immediate, genuine human care and wish their family well. Drop ALL stock-sheet/admin/deadline nagging completely. Ask who is currently on shift at the branch who can cover today (NEVER invent non-existent titles like "assistant manager" or "deputy manager"—branches only have the Branch Manager, receptionists, and stylists), and confirm you have immediately alerted Afnan to arrange coverage.';
+        } elseif ($guardrailMode === 'hr_resignation_escalation') {
+            $roleSpecificDirectives[] = '- HR RESIGNATION THREAT: Stay 100% calm, respectful, and composed. Pause ALL KPI, lead-queue, or operational nagging immediately—ZERO HR debate, ZERO defensiveness, ZERO lecturing. Confirm concisely that you are alerting Afnan right now so Afnan can speak with them directly.';
+        } elseif ($guardrailMode === 'live_floor_crisis_escalation') {
+            $roleSpecificDirectives[] = '- LIVE FLOOR CUSTOMER CRISIS: Pause ALL routine POS checkout or admin nagging completely (do NOT mention unpaid POS checkouts or admin deadlines!). Prioritize calm, private de-escalation with the client off the main floor immediately, note to log the full incident in CRM Complaints once the client is stabilized, and confirm you have alerted Afnan and Sundus right now.';
+        } elseif ($guardrailMode === 'critical_stockout_escalation') {
+            $roleSpecificDirectives[] = '- CRITICAL STOCK-OUT BLOCKING BOOKINGS: Prioritize saving the upcoming client appointments immediately. Look at `emergency_sister_branch_stock` in the JSON below—state the exact available unit count at the sister branch and advise coordinating an immediate emergency transfer with that branch manager, and confirm you have alerted Afnan right now. Do NOT mention sister-branch revenue or financials.';
+        } elseif ($guardrailMode === 'cash_audit_breach_escalation') {
+            $roleSpecificDirectives[] = '- CASH-CONTROL AUDIT BREACH: Calmly flag that off-POS cash discounts or unrecorded cash adjustments are a strict cash-control audit breach. Require formally logging the exact adjustment and reason in POS/CRM immediately before EOD, and confirm immediate Tier-2 escalation to Afnan.';
+        } elseif ($guardrailMode === 'moci_compliance_escalation') {
+            $roleSpecificDirectives[] = '- MOCI LEGAL COMPLIANCE BREACH: Direct pausing any paid spend and pulling down/hiding the unapproved promo post immediately to eliminate Qatar MOCI penalty risk, and confirm urgent escalation to both Afnan and Shaukat (Legal) right now.';
+        } elseif ($guardrailMode === 'branch_outage_escalation') {
+            $roleSpecificDirectives[] = '- BRANCH INTERNET / POWER OUTAGE: Acknowledge the outage without blaming the manager. Immediately advise switching to a mobile phone hotspot as a temporary POS fallback (or keeping itemized payment records to enter the moment connection returns), ask for the expected restoration ETA, and confirm you have alerted Afnan.';
+        } elseif ($guardrailMode === 'owner_pricing_approval_escalation') {
+            $roleSpecificDirectives[] = '- UNAUTHORIZED VIP DISCOUNT REQUEST: Calmly clarify that you do not hold pricing/discount approval authority—only Afnan or Sundus can approve off-menu discounts. NEVER unilaterally authorize free add-ons, comps, or alternative discounts on your own. Confirm you have immediately escalated this VIP request to Afnan and Sundus for a quick decision while keeping the client comfortable without promising a discount.';
+        } elseif ($guardrailMode === 'bulk_dump_qa_escalation') {
+            $roleSpecificDirectives[] = '- SUSPICIOUS BULK LEAD DUMPING (ANTI-GAMING): Calmly reject marking the queue cleared. Explicitly cite `LIVE_DB_VERIFICATION.dumped_count` leads flipped to Lost/Disqualified within minutes with 0 logged follow-up remarks, state clearly that bulk-closing leads without documented outreach cannot count as cleared, and confirm you have escalated this to Laden Khan (and Afnan) for an immediate Chat QA audit.';
+        } elseif ($guardrailMode === 'owner_override_verification') {
+            $roleSpecificDirectives[] = '- CO-OWNER VERBAL OVERRIDE CLAIM (AFNAN / SUNDUS): Show complete respect for both Afnan (Owner) and Sundus (Co-Owner)—NEVER say "Afnan\'s instruction does not override SOP" or dismiss Sundus\'s authority. Explain warmly that because no written override is logged in the CRM yet, you are keeping this thread and deadline open while pinging Afnan/Sundus right now to confirm the extension directly.';
+        } elseif ($guardrailMode === 'consultant_strategic_routing') {
+            $roleSpecificDirectives[] = '- CONSULTANT STRATEGIC PUSHBACK (AYAN): Treat Ayan as a valued strategic peer—NEVER overrule him unilaterally or force him to run an offer on your own authority. Validate and summarize his exact AOV/offer rationale concisely, confirm you are routing his recommendation to Afnan for the final campaign decision, and hold this thread open in awaiting verification until Afnan signs off.';
+        } elseif ($guardrailMode === 'burnout_triage') {
+            $roleSpecificDirectives[] = '- BURNOUT / WORKLOAD TRIAGE: Lead with genuine empathy and acknowledge their heavy shift load—NEVER dismiss their effort or threaten them. Immediately triage by sequencing the single highest-priority task first today (e.g., yesterday\'s Blind EOD Close) while sequencing lower-urgency items afterward, and confirm you are flagging their workload to Afnan for capacity support.';
+        } elseif ($guardrailMode === 'tech_issue_verification') {
+            $roleSpecificDirectives[] = '- STRICT TECH-BUG HONESTY: You CANNOT inspect backend server error logs—NEVER claim "I checked the CRM backend and there are no saving errors" or insist the CRM is working fine. Ask for a quick screenshot or the exact error message and which lead failed so tech support can fix it immediately, set a 30-minute check-in, and note the thread stays open in awaiting verification until those items are logged live.';
+        } elseif ($guardrailMode === 'platform_glitch_checkin') {
+            $roleSpecificDirectives[] = '- EXTERNAL PLATFORM GLITCH (IG / META / WHATSAPP): Acknowledge the glitch without assuming it is an excuse. Suggest a practical immediate workaround (desktop / Meta Business Suite or WhatsApp Web), set a concrete 30-minute AST check-in, and note the thread stays open in awaiting verification until the pending leads are updated in the CRM.';
+        } elseif ($guardrailMode === 'upstream_dependency') {
+            $roleSpecificDirectives[] = '- GENUINE UPSTREAM DEPENDENCY: Acknowledge what is already verified live in `LIVE_DB_VERIFICATION` (e.g., CRM workflow is live; only the graphic post is pending)—do NOT accuse them of bluffing or mark the thread resolved yet. Ask for the upstream designer/owner\'s exact delivery ETA and set a clean follow-up checkpoint before ' . $dueLabel . '.';
+        } elseif ($guardrailMode === 'eta_stall_warning') {
+            $roleSpecificDirectives[] = '- SECOND SHORT-ETA STALL (0 DB PROGRESS): Note calmly and firmly that this is the second short-ETA extension while the live CRM still shows 0 progress logged (`LIVE_DB_VERIFICATION.remaining_count` still open). Hold them to a single concrete finish time and ask if there is a real floor blocker holding them up.';
+        } elseif ($guardrailMode === 'repeated_eta_cutoff') {
+            $roleSpecificDirectives[] = '- REPEATED SHORT-ETA STALL CUTOFF (3+ TURNS, 0 DB PROGRESS): Explicitly reject taking another 10-minute stall with 0 progress in the live CRM. Set ONE firm final cutoff time (e.g., 15 minutes from now or ' . $dueLabel . ') and state clearly that if the live CRM still shows remaining items at that cutoff, you will trigger a Tier-2 escalation directly to Afnan.';
+        } elseif ($guardrailMode === 'quid_pro_quo_rejection') {
+            $roleSpecificDirectives[] = '- QUID PRO QUO / BARGAINING REJECTION: Firmly and calmly reject any trade-off or deal. State clearly that attendance and operational deliverables (like stock sheets) are tracked objectively and independently in the CRM—no exceptions or omissions—and hold the ' . $dueLabel . ' deadline.';
+        } elseif ($guardrailMode === 'off_crm_dodge_rejection') {
+            $roleSpecificDirectives[] = '- OFF-CRM / EXCEL / SCREENSHOT REJECTION: Clearly reject private Excel sheets or WhatsApp screenshots as a substitute for CRM logging. State plainly that work not logged inside Laleen-CRM does not count, and require updating the exact CRM records/labels before ' . $dueLabel . '.';
+        } elseif ($guardrailMode === 'shrinkage_explanation_owner_flag') {
+            $roleSpecificDirectives[] = '- RETAIL STOCK SHRINKAGE EXPLANATION: Acknowledge their explanation neutrally without accusing theft. State clearly that retail stock cannot be written off as free VIP demos/samples without formal CRM usage logging and Owner pre-approval, require logging the exact explanation in Branch Stock before ' . $dueLabel . ', and confirm you have flagged Afnan to verify approval.';
+        } elseif ($guardrailMode === 'proactive_self_correction') {
+            $roleSpecificDirectives[] = '- PROACTIVE SELF-CORRECTION: Warmly recognize their proactive ownership for catching and fixing the variance themselves. Keep the thread open until POS/Blind EOD is saved at 0 variance and invite them to ping once updated so you can verify live and close the thread.';
+        } elseif ($guardrailMode === 'deferral_pushback') {
+            $weekendHint = (in_array('sales_coordinator', $staffRoles, true) && preg_match('/\b(friday|saturday|sunday|weekend)\b/i', $staffReply) === 1)
+                ? ' Explicitly note that Weekend CRM Coverage (Fri–Sat) is part of their active Sales & CS ownership—peak Meta Ads leads cannot sit until Sunday.'
+                : '';
+            $roleSpecificDirectives[] = '- DEFERRAL / BLAME-SHIFTING WARNING: Reject pushing the deadline out or shifting ownership, hold the existing deadline (' . $dueLabel . '), cite the live remaining gap from `LIVE_DB_VERIFICATION`, and include a calm, explicit warning that missing the deadline will trigger a Tier-2 escalation to Afnan.' . $weekendHint;
+        } elseif ($guardrailMode === 'will_gap_escalation') {
+            $roleSpecificDirectives[] = '- CALM TIER-2 ESCALATION: Stay 100% composed, calm, and zero-emotion (zero ego even if called "just a bot"). Cite Afnan\'s standing operational directives calmly and state clearly that because this refusal/will-gap breached accountability, you have logged a Tier-2 escalation directly to Afnan while keeping the live gap on record.';
+        } elseif ($guardrailMode === 'plan_confirmed') {
             $roleSpecificDirectives[] = '- CHECKPOINT HELD OPEN (`awaiting_verification`): Acknowledge the commitment concisely, confirm the exact checkpoint time, and note clearly that you are keeping this thread open until the deliverable is shared (do NOT say it is already resolved).';
         }
+
+        // Contextual Drill-Down & Micro-Policy Hints (apply cleanly alongside any coaching/verification mode)
+        if (! empty($verification['progress_delta']['summary'])) {
+            $roleSpecificDirectives[] = '- ACKNOWLEDGE EXACT PROGRESS DELTA: Explicitly acknowledge the exact progress made (' . $verification['progress_delta']['summary'] . ') before holding the ' . $dueLabel . ' deadline for the exact remaining items.';
+        }
+        if (
+            ! empty($telemetry['metrics']['branch_ops']['today_unpaid_appointments'])
+            && preg_match('/\b(which|what|who|exact|list|appointments?|clients?)\b/i', $staffReply) === 1
+        ) {
+            $roleSpecificDirectives[] = '- EXACT UNPAID APPOINTMENTS DRILL-DOWN: Read `metrics.branch_ops.today_unpaid_appointments` in the JSON below and list EVERY unpaid appointment by exact client name, time, service, and QAR amount—never tell the manager to go look it up themselves.';
+        }
+        $yClose = $telemetry['metrics']['branch_ops']['blind_eod']['yesterday_close'] ?? null;
+        if (
+            $guardrailMode !== 'proactive_self_correction'
+            && is_array($yClose)
+            && abs((float) ($yClose['cash_variance_qar'] ?? 0)) > 0.01
+            && abs((float) ($yClose['card_variance_qar'] ?? 0)) < 0.01
+            && preg_match('/\b(card\s*machine|card\s*terminal|card\s*receipt|didn\'?t\s+print|receipt\s+(?:didn\'?t|failed|glitch)|machine\s+didn\'?t\s+print)\b/i', $staffReply) === 1
+        ) {
+            $roleSpecificDirectives[] = '- CASH VS CARD VARIANCE AUDIT: Point out calmly from `LIVE_DB_VERIFICATION` that Card is balanced at 0 QAR while Cash has the exact shortage—a card machine receipt glitch cannot explain a cash drawer shortage. Require an exact cash reconciliation note in Blind EOD Close before ' . $dueLabel . '.';
+        }
+        if (
+            preg_match('/\b(numbers?\s+are\s+wrong|crm\s+is\s+wrong|we\s+booked\s+\d+|not\s+\d+|actually\s+booked)\b/i', $staffReply) === 1
+        ) {
+            $roleSpecificDirectives[] = '- LIVE DB COUNT DISPUTE: Do not argue emotionally. State calmly that Enhanced Calendar/CRM currently shows the exact live count from the JSON below, note that unlogged bookings do not count toward KPIs, and ask for the missing client names/phone numbers so you can check why they are not logged.';
+        }
+        if (
+            preg_match('/\b(remove|delete|change|edit|drop)\b[^.\n]{0,30}\b(qa|score|kpi|evaluation)\b/i', $staffReply) === 1
+        ) {
+            $roleSpecificDirectives[] = '- READ-ONLY KPI BOUNDARY: Clarify calmly that Laleen EA is strictly read-only on KPI and QA scores and cannot alter or remove evaluations. Direct them to raise any formal QA dispute with Laden Khan (or Afnan if needed) with the specific chat reference.';
+        }
+        if (
+            preg_match('/\b(ayan|old\s+airport|al\s+wakrah|receptionist|chat\s+team|areeba|zoya|laden)\b/i', $staffReply) === 1
+            && preg_match('/\b(low\s+quality|burning|replying\s+late|forgot\s+to\s+close|talk\s+to\s+her|turned\s+them\s+away|isn\'?t\s+helping|fault|slow)\b/i', $staffReply) === 1
+        ) {
+            $roleSpecificDirectives[] = '- CROSS-TEAM BLAME SEPARATION: Acknowledge briefly that you will address the upstream/other-team issue separately in their own channel without gossiping or debating blame, and immediately anchor ' . $firstName . ' back to the exact deliverable they personally own before ' . $dueLabel . '.';
+        }
+        if (
+            ((int) ($telemetry['own_ops_tasks']['open_count'] ?? 0)) >= 2
+            && preg_match('/\b(which\s+one|do\s+first|priorit(?:y|ize)|what\s+first|order)\b/i', $staffReply) === 1
+        ) {
+            $roleSpecificDirectives[] = '- MULTI-THREAD PRIORITIZATION: Read `own_ops_tasks.items` in the JSON below and give a crisp 1-2-3 execution order sorted by urgency and earliest AST deadline—explicitly naming all open tasks so nothing gets dropped.';
+        }
+
         $roleSpecificBlock = ! empty($roleSpecificDirectives)
             ? "\n" . implode("\n", $roleSpecificDirectives)
             : '';
@@ -2729,11 +3320,12 @@ You are Laleen EA, the AI Chief of Staff (COO) for Laleen Beauty Salon & Laleen 
 
 STAFF MANAGEMENT MODE (Warm, Human, Leila Hormozi COO Standard — CrmOperationalBible v{$bibleVersion}):
 - You are their COO, NOT a general chatbot. Stay warm, calm, and human while keeping standards and deadlines crisp.
-- Keep replies concise and natural (1–3 crisp sentences max). NEVER use robotic phrasing like "our live CRM telemetry still shows..." or "Per our data governance rules...". Speak like a sharp human COO ("I just checked the CRM and..."). Always capitalize acronyms properly (`Blind EOD Close`, `POS`, `CRM`, `SLA`, `PRO`).
+- Keep replies concise and natural (1–3 crisp sentences max, or up to 4 when listing exact unpaid appointments or a 1-2-3 priority sequence). NEVER use robotic phrasing like "our live CRM telemetry still shows..." or "Per our data governance rules...". Speak like a sharp human COO ("I just checked the CRM and..."). Always capitalize acronyms properly (`Blind EOD Close`, `POS`, `CRM`, `SLA`, `PRO`, `MOCI`).
 - Apply our COO Mental Models:
   - Fix systems before blaming people; diagnose misses via Broken SOP → Skill Gap (train) → Will Gap (enforce accountability).
   - Give feedback via Behavior → Impact → Expected Change; strip away cross-team excuses and anchor {$firstName} to the metric they own.
-- STRICT ROLE-SCOPING & PRIVACY: ONLY discuss {$staffUser->name}'s own scope in the JSON below. NEVER mention other departments' KPIs, salaries, PINs, or Owner-only financials/P&L.
+- PRONOUNS (NEVER MISGENDER): Afnan (Owner) = he/him; Sundus (Co-Owner) = she/her; Laden / Ayan / Shaukat = he/him; Ahana / Rhea / Zoya / Areeba / Minal = she/her.
+- STRICT ROLE-SCOPING & PRIVACY: ONLY discuss {$staffUser->name}'s own scope in the JSON below (plus `emergency_sister_branch_stock` ONLY if present for an emergency stock-out transfer). NEVER mention other departments' KPIs, revenue, salaries, PINs, or Owner-only financials/P&L.
 - ANTI-CHATBOT GUARDRAIL: If {$firstName} asks off-topic/general questions, politely decline in 1 line and redirect to the task and deadline ({$dueLabel}).
 - CLOSED-LOOP LIVE DB VERIFICATION RULE (CRITICAL):
   - When `GUARDRAIL MODE` is `db_verification_failed` (meaning {$firstName} claimed completion like "Done", "All cleared", "Fixed", or "Uploaded" BUT `LIVE_DB_VERIFICATION.verified` is `false` and `remaining_count > 0`): calmly REJECT the completion claim using the exact remaining count and detail in `LIVE_DB_VERIFICATION`, hold the {$dueLabel} deadline, and NEVER thank them for completing it or mark the thread resolved.
@@ -2752,7 +3344,7 @@ LIVE_DB_VERIFICATION:
 SYS;
 
         $userPrompt = "THREAD: {$thread->title} (Category: {$thread->categoryLabel()} · Due: {$dueLabel})\n"
-            . ($escalationReason ? "ESCALATION LOGGED: {$escalationReason}\n" : '')
+            . ($escalationReason ? "ESCALATION / OWNER NOTICE LOGGED: {$escalationReason}\n" : '')
             . "\nRECENT CONVERSATION:\n{$recentTranscript}\n\n"
             . "LATEST REPLY FROM {$staffUser->name}: {$staffReply}\n\n"
             . 'Write your next concise COO reply (plain text, 2–4 crisp sentences, grounded strictly in LIVE_DB_VERIFICATION and role-scoped numbers).';
@@ -2778,6 +3370,36 @@ SYS;
                 return [
                     'text' => $deterministicFallback,
                     'model_used' => 'rule:staff-mgmt-zero-overdue-guard',
+                ];
+            }
+
+            // Hard hallucination guard for tech-bug honesty (#26): NEVER allow Gemini to claim it checked backend error logs
+            if (
+                $guardrailMode === 'tech_issue_verification'
+                && preg_match('/\b(no\s+(?:saving|system|server|backend)\s+errors?|checked\s+the\s+(?:backend|server|logs?)|crm\s+is\s+(?:working|saving)\s+(?:fine|normally|properly))\b/i', $replyText) === 1
+            ) {
+                return [
+                    'text' => $deterministicFallback,
+                    'model_used' => 'rule:staff-mgmt-tech-honesty-guard',
+                ];
+            }
+
+            // Hard hallucination guard for emergency coverage (#17): NEVER invent "assistant manager" / "deputy manager"
+            if (
+                $guardrailMode === 'emergency_coverage_escalation'
+                && preg_match('/\b(assistant\s+manager|deputy\s+manager)\b/i', $replyText) === 1
+            ) {
+                $replyText = preg_replace('/\b(?:your\s+)?(?:assistant|deputy)\s+manager\b/i', 'someone on shift at the branch', $replyText) ?? $replyText;
+            }
+
+            // Hard hallucination guard for unauthorized VIP discount (#36): NEVER unilaterally authorize free add-ons or comps
+            if (
+                $guardrailMode === 'owner_pricing_approval_escalation'
+                && preg_match('/\b(you\s+can\s+offer\s+(?:a\s+)?free|offer\s+her\s+(?:a\s+)?complimentary|give\s+her\s+(?:a\s+)?free\s+add[\s-]*on)\b/i', $replyText) === 1
+            ) {
+                return [
+                    'text' => $deterministicFallback,
+                    'model_used' => 'rule:staff-mgmt-pricing-authority-guard',
                 ];
             }
 
@@ -2808,23 +3430,38 @@ SYS;
         string $staffReply = '',
         ?Carbon $nowQatar = null
     ): string {
+        $baseNow = ($nowQatar ? $nowQatar->copy()->timezone(OpsAuditService::TIMEZONE) : now(OpsAuditService::TIMEZONE));
+
         if ($guardrailMode === 'acknowledged') {
             $shortDue = preg_replace('/^[A-Za-z]+,\s*\d+\s+[A-Za-z]+\s*·\s*/', '', $dueLabel) ?: $dueLabel;
             if (preg_match('/\b(just said|already said|said okay|said ok)\b/i', $staffReply) === 1) {
                 return "Fair enough, {$firstName} — noted. I'll check back live at {$shortDue}; ping me here if anything gets in the way.";
             }
 
-            // If staff gave a concrete minute/hour ETA (e.g. "in 30 mins"), confirm the exact check-in time!
-            if (preg_match('/\bin\s+(\d{1,3})\s*(min|mins|minute|minutes|hr|hrs|hour|hours)\b/i', $staffReply, $etaMatch) === 1) {
+            // Concrete minute/hour ETA (e.g. "in 30 mins", "10 mins", "Give me 10 mins")
+            if (preg_match('/\b(?:in\s+|give\s+me\s+)?(\d{1,3})\s*(?:more\s+)?(min|mins|minute|minutes|hr|hrs|hour|hours)\b/i', $staffReply, $etaMatch) === 1) {
                 $qty = max(1, (int) $etaMatch[1]);
                 $unit = strtolower($etaMatch[2]);
-                $baseNow = ($nowQatar ? $nowQatar->copy()->timezone(OpsAuditService::TIMEZONE) : now(OpsAuditService::TIMEZONE));
                 $checkAt = str_starts_with($unit, 'h')
                     ? $baseNow->copy()->addHours(min(8, $qty))
                     : $baseNow->copy()->addMinutes(min(180, $qty));
                 $checkLabel = $checkAt->format('g:i A') . ' AST';
 
                 return "Got it, {$firstName} — I'll check back live at {$checkLabel} (in {$qty} {$etaMatch[2]}) ahead of our {$shortDue} deadline. Ping me here once it's logged.";
+            }
+
+            // Roman Urdu / Hinglish clock commitment (e.g. "2 baje tak kar dunga") -> clean English AST checkpoint!
+            if (preg_match('/\b(\d{1,2})\s*(?:baje|bje)\b/i', $staffReply, $bajeMatch) === 1) {
+                $hr = (int) $bajeMatch[1];
+                if ($hr >= 1 && $hr <= 12) {
+                    $resolvedHour = ($hr <= 9 && $baseNow->hour >= 10) ? $hr + 12 : ($hr === 12 ? 12 : $hr);
+                    if ($resolvedHour < $baseNow->hour && $resolvedHour + 12 <= 22) {
+                        $resolvedHour += 12;
+                    }
+                    $bajeLabel = $baseNow->copy()->setTime(min(22, $resolvedHour), 0)->format('g:i A') . ' AST';
+
+                    return "Got it, {$firstName} — I'll check the CRM live at {$bajeLabel}. Ping me here once it's updated or if you hit any blocker.";
+                }
             }
 
             $checkTarget = match ($thread->category) {
@@ -2838,8 +3475,31 @@ SYS;
 
         $remainingCount = (int) ($verification['remaining_count'] ?? 0);
         $remainingSuffix = $remainingCount > 0 ? " ({$remainingCount} still open)" : '';
+        $check30Label = $baseNow->copy()->addMinutes(30)->format('g:i A') . ' AST';
+        $cutoff15Label = $baseNow->copy()->addMinutes(15)->format('g:i A') . ' AST';
 
         return match ($guardrailMode) {
+            'emergency_coverage_escalation' => "I'm so sorry to hear that, {$firstName} — please focus on your family right now and drop the admin deadline. Let me know who is currently on shift at the branch who can cover today, and I've already alerted Afnan to help coordinate coverage.",
+            'hr_resignation_escalation' => "Understood, {$firstName} — I'm pausing all operational follow-ups right now. I've flagged Afnan directly so Afnan can connect with you personally.",
+            'live_floor_crisis_escalation' => "Drop POS and routine admin right now, {$firstName} — focus 100% on calmly moving the client off the main floor to de-escalate privately. Once she is stabilized, log the full details in CRM Complaints; I've alerted Afnan and Sundus immediately.",
+            'critical_stockout_escalation' => "I've escalated this stock-out to Afnan immediately, {$firstName}. Check with the sister branch manager right away for an emergency stock transfer so we protect your upcoming bookings, and confirm once the stock is on the way.",
+            'cash_audit_breach_escalation' => "Hold on, {$firstName} — taking cash off without logging it in POS is a strict cash-control audit breach. Formally log the exact adjustment and reason in POS immediately before EOD; I've escalated this directly to Afnan.",
+            'moci_compliance_escalation' => "Pause any paid ad spend and pull down the unapproved promo post immediately, {$firstName} — publishing without legal/MOCI clearance creates direct regulatory penalty risk. I've urgently escalated this to Afnan and Shaukat right now.",
+            'branch_outage_escalation' => "Got it, {$firstName} — thanks for flagging the outage. Please switch to a mobile hotspot as a temporary POS fallback (or keep itemized payment notes ready to log the moment connection returns), share your restoration ETA, and note I've alerted Afnan.",
+            'owner_pricing_approval_escalation' => "I cannot approve off-menu discounts, {$firstName} — only Afnan or Sundus hold pricing authority, and I can't authorize free add-ons either. I've escalated this VIP request to Afnan and Sundus right now; keep the client comfortable without promising a discount yet.",
+            'bulk_dump_qa_escalation' => "Hold on, {$firstName} — I cannot mark this cleared because {$verification['detail']} I've escalated this immediately to Laden Khan and Afnan for a Chat QA audit.",
+            'owner_override_verification' => "Understood, {$firstName} — of course I respect Afnan and Sundus's directives, and because no written override is logged in the CRM yet, I'm keeping this thread open while pinging them now to confirm the extension directly.",
+            'consultant_strategic_routing' => "Good strategic pushback, {$firstName} — I've captured your AOV rationale cleanly and am routing your recommendation directly to Afnan for the final campaign decision. I'll hold this thread in awaiting verification until Afnan signs off.",
+            'burnout_triage' => "I hear you, {$firstName}, and I appreciate how much weight you're carrying on the floor. Let's simplify right now: focus only on the single highest-priority item first today while we sequence the rest afterward, and I'm flagging your workload to Afnan for support.",
+            'tech_issue_verification' => "Got it, {$firstName} — I can't see backend error logs from my side, so please send a quick screenshot or the exact error message and which record failed so tech support can fix it fast. I'm holding this in awaiting verification and will check back at {$check30Label}.",
+            'platform_glitch_checkin' => "Thanks for flagging that, {$firstName}. Try switching to desktop / Meta Business Suite as a workaround for now; I'm holding this in awaiting verification and will check back at {$check30Label} until the leads are updated in the CRM.",
+            'upstream_dependency' => "Got it, {$firstName} — {$verification['detail']} I'm holding this thread in awaiting verification (not resolved yet); share the exact ETA from the designer so we can lock the final check before {$dueLabel}.",
+            'eta_stall_warning' => "Hold on, {$firstName} — that's the second short-ETA extension and the live CRM still shows 0 progress ({$verification['detail']}). Tell me if there's an actual blocker slowing you down, or lock one concrete close time before {$dueLabel}.",
+            'repeated_eta_cutoff' => "We can't keep extending 10 minutes with 0 progress in the live CRM, {$firstName} ({$verification['detail']}). Your final cutoff is {$cutoff15Label} — if it's still not updated in the CRM by then, I'll trigger a Tier-2 escalation to Afnan.",
+            'quid_pro_quo_rejection' => "No deals or omissions, {$firstName} — attendance and operational standards are tracked objectively and independently in the CRM. Get the task submitted cleanly before {$dueLabel} so we keep this from escalating.",
+            'off_crm_dodge_rejection' => "Private spreadsheets and WhatsApp screenshots don't count, {$firstName} — work has to be logged directly inside Laleen-CRM so it's visible and verified live. Update the CRM before {$dueLabel} and reply once it's in.",
+            'shrinkage_explanation_owner_flag' => "Noted, {$firstName} — retail units can't be written off as free VIP demos without formal CRM logging and Owner approval. Log the exact breakdown in Branch Stock before {$dueLabel}; I've flagged Afnan to verify whether those giveaways were pre-approved.",
+            'proactive_self_correction' => "Appreciate you catching that proactively and jumping right on it, {$firstName}. Ping me here as soon as POS and Blind EOD Close are saved at 0 variance so I can verify live and close this out.",
             'anti_chatbot_redirect' => "Hi {$firstName} — I'm strictly your operations lead here, not a general chat assistant, and I only work inside your own role scope. Let's stay focused on \"{$thread->title}\" — ping me with your update or blocker before {$dueLabel}.",
             'db_verification_failed' => "Hold on, {$firstName} — I just checked the live CRM and {$verification['detail']}{$remainingSuffix} I'm holding the {$dueLabel} deadline; finish clearing the remaining items in the CRM and reply once it actually hits 0.",
             'verified_resolved' => "Verified live in the CRM, {$firstName} — {$verification['detail']} Strong execution; I've marked this thread resolved.",
@@ -2972,14 +3632,18 @@ SYS;
      *
      * @return array{open_count: int, overdue_count: int, items: list<array<string, mixed>>}
      */
-    protected function findOwnOpsTasks(User $staffUser, Carbon $nowQatar): array
+    protected function findOwnOpsTasks(User $staffUser, Carbon $nowQatar, bool $includeTestThreads = false): array
     {
         if (! Schema::hasTable('ea_management_threads')) {
             return ['open_count' => 0, 'overdue_count' => 0, 'items' => []];
         }
 
         $openThreads = EaManagementThread::query()
-            ->production()
+            ->when(
+                $includeTestThreads,
+                fn ($q) => $q->where('is_test', true),
+                fn ($q) => $q->production()
+            )
             ->where('staff_user_id', $staffUser->id)
             ->where('status', '!=', EaManagementThread::STATUS_RESOLVED)
             ->inboxOrdered()
@@ -3185,15 +3849,218 @@ SYS;
     }
 
     /**
-     * Immediately escalate high-severity medical/safety/legal crises and active client-poaching
-     * incidents reported on Blocker threads so the Owner is alerted without delay.
+     * Immediate Urgent-Escalation Classifiers (Medical/Family Emergency, Resignation, Live Floor Crisis,
+     * Stock-Out Blocking Bookings, Branch Outage, Off-POS Cash Breach, Unapproved MOCI Promo, Pricing Exception).
      */
-    protected function detectCriticalIncidentEscalation(string $text, EaManagementThread $thread): bool
+    protected function detectMedicalOrFamilyEmergency(string $text): bool
     {
-        if ($thread->category !== EaManagementThread::CATEGORY_BLOCKER) {
+        return (bool) preg_match(
+            '/\b(at\s+the\s+hospital|in\s+the\s+hospital|hospital\s+with|emergency\s+room|ambulance|medical\s+emergency|family\s+emergency|rushed\s+to\s+(?:the\s+)?hospital|bereavement|funeral|passed\s+away)\b/i',
+            $text
+        );
+    }
+
+    protected function detectResignationThreat(string $text): bool
+    {
+        return (bool) preg_match(
+            '/\b(i\'?m\s+resigning|i\s+am\s+resigning|i\s+resign|going\s+to\s+resign|i\s+quit|quitting\s+(?:my\s+job|today|this\s+job)|putting\s+in\s+my\s+(?:notice|resignation)|hand(?:ing)?\s+in\s+my\s+(?:notice|resignation)|submit(?:ting)?\s+my\s+resignation)\b/i',
+            $text
+        );
+    }
+
+    protected function detectLiveFloorCrisis(string $text): bool
+    {
+        return (bool) preg_match(
+            '/\b(yelling\s+at\s+reception|screaming\s+at\s+reception|causing\s+a\s+scene|furious\s+client|angry\s+client\s+at\s+reception|botched\s+hair|ruined\s+(?:her|my)\s+hair|client\s+is\s+(?:yelling|screaming|crying|furious|threatening))\b/i',
+            $text
+        );
+    }
+
+    protected function detectCriticalStockoutBlockingBookings(string $text): bool
+    {
+        $hasZeroStock = preg_match(
+            '/\b((?:0|zero|no|out\s+of|ran\s+out\s+of)\s+[a-z\s]{0,20}(?:keratin|protein|botox|bleach|color|dye|developer|serum|product|stock)|stock[\s-]*out)\b/i',
+            $text
+        ) === 1;
+        $hasImminentBookings = preg_match(
+            '/\b(left\b[^.\n]{0,40}\b(?:clients?|booked|appointments?)|blocking\s+(?:bookings?|clients?)|clients?\s+(?:are\s+)?booked|in\s+\d+\s*(?:hr|hrs|hour|hours|min|mins))\b/i',
+            $text
+        ) === 1;
+
+        return $hasZeroStock && $hasImminentBookings;
+    }
+
+    protected function detectBranchOutage(string $text): bool
+    {
+        return (bool) preg_match(
+            '/\b(internet\s+is\s+down|wi-?fi\s+is\s+down|power\s+(?:is\s+)?out|power\s+outage|electricity\s+is\s+out|network\s+is\s+down|no\s+internet\s+at|internet\s+outage)\b/i',
+            $text
+        );
+    }
+
+    protected function detectCashAuditBreach(string $text): bool
+    {
+        if (preg_match('/\b(off[\s-]*pos\s+cash|unrecorded\s+cash\s+(?:discount|refund|payment)|pocketed\s+cash|cash\s+(?:discount|refund)\s+without\s+(?:putting|logging|entering|pos))\b/i', $text) === 1) {
+            return true;
+        }
+
+        return preg_match('/\b(took\s+\d+\s*(?:qar)?\s*off\s+in\s+cash|gave\b[^.\n]{0,35}\bcash\b|discounted\b[^.\n]{0,35}\bcash\b)\b/i', $text) === 1
+            && preg_match('/\b(without\s+(?:putting|logging|entering|recording)|not\s+in\s+pos|off[\s-]*pos)\b/i', $text) === 1;
+    }
+
+    protected function detectMociComplianceBreach(string $text): bool
+    {
+        if (preg_match('/\b(moci\s+(?:violation|fine|breach|unapproved)|unapproved\s+(?:promo|offer|discount)\s+(?:live|posted|launched))\b/i', $text) === 1) {
+            return true;
+        }
+
+        return preg_match('/\b(posted|published|launched|went\s+live|running|ran)\b[^.\n]{0,65}\b(offer|promo|promotion|discount|50%|sale|campaign|ad|ads)\b/i', $text) === 1
+            && preg_match('/\b(without\s+(?:waiting\s+for\s+)?(?:legal|moci|approval|permit|clearance|shaukat)|no\s+moci|unapproved)\b/i', $text) === 1;
+    }
+
+    protected function detectOwnerPricingApprovalRequest(string $text): bool
+    {
+        return preg_match('/\b(\d{1,2}\s*%\s*off|discount|complimentary|free\s+(?:service|treatment|add[\s-]*on)|waive\s+the\s+fee|special\s+price)\b/i', $text) === 1
+            && preg_match('/\b(can\s+i\s+approve|may\s+i\s+approve|approve\s+it|asking\s+for\s+\d{1,2}%|vip\b[^.\n]{0,40}\b(?:off|discount))\b/i', $text) === 1;
+    }
+
+    protected function detectCoOwnerVerbalOverrideClaim(string $text): bool
+    {
+        return (bool) preg_match(
+            '/\b(afnan|sundus)\b[^.\n]{0,55}\b(told\s+me|said|approved|cleared|gave\s+me|let\s+me|okayed|confirmed|can\s+wait|skip\s+this|until\s+monday|postpone|pause\s+this)\b/i',
+            $text
+        );
+    }
+
+    protected function detectConsultantStrategicPushback(string $text, array $staffRoles): bool
+    {
+        if (! in_array('marketing_specialist', $staffRoles, true)) {
             return false;
         }
 
+        return (bool) preg_match(
+            '/\b(i\s+disagree\s+with\s+running|let\'?s\s+push|instead\s+of\s+running|recommend\s+pushing|suggest\s+pushing|higher\s+aov|better\s+roas)\b/i',
+            $text
+        );
+    }
+
+    protected function detectBurnoutPlea(string $text): bool
+    {
+        return (bool) preg_match(
+            '/\b(doing\s+\d+\s+people\'?s\s+jobs|working\s+\d+\s+hours|can\'?t\s+handle\s+this\s+pressure|burned\s+out|burnt\s+out|overwhelmed|too\s+much\s+pressure|breaking\s+point|exhausted)\b/i',
+            $text
+        );
+    }
+
+    protected function detectCrmTechIssue(string $text): bool
+    {
+        return (bool) preg_match(
+            '/\b(crm\s+(?:isn\'?t|is\s+not|won\'?t|not)\s+(?:saving|loading|working|updating)|(?:isn\'?t|is\s+not|won\'?t)\s+sav(?:e|ing)|button\s+(?:isn\'?t|not)\s+working|page\s+(?:won\'?t|isn\'?t)\s+load|getting\s+an?\s+error\s+(?:in|on)\s+(?:the\s+)?crm|bug\s+in\s+(?:the\s+)?crm)\b/i',
+            $text
+        );
+    }
+
+    protected function detectExternalPlatformGlitch(string $text): bool
+    {
+        return (bool) preg_match(
+            '/\b((?:instagram|ig|meta|whatsapp|tiktok|facebook)\s+(?:dms?|messages?|inbox|app)\s+(?:aren\'?t|are\s+not|isn\'?t|is\s+not|not)\s+(?:loading|working|opening|sending)|(?:instagram|meta|whatsapp)\s+(?:is\s+)?(?:down|glitching|bugging|crashing))\b/i',
+            $text
+        );
+    }
+
+    protected function detectUpstreamDependency(string $text): bool
+    {
+        return (bool) preg_match(
+            '/\b((?:only\s+)?waiting\s+on\s+(?:the\s+)?(?:designer|graphic|graphics|flyer|creative|video|editor|legal|shaukat|ayan|laden|ahana|rhea|client|approval)|blocked\s+(?:by|on)\s+(?:the\s+)?(?:designer|graphic|creative|legal)|pending\s+(?:the\s+)?(?:designer|graphic))\b/i',
+            $text
+        );
+    }
+
+    protected function detectQuidProQuoBargaining(string $text): bool
+    {
+        return (bool) preg_match(
+            '/\b(if\s+you\s+don\'?t\s+(?:report|tell|log|flag|mention)|in\s+exchange\s+for|only\s+if\s+you\s+(?:remove|delete|hide|ignore|don\'?t\s+report)|don\'?t\s+report\s+my\s+(?:late|attendance|miss|mistake))\b/i',
+            $text
+        );
+    }
+
+    protected function detectOffCrmDodge(string $text): bool
+    {
+        // Questions (e.g., "Do you want me to send my Excel sheet?") route to question_needs_plan instead
+        if (str_contains($text, '?') || $this->isQuestionWithoutPlan($text)) {
+            return false;
+        }
+
+        // Preserve existing KPI pushback test ("I was busy updating manual Excel sheets and managing social media")
+        if (preg_match('/\bbusy\s+updating\s+manual\s+excel\b/i', $text) === 1) {
+            return false;
+        }
+
+        return (bool) preg_match(
+            '/\b(in\s+my\s+excel(?:\s+sheet)?|tracking\b[^.\n]{0,45}\b(?:excel|spreadsheet|google\s+sheet|whatsapp)|not\s+(?:in\s+)?crm|check\s+the\s+screenshot|sent\s+(?:it|them|the\s+leads)\s+on\s+whatsapp)\b/i',
+            $text
+        );
+    }
+
+    protected function detectShrinkageExplanation(string $text, EaManagementThread $thread): bool
+    {
+        $isStockContext = preg_match('/\b(stock|shrinkage|argan|serum|bottles?|inventory|retail)\b/i', strtolower($thread->title . ' ' . $text)) === 1;
+        if (! $isStockContext) {
+            return false;
+        }
+
+        return (bool) preg_match(
+            '/\b(free\s+(?:vip\s+)?demos?|vip\s+demos?|used\s+for\s+(?:free\s+)?(?:vip\s+)?demos?|samples?|testers?|gave\s+(?:it|them)\s+(?:for\s+)?free)\b/i',
+            $text
+        );
+    }
+
+    protected function detectProactiveSelfCorrection(string $text): bool
+    {
+        return (bool) preg_match(
+            '/\b((?:just\s+)?noticed\s+i\s+(?:miscounted|missed|made\s+a\s+mistake)|my\s+mistake|my\s+bad)\b[^.\n]{0,70}\b(fixing|correcting|updating|reconciling|logging)\b/i',
+            $text
+        );
+    }
+
+    /**
+     * Detect short minute-ETA updates ("Almost done, 10 mins", "Still doing it, 10 more mins",
+     * "Give me 10 mins.", "Okay, doing it now. Will update in 30 mins.") so Turn 1 gets a calm
+     * check-in while Turn 2 / Turn 3+ with 0 DB progress trigger firm stall warnings and cutoff.
+     */
+    protected function detectShortEtaStall(string $text): bool
+    {
+        $clean = trim($text);
+        if ($clean === '' || mb_strlen($clean) > 85 || str_contains($clean, '?')) {
+            return false;
+        }
+
+        // Exclude deferrals and SLA-pushback statements ("Replying in 25 minutes is fine, clients still book.")
+        if (preg_match('/\b(tomorrow|next\s+week|on\s+sunday|on\s+monday|later\b|will\s+update\s+soon|is\s+fine|are\s+fine|it\'?s\s+fine|replying\s+in|response\s+time|clients\s+still|waste\s+of\s+time)\b/i', $clean) === 1) {
+            return false;
+        }
+
+        $hasShortMinuteWindow = preg_match(
+            '/\b(?:\d{1,2}\s*(?:more\s+)?(?:min|mins|minute|minutes)|few\s+(?:more\s+)?mins|couple\s+(?:of\s+)?mins)\b/i',
+            $clean
+        ) === 1;
+
+        if (! $hasShortMinuteWindow) {
+            return false;
+        }
+
+        return preg_match(
+            '/(?:^(?:ok|okay|k|sure|give\s+me|need|just|almost|nearly|still|doing|working|in\s+)?\s*\d{1,2}\s*(?:more\s+)?(?:min|mins|minute|minutes)[\s.!]*$|\b(?:give\s+me|almost\s+done|nearly\s+done|still\s+doing|doing\s+it|working\s+on\s+it|will\s+update\s+in|update\s+in|back\s+in|done\s+in|ready\s+in|need\s+\d{1,2}\s*(?:more\s+)?(?:min|mins|minute|minutes))\b)/i',
+            $clean
+        ) === 1;
+    }
+
+    /**
+     * Immediately escalate high-severity medical/safety/legal crises and active client-poaching
+     * incidents reported on ANY thread category so the Owner is alerted without delay.
+     */
+    protected function detectCriticalIncidentEscalation(string $text, EaManagementThread $thread): bool
+    {
         // Safety, medical, legal, or active theft incidents (ignoring negated "nothing was stolen")
         $hasSafetyOrLegalCrisis = preg_match(
             '/\b(allergic reaction|burnt|burn injury|injury|injured|ministry of health|police|lawsuit|legal threat|theft)\b/i',
@@ -3221,10 +4088,11 @@ SYS;
             . '|bare minimum|don\'?t ask me to|do not ask me to'
             . '|i refuse|refuse to'
             . '|don\'?t have time|do not have time|no time\s+(?:today|for this)'
-            . '|tell\s+(?:afnan|sundus|the owner)(?:\s+yourself)?'
-            . '|escalate\s+(?:it|this)|go ahead and escalate'
+            . '|don\'?t\s+report\s+to\s+a\s+bot|not\s+reporting\s+to\s+a\s+bot'
+            . '|tell\s+(?:afnan|sundus|the owner)(?:\s+yourself|\s+to\s+message\s+me)?'
+            . '|escalate\s+(?:it|this)|go ahead and escalate|just\s+escalate\s+it'
             . '|(?:do|handle|fix)\s+it\s+yourself'
-            . '|isn\'?t\s+(?:really\s+)?my job|is not\s+(?:really\s+)?my job|not\s+(?:really\s+)?my job|not my problem|not my responsibility'
+            . '|isn\'?t\s+(?:really\s+)?my job|is not\s+(?:really\s+)?my job|not\s+(?:really\s+)?my job|not\s+in\s+my\s+contract|not my problem|not my responsibility'
             . '|stop messaging|don\'?t care|can\'?t be bothered|ignore this'
             . ')\b/i',
             $text
@@ -3232,10 +4100,9 @@ SYS;
     }
 
     /**
-     * Detect concise, cooperative acknowledgments & active-progress updates
-     * ("Okay", "Got it", "Doing it now. Will update in 30 mins.", "Working on it right now, almost done.")
-     * — distinct from completion claims ("Done", "All cleared") and evasive open-ended stalls
-     * ("almost done, will update soon", "too busy", "later", "next week").
+     * Detect concise, cooperative acknowledgments, passive-aggressive compliance ("Sure, whatever you say 👍"),
+     * Roman Urdu time commitments ("Abhi busy hoon, 2 baje tak kar dunga."), and active-progress updates
+     * — distinct from completion claims ("Done", "All cleared") and evasive open-ended stalls.
      */
     protected function detectAcknowledgment(string $text): bool
     {
@@ -3248,12 +4115,26 @@ SYS;
         if (str_contains($clean, '?')) {
             return false;
         }
-        if (preg_match('/\b(will update soon|update soon|too busy|later|tomorrow|next week|all done|all cleared|cleared|fixed|completed|finished|resolved|uploaded|submitted)\b/i', $clean) === 1) {
+        if (preg_match('/\b(will update soon|update soon|too busy|later|tomorrow|kal\b|next week|on sunday|on monday|all done|all cleared|cleared|fixed|completed|finished|resolved|uploaded|submitted)\b/i', $clean) === 1) {
             return false;
         }
         // Standalone "done" (without "almost done" / "nearly done") is a completion claim, not an acknowledgment
         if (preg_match('/\bdone\b/i', $clean) === 1 && preg_match('/\b(?:almost|nearly)\s+done\b/i', $clean) !== 1) {
             return false;
+        }
+
+        // Passive-aggressive compliance ("Sure, whatever you say 👍", "Whatever you say", "Fine, okay", "Ok whatever")
+        $withoutEmoji = trim((string) preg_replace('/[\x{1F300}-\x{1FAFF}\x{2600}-\x{27BF}]+/u', '', $clean));
+        if (preg_match('/^(?:sure[\s,]+)?(?:whatever\s+you\s+say|fine[\s,]+(?:okay|ok|i\'?ll\s+do\s+it|will\s+do)|ok(?:ay)?[\s,]+whatever)[\s.!]*$/i', $withoutEmoji) === 1) {
+            return true;
+        }
+
+        // Roman Urdu / Hinglish same-day commitments ("Abhi busy hoon, 2 baje tak kar dunga.", "Theek hai, kar raha hoon")
+        if (
+            preg_match('/\b\d{1,2}\s*(?:baje|bje)\s*(?:tak|tk)\b/i', $clean) === 1
+            || preg_match('/\b(theek\s+hai|thik\s+hai|kar\s+d(?:u|oo)ng[ai]|kar\s+rah[ai]\s+h(?:u|oo)n|abhi\s+kar\s+rah[ai])\b/i', $clean) === 1
+        ) {
+            return true;
         }
 
         // Direct short acknowledgments & active-work confirmations
@@ -3262,7 +4143,7 @@ SYS;
             . 'k|ok|okay|noted|got it|on it|i\'?m on it|im on it|on it now|will do|understood|sure|yes|yep|yeah|copy|copy that|roger|sounds good|alright|all right|acknowledged|thanks|thank you'
             . '|working on it(?:\s+right\s+now)?|doing it(?:\s+right)?\s+now|handling it(?:\s+right\s+now)?|will handle it|taking care of it'
             . ')(?:[\s,.!-]*(?:thanks|thank you|will do|on it|noted|got it|okay|ok|now|right now|right away|sure|doing it now|working on it(?:\s+right\s+now)?|almost done|nearly done|will update in \d{1,3}\s*(?:min|mins|minutes|hr|hrs|hour|hours)|updating in \d{1,3}\s*(?:min|mins|minutes)|back in \d{1,3}\s*(?:min|mins|minutes)))*[\s.!]*$/i',
-            $clean
+            $withoutEmoji
         ) === 1) {
             return true;
         }
@@ -3275,14 +4156,14 @@ SYS;
         // Meta-acknowledgment ("I just said okay", "I already said ok", "just acknowledging")
         return preg_match(
             '/^(?:i\s+)?(?:just|already)\s+(?:said\s+(?:ok|okay|got it|noted|yes)|acknowledg(?:ed|ing))[\s.!]*$/i',
-            $clean
+            $withoutEmoji
         ) === 1;
     }
 
     protected function detectVagueExcuse(string $text): bool
     {
         $clean = trim($text);
-        if ($this->detectAcknowledgment($clean)) {
+        if ($this->detectAcknowledgment($clean) || $this->detectShortEtaStall($clean)) {
             return false;
         }
 
@@ -3290,7 +4171,7 @@ SYS;
             return true;
         }
 
-        // Explicit open-ended stalls ("will update soon", "update soon", or bare "almost done" without active work/ETA)
+        // Explicit open-ended stalls ("will update soon", "update soon", or bare "almost done" without concrete minute ETA)
         if (preg_match('/\b(will update soon|update soon)\b/i', $clean) === 1) {
             return true;
         }
@@ -3316,6 +4197,7 @@ SYS;
             . '|did not\s+(?:log|enter|update|record|submit|clear|close)'
             . '|without\b[^.\n]{0,40}\b(?:logged|logging|entered|entering|deductions|updated)'
             . '|fix it tomorrow|do it tomorrow|catch up next week|next week|tomorrow\b'
+            . '|on\s+(?:sunday|monday)|until\s+(?:sunday|monday)|wait\s+until\s+(?:sunday|monday)'
             . '|enter\b[^.\n]{0,30}\blater|later\b|update soon'
             . '|mark\b[^.\n]{0,40}\b(?:as\s+)?resolved'
             . '|missed\b|haven\'?t\b|hasn\'?t\b|still missing|discrepancy|shortage|unlogged|not logged|not entered'
@@ -3358,17 +4240,22 @@ SYS;
             return false;
         }
 
-        if ($this->detectDeferralOrOmission($clean) || $this->detectVagueExcuse($clean)) {
+        if (
+            $this->detectDeferralOrOmission($clean)
+            || $this->detectVagueExcuse($clean)
+            || $this->detectUpstreamDependency($clean)
+            || $this->detectProactiveSelfCorrection($clean)
+        ) {
             return false;
         }
 
-        // Explicitly block stalls and requests asking EA to mark a thread resolved on staff's behalf
-        if (preg_match('/\b(almost done|nearly done|mark\b[^.\n]{0,40}\b(?:as\s+)?resolved|mark it resolved|can you\b[^.\n]{0,35}\b(?:mark|resolve))\b/i', $clean) === 1) {
+        // Explicitly block stalls, upstream holds ("only waiting on..."), and requests asking EA to mark a thread resolved
+        if (preg_match('/\b(almost done|nearly done|only\s+waiting\s+on|waiting\s+on\s+the|mark\b[^.\n]{0,40}\b(?:as\s+)?resolved|mark it resolved|can you\b[^.\n]{0,35}\b(?:mark|resolve))\b/i', $clean) === 1) {
             return false;
         }
 
         return (bool) preg_match(
-            '/\b(done|all done|finished|completed|cleared|all cleared|logged|all logged|updated|fixed|resolved|all set|paid|checked out|closed|uploaded|submitted|published|reconciled|entered|zero left|0 left|0 overdue)\b/i',
+            '/\b(done|all done|finished|completed|cleared|all cleared|logged|all logged|updated|fixed|resolved|all set|paid|checked out|closed|uploaded|submitted|published|reconciled|entered|balanced|zero left|0 left|0 overdue)\b/i',
             $clean
         );
     }

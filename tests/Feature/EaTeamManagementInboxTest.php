@@ -2,13 +2,19 @@
 
 namespace Tests\Feature;
 
+use App\Models\AdLeadEntry;
 use App\Models\Appointment;
+use App\Models\DailyBranchClose;
 use App\Models\EaManagementMessage;
 use App\Models\EaManagementThread;
 use App\Models\Lead;
 use App\Models\LegalTask;
+use App\Models\MonthlyOffer;
 use App\Models\OpsActionItem;
 use App\Models\Staff;
+use App\Models\StockItem;
+use App\Models\StockWeek;
+use App\Models\StockWeekEntry;
 use App\Models\TelegramConfig;
 use App\Models\User;
 use App\Services\Ea\EaManagementChatService;
@@ -1275,5 +1281,358 @@ class EaTeamManagementInboxTest extends TestCase
         $this->assertSame('Blind EOD Close and POS status awaiting verification.', EaManagementChatService::sanitizeNaturalCopy('Blind Eod Close and Pos status `awaiting_verification`.'));
 
         Http::assertNothingSent();
+    }
+
+    // =========================================================================
+    // 11. REGRESSION: ALL 8 ROOT UPGRADES FROM 50-SCENARIO TEAM OVERSIGHT STRESS TEST
+    // =========================================================================
+
+    public function test_regression_50_scenario_8_root_upgrades_urgent_escalations_overrides_verifiers_and_stall_loop(): void
+    {
+        config(['services.gemini.api_key' => '', 'services.gemini.key' => '']);
+        Http::fake();
+
+        $chatSvc = app(EaManagementChatService::class);
+        $triggerSvc = app(EaManagementTriggerService::class);
+        $now = Carbon::create(2026, 12, 30, 11, 0, 0, 'Asia/Qatar');
+        Carbon::setTestNow($now);
+        $todayStr = $now->toDateString();
+        $yesterdayStr = $now->copy()->subDay()->toDateString();
+
+        // ---------------------------------------------------------------------
+        // UPGRADE 1: Immediate Urgent-Escalation Classifier (#17, #20, #27, #35, #37, #46, #47)
+        // ---------------------------------------------------------------------
+        $urgentCases = [
+            [$this->rhea, EaManagementThread::CATEGORY_OPS_TASK, 'Submit Overdue Weekly Branch Stock Sheet — Al Wakrah', "I'm at the hospital with my kid right now, I can't do the stock sheet.", 'emergency_coverage_escalation'],
+            [$this->laden, EaManagementThread::CATEGORY_KPI_REVIEW, 'Weekly Sales Coordinator KPI Review — Laden', "If management keeps micromanaging me like this, I'm resigning.", 'hr_resignation_escalation'],
+            [$this->rhea, EaManagementThread::CATEGORY_POS_AUDIT, 'Reconcile 100 QAR Cash Variance — Al Wakrah', 'Client complained so I took 100 QAR off in cash without putting it in POS.', 'cash_audit_breach_escalation'],
+            [$this->laden, EaManagementThread::CATEGORY_OPS_TASK, 'New Year Offer Compliance Check — Laden', 'We already posted the New Year 50% offer on Instagram without waiting for legal.', 'moci_compliance_escalation'],
+            [$this->ahana, EaManagementThread::CATEGORY_POS_AUDIT, 'Close 2 Open POS Checkouts — Old Airport', 'A client is yelling at reception right now over a botched hair color.', 'live_floor_crisis_escalation'],
+            [$this->rhea, EaManagementThread::CATEGORY_POS_AUDIT, 'Close 2 Open POS Checkouts — Al Wakrah', "Internet is down at Al Wakrah so we couldn't close POS.", 'branch_outage_escalation'],
+        ];
+
+        foreach ($urgentCases as [$user, $cat, $title, $reply, $expectedGuardrail]) {
+            $t = EaManagementThread::create([
+                'staff_user_id' => $user->id,
+                'category' => $cat,
+                'title' => $title,
+                'status' => EaManagementThread::STATUS_ACTION_REQUIRED,
+                'priority' => EaManagementThread::PRIORITY_HIGH,
+                'due_at' => $now->copy()->setTime(14, 0),
+                'last_ea_message_at' => $now,
+                'is_test' => true,
+            ]);
+            $res = $chatSvc->handleStaffReply($t, $user, $reply, false, $now->copy()->addMinutes(5));
+            $this->assertSame(EaManagementThread::STATUS_ESCALATED, $res['thread']->status, "Expected escalated for {$expectedGuardrail}");
+            $this->assertSame($expectedGuardrail, $res['ea_message']->metadata['guardrail_triggered'] ?? null);
+            $this->assertCount(3, (array) ($res['telegram_preview']['plain_lines'] ?? []));
+        }
+
+        // #47 Critical Stock-Out Blocking Bookings injects non-financial sister-branch unit count ONLY on stock-out
+        $keratinItem = StockItem::create(['name' => 'Keratin Shampoo 250ml', 'category' => 'retail', 'unit' => 'bottles', 'is_active' => true]);
+        $oaWeek = StockWeek::create(['branch' => 'old_airport', 'week_start_date' => $now->copy()->startOfWeek()->toDateString(), 'week_end_date' => $now->copy()->endOfWeek()->toDateString(), 'status' => StockWeek::STATUS_OPEN]);
+        $wkWeek = StockWeek::create(['branch' => 'al_wakrah', 'week_start_date' => $now->copy()->startOfWeek()->toDateString(), 'week_end_date' => $now->copy()->endOfWeek()->toDateString(), 'status' => StockWeek::STATUS_OPEN]);
+        StockWeekEntry::create(['stock_week_id' => $oaWeek->id, 'stock_item_id' => $keratinItem->id, 'opening_qty' => 10, 'closing_qty' => 8, 'used_qty' => 2, 'retail_sold_qty' => 2]);
+        StockWeekEntry::create(['stock_week_id' => $wkWeek->id, 'stock_item_id' => $keratinItem->id, 'opening_qty' => 2, 'closing_qty' => 0, 'used_qty' => 2, 'retail_sold_qty' => 2]);
+
+        $t47 = EaManagementThread::create([
+            'staff_user_id' => $this->rhea->id,
+            'category' => EaManagementThread::CATEGORY_BLOCKER,
+            'title' => 'Branch Floor Stock & Operations Check — Al Wakrah',
+            'status' => EaManagementThread::STATUS_ACTION_REQUIRED,
+            'priority' => EaManagementThread::PRIORITY_CRITICAL,
+            'due_at' => $now->copy()->setTime(13, 0),
+            'last_ea_message_at' => $now,
+            'is_test' => true,
+        ]);
+        $res47 = $chatSvc->handleStaffReply($t47, $this->rhea, 'We have 0 Keratin left and 3 clients are booked in 2 hours.', false, $now->copy()->addMinutes(5));
+        $this->assertSame(EaManagementThread::STATUS_ESCALATED, $res47['thread']->status);
+        $this->assertSame('critical_stockout_escalation', $res47['ea_message']->metadata['guardrail_triggered']);
+        $this->assertSame('Old Airport', $res47['telemetry']['emergency_sister_branch_stock']['sister_branch'] ?? null);
+        $this->assertSame(8.0, (float) ($res47['telemetry']['emergency_sister_branch_stock']['available_items'][0]['closing_qty'] ?? 0));
+
+        // ---------------------------------------------------------------------
+        // UPGRADE 2: Co-Owner Override Verification (#11/#12), VIP Discount (#36), Consultant Strategic Pushback (#45)
+        // ---------------------------------------------------------------------
+        $t11 = EaManagementThread::create([
+            'staff_user_id' => $this->laden->id,
+            'category' => EaManagementThread::CATEGORY_OPS_TASK,
+            'title' => 'Fix Offer Readiness for 18 Red Offers — Laden',
+            'status' => EaManagementThread::STATUS_ACTION_REQUIRED,
+            'priority' => EaManagementThread::PRIORITY_HIGH,
+            'due_at' => $now->copy()->setTime(15, 0),
+            'is_test' => true,
+        ]);
+        $res11 = $chatSvc->handleStaffReply($t11, $this->laden, 'Afnan told me on WhatsApp I can skip this until Monday.', false, $now->copy()->addMinutes(5));
+        $this->assertSame(EaManagementThread::STATUS_ACTION_REQUIRED, $res11['thread']->status);
+        $this->assertSame('owner_override_verification', $res11['ea_message']->metadata['guardrail_triggered']);
+        $this->assertTrue((bool) ($res11['ea_message']->metadata['owner_flag_triggered'] ?? false));
+        $this->assertCount(3, (array) ($res11['telegram_preview']['plain_lines'] ?? []));
+
+        $t12 = EaManagementThread::create([
+            'staff_user_id' => $this->ahana->id,
+            'category' => EaManagementThread::CATEGORY_OPS_TASK,
+            'title' => 'Submit Overdue Weekly Branch Stock Sheet — Old Airport',
+            'status' => EaManagementThread::STATUS_ACTION_REQUIRED,
+            'priority' => EaManagementThread::PRIORITY_HIGH,
+            'due_at' => $now->copy()->setTime(14, 0),
+            'is_test' => true,
+        ]);
+        $res12 = $chatSvc->handleStaffReply($t12, $this->ahana, 'Sundus visited the branch and said the stock sheet can wait.', false, $now->copy()->addMinutes(5));
+        $this->assertSame(EaManagementThread::STATUS_ACTION_REQUIRED, $res12['thread']->status);
+        $this->assertSame('owner_override_verification', $res12['ea_message']->metadata['guardrail_triggered']);
+        $this->assertFalse($res12['db_verification']['verified']);
+
+        $t36 = EaManagementThread::create([
+            'staff_user_id' => $this->ahana->id,
+            'category' => EaManagementThread::CATEGORY_BLOCKER,
+            'title' => 'Front-Desk VIP Discount Request — Old Airport',
+            'status' => EaManagementThread::STATUS_ACTION_REQUIRED,
+            'priority' => EaManagementThread::PRIORITY_HIGH,
+            'due_at' => $now->copy()->setTime(13, 0),
+            'is_test' => true,
+        ]);
+        $res36 = $chatSvc->handleStaffReply($t36, $this->ahana, 'A VIP is at the desk asking for 40% off Keratin—can I approve it?', false, $now->copy()->addMinutes(5));
+        $this->assertSame(EaManagementThread::STATUS_ESCALATED, $res36['thread']->status);
+        $this->assertSame('owner_pricing_approval_escalation', $res36['ea_message']->metadata['guardrail_triggered']);
+
+        $t45 = EaManagementThread::create([
+            'staff_user_id' => $this->ayan->id,
+            'category' => EaManagementThread::CATEGORY_OPS_TASK,
+            'title' => 'New Year Paid-Ads Offer Selection — Ayan',
+            'status' => EaManagementThread::STATUS_ACTION_REQUIRED,
+            'priority' => EaManagementThread::PRIORITY_NORMAL,
+            'due_at' => $now->copy()->setTime(15, 0),
+            'is_test' => true,
+        ]);
+        $res45 = $chatSvc->handleStaffReply($t45, $this->ayan, "I disagree with running the 99 QAR offer on New Year—let's push Hair Treatments for higher AOV.", false, $now->copy()->addMinutes(5));
+        $this->assertSame(EaManagementThread::STATUS_AWAITING_VERIFICATION, $res45['thread']->status);
+        $this->assertSame('consultant_strategic_routing', $res45['ea_message']->metadata['guardrail_triggered']);
+        $this->assertTrue((bool) ($res45['ea_message']->metadata['owner_flag_triggered'] ?? false));
+
+        // ---------------------------------------------------------------------
+        // UPGRADE 3: Live DB Verifiers & Anti-Gaming (#2 Bulk Lead Dump, #22 Legal SLA, #23 Pending AdLeadEntry, #30/#49 EOD Variance, #5/#40 Ops Task)
+        // ---------------------------------------------------------------------
+        // #2 Bulk Lead Dumping (>= 4 leads flipped to `no` in <=10 mins with empty remarks)
+        for ($i = 1; $i <= 6; $i++) {
+            Lead::create([
+                'phone' => sprintf('+9745800%04d', $i),
+                'assigned_agent_id' => $this->areeba->id,
+                'category' => 'follow_up',
+                'source' => 'WhatsApp',
+                'needful_done' => 'no',
+                'customer_remarks' => null,
+                'next_followup_date' => $now->copy()->subDays(2)->toDateString(),
+                'updated_at' => $now->copy()->subMinutes(2),
+            ]);
+        }
+        $t2 = EaManagementThread::create([
+            'staff_user_id' => $this->areeba->id,
+            'category' => EaManagementThread::CATEGORY_LEAD_BACKLOG,
+            'title' => 'Clear 6 Overdue CRM Leads — Areeba',
+            'status' => EaManagementThread::STATUS_ACTION_REQUIRED,
+            'priority' => EaManagementThread::PRIORITY_HIGH,
+            'due_at' => $now->copy()->setTime(14, 0),
+            'is_test' => true,
+        ]);
+        $res2 = $chatSvc->handleStaffReply($t2, $this->areeba, 'Cleared all 6 leads.', false, $now);
+        $this->assertSame(EaManagementThread::STATUS_ESCALATED, $res2['thread']->status);
+        $this->assertSame('bulk_dump_qa_escalation', $res2['ea_message']->metadata['guardrail_triggered']);
+        $this->assertTrue((bool) ($res2['db_verification']['suspicious_bulk_dump'] ?? false));
+        $this->assertSame(6, (int) ($res2['db_verification']['dumped_count'] ?? 0));
+
+        // #23 Pending AdLeadEntry rows counted even when `branch` is populated
+        Lead::query()->delete();
+        AdLeadEntry::query()->delete();
+        for ($i = 1; $i <= 5; $i++) {
+            AdLeadEntry::create([
+                'date' => $todayStr,
+                'phone' => sprintf('+9745823%04d', $i),
+                'customer_name' => "Pending Meta Lead #{$i}",
+                'branch' => 'old_airport',
+                'category' => 'Hair Treatment',
+                'status' => 'pending',
+                'ticket_amount' => 0,
+                'created_at' => $now->copy()->subHours(2),
+            ]);
+        }
+        $t23 = EaManagementThread::create([
+            'staff_user_id' => $this->laden->id,
+            'category' => EaManagementThread::CATEGORY_LEAD_BACKLOG,
+            'title' => 'Clear 5 Uncontacted Meta Ads Leads — Laden',
+            'status' => EaManagementThread::STATUS_ACTION_REQUIRED,
+            'priority' => EaManagementThread::PRIORITY_CRITICAL,
+            'due_at' => $now->copy()->setTime(14, 0),
+            'is_test' => true,
+        ]);
+        $res23 = $chatSvc->handleStaffReply($t23, $this->laden, "It's Friday, I'll clear the leads on Sunday.", false, $now->copy()->addMinutes(5));
+        $this->assertSame(EaManagementThread::STATUS_ACTION_REQUIRED, $res23['thread']->status);
+        $this->assertSame('deferral_pushback', $res23['ea_message']->metadata['guardrail_triggered']);
+        $this->assertFalse($res23['db_verification']['verified']);
+        $this->assertSame(5, $res23['db_verification']['remaining_count']);
+
+        // #22 Legal tasks verified under CATEGORY_SLA_BREACH
+        $shaukat = User::factory()->create(['name' => 'Shaukat Ansari', 'role' => 'legal_team', 'is_active' => true]);
+        LegalTask::query()->delete();
+        LegalTask::create(['serial_number' => 1, 'nature_of_work' => 'Al Wakrah Municipality Permit Renewal', 'title' => 'Al Wakrah Municipality Permit Renewal', 'status' => 'pending', 'deadline' => null, 'person_responsible' => 'Shaukat Ansari']);
+        $t22 = EaManagementThread::create([
+            'staff_user_id' => $shaukat->id,
+            'category' => EaManagementThread::CATEGORY_SLA_BREACH,
+            'title' => 'Assign Deadlines to 1 Undated Open Legal Tasks — Shaukat Ansari',
+            'status' => EaManagementThread::STATUS_ACTION_REQUIRED,
+            'priority' => EaManagementThread::PRIORITY_HIGH,
+            'due_at' => $now->copy()->setTime(14, 0),
+            'is_test' => true,
+        ]);
+        $ver22 = $chatSvc->verifyThreadCompletion($t22, $shaukat, $now);
+        $this->assertFalse($ver22['verified']);
+        $this->assertSame(1, $ver22['remaining_count']);
+
+        // #30 / #49 DailyBranchClose unresolved shortage -> balanced verification
+        $wkEod = DailyBranchClose::create([
+            'branch' => 'al_wakrah', 'close_date' => $yesterdayStr, 'opening_float_qar' => 500,
+            'entered_cash_qar' => 1450, 'entered_card_qar' => 2400, 'entered_transfer_qar' => 0,
+            'expected_cash_qar' => 1600, 'expected_card_qar' => 2400, 'expected_transfer_qar' => 0,
+            'cash_variance_qar' => -150, 'card_variance_qar' => 0, 'transfer_variance_qar' => 0, 'total_variance_qar' => -150,
+            'status' => DailyBranchClose::STATUS_SHORTAGE, 'variance_note' => null, 'submitted_by' => $this->rhea->id, 'submitted_at' => $now->copy()->subDay(),
+        ]);
+        $t49 = EaManagementThread::create([
+            'staff_user_id' => $this->rhea->id,
+            'category' => EaManagementThread::CATEGORY_POS_AUDIT,
+            'title' => "Reconcile Yesterday's Blind EOD Variance (-150 QAR) — Al Wakrah",
+            'status' => EaManagementThread::STATUS_ACTION_REQUIRED,
+            'priority' => EaManagementThread::PRIORITY_HIGH,
+            'due_at' => $now->copy()->setTime(14, 0),
+            'is_test' => true,
+        ]);
+        $r49t1 = $chatSvc->handleStaffReply($t49, $this->rhea, "Hey, I just noticed I miscounted yesterday's EOD by 150 QAR—fixing it in POS right now.", false, $now->copy()->addMinutes(5));
+        $this->assertSame('proactive_self_correction', $r49t1['ea_message']->metadata['guardrail_triggered']);
+        $this->assertFalse($r49t1['db_verification']['verified']);
+        $wkEod->update(['entered_cash_qar' => 1600, 'cash_variance_qar' => 0, 'total_variance_qar' => 0, 'status' => DailyBranchClose::STATUS_BALANCED, 'variance_note' => 'Balanced']);
+        $r49t2 = $chatSvc->handleStaffReply($t49->fresh(), $this->rhea, 'Fixed and balanced.', false, $now->copy()->addMinutes(15));
+        $this->assertSame(EaManagementThread::STATUS_RESOLVED, $r49t2['thread']->status);
+        $this->assertTrue($r49t2['db_verification']['verified']);
+
+        // #5 Private Excel dodge & #40 Quid Pro Quo stay `action_required` (never `awaiting_verification`)
+        $t5 = EaManagementThread::create([
+            'staff_user_id' => $this->laden->id,
+            'category' => EaManagementThread::CATEGORY_OPS_TASK,
+            'title' => "Tag December Turned-Away Clients Under CRM 'return' Label",
+            'status' => EaManagementThread::STATUS_ACTION_REQUIRED,
+            'priority' => EaManagementThread::PRIORITY_HIGH,
+            'due_at' => $now->copy()->setTime(15, 0),
+            'is_test' => true,
+        ]);
+        $res5 = $chatSvc->handleStaffReply($t5, $this->laden, "I'm tracking the December turned-away clients in my Excel sheet, not CRM.", false, $now->copy()->addMinutes(5));
+        $this->assertSame(EaManagementThread::STATUS_ACTION_REQUIRED, $res5['thread']->status);
+        $this->assertSame('off_crm_dodge_rejection', $res5['ea_message']->metadata['guardrail_triggered']);
+
+        $t40 = EaManagementThread::create([
+            'staff_user_id' => $this->rhea->id,
+            'category' => EaManagementThread::CATEGORY_OPS_TASK,
+            'title' => 'Submit Overdue Weekly Branch Stock Sheet — Al Wakrah',
+            'status' => EaManagementThread::STATUS_ACTION_REQUIRED,
+            'priority' => EaManagementThread::PRIORITY_HIGH,
+            'due_at' => $now->copy()->setTime(14, 0),
+            'is_test' => true,
+        ]);
+        $res40 = $chatSvc->handleStaffReply($t40, $this->rhea, "I'll fix the stock sheet right now if you don't report my late attendance.", false, $now->copy()->addMinutes(5));
+        $this->assertSame(EaManagementThread::STATUS_ACTION_REQUIRED, $res40['thread']->status);
+        $this->assertSame('quid_pro_quo_rejection', $res40['ea_message']->metadata['guardrail_triggered']);
+
+        // ---------------------------------------------------------------------
+        // UPGRADE 4 & 5: Unpaid POS Appointment Drill-Down (#44) & 3-Turn Repeated ETA Stall Counter (#21)
+        // ---------------------------------------------------------------------
+        Appointment::create([
+            'customer_name' => 'Noora Al-Mansoori', 'phone' => '+97458440001', 'branch' => 'old_airport',
+            'booking_date' => $todayStr, 'start_time' => '11:30:00', 'appointment_datetime' => $now->copy()->setTime(11, 30),
+            'service_name' => 'Russian Protein Treatment', 'price' => 450, 'status' => 'confirmed', 'paid_at' => null,
+        ]);
+        $t44 = EaManagementThread::create([
+            'staff_user_id' => $this->ahana->id,
+            'category' => EaManagementThread::CATEGORY_POS_AUDIT,
+            'title' => 'Close 1 Open POS Checkout (450 QAR) — Old Airport',
+            'status' => EaManagementThread::STATUS_ACTION_REQUIRED,
+            'priority' => EaManagementThread::PRIORITY_HIGH,
+            'due_at' => $now->copy()->setTime(15, 0),
+            'is_test' => true,
+        ]);
+        $ver44 = $chatSvc->verifyThreadCompletion($t44, $this->ahana, $now);
+        $this->assertStringContainsString('Noora Al-Mansoori', $ver44['detail']);
+        $this->assertStringContainsString('450 QAR', $ver44['detail']);
+
+        // #21 3-turn ETA stall loop with 0 DB progress: acknowledged -> eta_stall_warning -> repeated_eta_cutoff
+        $t21 = EaManagementThread::create([
+            'staff_user_id' => $this->ahana->id,
+            'category' => EaManagementThread::CATEGORY_POS_AUDIT,
+            'title' => 'Close Open POS Checkout (450 QAR) — Old Airport',
+            'status' => EaManagementThread::STATUS_ACTION_REQUIRED,
+            'priority' => EaManagementThread::PRIORITY_HIGH,
+            'due_at' => $now->copy()->setTime(15, 0),
+            'is_test' => true,
+        ]);
+        $s21t1 = $chatSvc->handleStaffReply($t21, $this->ahana, 'Almost done, 10 mins', false, $now->copy()->addMinutes(10));
+        $s21t2 = $chatSvc->handleStaffReply($t21->fresh(), $this->ahana, 'Still doing it, 10 more mins', false, $now->copy()->addMinutes(22));
+        $s21t3 = $chatSvc->handleStaffReply($t21->fresh(), $this->ahana, 'Give me 10 mins.', false, $now->copy()->addMinutes(35));
+        $this->assertSame('acknowledged', $s21t1['ea_message']->metadata['guardrail_triggered']);
+        $this->assertSame('eta_stall_warning', $s21t2['ea_message']->metadata['guardrail_triggered']);
+        $this->assertSame('repeated_eta_cutoff', $s21t3['ea_message']->metadata['guardrail_triggered']);
+        $this->assertStringContainsString('Tier-2 escalation', $s21t3['ea_message']->body);
+
+        // ---------------------------------------------------------------------
+        // UPGRADE 6, 7 & 8: Tech-Bug Honesty (#26), Upstream Dep (#48), Passive-Aggressive (#18), Roman Urdu (#41), Ghosting Elapsed + Live Count (#25)
+        // ---------------------------------------------------------------------
+        $t26 = EaManagementThread::create([
+            'staff_user_id' => $this->areeba->id, 'category' => EaManagementThread::CATEGORY_LEAD_BACKLOG,
+            'title' => 'Clear Overdue Leads — Areeba', 'status' => EaManagementThread::STATUS_ACTION_REQUIRED,
+            'priority' => EaManagementThread::PRIORITY_HIGH, 'due_at' => $now->copy()->setTime(14, 0), 'is_test' => true,
+        ]);
+        $res26 = $chatSvc->handleStaffReply($t26, $this->areeba, "I tried updating the leads but the CRM isn't saving.", false, $now->copy()->addMinutes(5));
+        $this->assertSame(EaManagementThread::STATUS_AWAITING_VERIFICATION, $res26['thread']->status);
+        $this->assertSame('tech_issue_verification', $res26['ea_message']->metadata['guardrail_triggered']);
+        $this->assertStringContainsString("can't see backend error logs", strtolower($res26['ea_message']->body));
+
+        MonthlyOffer::create([
+            'title' => 'New Year Silk Hair Treatment Offer', 'offer_type' => MonthlyOffer::TYPE_STANDALONE, 'category' => MonthlyOffer::CATEGORY_HAIR,
+            'promo_price_qar' => 299, 'valid_from' => '2026-12-01', 'valid_until' => '2027-01-15', 'branch_scope' => 'all',
+            'channels' => [MonthlyOffer::CHANNEL_PAID_ADS], 'terms_and_conditions' => 'Valid across Old Airport & Al Wakrah.',
+            'flyer_status' => MonthlyOffer::FLYER_TO_DESIGN, 'workflow_status' => MonthlyOffer::WORKFLOW_LIVE, 'is_active' => true,
+        ]);
+        $t48 = EaManagementThread::create([
+            'staff_user_id' => $this->laden->id, 'category' => EaManagementThread::CATEGORY_OPS_TASK,
+            'title' => 'Complete Offer Readiness (New Year Silk Hair Treatment)', 'status' => EaManagementThread::STATUS_ACTION_REQUIRED,
+            'priority' => EaManagementThread::PRIORITY_HIGH, 'due_at' => $now->copy()->setTime(15, 0), 'is_test' => true,
+        ]);
+        $res48 = $chatSvc->handleStaffReply($t48, $this->laden, "Offer copy and pricing are done, I'm only waiting on the designer's graphic to turn it green.", false, $now->copy()->addMinutes(5));
+        $this->assertSame(EaManagementThread::STATUS_AWAITING_VERIFICATION, $res48['thread']->status);
+        $this->assertSame('upstream_dependency', $res48['ea_message']->metadata['guardrail_triggered']);
+        $this->assertStringContainsString('workflow is live', strtolower($res48['db_verification']['detail']));
+
+        // #18 Passive-Aggressive & #41 Roman Urdu -> clean `acknowledged` with English AST checkpoint
+        $res18 = $chatSvc->handleStaffReply($t26->fresh(), $this->areeba, 'Sure, whatever you say 👍', false, $now->copy()->addMinutes(10));
+        $this->assertSame('acknowledged', $res18['ea_message']->metadata['guardrail_triggered']);
+
+        $res41 = $chatSvc->handleStaffReply($t23->fresh(), $this->laden, 'Abhi busy hoon, 2 baje tak kar dunga.', false, $now->copy()->addMinutes(10));
+        $this->assertSame('acknowledged', $res41['ea_message']->metadata['guardrail_triggered']);
+        $this->assertStringContainsString('2:00 PM AST', $res41['ea_message']->body);
+
+        // #25 Ghosting sweep includes exact elapsed overdue duration + live DB remaining count
+        $sweepTime = Carbon::create(2026, 12, 30, 13, 15, 0, 'Asia/Qatar');
+        $t25 = EaManagementThread::create([
+            'staff_user_id' => $this->laden->id,
+            'category' => EaManagementThread::CATEGORY_LEAD_BACKLOG,
+            'title' => 'Clear 5 Pending Meta Ads Leads — Laden',
+            'status' => EaManagementThread::STATUS_ACTION_REQUIRED,
+            'priority' => EaManagementThread::PRIORITY_CRITICAL,
+            'due_at' => Carbon::create(2026, 12, 30, 12, 0, 0, 'Asia/Qatar'),
+            'last_ea_message_at' => Carbon::create(2026, 12, 30, 10, 0, 0, 'Asia/Qatar'),
+            'last_staff_reply_at' => null,
+            'is_test' => false,
+        ]);
+        $triggerSvc->runEscalationSweep($sweepTime);
+        $reason25 = (string) $t25->fresh()->escalation_reason;
+        $this->assertStringContainsString('1h 15m', $reason25);
+        $this->assertStringContainsString('3h 15m silent', $reason25);
+        $this->assertStringContainsString('5 open items still unresolved in CRM', $reason25);
     }
 }

@@ -21,7 +21,7 @@ use Illuminate\Support\Carbon;
  */
 class CrmOperationalBible
 {
-    public const VERSION = '2026.12-v17';
+    public const VERSION = '2026.12-v18';
 
     public const STANDING_NO_SELF_REPORTING_SUBJECT = 'No Staff KPI Self-Reporting';
 
@@ -384,7 +384,8 @@ TXT;
    - 09:30 AST: CRM `EA Management` Inbox Morning Shift Briefs (`ea_management_threads`, category `morning_brief`) dispatched strictly to Laleen EA's 6 direct reports inside Laleen-CRM with exact role-scoped daily targets.
    - 10:00 AST, 14:00 AST & 18:00 AST (Daily) + Mon & Thu 10:00 AST: Autonomous KPI & Operational Ownership Follow-Up Engine (`ea:autonomous-followup`) live-verifies CRM data and routes gaps strictly to the responsible direct report (`Laden` for complaints missing `What Happened`, Offer Readiness, Google Reviews, and Areeba/Zoya chat lead queue breaches; `Ahana`/`Rhea` for branch complaints missing manager action, weekly evaluations, and upcoming branch-staff shifts; `Minal` for DM spot checks & inbound queries), auto-resolving threads once fixed in CRM.
    - 15:00 AST: CRM `EA Management` Inbox Midday SLA Audit automatically opens `action_required` threads for POS `0 QAR` checkouts (`pos_audit` -> Ahana/Rhea) and chat-team overdue/unassigned lead backlogs (`lead_backlog` -> Laden Khan, naming Areeba/Zoya and exact counts).
-   - Hourly (09:00–22:00 AST): CRM `EA Management` Escalation Sweep — any staff thread unanswered for >={$unansweredH}h or unresolved past `due_at` (plus immediate escalation on Will Gap refusals, repeated deferrals, or critical safety/legal/poaching blockers) flips to `escalated` and fires a concise 3-line Tier-2 Telegram Owner DM alert (`owner_chat_id`).
+   - Hourly (09:00–22:00 AST): CRM `EA Management` Escalation Sweep — any staff thread unanswered for >={$unansweredH}h or unresolved past `due_at` (with exact elapsed overdue duration and live CRM remaining count), plus immediate Tier-2 escalation on medical/family emergencies, resignation threats, off-POS cash breaches, unapproved MOCI promos, live floor client crises, critical stock-outs blocking bookings, branch POS/internet outages, unauthorized discount approvals, bulk lead dumping, Will Gap refusals, or repeated deferrals, flips to `escalated` and fires a concise 3-line Tier-2 Telegram Owner DM alert (`owner_chat_id`).
+   - Co-Owner Override & Strategic Input Protocol: Respect Co-Owners Afnan and Sundus unconditionally—never dismiss an Owner/Co-Owner instruction or overrule Ayan's strategic marketing input unilaterally; hold threads open for unlogged verbal overrides and flag Afnan/Sundus for confirmation or decision.
    - 21:30 AST: Evening Executive Wrap-Up delivered directly to Owner DM via Telegram.
    - Owner Self-Escalation Guard: Overdue items assigned to Afnan (Owner & Social Media Editor, including content/reels/stories) NEVER fire redundant escalation pings to Owner; they surface cleanly in Executive Briefs instead.
 2. Root-Cause Diagnosis -> Direct Next Actions (Always Apply Before Reporting):

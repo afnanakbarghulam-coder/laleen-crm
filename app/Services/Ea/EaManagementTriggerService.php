@@ -326,11 +326,31 @@ class EaManagementTriggerService
                 continue;
             }
 
+            $overdueMins = $pastDueUnresolved && $thread->due_at
+                ? max(1, (int) $thread->due_at->diffInMinutes($now))
+                : 0;
+            $silentMins = $noReplyOver2h && $thread->last_ea_message_at
+                ? max(1, (int) $thread->last_ea_message_at->diffInMinutes($now))
+                : 0;
+
+            $liveVerify = $this->chatService->verifyThreadCompletion($thread, $thread->staffUser, $now);
+            $liveRemaining = (int) ($liveVerify['remaining_count'] ?? 0);
+            $liveGapSuffix = $liveRemaining > 0
+                ? " ({$liveRemaining} open item" . ($liveRemaining === 1 ? '' : 's') . ' still unresolved in CRM)'
+                : '';
+
+            $overdueLabel = $overdueMins >= 60
+                ? sprintf('%dh %dm', intdiv($overdueMins, 60), $overdueMins % 60)
+                : "{$overdueMins}m";
+            $silentLabel = $silentMins >= 60
+                ? sprintf('%dh %dm silent', intdiv($silentMins, 60), $silentMins % 60)
+                : "{$silentMins}m silent";
+
             $reason = $pastDueUnresolved && $noReplyOver2h
-                ? 'Past due (' . $thread->dueLabelAst() . ') with no staff reply for >2h.'
+                ? "Past due by {$overdueLabel} (deadline {$thread->dueLabelAst()}), {$silentLabel} with 0 staff replies{$liveGapSuffix}."
                 : ($pastDueUnresolved
-                    ? 'Passed deadline (' . $thread->dueLabelAst() . ') still unresolved.'
-                    : 'No staff reply for >2 hours since EA check-in.');
+                    ? "Passed deadline ({$thread->dueLabelAst()}) by {$overdueLabel}, still unresolved{$liveGapSuffix}."
+                    : "No staff reply for {$silentLabel} since EA check-in{$liveGapSuffix}.");
 
             $thread->forceFill([
                 'status' => EaManagementThread::STATUS_ESCALATED,
