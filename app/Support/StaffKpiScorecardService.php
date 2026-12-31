@@ -901,6 +901,9 @@ class StaffKpiScorecardService
         int $daysElapsed
     ): array {
         $adLeadColumns = ['id', 'date', 'customer_id', 'phone', 'branch', 'ticket_amount', 'category', 'lead_id'];
+        if (Schema::hasTable('ad_lead_entries') && Schema::hasColumn('ad_lead_entries', 'status')) {
+            $adLeadColumns[] = 'status';
+        }
         if (Schema::hasTable('ad_lead_entries') && Schema::hasColumn('ad_lead_entries', 'old_airport_amount')) {
             $adLeadColumns[] = 'old_airport_amount';
         }

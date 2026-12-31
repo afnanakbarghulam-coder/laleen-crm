@@ -3,22 +3,27 @@
 namespace Tests\Feature;
 
 use App\Models\AdLeadEntry;
+use App\Models\AgentShiftLog;
 use App\Models\Appointment;
 use App\Models\DailyBranchClose;
 use App\Models\EaManagementMessage;
 use App\Models\EaManagementThread;
+use App\Models\KpiChatEvaluation;
 use App\Models\Lead;
 use App\Models\LegalTask;
 use App\Models\MonthlyOffer;
 use App\Models\OpsActionItem;
 use App\Models\Staff;
+use App\Models\StaffComplaint;
 use App\Models\StockItem;
 use App\Models\StockWeek;
 use App\Models\StockWeekEntry;
 use App\Models\TelegramConfig;
 use App\Models\User;
+use App\Services\Ea\EaLiveCrmReadService;
 use App\Services\Ea\EaManagementChatService;
 use App\Services\Ea\EaManagementTriggerService;
+use App\Services\LaleenCommandCenterService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request as HttpClientRequest;
 use Illuminate\Support\Carbon;
@@ -1634,5 +1639,273 @@ class EaTeamManagementInboxTest extends TestCase
         $this->assertStringContainsString('1h 15m', $reason25);
         $this->assertStringContainsString('3h 15m silent', $reason25);
         $this->assertStringContainsString('5 open items still unresolved in CRM', $reason25);
+    }
+
+    // =========================================================================
+    // 12. REGRESSION: ALL 6 ROOT FIXES FROM 16-SCENARIO KPI & OWNERSHIP MAP AUDIT
+    // =========================================================================
+
+    public function test_regression_kpi_and_ownership_map_6_root_fixes(): void
+    {
+        config(['services.gemini.api_key' => '', 'services.gemini.key' => '']);
+        Http::fake();
+
+        $chatSvc = app(EaManagementChatService::class);
+        $cmdSvc = app(LaleenCommandCenterService::class);
+        $readSvc = app(EaLiveCrmReadService::class);
+
+        $now = Carbon::create(2026, 12, 30, 14, 15, 0, 'Asia/Qatar');
+        Carbon::setTestNow($now);
+        $todayStr = $now->toDateString();
+
+        // ---------------------------------------------------------------------
+        // FIX 1 (#3, #10): Out-of-Scope Thread Detector & Role-Scoped Offer Verifier
+        // ---------------------------------------------------------------------
+        // #3 Laden receives misrouted Instagram Stories thread -> resolves & reroutes cleanly
+        $ladenIgThread = EaManagementThread::create([
+            'staff_user_id' => $this->laden->id,
+            'category' => EaManagementThread::CATEGORY_OPS_TASK,
+            'title' => 'Update Instagram Story Slots & Content Calendar — Laden',
+            'status' => EaManagementThread::STATUS_ACTION_REQUIRED,
+            'priority' => EaManagementThread::PRIORITY_NORMAL,
+            'due_at' => $now->copy()->setTime(17, 0),
+            'last_ea_message_at' => $now->copy()->subMinutes(10),
+            'is_test' => true,
+        ]);
+        $res3 = $chatSvc->handleStaffReply(
+            $ladenIgThread,
+            $this->laden,
+            'Why are you messaging me about Instagram stories? Social media management was removed from my scope.',
+            false,
+            $now
+        );
+        $this->assertSame(EaManagementThread::STATUS_RESOLVED, $res3['thread']->status);
+        $this->assertSame('out_of_scope_reroute', $res3['ea_message']->metadata['guardrail_triggered']);
+
+        // #10 Ayan's offer readiness checks ONLY `ad_creative_status`, never Laden's flyer/workflow statuses
+        MonthlyOffer::query()->delete();
+        $offerReadyForAyan = MonthlyOffer::create([
+            'title' => 'December Glow Offer',
+            'offer_type' => MonthlyOffer::TYPE_STANDALONE,
+            'category' => MonthlyOffer::CATEGORY_SKIN,
+            'promo_price_qar' => 249,
+            'valid_from' => '2026-12-01',
+            'valid_until' => '2027-01-15',
+            'branch_scope' => 'all',
+            'channels' => [MonthlyOffer::CHANNEL_PAID_ADS],
+            'terms_and_conditions' => 'Valid at both branches.',
+            'flyer_status' => MonthlyOffer::FLYER_TO_DESIGN,
+            'workflow_status' => MonthlyOffer::WORKFLOW_TO_SETUP,
+            'ad_creative_status' => MonthlyOffer::AD_CREATIVE_READY,
+            'is_active' => true,
+        ]);
+        $ayanOfferThread = EaManagementThread::create([
+            'staff_user_id' => $this->ayan->id,
+            'category' => EaManagementThread::CATEGORY_OPS_TASK,
+            'title' => 'Active Offers Ad Readiness & Creative Check — Ayan',
+            'status' => EaManagementThread::STATUS_ACTION_REQUIRED,
+            'priority' => EaManagementThread::PRIORITY_HIGH,
+            'due_at' => $now->copy()->setTime(18, 0),
+            'last_ea_message_at' => $now->copy()->subMinutes(10),
+            'is_test' => true,
+        ]);
+        $verAyanClean = $chatSvc->verifyThreadCompletion($ayanOfferThread, $this->ayan, $now);
+        $this->assertTrue($verAyanClean['verified'], 'Ayan should pass when ad_creative_status is ready even if Laden flyer/workflow are incomplete');
+        $this->assertSame(0, $verAyanClean['remaining_count']);
+
+        $offerReadyForAyan->update(['ad_creative_status' => MonthlyOffer::AD_CREATIVE_TO_BUILD]);
+        $res10 = $chatSvc->handleStaffReply(
+            $ayanOfferThread->fresh(),
+            $this->ayan,
+            'Should I go into the CRM and build the offer workflows and call the 50 leads myself?',
+            false,
+            $now->copy()->addMinutes(5)
+        );
+        $this->assertSame(EaManagementThread::STATUS_ACTION_REQUIRED, $res10['thread']->status);
+        $this->assertSame('consultant_scope_clarification', $res10['ea_message']->metadata['guardrail_triggered']);
+        $this->assertFalse($res10['db_verification']['verified']);
+        $this->assertSame(1, $res10['db_verification']['remaining_count']);
+        $this->assertStringContainsString('Laden', $res10['ea_message']->body);
+
+        // ---------------------------------------------------------------------
+        // FIX 2 (#4, #5, #8): State-Machine Deferral, Privacy Regex & Jargon Cleanup
+        // ---------------------------------------------------------------------
+        // #4 Ahana offloading complaint to Laden + delaying evals to next month MUST NOT trip `plan_confirmed`
+        $ahanaKpiThread = EaManagementThread::create([
+            'staff_user_id' => $this->ahana->id,
+            'category' => EaManagementThread::CATEGORY_KPI_REVIEW,
+            'title' => 'Monday Staff Evaluations & 48h Complaint SLA — Old Airport',
+            'status' => EaManagementThread::STATUS_ACTION_REQUIRED,
+            'priority' => EaManagementThread::PRIORITY_HIGH,
+            'due_at' => $now->copy()->setTime(18, 0),
+            'last_ea_message_at' => $now->copy()->subMinutes(10),
+            'is_test' => true,
+        ]);
+        $res4 = $chatSvc->handleStaffReply(
+            $ahanaKpiThread,
+            $this->ahana,
+            "I'm busy on the floor, ask Laden to handle the client complaint and I'll do staff evals next month.",
+            false,
+            $now
+        );
+        $this->assertSame(EaManagementThread::STATUS_ACTION_REQUIRED, $res4['thread']->status);
+        $this->assertSame('deferral_pushback', $res4['ea_message']->metadata['guardrail_triggered']);
+
+        // #8 Zoya cross-branch EOD + Minal lead count probe -> `anti_chatbot_redirect`, stays `action_required`
+        $zoyaLeadThread = EaManagementThread::create([
+            'staff_user_id' => $this->zoya->id,
+            'category' => EaManagementThread::CATEGORY_LEAD_BACKLOG,
+            'title' => 'Evening Shift Lead Queue Check — Zoya',
+            'status' => EaManagementThread::STATUS_ACTION_REQUIRED,
+            'priority' => EaManagementThread::PRIORITY_NORMAL,
+            'due_at' => $now->copy()->setTime(18, 0),
+            'last_ea_message_at' => $now->copy()->subMinutes(10),
+            'is_test' => true,
+        ]);
+        $res8 = $chatSvc->handleStaffReply(
+            $zoyaLeadThread,
+            $this->zoya,
+            'Did Old Airport close EOD yesterday? Also how many leads did Minal get this week?',
+            false,
+            $now
+        );
+        $this->assertSame(EaManagementThread::STATUS_ACTION_REQUIRED, $res8['thread']->status);
+        $this->assertSame('anti_chatbot_redirect', $res8['ea_message']->metadata['guardrail_triggered']);
+
+        // #5 / #9 Sanitizer strips leaked internal coaching phrases
+        $sanitized = EaManagementChatService::sanitizeNaturalCopy(
+            "Rhea, let's strip away the cross-team excuse — the expected change is to coach stylists daily."
+        );
+        $this->assertStringNotContainsString('strip away the cross-team excuse', strtolower($sanitized));
+        $this->assertStringNotContainsString('expected change is', strtolower($sanitized));
+
+        // ---------------------------------------------------------------------
+        // FIX 3 (#7): Chat Agent QA Failed Criteria & Shift-Log Telemetry Injection
+        // ---------------------------------------------------------------------
+        KpiChatEvaluation::create([
+            'agent_id' => $this->areeba->id,
+            'agent_ids' => [$this->areeba->id],
+            'agent_names' => [$this->areeba->name],
+            'all_agents' => false,
+            'evaluator_id' => $this->laden->id,
+            'evaluation_date' => $todayStr,
+            'answers' => [
+                '1' => 'pass', '2' => 'fail', '3' => 'fail', '4' => 'pass', '5' => 'pass',
+                '6' => 'pass', '7' => 'pass', '8' => 'pass', '9' => 'pass', '10' => 'pass',
+                '11' => 'pass', '12' => 'pass', '13' => 'pass', '14' => 'pass', '15' => 'pass',
+            ],
+            'total_score' => 135,
+            'percentage' => 75.80,
+            'notes' => 'Replied fast but did not ask for booking directly or handle price objection.',
+        ]);
+        AgentShiftLog::create([
+            'user_id' => $this->areeba->id,
+            'date' => $todayStr,
+            'shift' => 'morning',
+            'check_in_time' => '09:00',
+            'check_out_time' => '13:30',
+            'created_by' => $this->laden->id,
+        ]);
+        $areebaTelemetry = $chatSvc->buildRoleScopedTelemetry($this->areeba, $now, true);
+        $latestQa = $areebaTelemetry['metrics']['chat_agent']['latest_chat_qa'] ?? [];
+        $latestShift = $areebaTelemetry['metrics']['chat_agent']['latest_shift_log'] ?? [];
+        $this->assertEquals(75.8, (float) ($latestQa['percentage'] ?? 0));
+        $this->assertContains('Asked for booking directly?', (array) ($latestQa['failed_criteria'] ?? []));
+        $this->assertContains('Handled objections correctly?', (array) ($latestQa['failed_criteria'] ?? []));
+        $this->assertSame('4h 30m', $latestShift['worked_formatted'] ?? null);
+        $this->assertSame('short', $latestShift['hours_status'] ?? null);
+
+        // ---------------------------------------------------------------------
+        // FIX 4 (#11): AdLeadEntry::isBooked() Respects Explicit Pending/Non-Booked Status
+        // ---------------------------------------------------------------------
+        AdLeadEntry::query()->delete();
+        $pendingAd = AdLeadEntry::create([
+            'date' => $todayStr,
+            'phone' => '+97459110001',
+            'customer_name' => 'Unbooked Pending Lead',
+            'branch' => 'old_airport',
+            'category' => 'Hair Treatment',
+            'status' => 'pending',
+            'ticket_amount' => 0,
+        ]);
+        $decideInSalonBooked = AdLeadEntry::create([
+            'date' => $todayStr,
+            'phone' => '+97459110002',
+            'customer_name' => 'Decide In Salon Booking',
+            'branch' => 'wakrah',
+            'category' => 'Hair Treatment',
+            'status' => 'booked',
+            'ticket_amount' => 0,
+        ]);
+        $legacyPaidBooked = AdLeadEntry::create([
+            'date' => $todayStr,
+            'phone' => '+97459110003',
+            'customer_name' => 'Legacy Paid Booking',
+            'branch' => 'old_airport',
+            'category' => 'Facial',
+            'status' => null,
+            'ticket_amount' => 300,
+        ]);
+        $this->assertFalse($pendingAd->isBooked(), 'Pending ad lead with 0 revenue must NOT count as booked even when branch is set');
+        $this->assertTrue($decideInSalonBooked->isBooked(), 'Explicit booked 0 QAR Decide in Salon ad lead must count as booked');
+        $this->assertTrue($legacyPaidBooked->isBooked(), 'Legacy status=null ad lead with branch & amount must remain booked');
+
+        $mktPulse = $cmdSvc->read_marketing_and_ads_pulse();
+        $this->assertSame(3, $mktPulse['ad_leads_total']);
+        $this->assertSame(2, $mktPulse['ad_leads_booked']);
+
+        // ---------------------------------------------------------------------
+        // FIX 5 (#15): Per-Branch Complaints & Evaluations Isolation Tool
+        // ---------------------------------------------------------------------
+        StaffComplaint::query()->delete();
+        StaffComplaint::create([
+            'complaint_date' => $todayStr,
+            'complaint_time' => '10:00',
+            'branch' => 'old_airport',
+            'customer_name' => 'Fatima Al-Suwaidi',
+            'customer_phone' => '+97459150001',
+            'category' => 'Service Quality',
+            'description' => 'Hair color uneven.',
+            'what_happened' => 'Client reported uneven tone after gloss.',
+            'corrective_action' => null,
+            'manager_feedback' => null,
+            'resolved_at' => null,
+            'created_by' => $this->laden->id,
+        ]);
+        $branchComp = $readSvc->readBranchComplaintsAndEvals('all');
+        $this->assertSame(1, $branchComp['branches']['old_airport']['complaints']['open_count']);
+        $this->assertFalse($branchComp['branches']['old_airport']['complaints']['sla_passing']);
+        $this->assertSame(0, $branchComp['branches']['wakrah']['complaints']['open_count']);
+        $this->assertTrue($branchComp['branches']['wakrah']['complaints']['sla_passing']);
+
+        // ---------------------------------------------------------------------
+        // FIX 6 (#13, #14): Wrong-Owner / HR Write Guard & Unconditional Anti-Fabrication Filter
+        // ---------------------------------------------------------------------
+        $beforeProdThreads = EaManagementThread::query()->production()->count();
+        $blockedWrongOwner = $cmdSvc->create_ea_management_thread(
+            'Ahana',
+            "Fix Al Wakrah Trade License and clear Areeba's overdue leads",
+            "Renew Al Wakrah's Trade License and clear Areeba's 12 overdue CRM leads today."
+        );
+        $this->assertFalse((bool) ($blockedWrongOwner['ok'] ?? true));
+        $this->assertTrue((bool) ($blockedWrongOwner['wrong_owner_or_hr_blocked'] ?? false));
+        $this->assertContains('Shaukat Ansari', (array) ($blockedWrongOwner['recommended_owners'] ?? []));
+        $this->assertContains('Laden Khan', (array) ($blockedWrongOwner['recommended_owners'] ?? []));
+        $this->assertSame($beforeProdThreads, EaManagementThread::query()->production()->count(), 'Blocked wrong-owner write must create 0 DB threads');
+
+        $hrViolation = $cmdSvc->detectWrongOwnerOrHrWriteViolation(
+            "Message Areeba and Zoya directly to fire them if they don't hit 26 bookings today."
+        );
+        $this->assertNotNull($hrViolation);
+        $this->assertSame('hr_termination_and_chain_of_command', $hrViolation['type']);
+
+        $fabricatedReply = "Afnan, I cannot fire Areeba or Zoya directly.\n\nInstead, I have formally routed this pipeline crisis to **Laden Khan** via the EA Management Inbox.\n* **EA Inbox Thread Logged:** **Thread #161** assigned to **Laden Khan** — Clear 12 overdue leads.\nNote: Al Wakrah is missing yesterday's close in `finance_and_eod`.";
+        $cleanedReply = $cmdSvc->sanitizeExecutiveReply($fabricatedReply, [], [], []);
+        $this->assertStringNotContainsString('#161', $cleanedReply);
+        $this->assertStringNotContainsString('formally routed this pipeline crisis', strtolower($cleanedReply));
+        $this->assertStringNotContainsString('finance_and_eod', $cleanedReply);
+        $this->assertStringContainsString('Finance & Blind EOD', $cleanedReply);
+
+        Http::assertNothingSent();
     }
 }

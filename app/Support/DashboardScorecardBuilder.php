@@ -538,6 +538,9 @@ class DashboardScorecardBuilder
     private function buildAyanCard(int $periodDays, int $daysInMonth): array
     {
         $adLeadColumns = ['id', 'date', 'customer_id', 'phone', 'branch', 'ticket_amount', 'category', 'lead_id'];
+        if (Schema::hasColumn('ad_lead_entries', 'status')) {
+            $adLeadColumns[] = 'status';
+        }
         if (Schema::hasColumn('ad_lead_entries', 'old_airport_amount')) {
             $adLeadColumns[] = 'old_airport_amount';
         }

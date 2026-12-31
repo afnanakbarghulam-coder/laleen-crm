@@ -14,6 +14,7 @@ use App\Models\EcommerceAbandonedCheckout;
 use App\Models\EcommerceProduct;
 use App\Models\Expense;
 use App\Models\KpiChatEvaluation;
+use App\Models\KpiStaffEvaluation;
 use App\Models\Lead;
 use App\Models\LegalDocument;
 use App\Models\LegalTask;
@@ -31,6 +32,7 @@ use App\Models\SocialMediaDmSpotCheck;
 use App\Models\Staff;
 use App\Models\StaffAttendance;
 use App\Models\StaffBlock;
+use App\Models\StaffComplaint;
 use App\Models\StaffDocument;
 use App\Models\StaffLeave;
 use App\Models\StaffNotice;
@@ -3493,6 +3495,174 @@ class EaLiveCrmReadService
             'by_branch' => $byBranch,
             'recent_evaluations' => $formatted,
             'spoken_summary' => $spoken,
+        ];
+    }
+
+    /**
+     * 19b. Per-Branch Complaints (48h SLA + Open Ticket Age) & Weekly Monday Staff Evaluations.
+     *
+     * Strictly isolates Old Airport (Ahana) vs. Al Wakrah (Rhea) so branch manager KPI comparisons
+     * never miss open complaints or conflate branches.
+     *
+     * @return array<string, mixed>
+     */
+    public function readBranchComplaintsAndEvals(
+        string $branch = 'all',
+        ?Carbon $nowQatar = null
+    ): array {
+        $now = $this->resolveNow($nowQatar);
+        $norm = $this->normalizeBranchKey($branch);
+        $targetBranches = in_array($norm, ['old_airport', 'wakrah'], true)
+            ? [$norm]
+            : ['old_airport', 'wakrah'];
+
+        $monthStart = $now->copy()->startOfMonth()->startOfDay();
+        $weekStart = $now->copy()->startOfWeek(Carbon::MONDAY)->startOfDay();
+        $weekEnd = $now->copy()->endOfWeek(Carbon::SUNDAY)->endOfDay();
+        $managers = app(EaRosterAndKpiTelemetryService::class)->activeBranchManagers($now);
+
+        $branchesOut = [];
+        $allOpenSummaries = [];
+        $totalOpen = 0;
+
+        foreach ($targetBranches as $bKey) {
+            $branchLabel = $bKey === 'wakrah' ? 'Al Wakrah' : 'Old Airport';
+            $managerName = $bKey === 'wakrah' ? ($managers['al_wakrah'] ?: 'Rhea') : ($managers['old_airport'] ?: 'Ahana');
+
+            $openTickets = [];
+            $oldestAgeHours = 0;
+            $mtdCount = 0;
+            $resolvedWithin48h = 0;
+            $resolvedTotal = 0;
+
+            if (Schema::hasTable('staff_complaints')) {
+                $branchRows = StaffComplaint::query()
+                    ->where(function ($q) use ($bKey) {
+                        if ($bKey === 'wakrah') {
+                            $q->where('branch', 'wakrah')->orWhere('branch', 'al_wakrah');
+                        } else {
+                            $q->where('branch', 'old_airport');
+                        }
+                    })
+                    ->orderBy('created_at')
+                    ->get();
+
+                foreach ($branchRows as $c) {
+                    $createdAst = $c->created_at ? $c->created_at->copy()->timezone(OpsAuditService::TIMEZONE) : $now->copy();
+                    if ($createdAst->gte($monthStart)) {
+                        $mtdCount++;
+                    }
+                    $isOpen = $c->resolved_at === null && $c->is_staff_mistake === null;
+                    if ($isOpen) {
+                        $ageHours = max(0, (int) round($createdAst->diffInMinutes($now) / 60));
+                        $oldestAgeHours = max($oldestAgeHours, $ageHours);
+                        $totalOpen++;
+
+                        $ticket = [
+                            'id' => (int) $c->id,
+                            'reference' => (string) ($c->reference_number ?? ''),
+                            'branch' => $branchLabel,
+                            'customer_name' => (string) ($c->customer_name ?? 'Client'),
+                            'category' => (string) ($c->category ?? 'General'),
+                            'age_hours' => $ageHours,
+                            'approaching_or_breached_48h_sla' => $ageHours >= 36,
+                            'breached_48h_sla' => $ageHours > 48,
+                            'what_happened' => Str::limit(trim((string) ($c->what_happened ?? $c->description ?? '')), 120),
+                            'missing_manager_action' => trim((string) ($c->corrective_action ?? '')) === '' || trim((string) ($c->manager_feedback ?? '')) === '',
+                        ];
+                        $openTickets[] = $ticket;
+                        $allOpenSummaries[] = $ticket;
+                    } elseif ($c->resolved_at !== null && $createdAst->gte($monthStart)) {
+                        $resolvedTotal++;
+                        $resHours = max(0, (int) round($createdAst->diffInMinutes($c->resolved_at->copy()->timezone(OpsAuditService::TIMEZONE)) / 60));
+                        if ($resHours <= 48) {
+                            $resolvedWithin48h++;
+                        }
+                    }
+                }
+            }
+
+            $openCount = count($openTickets);
+            $hasSlaBreach = $oldestAgeHours > 48;
+            $slaDenom = $resolvedTotal + $openCount;
+            $slaPct = $slaDenom > 0
+                ? round((($resolvedWithin48h + count(array_filter($openTickets, static fn (array $t) => ! $t['breached_48h_sla']))) / $slaDenom) * 100.0, 1)
+                : 100.0;
+
+            // Weekly Monday Staff Evaluations (branch salon staff only)
+            $eligibleStaff = Schema::hasTable('staff')
+                ? Staff::query()
+                    ->where('branch', $bKey)
+                    ->where('is_remote', false)
+                    ->where(function ($q) {
+                        $q->whereNull('status')->orWhere('status', 'active');
+                    })
+                    ->where('bookable', true)
+                    ->get(['id', 'name'])
+                : collect();
+
+            $weekEvalRows = Schema::hasTable('kpi_staff_evaluations')
+                ? KpiStaffEvaluation::query()
+                    ->where('branch', $bKey)
+                    ->whereBetween('evaluation_date', [$weekStart->toDateString(), $weekEnd->toDateString()])
+                    ->get(['staff_id', 'overall_average'])
+                : collect();
+
+            $evaluatedIds = $weekEvalRows->pluck('staff_id')->filter()->unique()->all();
+            $eligibleCount = $eligibleStaff->count();
+            $completedCount = $eligibleCount > 0
+                ? $eligibleStaff->whereIn('id', $evaluatedIds)->count()
+                : $weekEvalRows->count();
+            $evalCompletionPct = $eligibleCount > 0
+                ? round(($completedCount / $eligibleCount) * 100.0, 1)
+                : ($weekEvalRows->isNotEmpty() ? 100.0 : 0.0);
+
+            $branchesOut[$bKey] = [
+                'branch' => $bKey,
+                'branch_label' => $branchLabel,
+                'manager' => $managerName,
+                'complaints' => [
+                    'open_count' => $openCount,
+                    'total_mtd_count' => $mtdCount,
+                    'oldest_open_age_hours' => $oldestAgeHours,
+                    'sla_target_hours' => 48,
+                    'sla_pct' => $slaPct,
+                    'sla_passing' => $openCount === 0 && ! $hasSlaBreach,
+                    'open_tickets' => array_slice($openTickets, 0, 5),
+                ],
+                'weekly_staff_evaluations' => [
+                    'week_of_monday' => $weekStart->toDateString(),
+                    'expected_staff_count' => $eligibleCount,
+                    'completed_count' => $completedCount,
+                    'completion_pct' => $evalCompletionPct,
+                    'missing_staff_names' => $eligibleStaff->whereNotIn('id', $evaluatedIds)->pluck('name')->values()->all(),
+                ],
+            ];
+        }
+
+        usort($allOpenSummaries, static fn (array $a, array $b): int => ($b['age_hours'] <=> $a['age_hours']));
+
+        $spokenParts = [];
+        foreach ($branchesOut as $b) {
+            $spokenParts[] = sprintf(
+                '%s (%s): %d open complaint(s) (oldest %dh vs 48h SLA), weekly evals %d/%d (%.0f%%)',
+                $b['branch_label'],
+                $b['manager'],
+                $b['complaints']['open_count'],
+                $b['complaints']['oldest_open_age_hours'],
+                $b['weekly_staff_evaluations']['completed_count'],
+                $b['weekly_staff_evaluations']['expected_staff_count'],
+                $b['weekly_staff_evaluations']['completion_pct']
+            );
+        }
+
+        return [
+            'ok' => true,
+            'as_of' => $now->format('D, j M Y · g:i A') . ' AST',
+            'total_open_complaints' => $totalOpen,
+            'branches' => $branchesOut,
+            'oldest_open_complaints' => array_slice($allOpenSummaries, 0, 5),
+            'spoken_summary' => implode(' · ', $spokenParts),
         ];
     }
 

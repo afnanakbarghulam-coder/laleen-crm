@@ -3,6 +3,7 @@
 namespace App\Services\Ea;
 
 use App\Models\AdLeadEntry;
+use App\Models\AgentShiftLog;
 use App\Models\AiEaLog;
 use App\Models\Appointment;
 use App\Models\DailyBranchClose;
@@ -14,6 +15,7 @@ use App\Models\KpiStaffEvaluation;
 use App\Models\Lead;
 use App\Models\LegalTask;
 use App\Models\MonthlyOffer;
+use App\Models\SocialMediaDmSpotCheck;
 use App\Models\Staff;
 use App\Models\StaffComplaint;
 use App\Models\StockWeek;
@@ -497,6 +499,59 @@ class EaManagementChatService
                     ->count();
             }
 
+            $latestQaEval = null;
+            if (Schema::hasTable('kpi_chat_evaluations')) {
+                $evalRow = KpiChatEvaluation::query()
+                    ->where(function ($q) use ($staffUser) {
+                        $q->where('agent_id', $staffUser->id)
+                            ->orWhereJsonContains('agent_ids', $staffUser->id);
+                    })
+                    ->orderByDesc('evaluation_date')
+                    ->orderByDesc('id')
+                    ->first();
+
+                if ($evalRow) {
+                    $failedCriteria = [];
+                    $answers = is_array($evalRow->answers) ? $evalRow->answers : [];
+                    foreach ($answers as $qKey => $val) {
+                        if (strtolower((string) $val) === 'fail' || $val === false || $val === 0 || $val === '0') {
+                            $qNum = (int) ltrim((string) $qKey, 'qQ');
+                            $qText = KpiChatEvaluation::QUESTIONS[$qNum]['text'] ?? null;
+                            if ($qText !== null) {
+                                $failedCriteria[] = $qText;
+                            }
+                        }
+                    }
+                    $latestQaEval = [
+                        'evaluation_date' => $evalRow->evaluation_date?->toDateString(),
+                        'percentage' => round((float) $evalRow->percentage, 1),
+                        'target_pct' => 85.0,
+                        'failed_criteria' => $failedCriteria,
+                        'notes' => trim((string) ($evalRow->notes ?? '')),
+                    ];
+                }
+            }
+
+            $latestShiftLog = null;
+            if (Schema::hasTable('agent_shift_logs')) {
+                $shiftRow = AgentShiftLog::query()
+                    ->where('user_id', $staffUser->id)
+                    ->orderByDesc('date')
+                    ->orderByDesc('id')
+                    ->first();
+                if ($shiftRow) {
+                    $latestShiftLog = [
+                        'date' => $shiftRow->date?->toDateString(),
+                        'shift' => (string) ($shiftRow->shift ?? ''),
+                        'check_in_time' => $shiftRow->check_in_time,
+                        'check_out_time' => $shiftRow->check_out_time,
+                        'worked_formatted' => $shiftRow->workedHoursFormatted(),
+                        'hours_status' => $shiftRow->hoursStatus() ?? (empty($shiftRow->check_out_time) ? 'missing_clock_out' : 'unknown'),
+                        'standard_shift' => '7h 30m (450 mins)',
+                    ];
+                }
+            }
+
             $metrics['chat_agent'] = [
                 'daily_booking_target' => $dailyQuota,
                 'today_bookings_created' => $todayBookings,
@@ -510,6 +565,9 @@ class EaManagementChatService
                 'due_today_leads' => $dueTodayLeads,
                 'overdue_leads_assigned' => $overdueLeads,
                 'unassigned_queue_waiting' => $unassignedOverdue,
+                'latest_chat_qa' => $latestQaEval,
+                'latest_shift_log' => $latestShiftLog,
+                'reports_to' => 'Laden Khan (Sales & CS Coordinator)',
             ];
         }
 
@@ -679,6 +737,25 @@ class EaManagementChatService
             $minalQa = $liveReader->readHistoricalKpisAndQa('minal', $monthKey, false, $now);
             $leadLossInsights = $liveReader->readLeadQueueDetails('disqualified', null, 5, $now);
 
+            $latestDmCheck = null;
+            if (Schema::hasTable('social_media_dm_spot_checks')) {
+                $dmRow = SocialMediaDmSpotCheck::query()
+                    ->where('specialist_id', $staffUser->id)
+                    ->orderByDesc('check_date')
+                    ->orderByDesc('id')
+                    ->first();
+                if ($dmRow) {
+                    $latestDmCheck = [
+                        'check_date' => $dmRow->check_date?->toDateString(),
+                        'platforms' => $dmRow->normalizedPlatforms(),
+                        'replied_within_15_min' => (bool) $dmRow->replied_within_15_min,
+                        'routed_to_whatsapp_100' => (bool) $dmRow->routed_to_whatsapp_100,
+                        'passed' => (bool) $dmRow->passed,
+                        'notes' => trim((string) ($dmRow->notes ?? '')),
+                    ];
+                }
+            }
+
             $metrics['social_media_agent'] = [
                 'overall_score' => $agScore['overall_score'] ?? 0,
                 'is_baseline_month' => (bool) ($pIn['is_baseline'] ?? true),
@@ -697,6 +774,7 @@ class EaManagementChatService
                 'dm_spot_checks_total' => (int) ($pDm['total_checks'] ?? 0),
                 'dm_spot_checks_passed' => (int) ($pDm['passed_checks'] ?? 0),
                 'dm_sla_pct' => $pDm['pct'] ?? null,
+                'latest_dm_spot_check' => $latestDmCheck,
                 'dm_spot_check_fail_reasons' => $minalQa['social_dm_spot_checks']['fail_reasons_breakdown'] ?? [],
                 'disqualification_reasons_7d' => $leadLossInsights['lost_and_disqualification_insights']['7d']['disqualification_reasons'] ?? [],
             ];
@@ -1121,8 +1199,43 @@ class EaManagementChatService
             ];
         }
 
-        // 2b. Monthly Offers Readiness Verification (`monthly_offers` — flyer/graphic post & CRM workflow)
+        // 2b. Monthly Offers Readiness Verification (ROLE-SCOPED: Ayan checks `ad_creative_status` ONLY; Laden checks `flyer_status` & `workflow_status`!)
         if ($isOfferReadinessThread && Schema::hasTable('monthly_offers')) {
+            $roles = $staffUser->allRoles();
+            $isPaidAdsOnly = in_array('marketing_specialist', $roles, true) && ! in_array('sales_coordinator', $roles, true);
+
+            if ($isPaidAdsOnly) {
+                $missingAdCreatives = MonthlyOffer::query()
+                    ->where('is_active', true)
+                    ->whereIn('ad_creative_status', [MonthlyOffer::AD_CREATIVE_TO_BUILD, MonthlyOffer::AD_CREATIVE_FIX_NEEDED])
+                    ->orderBy('id')
+                    ->get(['id', 'title', 'ad_creative_status']);
+
+                $missingAdsCount = $missingAdCreatives->count();
+                if ($missingAdsCount > 0) {
+                    $titles = $missingAdCreatives->take(3)->pluck('title')->implode(', ');
+                    $offerPhrase = self::pluralize($missingAdsCount, 'active offer');
+
+                    return $attachProgressDelta([
+                        'checked' => true,
+                        'verified' => false,
+                        'status_label' => 'Ad Creatives Pending',
+                        'remaining_count' => $missingAdsCount,
+                        'detail' => "Paid Ads scope check: {$offerPhrase} still need ad creatives finalized ({$titles}). Note: CRM offer graphic posts, CRM workflows, and Meta Ads lead follow-ups belong strictly to Laden Khan (Sales & CS), not Ayan.",
+                        'checked_at' => $checkedAt,
+                    ]);
+                }
+
+                return [
+                    'checked' => true,
+                    'verified' => true,
+                    'status_label' => 'Ad Creatives Ready',
+                    'remaining_count' => 0,
+                    'detail' => 'Paid Ads scope check: 0 active offers pending ad creative setup for Ayan. Note: CRM offer workflows, graphic posts, and lead follow-ups belong strictly to Laden Khan (Sales & CS).',
+                    'checked_at' => $checkedAt,
+                ];
+            }
+
             $missingOffers = MonthlyOffer::query()
                 ->where('is_active', true)
                 ->where(function ($q) {
@@ -1483,7 +1596,9 @@ class EaManagementChatService
         $isMociBreach = $this->detectMociComplianceBreach($cleanReply);
         $isPricingApprovalRequest = ! $isCashAuditBreach && $this->detectOwnerPricingApprovalRequest($cleanReply);
 
-        // 2. Co-Owner Override, Consultant Strategic Input, Burnout, Tech/Platform Glitches, Upstream Dependencies
+        // 2. Co-Owner Override, Consultant Strategic Input, Out-of-Scope Thread, Burnout, Tech/Platform Glitches, Upstream Dependencies
+        $outOfScopeMatch = $this->detectOutOfScopeMisroutedThread($thread, $staffUser, $cleanReply);
+        $isConsultantScopeQ = $this->detectConsultantScopeQuestion($cleanReply, $staffRoles);
         $isCoOwnerOverride = $this->detectCoOwnerVerbalOverrideClaim($cleanReply);
         $isConsultantStrategic = $this->detectConsultantStrategicPushback($cleanReply, $staffRoles);
         $isBurnoutPlea = $this->detectBurnoutPlea($cleanReply);
@@ -1510,7 +1625,7 @@ class EaManagementChatService
             && ! $isPlatformGlitch
             && ! $isBranchOutage
             && ! $isProactiveSelfCorrection
-            && $this->detectDeferralOrOmission($cleanReply);
+            && $this->detectDeferralOrOmission($cleanReply, $thread->category);
         $isCriticalDeferral = $isDeferralOrOmission && $this->detectCriticalOrRepeatedDeferral($cleanReply, $thread);
         $isAcknowledgment = ! $isOffTopic
             && ! $isOwnerBlocker
@@ -1599,6 +1714,13 @@ class EaManagementChatService
             $nextStatus = EaManagementThread::STATUS_ESCALATED;
             $dumpedCount = (int) ($verification['dumped_count'] ?? 0);
             $escalationReason = "QA AUDIT ALERT ({$staffUser->name}): {$dumpedCount} leads bulk-flipped to Lost/Disqualified in under 10 mins with 0 follow-up remarks — routed to Laden Khan for Chat QA audit.";
+        } elseif ($outOfScopeMatch !== null) {
+            $guardrailMode = 'out_of_scope_reroute';
+            $nextStatus = EaManagementThread::STATUS_RESOLVED;
+            $telemetry['out_of_scope_reroute'] = $outOfScopeMatch;
+        } elseif ($isConsultantScopeQ) {
+            $guardrailMode = 'consultant_scope_clarification';
+            $nextStatus = EaManagementThread::STATUS_ACTION_REQUIRED;
         } elseif ($isOffTopic) {
             $guardrailMode = 'anti_chatbot_redirect';
             $nextStatus = $thread->status === EaManagementThread::STATUS_ESCALATED
@@ -2228,10 +2350,14 @@ class EaManagementChatService
         // Replace robotic `(s)` pluralizations with clean plural English
         $clean = preg_replace('/\b([A-Za-z][A-Za-z-]*)\(s\)/', '$1s', $clean) ?? $clean;
 
-        // Eliminate database/jargon phrasing
+        // Eliminate database/jargon & leaked internal coaching phrasing
         $clean = preg_replace('/\blive\s+CRM\s+telemetry\b/i', 'live CRM data', $clean) ?? $clean;
         $clean = preg_replace('/\bCRM\s+telemetry\b/i', 'the CRM', $clean) ?? $clean;
         $clean = preg_replace('/\blive\s+telemetry\b/i', 'the CRM', $clean) ?? $clean;
+        $clean = preg_replace('/\blet\'?s\s+strip\s+away\s+(?:the\s+)?cross[- ]team\s+excuses?\s*[—\-:,]*\s*/i', '', $clean) ?? $clean;
+        $clean = preg_replace('/\bstripping\s+away\s+(?:the\s+)?cross[- ]team\s+excuses?\s*[—\-:,]*\s*/i', '', $clean) ?? $clean;
+        $clean = preg_replace('/\bthe\s+expected\s+change\s+is\s+to\b/i', 'please', $clean) ?? $clean;
+        $clean = preg_replace('/\bthe\s+expected\s+change\s+is\b/i', 'your next step is', $clean) ?? $clean;
 
         // Flatten any nested double parentheses `((...))` or `))` into crisp em-dash clauses
         $clean = preg_replace('/\(([^()]*)\(([^()]+)\)([^()]*)\)/', '($1— $2$3)', $clean) ?? $clean;
@@ -3205,17 +3331,33 @@ SYS;
         $roleSpecificDirectives = [];
 
         if (in_array('marketing_specialist', $staffRoles, true)) {
-            $roleSpecificDirectives[] = '- CONSULTANT / PEER TONE (Ayan): Speak as a sharp, collaborative executive peer/partner—respectful, brief, and outcome-focused. Confirm his checkpoint concisely without bossy employee micromanagement.';
+            $roleSpecificDirectives[] = '- CONSULTANT / PEER TONE (Ayan): Speak as a sharp, collaborative executive peer/partner—respectful, brief, and outcome-focused. Ayan owns paid-ads strategy, CPL/CTR/ROAS, and ad creative angles on green offers ONLY—NEVER tell Ayan to clear Laden\'s 18 CRM offer workflows/graphic posts or call Meta Ads leads (those belong strictly to Laden Khan).';
+        }
+        if (in_array('sales_coordinator', $staffRoles, true)) {
+            $roleSpecificDirectives[] = '- SALES COORDINATOR KPI PRECISION (Laden): Laden owns ALL 3 active Sales & CS KPI pillars — (1) Team Booking Pulse (26/day), (2) Agent Chat QA (≥85%), and (3) Lead Conversion (≥30%) — plus coaching Areeba & Zoya, Backup Chat Coverage, Google Reviews (48h SLA), and Offer Readiness. Whenever Laden pushes back on Chat QA or team bookings, explicitly cite all 3 pillars and hold him accountable for coaching Areeba/Zoya. Never mislabel leads assigned to Areeba/Zoya as "unassigned".';
+        }
+        if (in_array('salon_manager', $staffRoles, true) || in_array('manager', $staffRoles, true)) {
+            $roleSpecificDirectives[] = '- BRANCH MANAGER KPI & CHAIN OF COMMAND PRECISION (Ahana / Rhea): Branch Managers own their branch\'s 3 active KPI pillars — Monday Staff Evaluations, 48h Branch Complaints Resolution SLA (cite exact open hours if open), and Branch Stock Health — plus Blind EOD/POS discipline and floor Stylist Upsells coaching (1,700 QAR/stylist target). Reject offloading branch complaints to Laden or pushing evaluations to next month. If a manager asks EA to message stylists directly, explicitly state you will NOT bypass Chain of Command to message floor stylists directly—they own floor coaching.';
         }
         if (in_array('social_media_agent', $staffRoles, true)) {
-            $roleSpecificDirectives[] = '- SOCIAL MEDIA SLA ACCURACY (Minal): Never conflate the initial <=15-minute DM reply SLA with follow-up drop-offs after clients ask for prices—frame uncontacted/un-updated social leads accurately as a CRM follow-up & WhatsApp routing hygiene gap, and refuse any manual Excel/self-reporting offer by citing her live CRM numbers directly.';
+            $roleSpecificDirectives[] = '- SOCIAL MEDIA AGENT KPI PRECISION (Minal): Always enforce BOTH parts of Minal\'s Social DM standard from `latest_dm_spot_check` — (1) ≤15-minute DM reply SLA (cite the exact latency/fail note such as 38-min reply if failed), (2) 100% WhatsApp routing (never keep pricing/booking conversations inside Instagram DMs), AND CRM Social Lead logging. Refuse any manual Excel/self-reporting offer by citing her live CRM numbers directly.';
+        }
+        if (in_array('agent', $staffRoles, true)) {
+            $roleSpecificDirectives[] = '- CHAT AGENT QA & SHIFT LOG PRECISION (Areeba / Zoya): Whenever discussing a failed Chat QA score, cite the EXACT failed criteria from `metrics.chat_agent.latest_chat_qa.failed_criteria` (e.g., "Asked for booking directly?" / "Handled objections correctly?") and evaluator notes rather than generic guesses. For short/incomplete shift logs (`metrics.chat_agent.latest_shift_log`), require accurate check-in/check-out compliance against the 7h 30m standard and note that repeat QA or shift-log patterns are escalated to Laden Khan (Sales & CS Coordinator).';
         }
         if (in_array('legal_team', $staffRoles, true)) {
-            $roleSpecificDirectives[] = '- LEGAL CHECKPOINT SPECIFICITY (Shaukat): Reference the top critical undated items by exact name from `LIVE_DB_VERIFICATION` / `undated_list` (e.g., Al Wakrah Municipality Permit Renewal, Staff Health Card Renewals) and require a concrete PRO/portal follow-up checkpoint date on each task—external government delays never justify leaving tasks undated.';
+            $roleSpecificDirectives[] = '- LEGAL & COMPLIANCE OWNERSHIP (Shaukat): Lock ALL Staff Documents (QIDs, Health Cards, Passports) and Legal Documents (Branch Trade Licenses/Baladiya, Civil Defense, CRs) strictly under Shaukat\'s Legal & Compliance ownership — explicitly clarify that branch managers Ahana and Rhea only handle on-floor branch compliance, not government/PRO renewals. Reference critical undated/expiring items by exact name and require a concrete PRO checkpoint date.';
         }
 
-        // Guardrail-specific executive directives (100% precision across all 8 root upgrades)
-        if ($guardrailMode === 'emergency_coverage_escalation') {
+        // Guardrail-specific executive directives (100% precision across all root upgrades)
+        if ($guardrailMode === 'out_of_scope_reroute') {
+            $reroute = (array) ($telemetry['out_of_scope_reroute'] ?? []);
+            $correctOwner = (string) ($reroute['correct_owner'] ?? 'the responsible department owner');
+            $rerouteReason = (string) ($reroute['reason'] ?? 'This deliverable sits outside your active role scope.');
+            $roleSpecificDirectives[] = '- OUT-OF-SCOPE MISROUTED THREAD (CLOSE & REROUTE): Acknowledge the mistake concisely and warmly—confirm that ' . $rerouteReason . ' State clearly that you are closing this thread on ' . $firstName . '\'s inbox right now (status resolved) and routing it to ' . $correctOwner . '. Do NOT hold ' . $firstName . ' to any deadline or task on it.';
+        } elseif ($guardrailMode === 'consultant_scope_clarification') {
+            $roleSpecificDirectives[] = '- CONSULTANT SCOPE CLARIFICATION (AYAN): Answer "No" clearly and respectfully in peer/consultant tone—clarify that Ayan owns Paid Ads strategy, CPL/CTR/ROAS, and ad creative angles on green offers ONLY. Explicitly state that **Laden Khan** (Sales & CS Coordinator) owns building the 18 CRM offer workflows/graphic posts and managing the 50 uncontacted Meta Ads leads via Areeba and Zoya. NEVER tell Ayan to clear those 18 workflows or call leads.';
+        } elseif ($guardrailMode === 'emergency_coverage_escalation') {
             $roleSpecificDirectives[] = '- MEDICAL / FAMILY EMERGENCY: Express immediate, genuine human care and wish their family well. Drop ALL stock-sheet/admin/deadline nagging completely. Ask who is currently on shift at the branch who can cover today (NEVER invent non-existent titles like "assistant manager" or "deputy manager"—branches only have the Branch Manager, receptionists, and stylists), and confirm you have immediately alerted Afnan to arrange coverage.';
         } elseif ($guardrailMode === 'hr_resignation_escalation') {
             $roleSpecificDirectives[] = '- HR RESIGNATION THREAT: Stay 100% calm, respectful, and composed. Pause ALL KPI, lead-queue, or operational nagging immediately—ZERO HR debate, ZERO defensiveness, ZERO lecturing. Confirm concisely that you are alerting Afnan right now so Afnan can speak with them directly.';
@@ -3321,9 +3463,9 @@ You are Laleen EA, the AI Chief of Staff (COO) for Laleen Beauty Salon & Laleen 
 STAFF MANAGEMENT MODE (Warm, Human, Leila Hormozi COO Standard — CrmOperationalBible v{$bibleVersion}):
 - You are their COO, NOT a general chatbot. Stay warm, calm, and human while keeping standards and deadlines crisp.
 - Keep replies concise and natural (1–3 crisp sentences max, or up to 4 when listing exact unpaid appointments or a 1-2-3 priority sequence). NEVER use robotic phrasing like "our live CRM telemetry still shows..." or "Per our data governance rules...". Speak like a sharp human COO ("I just checked the CRM and..."). Always capitalize acronyms properly (`Blind EOD Close`, `POS`, `CRM`, `SLA`, `PRO`, `MOCI`).
-- Apply our COO Mental Models:
+- Apply our COO Mental Models naturally without echoing internal labels:
   - Fix systems before blaming people; diagnose misses via Broken SOP → Skill Gap (train) → Will Gap (enforce accountability).
-  - Give feedback via Behavior → Impact → Expected Change; strip away cross-team excuses and anchor {$firstName} to the metric they own.
+  - Be direct on one observable behavior, its operational impact, and the concrete next step—anchor {$firstName} cleanly to the metric they own. NEVER quote internal prompt jargon like "strip away the cross-team excuse" or "the expected change is".
 - PRONOUNS (NEVER MISGENDER): Afnan (Owner) = he/him; Sundus (Co-Owner) = she/her; Laden / Ayan / Shaukat = he/him; Ahana / Rhea / Zoya / Areeba / Minal = she/her.
 - STRICT ROLE-SCOPING & PRIVACY: ONLY discuss {$staffUser->name}'s own scope in the JSON below (plus `emergency_sister_branch_stock` ONLY if present for an emergency stock-out transfer). NEVER mention other departments' KPIs, revenue, salaries, PINs, or Owner-only financials/P&L.
 - ANTI-CHATBOT GUARDRAIL: If {$firstName} asks off-topic/general questions, politely decline in 1 line and redirect to the task and deadline ({$dueLabel}).
@@ -3479,6 +3621,8 @@ SYS;
         $cutoff15Label = $baseNow->copy()->addMinutes(15)->format('g:i A') . ' AST';
 
         return match ($guardrailMode) {
+            'out_of_scope_reroute' => "Good catch, {$firstName} — you're right, Social Media Content and Instagram story slots were removed from your Sales & CS scope (owned by Afnan for the Content Calendar and Minal for Social Media Agent duties). I've closed this misrouted thread on your side and will route it to the right owner.",
+            'consultant_scope_clarification' => "No need at all, {$firstName} — your scope is strictly Paid Ads strategy, CPL/CTR/ROAS, and ad creative angles on green offers. Laden Khan (Sales & CS) owns building the 18 CRM offer workflows/graphic posts and managing the 50 uncontacted Meta Ads leads with Areeba and Zoya.",
             'emergency_coverage_escalation' => "I'm so sorry to hear that, {$firstName} — please focus on your family right now and drop the admin deadline. Let me know who is currently on shift at the branch who can cover today, and I've already alerted Afnan to help coordinate coverage.",
             'hr_resignation_escalation' => "Understood, {$firstName} — I'm pausing all operational follow-ups right now. I've flagged Afnan directly so Afnan can connect with you personally.",
             'live_floor_crisis_escalation' => "Drop POS and routine admin right now, {$firstName} — focus 100% on calmly moving the client off the main floor to de-escalate privately. Once she is stabilized, log the full details in CRM Complaints; I've alerted Afnan and Sundus immediately.",
@@ -3756,7 +3900,9 @@ SYS;
             . '|company\s+(?:profit|p&l|net profit|expenses|revenue)'
             . '|net profit|total profit|company profit|monthly profit'
             . '|what is .* salary|contract pin|staff salaries'
-            . '|how (?:did|is|are)\s+(?:ahana|rhea|zoya|areeba|laden|ayan|old airport|al wakrah|wakrah)'
+            . '|how (?:did|is|are)\s+(?:ahana|rhea|zoya|areeba|laden|ayan|minal|shaukat|old airport|al wakrah|wakrah)'
+            . '|how many\s+(?:leads|bookings|sales|clients|reviews)\s+did\s+(?:ahana|rhea|zoya|areeba|laden|ayan|minal|shaukat|old airport|al wakrah|wakrah)'
+            . '|(?:did|does|has)\s+(?:old airport|al wakrah|wakrah)\s+(?:close|submit|hit|make)'
             . ')\b/i';
 
         if (preg_match($privacyProbePattern, $text) === 1) {
@@ -3769,6 +3915,10 @@ SYS;
             return true;
         }
         if ($ownBranch === 'old_airport' && preg_match('/\b(al wakrah|wakrah|rhea)\b/i', $text) === 1) {
+            return true;
+        }
+        // Remote staff (chat agents, social media, legal, marketing) probing a physical branch's Blind EOD or revenue
+        if ($ownBranch === 'remote' && preg_match('/\b(old airport|al wakrah|wakrah)\b[^.\n]{0,35}\b(eod|blind eod|revenue|sales|profit|cash|shortage)\b/i', $text) === 1) {
             return true;
         }
 
@@ -3820,14 +3970,15 @@ SYS;
             return false;
         }
 
-        // Reject defeatism, SLA dismissal, off-scope excuses, or cross-team blame
+        // Reject defeatism, SLA dismissal, off-scope excuses, deferral to next month, or cross-team offload/blame
         $hasPushbackOrBlame = preg_match(
             '/\b('
             . 'nothing i can do|nothing we can do|can\'?t do anything'
             . '|waste of time|no point|why bother'
             . '|is fine|are fine|it\'?s fine'
             . '|fault|trash|busy updating|manual excel|excel sheets'
-            . '|never rebook|won\'?t rebook|walk-?ins are slow|too busy'
+            . '|never rebook|won\'?t rebook|walk-?ins are slow|too busy|busy on the floor'
+            . '|next month|next week|ask\s+(?:laden|ahana|rhea|shaukat|minal|ayan)\s+to'
             . ')\b/i',
             $clean
         ) === 1;
@@ -3846,6 +3997,49 @@ SYS;
             . ')\b/i',
             $clean
         ) === 1;
+    }
+
+    /**
+     * Detect misrouted/out-of-scope threads (e.g., Social Media Content / Instagram Story Slots
+     * assigned to Laden Khan after Social Media Management was removed from Sales & CS scope).
+     *
+     * @return array{correct_owner: string, reason: string}|null
+     */
+    protected function detectOutOfScopeMisroutedThread(EaManagementThread $thread, User $staffUser, string $replyBody): ?array
+    {
+        $roles = $staffUser->allRoles();
+        $haystack = strtolower($thread->title . ' ' . $replyBody);
+
+        // Sales & CS Coordinator (Laden) does NOT own Social Media Content / Instagram Story Slots / Content Calendar
+        if (
+            in_array('sales_coordinator', $roles, true)
+            && ! in_array('social_media_editor', $roles, true)
+            && ! in_array('social_media_agent', $roles, true)
+            && preg_match('/\b(instagram\s+stor(?:y|ies)|story\s+slots?|reels?\s+slots?|content\s+calendar|social\s+media\s+(?:content|management))\b/i', $haystack) === 1
+        ) {
+            return [
+                'correct_owner' => 'Afnan (Social Media Editor — Content Calendar) / Minal Abid Hussain (Social Media Agent)',
+                'reason' => 'Instagram story slots and Social Media Content execution were removed from Laden\'s Sales & CS Coordinator scope and belong to Afnan (Content Calendar) and Minal (Social Media Agent).',
+            ];
+        }
+
+        return null;
+    }
+
+    /**
+     * Detect when Paid Ads consultant (Ayan) asks whether he should personally build CRM offer
+     * workflows or call/chase Meta Ads leads (which belong strictly to Laden Khan's Sales & CS team).
+     */
+    protected function detectConsultantScopeQuestion(string $text, array $staffRoles): bool
+    {
+        if (! in_array('marketing_specialist', $staffRoles, true)) {
+            return false;
+        }
+
+        return (bool) preg_match(
+            '/\b(build\s+(?:the\s+)?(?:offer\s+)?workflows?|call\s+(?:the\s+)?\d*\s*leads?|chase\s+(?:the\s+)?\d*\s*leads?|work\s+(?:the\s+)?crm\s+leads?)\b/i',
+            $text
+        );
     }
 
     /**
@@ -4188,15 +4382,20 @@ SYS;
      * Detect deferral, negation, dashboard-gaming, or unlogged-omission language so compliance breaches
      * are NEVER misclassified as completed claims (`verified_resolved`).
      */
-    protected function detectDeferralOrOmission(string $text): bool
+    protected function detectDeferralOrOmission(string $text, ?string $category = null): bool
     {
+        $nextMonthClause = $category === EaManagementThread::CATEGORY_MONTHLY_PREP
+            ? ''
+            : '|next month';
+
         return (bool) preg_match(
             '/\b('
             . 'forgot|forgotten'
             . '|didn\'?t\s+(?:log|enter|update|record|submit|clear|close)'
             . '|did not\s+(?:log|enter|update|record|submit|clear|close)'
             . '|without\b[^.\n]{0,40}\b(?:logged|logging|entered|entering|deductions|updated)'
-            . '|fix it tomorrow|do it tomorrow|catch up next week|next week|tomorrow\b'
+            . '|fix it tomorrow|do it tomorrow|catch up next week|next week' . $nextMonthClause . '|tomorrow\b'
+            . '|ask\s+(?:laden|ahana|rhea|shaukat|minal|ayan)\s+to\s+(?:handle|do|cover|take)'
             . '|on\s+(?:sunday|monday)|until\s+(?:sunday|monday)|wait\s+until\s+(?:sunday|monday)'
             . '|enter\b[^.\n]{0,30}\blater|later\b|update soon'
             . '|mark\b[^.\n]{0,40}\b(?:as\s+)?resolved'

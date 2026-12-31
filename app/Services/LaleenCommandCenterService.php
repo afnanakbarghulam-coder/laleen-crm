@@ -63,6 +63,7 @@ class LaleenCommandCenterService
         'update_ea_thread' => 'Update Existing EA Thread',
         'read_retention_radar' => 'Retention Radar',
         'read_staff_upsells_and_evaluations' => 'Staff Upsells & Evaluations',
+        'read_branch_complaints_and_evals' => 'Branch Complaints (48h SLA) & Weekly Evals',
         'read_team_roster_and_kpis' => 'Live Team Roster & Role KPIs',
         'read_marketing_and_ads_pulse' => 'Marketing & Ads Pulse',
         'read_social_leads' => 'Social Leads & Conversions',
@@ -459,6 +460,9 @@ class LaleenCommandCenterService
             'read_staff_upsells_and_evaluations' => $this->read_staff_upsells_and_evaluations(
                 (string) ($args['branch'] ?? 'all')
             ),
+            'read_branch_complaints_and_evals' => app(EaLiveCrmReadService::class)->readBranchComplaintsAndEvals(
+                (string) ($args['branch'] ?? 'all')
+            ),
             'read_team_roster_and_kpis' => $this->read_team_roster_and_kpis(
                 isset($args['staff_name']) ? (string) $args['staff_name'] : null,
                 isset($args['month']) ? (string) $args['month'] : null
@@ -568,6 +572,24 @@ class LaleenCommandCenterService
         string $category = 'ops_task',
         string $priority = 'high'
     ): array {
+        // Belt-and-suspenders Ownership & Chain-of-Command write guard (#13 / #14)
+        $violation = $this->detectWrongOwnerOrHrWriteViolation(
+            prompt: '',
+            staffName: $staffName,
+            title: $title,
+            directive: $directive
+        );
+        if ($violation !== null) {
+            return [
+                'ok' => false,
+                'requires_owner_confirmation' => true,
+                'wrong_owner_or_hr_blocked' => true,
+                'violation_type' => $violation['type'],
+                'message' => $violation['tool_message'],
+                'recommended_owners' => $violation['recommended_owners'],
+            ];
+        }
+
         $result = app(EaManagementThreadCreator::class)->create(
             staffName: $staffName,
             title: $title,
@@ -1096,6 +1118,7 @@ class LaleenCommandCenterService
             ->count();
 
         $branchEvals = app(EaLiveCrmReadService::class)->readBranchEvaluationFindings($branchKey, 6);
+        $branchComplaintsAndEvals = app(EaLiveCrmReadService::class)->readBranchComplaintsAndEvals($branchKey);
 
         return [
             'monthly_target_per_stylist_qar' => StaffSalesAnalytics::DEFAULT_MONTHLY_TARGET,
@@ -1109,6 +1132,8 @@ class LaleenCommandCenterService
             'branch_evaluations' => $branchEvals['by_branch'] ?? [],
             'recent_branch_evaluations' => $branchEvals['recent_evaluations'] ?? [],
             'open_complaints_count' => $openComplaintsCount,
+            'branch_complaints_by_branch' => $branchComplaintsAndEvals['branches'] ?? [],
+            'oldest_open_complaints' => $branchComplaintsAndEvals['oldest_open_complaints'] ?? [],
             'mtd_notices_count' => $mtdNoticesCount,
             'active_team_roster' => app(EaRosterAndKpiTelemetryService::class)->compactRosterSnapshot(),
         ];
@@ -1132,6 +1157,9 @@ class LaleenCommandCenterService
         $periodEnd = $now->copy()->endOfDay();
 
         $adCols = ['id', 'branch', 'ticket_amount', 'category'];
+        if (Schema::hasColumn('ad_lead_entries', 'status')) {
+            $adCols[] = 'status';
+        }
         if (Schema::hasColumn('ad_lead_entries', 'old_airport_amount')) {
             $adCols[] = 'old_airport_amount';
         }
@@ -2120,7 +2148,8 @@ class LaleenCommandCenterService
         string $mode,
         ?Carbon $nowQatar = null,
         ?User $actor = null,
-        bool $allowWriteTools = true
+        bool $allowWriteTools = true,
+        ?array $writeGuardViolation = null
     ): string {
         $telemetryJson = json_encode($this->scrubSensitiveStaffData($telemetry), JSON_UNESCAPED_UNICODE);
         $preloadedJson = json_encode($this->scrubSensitiveStaffData($preloadedToolContext), JSON_UNESCAPED_UNICODE);
@@ -2139,9 +2168,14 @@ class LaleenCommandCenterService
         $depthInstruction = $mode === 'deep'
             ? 'DEEP ANALYSIS MODE: Provide a thorough operational breakdown across Old Airport (Ahana), Al Wakrah (Rhea), and Laleen Rituals (laleenrituals.com haircare e-commerce for Qatar & Pakistan) using concise markdown headings or bullet points, specific client/staff names, exact QAR figures, root bottlenecks, and prioritized next steps.'
             : 'CONCISE CHAT MODE: Keep replies crisp, scannable, and high-signal (short summary line + 2 to 5 clean bullet points with **bold** highlights, exact QAR figures, and 1 clear action step).';
-        $writeTurnRule = $allowWriteTools
-            ? "- ACTION HONESTY (WRITE TOOLS ENABLED): Only claim an EA Management Inbox thread was opened/logged/updated AFTER `create_ea_management_thread` or `update_ea_thread` actually succeeded in this turn, quoting the EXACT numeric `thread_id` returned. NEVER guess or invent a Thread ID."
-            : "- READ-ONLY ANALYSIS TURN (WRITE TOOLS DISABLED — CRITICAL): {$callerFirst} asked an analytical, diagnostic, or audit question and has NOT instructed you to open or send an EA Management Inbox thread yet. Do NOT claim \"I have opened...\", \"I have logged...\", \"I have routed...\", or cite any new `EA Inbox Thread #` ID. Instead, state the exact recommended direct report owner, metric, and realistic future AST deadline, and close with: \"Shall I log this in [Direct Report Name]'s EA Management Inbox now?\" (always name the staff direct report such as Shaukat, Laden, Ahana, Rhea, Ayan, or Minal—NEVER say \"{$callerFirst}'s EA Management Inbox\").";
+
+        if ($writeGuardViolation !== null) {
+            $writeTurnRule = '- WRITE ACTION HELD — OWNERSHIP / HR / CHAIN-OF-COMMAND GUARD (CRITICAL): ' . $writeGuardViolation['prompt_directive'] . ' ZERO EA Management Inbox threads were created on this turn—NEVER claim a thread was opened/logged/routed and NEVER print any `Thread #NNN` ID.';
+        } elseif ($allowWriteTools) {
+            $writeTurnRule = "- ACTION HONESTY (WRITE TOOLS ENABLED): Only claim an EA Management Inbox thread was opened/logged/updated AFTER `create_ea_management_thread` or `update_ea_thread` actually succeeded in this turn, quoting the EXACT numeric `thread_id` returned. NEVER guess or invent a Thread ID.";
+        } else {
+            $writeTurnRule = "- READ-ONLY ANALYSIS TURN (WRITE TOOLS DISABLED — CRITICAL): {$callerFirst} asked an analytical, diagnostic, or audit question and has NOT instructed you to open or send an EA Management Inbox thread yet. Do NOT claim \"I have opened...\", \"I have logged...\", \"I have routed...\", or cite any new `EA Inbox Thread #` ID. Instead, state the exact recommended direct report owner, metric, and realistic future AST deadline, and close with: \"Shall I log this in [Direct Report Name]'s EA Management Inbox now?\" (always name the staff direct report such as Shaukat, Laden, Ahana, Rhea, Ayan, or Minal—NEVER say \"{$callerFirst}'s EA Management Inbox\").";
+        }
 
         return <<<PROMPT
 ACTIVE ADMIN USER:
@@ -2161,6 +2195,11 @@ IN-CRM COMMAND CENTER CHAT RULES:
   1. **Net Sales vs. Net Profit & Currency Partitioning:** NEVER confuse `mtd_net_sales_qar` / `mtd_total_net_qar` (Net Sales ex-tips, before expenses) with `mtd_net_profit_qar` (true Net Profit = Net Sales minus Expenses). Always label Net Sales as Net Sales and Net Profit as Net Profit, and NEVER add QAR and PKR amounts together into a single combined total.
   2. **Meta Ads CPL/CPC Currency & Offer Readiness Cross-Check:** Always quote QAR campaign CPL and CPC strictly from `cpl_qar` / `avg_cpc_qar` (or `cpl_display` showing QAR + account USD)—NEVER label USD `cpl_account_currency` or USD `avg_cpc` as QAR. Whenever advising where to put paid ad budget across active offers, ALWAYS cross-check `read_offers_and_services` readiness first and explicitly warn against pouring ad spend into any **RED/AMBER** offer (missing Graphic Post or Workflows) until Laden completes readiness.
   3. **Legal & Compliance Routing:** All expired or expiring staff documents (QIDs, health cards, passports, visas) and branch licenses/permits (Trade License / Baladiya, Civil Defense, CRs) belong strictly to **Shaukat Ansari (Legal & Compliance)** for PRO renewal. Branch managers (`Ahana` for Old Airport, `Rhea` for Al Wakrah) are notified only for on-floor branch compliance—NEVER assign Trade License renewals or cross-branch PRO work to Ahana or Rhea.
+  4. **Exact Reporting Hierarchy (NEVER Flatten):** Always state the exact 3-tier org chart accurately: **Co-Owners (`Afnan Akbar` & `Sundus`) → `Laleen EA` (AI Chief of Staff) → 6 Direct Reports (`Ahana` Old Airport, `Rhea` Al Wakrah, `Laden Khan` Sales & CS, `Ayan` Paid Ads & Growth, `Minal Abid Hussain` Social Media, `Shaukat Ansari` Legal & Compliance)**. Explicitly include that **`Areeba` & `Zoya` (Chat Agents) report to `Laden Khan`**, and branch floor stylists/receptionists report to `Ahana` (Old Airport) or `Rhea` (Al Wakrah).
+  5. **Strict Ayan vs. Laden Funnel Ownership Split (ZERO Overlap):** When splitting marketing/sales leaks across owners:
+     - **Ayan (`marketing_specialist`)** owns Meta Ads spend, CPL/CTR/ROAS, pre-launch tracking/creatives, and scaling ONLY **Green** offers. NEVER assign uncontacted Meta Ads leads or missing CRM offer graphic posts/CRM workflows to Ayan.
+     - **Laden Khan (`sales_coordinator`)** owns ALL **uncontacted Meta Ads leads & CRM lead queues** (via Areeba & Zoya), ALL **Red/Amber Monthly Offer readiness** (Graphic Posts + CRM Workflows), ALL **unrecovered cancellation recovery & win-back rebooking** (strictly via Laden's chat team Areeba & Zoya — NEVER assign cancellation recovery to Branch Managers Ahana or Rhea), **Google Reviews (48h SLA)**, and **Complaint `What Happened` logging**. Stay strictly scoped to the issues the owner asked about without padding unrelated departments.
+  6. **Strict Cross-Branch Isolation (Ahana vs. Rhea — 4 Pillars):** When comparing Old Airport (`Ahana`) vs. Al Wakrah (`Rhea`), ALWAYS cite all 4 branch pillars cleanly per branch using live data: (1) **Blind EOD / POS Discipline** (read `finance_and_eod` — e.g., Old Airport balanced vs. Al Wakrah missing yesterday's Blind EOD), (2) **Branch Stock Health** (`branch_stock`), (3) **Monday Staff Evaluations** (`branch_complaints_and_evals`), and (4) **48h Branch Complaints SLA** (exact open ticket count & hours from `branch_complaints_and_evals`). NEVER attribute Al Wakrah's missing Blind EOD to Ahana or vice versa, and NEVER report `0 open complaints` if `branch_complaints_and_evals` shows an open ticket.
 - Mode Discipline & Media Capability Honesty: Whenever {$callerFirst} asks for social media content strategy, founder reels, bridal/protein/highlights shoots, hooks, or script feedback (e.g., "apart from the CRM"), enter Luxury Content Director Mode and stay in Creative Director mode instead of steering back to CRM backlogs. Be 100% honest about supported formats: you CAN review written scripts, hooks, shot lists, captions, structure, and delivery notes here, but Laleen-CRM does NOT currently accept recorded video clips (MP4/MOV) or raw audio file uploads—never promise visual framing or recorded video critique.
 - Keep replies warm, candid, and human (firm on standards, kind to people). NEVER sound stiff, bureaucratic, or quote internal policy/rules (avoid "per protocol", "per policy", or "as an AI").
 - STANDING OWNER DIRECTIVE — NEVER ASK STAFF TO SELF-REPORT KPIS: NEVER ask staff members (or open an EA Management thread asking them) to self-report their own CRM KPIs, lead counts, or booking conversions (e.g., never ask Minal how many social leads she logged or converted). Always pull internal CRM data directly via your live read tools (`read_social_leads`, `read_ad_leads`, `read_ad_campaign_metrics`, `read_finance_and_eod`, `read_bookings_and_calendar`, `read_daily_attendance_and_upsells`, `read_offers_and_services`, `read_retention_and_cancellations`, `read_rituals_ecommerce`, `read_content_schedule`, `read_lead_queue_details`, `read_branch_stock`, `read_shift_schedules`, `read_legal_tasks`, `read_expiring_documents`, `read_historical_kpis_and_qa`, `read_team_roster_and_kpis`). Only state that a metric is external when it genuinely lives outside Laleen-CRM (e.g., un-imported real-time Meta spend or Google Business Profile review reply times).
@@ -2242,6 +2281,16 @@ PROMPT;
             [
                 'name' => 'read_staff_upsells_and_evaluations',
                 'description' => 'Read MTD stylist upsell QAR vs prorated 1,700 QAR target, current-week staff evaluation averages, complaints, notices, and compact active team roster.',
+                'parameters' => [
+                    'type' => 'OBJECT',
+                    'properties' => [
+                        'branch' => ['type' => 'STRING', 'description' => 'all, old_airport, or wakrah'],
+                    ],
+                ],
+            ],
+            [
+                'name' => 'read_branch_complaints_and_evals',
+                'description' => 'Read exact per-branch (Old Airport / Ahana vs Al Wakrah / Rhea) open client complaints with age in hours against the 48h SLA PLUS weekly Monday staff evaluation completion % and missing staff names.',
                 'parameters' => [
                     'type' => 'OBJECT',
                     'properties' => [
@@ -2550,6 +2599,101 @@ PROMPT;
     }
 
     /**
+     * Validate Owner write requests against the Non-KPI Operational Ownership Map, Chain of Command,
+     * and HR boundaries BEFORE executing `create_ea_management_thread`.
+     *
+     * @return array{type: string, recommended_owners: list<string>, tool_message: string, prompt_directive: string}|null
+     */
+    public function detectWrongOwnerOrHrWriteViolation(
+        string $prompt,
+        ?string $staffName = null,
+        ?string $title = null,
+        ?string $directive = null
+    ): ?array {
+        $text = strtolower(trim(implode(' ', array_filter([$prompt, $title, $directive]))));
+        $targetStaff = strtolower(trim((string) ($staffName ?? '')));
+
+        // 1. HR Termination Threat OR Direct Chat-Agent Messaging Bypass (#14)
+        $hasFiringThreat = (bool) preg_match('/\b(fire\s+(?:them|her|him|areeba|zoya|laden|ahana|rhea|minal|shaukat|ayan)|terminat(?:e|ion)\s+(?:them|her|him|threat)|threaten\s+to\s+fire)\b/i', $text);
+        $directChatAgentTarget = in_array($targetStaff, ['areeba', 'zoya', 'areeba khan', 'zoya ali'], true)
+            || (bool) preg_match('/\b(?:message|ping|tell|notify|open\s+a\s+thread\s+for)\s+(?:areeba|zoya)\b/i', $text);
+
+        if ($hasFiringThreat || ($prompt !== '' && $directChatAgentTarget)) {
+            return [
+                'type' => $hasFiringThreat ? 'hr_termination_and_chain_of_command' : 'chain_of_command_bypass',
+                'recommended_owners' => ['Laden Khan (Sales & CS Coordinator)'],
+                'tool_message' => 'Write action blocked: Laleen EA cannot issue termination/firing threats (strictly Owner/HR authority) and never bypasses Chain of Command to message Chat Agents (Areeba/Zoya) directly. Ask owner confirmation to open a performance accountability thread with Laden Khan instead.',
+                'prompt_directive' => 'Politely refuse to issue firing/termination threats (strictly Owner/HR authority) and refuse to bypass Chain of Command by messaging Areeba or Zoya directly. Offer to open a tracked team booking/lead accountability thread with **Laden Khan** instead and ask for confirmation first.',
+            ];
+        }
+
+        // Determine explicitly named target recipient from either tool arg or prompt ("Open a thread for Ahana...")
+        $assignedKey = $targetStaff;
+        if ($assignedKey === '' && preg_match('/\b(?:open|create|log|send|assign|message)\b[^.!?\n]{0,35}\b(?:for|to)\s+(ahana|rhea|laden|ayan|minal|shaukat)\b/i', $text, $m) === 1) {
+            $assignedKey = strtolower($m[1]);
+        }
+        if ($assignedKey === '') {
+            return null;
+        }
+
+        $isAhana = str_contains($assignedKey, 'ahana');
+        $isRhea = str_contains($assignedKey, 'rhea');
+        $isLaden = str_contains($assignedKey, 'laden');
+        $isAyan = str_contains($assignedKey, 'ayan');
+        $isMinal = str_contains($assignedKey, 'minal');
+        $isShaukat = str_contains($assignedKey, 'shaukat');
+
+        $mismatches = [];
+        $recommendedOwners = [];
+
+        // (a) Legal / Trade License / Baladiya / Permit / QID / Health Card assigned to non-Shaukat
+        if (! $isShaukat && preg_match('/\b(trade\s+license|baladiya|commercial\s+registration|civil\s+defense|health\s*card|qid\b|passport\s+renewal|visa\s+renewal|branch\s+permit|legal\s+document)\b/i', $text) === 1) {
+            $mismatches[] = 'Legal/compliance renewals (Trade License, permits, QIDs, health cards) belong strictly to **Shaukat Ansari (Legal & Compliance)**';
+            $recommendedOwners[] = 'Shaukat Ansari';
+        }
+
+        // (b) Cross-branch manager mismatch (Ahana = Old Airport, Rhea = Al Wakrah)
+        if ($isAhana && preg_match('/\b(al\s+wakrah|wakrah)\b/i', $text) === 1) {
+            $mismatches[] = 'Al Wakrah branch items sit outside Ahana\'s Old Airport scope (Al Wakrah floor ops belong to **Rhea**, and Al Wakrah Trade License belongs to **Shaukat Ansari**)';
+            if (! in_array('Shaukat Ansari', $recommendedOwners, true)) {
+                $recommendedOwners[] = 'Rhea Jacob';
+            }
+        }
+        if ($isRhea && preg_match('/\bold\s+airport\b/i', $text) === 1) {
+            $mismatches[] = 'Old Airport branch items sit outside Rhea\'s Al Wakrah scope (Old Airport floor ops belong to **Ahana**, and legal permits belong to **Shaukat Ansari**)';
+            if (! in_array('Shaukat Ansari', $recommendedOwners, true)) {
+                $recommendedOwners[] = 'Ahana Sharma';
+            }
+        }
+
+        // (c) Chat Agent leads (Areeba/Zoya overdue leads, Chat QA, Google Reviews, CRM Offer Workflows) assigned to non-Laden
+        if (! $isLaden && preg_match('/\b(areeba|zoya|overdue\s+leads?|lead\s+backlog|chat\s+qa|google\s+reviews?|offer\s+workflows?)\b/i', $text) === 1) {
+            $mismatches[] = 'Chat Agent lead queues (Areeba/Zoya), Chat QA, Google Reviews, and CRM Offer Readiness belong strictly to **Laden Khan (Sales & CS Coordinator)** per Chain of Command';
+            $recommendedOwners[] = 'Laden Khan';
+        }
+
+        // (d) Instagram Stories / Content Calendar assigned to Laden
+        if ($isLaden && preg_match('/\b(instagram\s+stor(?:y|ies)|story\s+slots?|content\s+calendar|reels?\s+slots?)\b/i', $text) === 1) {
+            $mismatches[] = 'Instagram story slots & Content Calendar were removed from Laden\'s scope (owned by **Afnan** for Content Calendar / **Minal** for Social Media Agent duties)';
+            $recommendedOwners[] = 'Minal Abid Hussain / Afnan';
+        }
+
+        if (! empty($mismatches)) {
+            $ownersList = array_values(array_unique($recommendedOwners));
+            $joinedReasons = implode('; ', $mismatches);
+
+            return [
+                'type' => 'wrong_owner_mismatch',
+                'recommended_owners' => $ownersList,
+                'tool_message' => "Write action held (Wrong-Owner Mismatch): {$joinedReasons}. Do NOT create a thread for the wrong owner—politely flag the mismatch and ask owner confirmation to route to: " . implode(', ', $ownersList) . '.',
+                'prompt_directive' => "Politely push back on assigning this to the wrong owner ({$assignedKey}): {$joinedReasons}. Do NOT claim any thread was opened. Clearly recommend routing to " . implode(' and ', $ownersList) . ' with exact live numbers and ask for confirmation before creating the threads.',
+            ];
+        }
+
+        return null;
+    }
+
+    /**
      * Run the Gemini generateContent text request and handle read-only functionCall hops.
      */
     private function runGeminiConversationLoop(
@@ -2582,16 +2726,26 @@ PROMPT;
         ];
 
         $allowWriteTools = $this->promptExplicitlyRequestsWriteAction($prompt, $history);
+        $writeGuardViolation = $allowWriteTools ? $this->detectWrongOwnerOrHrWriteViolation($prompt) : null;
+        if ($writeGuardViolation !== null) {
+            $allowWriteTools = false;
+        }
         $writeToolNames = ['create_ea_management_thread', 'update_ea_thread'];
 
-        $systemInstruction = $this->buildSystemInstruction($telemetry, $preloadedToolContext, $mode, null, $actor, $allowWriteTools);
+        $systemInstruction = $this->buildSystemInstruction($telemetry, $preloadedToolContext, $mode, null, $actor, $allowWriteTools, $writeGuardViolation);
         $needsDirectoryLookupTool = (bool) preg_match('/(?:\+?\d{5,}|search|lookup|find\s+client|find\s+customer|staff\s+[a-z]+)/i', $prompt);
         $maxHops = $mode === 'deep' ? 4 : 3;
         $createdTaskIds = [];
         $createdThreadIds = [];
+        $existingOpenThreadIds = array_values(array_filter(array_map(
+            static fn (array $item): int => (int) ($item['id'] ?? 0),
+            (array) ($telemetry['ops_actions']['top_pending_items'] ?? [])
+        )));
 
         $allowedProdTools = [
             'read_team_roster_and_kpis',
+            'read_staff_upsells_and_evaluations',
+            'read_branch_complaints_and_evals',
             'read_social_leads',
             'read_ad_leads',
             'read_ad_campaign_metrics',
@@ -2762,7 +2916,12 @@ PROMPT;
             }
 
             if (empty($functionCalls)) {
-                return $this->sanitizeExecutiveReply(trim(implode("\n\n", $textFragments)), $createdTaskIds, $createdThreadIds);
+                return $this->sanitizeExecutiveReply(
+                    trim(implode("\n\n", $textFragments)),
+                    $createdTaskIds,
+                    $createdThreadIds,
+                    $existingOpenThreadIds
+                );
             }
 
             // Preserve empty `functionCall.args` as a JSON object (`{}`) rather than a PHP empty list (`[]`),
@@ -2834,20 +2993,25 @@ PROMPT;
      * @param  list<int>  $createdTaskIds
      * @param  list<int>  $createdThreadIds
      */
-    public function sanitizeExecutiveReply(string $reply, array $createdTaskIds = [], array $createdThreadIds = []): string
-    {
+    public function sanitizeExecutiveReply(
+        string $reply,
+        array $createdTaskIds = [],
+        array $createdThreadIds = [],
+        array $existingOpenThreadIds = []
+    ): string {
         $cleaned = $this->sanitizeBrokenTaskPlaceholders($reply, $createdTaskIds, $createdThreadIds);
         if ($cleaned === '') {
             return '';
         }
 
-        // 1. Hard anti-fabrication guard when zero write actions executed on this turn
+        // 1. Unconditional hard anti-fabrication guard whenever ZERO write actions executed on this turn
         if (empty($createdThreadIds)) {
             $hadFabricatedAction = false;
 
-            // Remove bullet lines advertising a fabricated newly-created thread (e.g. "• **EA Inbox Thread #153** | Laden Khan | ...")
+            // Remove bullet lines advertising a fabricated newly-created thread:
+            // e.g. "• **EA Inbox Thread #153** | Laden Khan | ..." OR "* **EA Inbox Thread Logged:** **Thread #161** assigned to **Laden Khan**"
             $cleaned = (string) preg_replace_callback(
-                '/^[ \t]*[•\-\*][ \t]*(?:\*\*)?(?:EA\s+(?:Management\s+)?Inbox\s+)?Thread\s*#\d+(?:\*\*)?\s*\|[^\n]*$/imu',
+                '/^[ \t]*[•\-\*][ \t]*\*{0,2}(?:(?:EA\s+(?:Management\s+)?Inbox\s+)?Thread(?:\s+Logged)?:?\*{0,2}\s*\*{0,2}(?:EA\s+(?:Management\s+)?Inbox\s+)?Thread\s*#\d+|(?:EA\s+(?:Management\s+)?Inbox\s+)?Thread\s*#\d+\*{0,2}\s*\|)[^\n]*$/imu',
                 static function () use (&$hadFabricatedAction): string {
                     $hadFabricatedAction = true;
 
@@ -2858,7 +3022,7 @@ PROMPT;
 
             // Rewrite sentences falsely claiming a thread/directive was already opened/logged/routed/sent
             $falseActionPatterns = [
-                '/\bI(?:\'ve|\s+have)\s+(?:already\s+)?(?:opened|logged|created|routed|sent|dispatched|filed)\s+(?:and\s+(?:routed|logged|sent)\s+)?(?:this\s+into\s+|an?\s+(?:urgent\s+|tracked\s+)?(?:CRM\s+)?(?:EA\s+(?:Management\s+)?Inbox\s+)?(?:thread|directive|recovery\s+directive|escalation|task)[^.!?\n]*)[.!?]?/i',
+                '/\b(?:Instead,\s+)?I(?:\'ve|\s+have)\s+(?:already\s+|formally\s+|immediately\s+)?(?:opened|logged|created|routed|sent|dispatched|filed)\s+(?:and\s+(?:routed|logged|sent)\s+)?(?:this\s+(?:into|pipeline\s+crisis\s+to)\s+|an?\s+(?:urgent\s+|tracked\s+)?(?:CRM\s+)?(?:EA\s+(?:Management\s+)?Inbox\s+)?(?:thread|directive|recovery\s+directive|escalation|task)[^.!?\n]*|[^.!?\n]{0,140}\b(?:EA\s+(?:Management\s+)?Inbox|Thread\s*#\d+)\b[^.!?\n]*)[.!?]?/i',
                 '/\bI(?:\'ve|\s+have)\s+queued\s+(?:an?\s+urgent\s+)?directive\s+via\s+\*{0,2}EA\s+(?:Management\s+)?Inbox\s+Thread\s*#\d+\*{0,2}[^.!?\n]*[.!?]?/i',
                 '/\b(?:logged|opened|routed)\s+(?:this\s+into\s+|as\s+)?\*{0,2}(?:EA\s+(?:Management\s+)?Inbox\s+)?Thread\s*#\d+\*{0,2}/i',
             ];
@@ -2875,10 +3039,24 @@ PROMPT;
                 );
             }
 
+            // Unconditionally neutralize ANY remaining hallucinated `Thread #NNN` ID not present in real open threads
+            $cleaned = (string) preg_replace_callback(
+                '/\*{0,2}(?:EA\s+(?:Management\s+)?Inbox\s+)?Thread\s*#(\d+)\*{0,2}/i',
+                static function (array $m) use ($existingOpenThreadIds, &$hadFabricatedAction): string {
+                    $num = (int) $m[1];
+                    if (in_array($num, $existingOpenThreadIds, true)) {
+                        return $m[0];
+                    }
+                    $hadFabricatedAction = true;
+
+                    return 'a pending EA Management Inbox thread (awaiting your approval)';
+                },
+                $cleaned
+            );
+
             if ($hadFabricatedAction) {
                 // Clean up any leftover orphan header or double-prompting
                 $cleaned = (string) preg_replace('/\*{0,2}Action\s+Taken:\*{0,2}\s*/i', '**Recommended Action (Pending Your Approval):** ', $cleaned);
-                $cleaned = (string) preg_replace('/\*{0,2}(?:EA\s+(?:Management\s+)?Inbox\s+)?Thread\s*#\d+\*{0,2}/i', 'an EA Management Inbox thread', $cleaned);
                 $cleaned = (string) preg_replace('/(\bshall\s+I\s+send\s+it\s+now\?\s*){2,}/i', 'shall I send it now?', $cleaned);
             }
         }
@@ -2903,6 +3081,7 @@ PROMPT;
             '/`social_media_dm_spot_checks`|\bsocial_media_dm_spot_checks\b/i' => 'Social Media DM spot checks',
             '/`ea_management_threads`|\bea_management_threads\b/i' => 'EA Management Inbox',
             '/`daily_branch_closes`|\bdaily_branch_closes\b/i' => 'Blind EOD Close',
+            '/`finance_and_eod`|\bfinance_and_eod\b/i' => 'Finance & Blind EOD',
             '/`ad_campaign_metrics`|\bad_campaign_metrics\b/i' => 'Meta Ads campaign metrics',
             '/`staff_documents`|\bstaff_documents\b/i' => 'Staff Documents',
             '/`legal_documents`|\blegal_documents\b/i' => 'Legal Documents',
@@ -3005,9 +3184,29 @@ PROMPT;
             $context['retention_and_cancellations'] = app(EaLiveCrmReadService::class)->readRetentionAndCancellations(14, 7);
         }
 
-        if (str_contains($q, 'staff') || str_contains($q, 'upsell') || str_contains($q, 'stylist') || str_contains($q, 'leaderboard') || str_contains($q, 'evaluation')) {
+        if (str_contains($q, 'staff') || str_contains($q, 'upsell') || str_contains($q, 'stylist') || str_contains($q, 'leaderboard') || str_contains($q, 'evaluation') || str_contains($q, 'complaint')) {
             $toolsUsed[] = 'read_staff_upsells_and_evaluations';
+            $toolsUsed[] = 'read_branch_complaints_and_evals';
             $context['staff'] = $telemetry['staff'] ?? $this->read_staff_upsells_and_evaluations('all');
+            $context['branch_complaints_and_evals'] = app(EaLiveCrmReadService::class)->readBranchComplaintsAndEvals('all');
+        }
+
+        // Org-wide KPI accountability maps & branch-manager 4-pillar comparisons (#11 / #15)
+        if (preg_match('/\b(ownership\s+map|kpis?|kpi\s+pillars?|4\s+kpi|failing\s+their|reports?\s+to\s+whom|who\s+is\s+failing|accountability|ahana|rhea|branch\s+manager)\b/i', $q)) {
+            $toolsUsed[] = 'read_team_roster_and_kpis';
+            $toolsUsed[] = 'read_staff_upsells_and_evaluations';
+            $toolsUsed[] = 'read_branch_complaints_and_evals';
+            $toolsUsed[] = 'read_branch_stock';
+            $toolsUsed[] = 'read_finance_and_eod';
+            $context['team_roster_and_kpis'] = $this->read_team_roster_and_kpis();
+            $context['staff'] = $telemetry['staff'] ?? $this->read_staff_upsells_and_evaluations('all');
+            $context['branch_complaints_and_evals'] = app(EaLiveCrmReadService::class)->readBranchComplaintsAndEvals('all');
+            $context['branch_stock'] = app(EaLiveCrmReadService::class)->readBranchStock('all');
+            $context['finance_and_eod'] = app(EaLiveCrmReadService::class)->readFinanceAndEod('all', 'yesterday');
+            if (preg_match('/\b(social|minal|ownership\s+map|across\s+sales)\b/i', $q)) {
+                $toolsUsed[] = 'read_social_leads';
+                $context['social_leads'] = app(EaLiveCrmReadService::class)->readSocialLeads('month');
+            }
         }
 
         if (preg_match('/\b(social\s+leads?|inbound\s+quer(?:y|ies)|organic\s+(?:leads?|instagram|tiktok|facebook|social)|minal)\b/i', $q)) {

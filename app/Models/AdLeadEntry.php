@@ -225,11 +225,28 @@ class AdLeadEntry extends Model
 
     /**
      * A lead is counted as booked/converted whenever it has a valid assigned branch
-     * from an active Enhanced Calendar appointment — including 0 QAR ("Decide in Salon") bookings.
+     * from an active Enhanced Calendar appointment — including 0 QAR ("Decide in Salon") bookings —
+     * while explicitly excluding uncontacted/non-booked manual statuses (`pending`, `follow_up`,
+     * `will_let_you_know`, `contacted`, `lost`) that carry 0 QAR attributed revenue.
      */
     public function isBooked(): bool
     {
-        return in_array($this->branch, array_keys(self::BRANCHES), true);
+        if (! in_array($this->branch, array_keys(self::BRANCHES), true)) {
+            return false;
+        }
+
+        $rawStatus = strtolower(trim((string) ($this->status ?? '')));
+        if (
+            $rawStatus !== ''
+            && $rawStatus !== 'booked'
+            && (float) ($this->ticket_amount ?? 0) <= 0
+            && (float) ($this->old_airport_amount ?? 0) <= 0
+            && (float) ($this->wakrah_amount ?? 0) <= 0
+        ) {
+            return false;
+        }
+
+        return true;
     }
 
     /**
