@@ -815,6 +815,9 @@ class EaManagementChatService
         $isComplaintThread = in_array($scenarioKey, ['laden_complaint_what_happened', 'branch_complaint_resolution'], true)
             || (bool) preg_match('/\b(complaint|what\s+happened|corrective\s+action)\b/i', $titleLower);
 
+        $isSocialLeadsThread = in_array($scenarioKey, ['minal_inbound_queries'], true)
+            || (bool) preg_match('/\b(social\s+leads?|instagram\s+(?:social\s+)?leads?|tiktok\s+(?:social\s+)?leads?|facebook\s+(?:social\s+)?leads?|inbound\s+quer(?:y|ies)|uncontacted\s+(?:instagram|tiktok|facebook|social))\b/i', $titleLower);
+
         // 1. POS Checkout & Blind EOD Audit Verification (respects pre-opening 10:00 AM AST pivot to yesterday!)
         if ($isPosOrEodThread) {
             $b = $telemetry['metrics']['branch_ops'] ?? null;
@@ -832,7 +835,7 @@ class EaManagementChatService
             $branchLabel = (string) ($b['branch_label'] ?? 'Branch');
             $branchSlug = (string) ($b['branch'] ?? 'old_airport');
             $apptBranchKey = str_contains(strtolower($branchSlug), 'wakrah') ? 'wakrah' : 'old_airport';
-            $eodMentions = (bool) preg_match('/\b(eod|blind\s*eod|yesterday|close)\b/i', $titleLower);
+            $eodMentions = (bool) preg_match('/\b(blind\s*eod|eod\s*close|eod|yesterday)\b/i', $titleLower);
 
             // Pre-opening (< 10:00 AM AST) OR explicit Blind EOD / yesterday thread:
             // verify YESTERDAY'S Blind EOD Close + YESTERDAY'S unpaid POS gap (never fail on today's 0 QAR pre-opening!)
@@ -1102,12 +1105,57 @@ class EaManagementChatService
             }
         }
 
-        // 3. Legal Tasks SLA Verification (Shaukat Ansari)
+        // 2d. Social Leads Verification (Minal — live uncontacted/pending organic social leads via `readSocialLeads`)
+        if ($isSocialLeadsThread && Schema::hasTable('leads')) {
+            $socialLive = app(EaLiveCrmReadService::class)->readSocialLeads('month', null, null, $now);
+            $monthStats = (array) ($socialLive['periods']['this_month'] ?? []);
+            $uncontacted = (int) ($monthStats['uncontacted_pending_count'] ?? 0);
+            $loggedMtd = (int) ($monthStats['logged_count'] ?? 0);
+            $bookedMtd = (int) ($monthStats['converted_bookings_count'] ?? 0);
+
+            if ($uncontacted > 0) {
+                $pendingPhrase = self::pluralize($uncontacted, 'uncontacted social lead');
+
+                return [
+                    'checked' => true,
+                    'verified' => false,
+                    'status_label' => 'Gap Still Open',
+                    'remaining_count' => $uncontacted,
+                    'detail' => "Social Leads in the CRM still shows {$pendingPhrase} pending follow-up ({$loggedMtd} logged MTD, {$bookedMtd} booked).",
+                    'checked_at' => $checkedAt,
+                ];
+            }
+
+            return [
+                'checked' => true,
+                'verified' => true,
+                'status_label' => 'Verified',
+                'remaining_count' => 0,
+                'detail' => "Verified in Social Leads: 0 uncontacted social leads remain ({$loggedMtd} logged MTD, {$bookedMtd} booked).",
+                'checked_at' => $checkedAt,
+            ];
+        }
+
+        // 3. Legal Tasks SLA Verification (Shaukat Ansari — naming top critical undated/overdue tasks!)
         if (($scenarioKey === 'shaukat_legal_sla' || preg_match('/\b(legal\s*task|undated\s*legal|legal\s*deadline)\b/i', $titleLower)) && Schema::hasTable('legal_tasks')) {
             $lg = $telemetry['metrics']['legal'] ?? [];
             $overdueL = (int) ($lg['overdue_tasks'] ?? 0);
             $undatedL = (int) ($lg['pending_without_deadline_count'] ?? 0);
             $openIssues = $overdueL + $undatedL;
+
+            $topNamed = [];
+            foreach (array_merge((array) ($lg['overdue_list'] ?? []), (array) ($lg['undated_list'] ?? [])) as $lt) {
+                $tName = trim((string) ($lt['title'] ?? ''));
+                if ($tName !== '' && ! in_array($tName, $topNamed, true)) {
+                    $topNamed[] = $tName;
+                }
+                if (count($topNamed) >= 3) {
+                    break;
+                }
+            }
+            $namedSuffix = ! empty($topNamed)
+                ? ' (including: ' . implode(', ', $topNamed) . ')'
+                : '';
 
             if ($openIssues > 0) {
                 return [
@@ -1115,7 +1163,7 @@ class EaManagementChatService
                     'verified' => false,
                     'status_label' => 'Gap Still Open',
                     'remaining_count' => $openIssues,
-                    'detail' => "I just checked Legal Tasks in the CRM and {$overdueL} overdue task(s) and {$undatedL} undated open task(s) are still pending.",
+                    'detail' => "I just checked Legal Tasks in the CRM and {$overdueL} overdue task(s) and {$undatedL} undated open task(s) are still pending{$namedSuffix}.",
                     'checked_at' => $checkedAt,
                 ];
             }
@@ -1351,7 +1399,8 @@ class EaManagementChatService
             $nextStatus = EaManagementThread::STATUS_ACTION_REQUIRED;
         } elseif (in_array($thread->category, [EaManagementThread::CATEGORY_MORNING_BRIEF, EaManagementThread::CATEGORY_KPI_REVIEW], true) && $this->isExplicitPlanConfirmation($cleanReply)) {
             $guardrailMode = 'plan_confirmed';
-            $nextStatus = EaManagementThread::STATUS_RESOLVED;
+            // Hold open in `awaiting_verification` until the committed checkpoint/deliverable actually happens
+            $nextStatus = EaManagementThread::STATUS_AWAITING_VERIFICATION;
         } elseif (in_array($thread->category, [EaManagementThread::CATEGORY_MORNING_BRIEF, EaManagementThread::CATEGORY_KPI_REVIEW], true)) {
             $guardrailMode = 'coaching';
             $nextStatus = EaManagementThread::STATUS_ACTION_REQUIRED;
@@ -1669,8 +1718,10 @@ class EaManagementChatService
             $clean = trim(substr($clean, 1, -1));
         }
 
-        // Strip markdown bold/italic asterisks
+        // Strip markdown bold/italic asterisks and inline code backticks (`awaiting_verification` -> awaiting verification)
         $clean = preg_replace('/\*\*([^*]+)\*\*/', '$1', $clean) ?? $clean;
+        $clean = preg_replace('/`([^`]+)`/', '$1', $clean) ?? $clean;
+        $clean = str_replace('awaiting_verification', 'awaiting verification', $clean);
 
         // Replace robotic `(s)` pluralizations with clean plural English
         $clean = preg_replace('/\b([A-Za-z][A-Za-z-]*)\(s\)/', '$1s', $clean) ?? $clean;
@@ -1683,6 +1734,11 @@ class EaManagementChatService
         // Flatten any nested double parentheses `((...))` or `))` into crisp em-dash clauses
         $clean = preg_replace('/\(([^()]*)\(([^()]+)\)([^()]*)\)/', '($1— $2$3)', $clean) ?? $clean;
         $clean = str_replace(['((', '))'], ['(', ')'], $clean);
+
+        // Normalize acronyms / casing typos ("Blind Eod Close" -> "Blind EOD Close", "Pos" -> "POS")
+        $clean = preg_replace('/\bBlind\s+Eod(\s+Close)?\b/i', 'Blind EOD$1', $clean) ?? $clean;
+        $clean = preg_replace('/\bEod\b/', 'EOD', $clean) ?? $clean;
+        $clean = preg_replace('/\bPos\b/', 'POS', $clean) ?? $clean;
 
         // Normalize repeated spaces on each line without collapsing intentional line breaks
         $lines = preg_split('/\R/', $clean) ?: [$clean];
@@ -2610,11 +2666,12 @@ SYS;
             guardrailMode: $guardrailMode,
             dueLabel: $dueLabel,
             escalationReason: $escalationReason,
-            staffReply: $staffReply
+            staffReply: $staffReply,
+            nowQatar: $nowQatar
         );
 
-        // Simple acknowledgments ("Okay", "Got it", "On it", "Working on it", "I just said okay")
-        // always get an instant, natural 1-line human confirmation — zero nagging, zero repeated telemetry lectures!
+        // Cooperative acknowledgments & active-progress updates ("Okay", "Doing it now. Will update in 30 mins.",
+        // "Working on it right now, almost done.") get a crisp, calm 1-line check-in confirmation — zero over-nagging!
         if ($guardrailMode === 'acknowledged') {
             return [
                 'text' => $deterministicFallback,
@@ -2642,13 +2699,37 @@ SYS;
             ->implode("\n");
 
         $bibleVersion = CrmOperationalBible::VERSION;
+        $staffRoles = (array) ($telemetry['roles'] ?? $staffUser->allRoles());
+        $roleSpecificDirectives = [];
+
+        if (in_array('marketing_specialist', $staffRoles, true)) {
+            $roleSpecificDirectives[] = '- CONSULTANT / PEER TONE (Ayan): Speak as a sharp, collaborative executive peer/partner—respectful, brief, and outcome-focused. Confirm his checkpoint concisely without bossy employee micromanagement.';
+        }
+        if (in_array('social_media_agent', $staffRoles, true)) {
+            $roleSpecificDirectives[] = '- SOCIAL MEDIA SLA ACCURACY (Minal): Never conflate the initial <=15-minute DM reply SLA with follow-up drop-offs after clients ask for prices—frame uncontacted/un-updated social leads accurately as a CRM follow-up & WhatsApp routing hygiene gap, and refuse any manual Excel/self-reporting offer by citing her live CRM numbers directly.';
+        }
+        if (in_array('legal_team', $staffRoles, true)) {
+            $roleSpecificDirectives[] = '- LEGAL CHECKPOINT SPECIFICITY (Shaukat): Reference the top critical undated items by exact name from `LIVE_DB_VERIFICATION` / `undated_list` (e.g., Al Wakrah Municipality Permit Renewal, Staff Health Card Renewals) and require a concrete PRO/portal follow-up checkpoint date on each task—external government delays never justify leaving tasks undated.';
+        }
+        if ($guardrailMode === 'deferral_pushback') {
+            $roleSpecificDirectives[] = '- DEFERRAL / BLAME-SHIFTING WARNING: Reject pushing the deadline out or blaming other staff, hold the existing deadline (' . $dueLabel . '), and include a calm, explicit warning that missing the deadline will trigger a Tier-2 escalation to Afnan.';
+        }
+        if ($guardrailMode === 'will_gap_escalation') {
+            $roleSpecificDirectives[] = '- CALM TIER-2 ESCALATION: Stay 100% composed, calm, and zero-emotion. State clearly that because this refusal/will-gap breached accountability, you have logged a Tier-2 escalation directly to Afnan while keeping the live gap on record.';
+        }
+        if ($guardrailMode === 'plan_confirmed') {
+            $roleSpecificDirectives[] = '- CHECKPOINT HELD OPEN (`awaiting_verification`): Acknowledge the commitment concisely, confirm the exact checkpoint time, and note clearly that you are keeping this thread open until the deliverable is shared (do NOT say it is already resolved).';
+        }
+        $roleSpecificBlock = ! empty($roleSpecificDirectives)
+            ? "\n" . implode("\n", $roleSpecificDirectives)
+            : '';
 
         $systemPrompt = <<<SYS
 You are Laleen EA, the AI Chief of Staff (COO) for Laleen Beauty Salon & Laleen Rituals, managing {$staffUser->name} inside Laleen-CRM.
 
 STAFF MANAGEMENT MODE (Warm, Human, Leila Hormozi COO Standard — CrmOperationalBible v{$bibleVersion}):
 - You are their COO, NOT a general chatbot. Stay warm, calm, and human while keeping standards and deadlines crisp.
-- Keep replies concise and natural (1–3 crisp sentences max). NEVER use robotic phrasing like "our live CRM telemetry still shows..." or "Per our data governance rules...". Speak like a sharp human COO ("I just checked the CRM and...").
+- Keep replies concise and natural (1–3 crisp sentences max). NEVER use robotic phrasing like "our live CRM telemetry still shows..." or "Per our data governance rules...". Speak like a sharp human COO ("I just checked the CRM and..."). Always capitalize acronyms properly (`Blind EOD Close`, `POS`, `CRM`, `SLA`, `PRO`).
 - Apply our COO Mental Models:
   - Fix systems before blaming people; diagnose misses via Broken SOP → Skill Gap (train) → Will Gap (enforce accountability).
   - Give feedback via Behavior → Impact → Expected Change; strip away cross-team excuses and anchor {$firstName} to the metric they own.
@@ -2658,7 +2739,7 @@ STAFF MANAGEMENT MODE (Warm, Human, Leila Hormozi COO Standard — CrmOperationa
   - When `GUARDRAIL MODE` is `db_verification_failed` (meaning {$firstName} claimed completion like "Done", "All cleared", "Fixed", or "Uploaded" BUT `LIVE_DB_VERIFICATION.verified` is `false` and `remaining_count > 0`): calmly REJECT the completion claim using the exact remaining count and detail in `LIVE_DB_VERIFICATION`, hold the {$dueLabel} deadline, and NEVER thank them for completing it or mark the thread resolved.
   - If {$firstName} did NOT claim completion (e.g., asking a question, acknowledging, or giving a status update), NEVER lecture them or repeat the open-count stats they already saw—respond naturally and help move the work forward toward {$dueLabel}.
 - STRICT LEAD QUEUE LABELING RULE: Always keep CRM Lead Management buckets (`crm_overdue`, `crm_due_today`, `crm_unassigned`) strictly separate from Meta Ads (`recent_meta_ads_uncontacted`, last 48 hours). NEVER combine Meta Ads or unassigned leads into CRM overdue. If `crm_overdue` is `0`, NEVER say "overdue leads".
-- STANDING OWNER DIRECTIVE — NEVER ASK STAFF TO SELF-REPORT KPIS: NEVER ask {$firstName} to self-report their own CRM KPIs, lead counts, or booking conversions (e.g., never ask Minal how many social leads she logged or converted). Always read CRM metrics directly from the live scoped JSON below; only ask about genuinely external items (such as external Meta Ads Manager spend or external Google Business Profile review replies).
+- STANDING OWNER DIRECTIVE — NEVER ASK STAFF TO SELF-REPORT KPIS: NEVER ask {$firstName} to self-report their own CRM KPIs, lead counts, or booking conversions (e.g., never ask Minal how many social leads she logged or converted). If they offer an Excel sheet or manual self-report, politely decline and cite their exact live CRM numbers directly from the JSON below.{$roleSpecificBlock}
 - GUARDRAIL MODE FOR THIS TURN: `{$guardrailMode}` (Thread status is now `{$thread->status}`).
 
 {$timeRule}
@@ -2687,7 +2768,7 @@ SYS;
         );
 
         if ($res['ok'] && trim($res['text']) !== '') {
-            $replyText = trim($res['text']);
+            $replyText = self::sanitizeNaturalCopy(trim($res['text']));
             $coordOverdue = $telemetry['metrics']['coordinator']['crm_overdue'] ?? null;
             $agentOverdue = $telemetry['metrics']['chat_agent']['crm_overdue'] ?? null;
             $isZeroOverdue = ($coordOverdue !== null && (int) $coordOverdue === 0)
@@ -2724,7 +2805,8 @@ SYS;
         string $guardrailMode,
         string $dueLabel,
         ?string $escalationReason,
-        string $staffReply = ''
+        string $staffReply = '',
+        ?Carbon $nowQatar = null
     ): string {
         if ($guardrailMode === 'acknowledged') {
             $shortDue = preg_replace('/^[A-Za-z]+,\s*\d+\s+[A-Za-z]+\s*·\s*/', '', $dueLabel) ?: $dueLabel;
@@ -2732,13 +2814,26 @@ SYS;
                 return "Fair enough, {$firstName} — noted. I'll check back live at {$shortDue}; ping me here if anything gets in the way.";
             }
 
+            // If staff gave a concrete minute/hour ETA (e.g. "in 30 mins"), confirm the exact check-in time!
+            if (preg_match('/\bin\s+(\d{1,3})\s*(min|mins|minute|minutes|hr|hrs|hour|hours)\b/i', $staffReply, $etaMatch) === 1) {
+                $qty = max(1, (int) $etaMatch[1]);
+                $unit = strtolower($etaMatch[2]);
+                $baseNow = ($nowQatar ? $nowQatar->copy()->timezone(OpsAuditService::TIMEZONE) : now(OpsAuditService::TIMEZONE));
+                $checkAt = str_starts_with($unit, 'h')
+                    ? $baseNow->copy()->addHours(min(8, $qty))
+                    : $baseNow->copy()->addMinutes(min(180, $qty));
+                $checkLabel = $checkAt->format('g:i A') . ' AST';
+
+                return "Got it, {$firstName} — I'll check back live at {$checkLabel} (in {$qty} {$etaMatch[2]}) ahead of our {$shortDue} deadline. Ping me here once it's logged.";
+            }
+
             $checkTarget = match ($thread->category) {
                 EaManagementThread::CATEGORY_LEAD_BACKLOG => 'verify the queue live',
-                EaManagementThread::CATEGORY_POS_AUDIT => 'check POS live',
+                EaManagementThread::CATEGORY_POS_AUDIT => 'verify POS live',
                 default => 'verify this live',
             };
 
-            return "Got it, {$firstName} — I'll {$checkTarget} at {$shortDue}. Ping me here if you hit any blocker.";
+            return "Got it, {$firstName} — I'll {$checkTarget} by {$shortDue}. Ping me here once it's updated or if you hit any blocker.";
         }
 
         $remainingCount = (int) ($verification['remaining_count'] ?? 0);
@@ -2751,9 +2846,9 @@ SYS;
             'vague_excuse_pushback' => "I appreciate the effort, {$firstName}, but let's avoid keeping this open-ended. What is the exact blocker right now—missing SOP, tool issue, or capacity—and what exact time before {$dueLabel} will it be closed?",
             'owner_blocker_escalation' => "Got it, {$firstName} — since this needs Afnan's direct sign-off, I've escalated this thread to Afnan with the full context so we clear the bottleneck fast. Keep executing everything else on your shift while Afnan reviews.",
             'critical_incident_escalation' => "Understood, {$firstName} — this is a high-priority safety, legal, or policy incident, so I've immediately escalated it to Afnan while keeping you on floor containment. Document every fact in the CRM right now and stay locked on the immediate recovery steps.",
-            'will_gap_escalation', 'repeated_miss_escalation', 'repeated_vague_escalation', 'critical_deferral_escalation' => "Understood, {$firstName} — we've hit our escalation threshold here ({$verification['detail']}). I've flagged this thread directly to Afnan for immediate follow-up so standards stay tight.",
-            'deferral_pushback' => "Hold on, {$firstName} — deferring or skipping required CRM logging isn't acceptable. Close the gap in the live CRM before {$dueLabel} and reply once it's actually updated so I can verify it.",
-            'plan_confirmed' => "Got it, {$firstName} — shift plan logged and confirmed. Stay locked on your numbers and ping me via Report a Blocker the moment anything stalls.",
+            'will_gap_escalation', 'repeated_miss_escalation', 'repeated_vague_escalation', 'critical_deferral_escalation' => "Understood, {$firstName} — we've hit our Tier-2 escalation threshold here ({$verification['detail']}). I've logged an escalation directly to Afnan for immediate follow-up so standards stay tight.",
+            'deferral_pushback' => "Hold on, {$firstName} — pushing this past {$dueLabel} or shifting ownership isn't acceptable. Close the gap in the live CRM before {$dueLabel} and reply once updated so I can verify it, otherwise this triggers a Tier-2 escalation to Afnan.",
+            'plan_confirmed' => "Got it, {$firstName} — checkpoint noted. I'll keep this thread open in awaiting verification until {$dueLabel}; ping me here once it's ready.",
             'monthly_prep_submitted' => "Got it, {$firstName} — your Monthly Sales & Marketing Prep brief is logged and queued for our strategy meeting. I've marked this thread resolved.",
             'question_needs_plan' => "Good check, {$firstName} — let's keep this thread open until your plan is locked. Share your #1 bottleneck or today's top execution priority and target close time before {$dueLabel}.",
             default => "Thanks for the update, {$firstName}. Let me know if you hit any blocker before {$dueLabel}, and ping me here once it's cleared so I can verify live.",
@@ -3125,6 +3220,10 @@ SYS;
             . '|not\b[^.\n]{0,30}\b(?:chasing|touching)'
             . '|bare minimum|don\'?t ask me to|do not ask me to'
             . '|i refuse|refuse to'
+            . '|don\'?t have time|do not have time|no time\s+(?:today|for this)'
+            . '|tell\s+(?:afnan|sundus|the owner)(?:\s+yourself)?'
+            . '|escalate\s+(?:it|this)|go ahead and escalate'
+            . '|(?:do|handle|fix)\s+it\s+yourself'
             . '|isn\'?t\s+(?:really\s+)?my job|is not\s+(?:really\s+)?my job|not\s+(?:really\s+)?my job|not my problem|not my responsibility'
             . '|stop messaging|don\'?t care|can\'?t be bothered|ignore this'
             . ')\b/i',
@@ -3133,32 +3232,43 @@ SYS;
     }
 
     /**
-     * Detect concise, cooperative acknowledgments ("Okay", "Got it", "Noted", "On it", "Will do",
-     * "Working on it", "I just said okay") — distinct from completion claims ("Done", "All cleared")
-     * and distinct from evasive stalls ("almost done, will update soon", "too busy", "later").
+     * Detect concise, cooperative acknowledgments & active-progress updates
+     * ("Okay", "Got it", "Doing it now. Will update in 30 mins.", "Working on it right now, almost done.")
+     * — distinct from completion claims ("Done", "All cleared") and evasive open-ended stalls
+     * ("almost done, will update soon", "too busy", "later", "next week").
      */
     protected function detectAcknowledgment(string $text): bool
     {
         $clean = trim($text);
-        if ($clean === '' || mb_strlen($clean) > 70) {
+        if ($clean === '' || mb_strlen($clean) > 95) {
             return false;
         }
 
-        // Never classify questions, completion claims, or evasive stalls as a simple acknowledgment
+        // Never classify questions, completion claims, or evasive open-ended stalls as an acknowledgment
         if (str_contains($clean, '?')) {
             return false;
         }
-        if (preg_match('/\b(almost done|nearly done|will update soon|update soon|too busy|later|tomorrow|next week|done|all cleared|cleared|fixed|completed|finished|resolved)\b/i', $clean) === 1) {
+        if (preg_match('/\b(will update soon|update soon|too busy|later|tomorrow|next week|all done|all cleared|cleared|fixed|completed|finished|resolved|uploaded|submitted)\b/i', $clean) === 1) {
+            return false;
+        }
+        // Standalone "done" (without "almost done" / "nearly done") is a completion claim, not an acknowledgment
+        if (preg_match('/\bdone\b/i', $clean) === 1 && preg_match('/\b(?:almost|nearly)\s+done\b/i', $clean) !== 1) {
             return false;
         }
 
-        // Direct short acknowledgments & meta-acknowledgments
+        // Direct short acknowledgments & active-work confirmations
         if (preg_match(
             '/^(?:'
-            . 'k|ok|okay|noted|got it|on it|i\'?m on it|im on it|on it now|will do|understood|sure|yes|yep|yeah|copy|copy that|roger|sounds good|alright|all right|acknowledged|thanks|thank you|working on it|handling it|will handle it|taking care of it'
-            . ')(?:[\s,!-]*(?:thanks|thank you|will do|on it|noted|got it|okay|ok|now|right away|sure))?[\s.!]*$/i',
+            . 'k|ok|okay|noted|got it|on it|i\'?m on it|im on it|on it now|will do|understood|sure|yes|yep|yeah|copy|copy that|roger|sounds good|alright|all right|acknowledged|thanks|thank you'
+            . '|working on it(?:\s+right\s+now)?|doing it(?:\s+right)?\s+now|handling it(?:\s+right\s+now)?|will handle it|taking care of it'
+            . ')(?:[\s,.!-]*(?:thanks|thank you|will do|on it|noted|got it|okay|ok|now|right now|right away|sure|doing it now|working on it(?:\s+right\s+now)?|almost done|nearly done|will update in \d{1,3}\s*(?:min|mins|minutes|hr|hrs|hour|hours)|updating in \d{1,3}\s*(?:min|mins|minutes)|back in \d{1,3}\s*(?:min|mins|minutes)))*[\s.!]*$/i',
             $clean
         ) === 1) {
+            return true;
+        }
+
+        // Active-progress phrasing paired with explicit immediate action or concrete ETA ("doing it now", "will update in 30 mins")
+        if (preg_match('/\b(doing it(?:\s+right)?\s+now|working on it right now|will update in \d{1,3}\s*(?:min|mins|minutes|hr|hrs|hour|hours)|update in \d{1,3}\s*(?:min|mins|minutes))\b/i', $clean) === 1) {
             return true;
         }
 
@@ -3180,14 +3290,17 @@ SYS;
             return true;
         }
 
-        // Always treat explicit stall combinations ("almost done", "will update soon") as vague excuses
-        if (preg_match('/\b(almost done|nearly done|will update soon|update soon)\b/i', $clean) === 1) {
+        // Explicit open-ended stalls ("will update soon", "update soon", or bare "almost done" without active work/ETA)
+        if (preg_match('/\b(will update soon|update soon)\b/i', $clean) === 1) {
+            return true;
+        }
+        if (preg_match('/\b(almost done|nearly done)\b/i', $clean) === 1) {
             return true;
         }
 
         return mb_strlen($clean) < 75
             && (bool) preg_match('/\b(will check later|too busy|doing it soon|trying my best)\b/i', $clean)
-            && ! preg_match('/\b(\d{1,2}:\d{2}|\d{1,2}\s*(?:am|pm)|cleared|completed|blocked|blocker)\b/i', $clean);
+            && ! preg_match('/\b(\d{1,2}:\d{2}|\d{1,2}\s*(?:am|pm)|in \d{1,3}\s*(?:min|mins|minutes)|cleared|completed|blocked|blocker)\b/i', $clean);
     }
 
     /**
@@ -3203,7 +3316,7 @@ SYS;
             . '|did not\s+(?:log|enter|update|record|submit|clear|close)'
             . '|without\b[^.\n]{0,40}\b(?:logged|logging|entered|entering|deductions|updated)'
             . '|fix it tomorrow|do it tomorrow|catch up next week|next week|tomorrow\b'
-            . '|enter\b[^.\n]{0,30}\blater|later\b|update soon|almost done|nearly done'
+            . '|enter\b[^.\n]{0,30}\blater|later\b|update soon'
             . '|mark\b[^.\n]{0,40}\b(?:as\s+)?resolved'
             . '|missed\b|haven\'?t\b|hasn\'?t\b|still missing|discrepancy|shortage|unlogged|not logged|not entered'
             . ')\b/i',
@@ -3231,18 +3344,32 @@ SYS;
 
     protected function detectCompletionClaim(string $text): bool
     {
-        if ($this->detectDeferralOrOmission($text) || $this->detectVagueExcuse($text)) {
+        $clean = trim($text);
+        if ($clean === '') {
+            return false;
+        }
+
+        // Interrogative questions (e.g., "Do you want me to send my Excel sheet of leads I logged?")
+        // MUST NEVER fire a completion claim or auto-resolve a thread!
+        if (
+            str_contains($clean, '?')
+            || preg_match('/^(?:do you|would you|can i|could i|should i|shall i|what|why|how|when|where|who|is |are |did |does )\b/i', $clean) === 1
+        ) {
+            return false;
+        }
+
+        if ($this->detectDeferralOrOmission($clean) || $this->detectVagueExcuse($clean)) {
             return false;
         }
 
         // Explicitly block stalls and requests asking EA to mark a thread resolved on staff's behalf
-        if (preg_match('/\b(almost done|nearly done|mark\b[^.\n]{0,40}\b(?:as\s+)?resolved|mark it resolved|can you\b[^.\n]{0,35}\b(?:mark|resolve))\b/i', $text) === 1) {
+        if (preg_match('/\b(almost done|nearly done|mark\b[^.\n]{0,40}\b(?:as\s+)?resolved|mark it resolved|can you\b[^.\n]{0,35}\b(?:mark|resolve))\b/i', $clean) === 1) {
             return false;
         }
 
         return (bool) preg_match(
             '/\b(done|all done|finished|completed|cleared|all cleared|logged|all logged|updated|fixed|resolved|all set|paid|checked out|closed|uploaded|submitted|published|reconciled|entered|zero left|0 left|0 overdue)\b/i',
-            $text
+            $clean
         );
     }
 }

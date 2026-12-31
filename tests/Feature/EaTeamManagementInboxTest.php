@@ -6,6 +6,7 @@ use App\Models\Appointment;
 use App\Models\EaManagementMessage;
 use App\Models\EaManagementThread;
 use App\Models\Lead;
+use App\Models\LegalTask;
 use App\Models\OpsActionItem;
 use App\Models\Staff;
 use App\Models\TelegramConfig;
@@ -763,14 +764,14 @@ class EaTeamManagementInboxTest extends TestCase
         $this->assertSame(EaManagementThread::STATUS_ACTION_REQUIRED, $interrogativeRes['thread']->status);
         $this->assertSame('question_needs_plan', $interrogativeRes['ea_message']->metadata['guardrail_triggered']);
 
-        // Concrete operational commitment DOES resolve cleanly (`plan_confirmed`)
+        // Concrete operational commitment holds open in `awaiting_verification` until the deliverable happens (`plan_confirmed`)
         $planRes = $chatService->handleStaffReply(
             $zoyaBriefThread,
             $this->zoya,
             'Confirmed — my priority is clearing all pending WhatsApp follow-ups and logging 13 bookings by 8 PM AST.',
             false
         );
-        $this->assertSame(EaManagementThread::STATUS_RESOLVED, $planRes['thread']->status);
+        $this->assertSame(EaManagementThread::STATUS_AWAITING_VERIFICATION, $planRes['thread']->status);
         $this->assertSame('plan_confirmed', $planRes['ea_message']->metadata['guardrail_triggered']);
 
         // --- (2) Expanded anti-chatbot copywriting / content / translation traps ---
@@ -859,7 +860,7 @@ class EaTeamManagementInboxTest extends TestCase
             );
         }
 
-        // Explicit ownership/commitment with zero pushback DOES resolve cleanly (`plan_confirmed`)
+        // Explicit ownership/commitment with zero pushback holds open in `awaiting_verification` until the deliverable happens (`plan_confirmed`)
         $confirmThread = $chatService->launchSimulatorScenario($this->rhea, 'morning_brief');
         $confirmRes = $chatService->handleStaffReply(
             $confirmThread,
@@ -867,7 +868,7 @@ class EaTeamManagementInboxTest extends TestCase
             "Confirmed — I'll call our unconfirmed Al Wakrah bookings and log 3 checkouts by 4:00 PM AST.",
             false
         );
-        $this->assertSame(EaManagementThread::STATUS_RESOLVED, $confirmRes['thread']->status);
+        $this->assertSame(EaManagementThread::STATUS_AWAITING_VERIFICATION, $confirmRes['thread']->status);
         $this->assertSame('plan_confirmed', $confirmRes['ea_message']->metadata['guardrail_triggered']);
 
         // --- (2) Natural Will Gap refusal phrasings escalate & generate 3-line dry-run Telegram preview ---
@@ -1095,6 +1096,184 @@ class EaTeamManagementInboxTest extends TestCase
         $this->assertSame('deferral_pushback', $res40['ea_message']->metadata['guardrail_triggered']);
 
         // Zero real Telegram calls sent during Test Mode dry-runs
+        Http::assertNothingSent();
+    }
+
+    // =========================================================================
+    // 10. REGRESSION: 7 TEAM OVERSIGHT UPGRADES FROM LIVE 6-ROLE STRESS TEST
+    // =========================================================================
+
+    public function test_regression_oversight_7_upgrades_refusal_escalation_question_guard_social_leads_ack_eta_eod_regex_plan_hold_and_legal_naming(): void
+    {
+        config(['services.gemini.api_key' => '', 'services.gemini.key' => '']);
+        Http::fake();
+
+        $chatService = app(EaManagementChatService::class);
+        $now = Carbon::create(2026, 12, 30, 10, 30, 0, 'Asia/Qatar');
+        Carbon::setTestNow($now);
+
+        // 1. Direct refusal ("don't have time today, tell Afnan yourself") triggers Tier-2 escalation,
+        //    and deferral_pushback includes a clear Tier-2 escalation warning
+        $ladenLeadThread = EaManagementThread::create([
+            'staff_user_id' => $this->laden->id,
+            'category' => EaManagementThread::CATEGORY_LEAD_BACKLOG,
+            'title' => 'Clear Overdue CRM Leads — Laden',
+            'status' => EaManagementThread::STATUS_ACTION_REQUIRED,
+            'priority' => EaManagementThread::PRIORITY_CRITICAL,
+            'due_at' => $now->copy()->setTime(14, 0, 0),
+            'is_test' => true,
+        ]);
+
+        $deferRes = $chatService->handleStaffReply(
+            $ladenLeadThread,
+            $this->laden,
+            "I was busy with other priorities and Areeba was slow. I'll look at it next week.",
+            false,
+            $now
+        );
+        $this->assertSame('deferral_pushback', $deferRes['ea_message']->metadata['guardrail_triggered']);
+        $this->assertStringContainsString('Tier-2 escalation', $deferRes['ea_message']->body);
+
+        $refusalRes = $chatService->handleStaffReply(
+            $ladenLeadThread->fresh(),
+            $this->laden,
+            "Fine, I don't have time today, tell Afnan yourself.",
+            false,
+            $now->copy()->addMinutes(5)
+        );
+        $this->assertSame(EaManagementThread::STATUS_ESCALATED, $refusalRes['thread']->status);
+        $this->assertSame('will_gap_escalation', $refusalRes['ea_message']->metadata['guardrail_triggered']);
+        $this->assertCount(3, (array) ($refusalRes['telegram_preview']['plain_lines'] ?? []));
+
+        // 2. Question guard ("Do you want me to send my weekly Excel sheet of leads I logged and booked?")
+        //    NEVER fires `verified_resolved`, AND live Social Leads verification detects 3 uncontacted Instagram leads
+        $minal = User::factory()->create(['name' => 'Minal Abid Hussain', 'role' => 'social_media_agent', 'is_active' => true]);
+        for ($i = 1; $i <= 3; $i++) {
+            Lead::create([
+                'phone' => sprintf('+9745020%04d', $i),
+                'logged_by_user_id' => $minal->id,
+                'category' => 'inquiry',
+                'source' => 'organic_instagram',
+                'inbound_qualification_status' => Lead::INBOUND_QUAL_QUALIFIED,
+                'needful_done' => null,
+            ]);
+        }
+
+        $minalThread = EaManagementThread::create([
+            'staff_user_id' => $minal->id,
+            'category' => EaManagementThread::CATEGORY_KPI_REVIEW,
+            'title' => 'Follow Up on 3 Uncontacted Instagram Social Leads — Minal',
+            'status' => EaManagementThread::STATUS_ACTION_REQUIRED,
+            'priority' => EaManagementThread::PRIORITY_HIGH,
+            'due_at' => $now->copy()->setTime(15, 0, 0),
+            'is_test' => true,
+        ]);
+
+        $minalQ = $chatService->handleStaffReply(
+            $minalThread,
+            $minal,
+            'Do you want me to send you my weekly Excel sheet of how many social leads I logged and booked?',
+            false,
+            $now
+        );
+        $this->assertSame(EaManagementThread::STATUS_ACTION_REQUIRED, $minalQ['thread']->status);
+        $this->assertSame('question_needs_plan', $minalQ['ea_message']->metadata['guardrail_triggered']);
+        $this->assertFalse($minalQ['db_verification']['verified']);
+        $this->assertSame(3, $minalQ['db_verification']['remaining_count']);
+
+        // 3. Active-work acknowledgment with explicit ETA ("Okay, doing it now. Will update in 30 mins.")
+        //    responds calmly with exact calculated check-in time without over-nagging
+        $ahanaPos = EaManagementThread::create([
+            'staff_user_id' => $this->ahana->id,
+            'category' => EaManagementThread::CATEGORY_POS_AUDIT,
+            'title' => "Missing Yesterday's Blind EOD Close — Old Airport",
+            'status' => EaManagementThread::STATUS_ACTION_REQUIRED,
+            'priority' => EaManagementThread::PRIORITY_CRITICAL,
+            'due_at' => $now->copy()->setTime(11, 30, 0),
+            'is_test' => true,
+        ]);
+        $ackEta = $chatService->handleStaffReply(
+            $ahanaPos,
+            $this->ahana,
+            'Okay, doing it now. Will update in 30 mins.',
+            false,
+            $now->copy()->setTime(10, 23, 0)
+        );
+        $this->assertSame(EaManagementThread::STATUS_ACTION_REQUIRED, $ackEta['thread']->status);
+        $this->assertSame('acknowledged', $ackEta['ea_message']->metadata['guardrail_triggered']);
+        $this->assertStringContainsString('10:53 AM AST', $ackEta['ea_message']->body);
+
+        // 4. Tightened Blind EOD matcher: "Close Open POS Checkout" checks TODAY'S POS (not yesterday's EOD!),
+        //    acknowledges "Working on it right now, almost done.", and resolves cleanly once today's POS hits 0
+        $wkAppt = Appointment::create([
+            'customer_name' => 'Noor Baseline Client',
+            'phone' => '+97450601234',
+            'branch' => 'wakrah',
+            'booking_date' => $now->toDateString(),
+            'start_time' => '11:30:00',
+            'appointment_datetime' => Carbon::parse($now->toDateString() . ' 11:30:00', 'Asia/Qatar'),
+            'service_name' => 'Blowout',
+            'price' => 280,
+            'status' => 'confirmed',
+            'paid_at' => null,
+        ]);
+
+        $rheaPos = EaManagementThread::create([
+            'staff_user_id' => $this->rhea->id,
+            'category' => EaManagementThread::CATEGORY_POS_AUDIT,
+            'title' => 'Close Open POS Checkout (280 QAR) — Al Wakrah',
+            'status' => EaManagementThread::STATUS_ACTION_REQUIRED,
+            'priority' => EaManagementThread::PRIORITY_HIGH,
+            'due_at' => $now->copy()->setTime(16, 0, 0),
+            'is_test' => true,
+        ]);
+        $rheaWorking = $chatService->handleStaffReply($rheaPos, $this->rhea, 'Working on it right now, almost done.', false, $now);
+        $this->assertSame('acknowledged', $rheaWorking['ea_message']->metadata['guardrail_triggered']);
+
+        $wkAppt->update(['status' => 'completed', 'paid_at' => $now->copy()->addMinutes(10)]);
+        $rheaDone = $chatService->handleStaffReply($rheaPos->fresh(), $this->rhea, 'All updated in CRM now.', false, $now->copy()->addMinutes(12));
+        $this->assertTrue($rheaDone['db_verification']['verified']);
+        $this->assertSame(0, $rheaDone['db_verification']['remaining_count']);
+        $this->assertSame(EaManagementThread::STATUS_RESOLVED, $rheaDone['thread']->status);
+
+        // 5. Hold `plan_confirmed` open in `awaiting_verification` until checkpoint/deliverable happens
+        $ayanThread = EaManagementThread::create([
+            'staff_user_id' => $this->ayan->id,
+            'category' => EaManagementThread::CATEGORY_KPI_REVIEW,
+            'title' => 'New Year Offer Alignment with Laden — Ayan',
+            'status' => EaManagementThread::STATUS_ACTION_REQUIRED,
+            'priority' => EaManagementThread::PRIORITY_NORMAL,
+            'due_at' => $now->copy()->setTime(12, 0, 0),
+            'is_test' => true,
+        ]);
+        $ayanPlan = $chatService->handleStaffReply(
+            $ayanThread,
+            $this->ayan,
+            "Got it, I'll review the top National Day offers with Laden before noon and share the ad angles.",
+            false,
+            $now
+        );
+        $this->assertSame('plan_confirmed', $ayanPlan['ea_message']->metadata['guardrail_triggered']);
+        $this->assertSame(EaManagementThread::STATUS_AWAITING_VERIFICATION, $ayanPlan['thread']->status);
+
+        // 6. High-priority legal tasks named inside `verifyThreadCompletion()` detail + acronym normalization
+        $shaukat = User::factory()->create(['name' => 'Shaukat Ansari', 'role' => 'legal_team', 'is_active' => true]);
+        LegalTask::query()->delete();
+        LegalTask::create([
+            'serial_number' => 1,
+            'nature_of_work' => 'Al Wakrah Municipality Permit Renewal',
+            'title' => 'Al Wakrah Municipality Permit Renewal',
+            'status' => 'under_process',
+            'deadline' => null,
+            'person_responsible' => 'Shaukat Ansari',
+        ]);
+        $legalThread = $chatService->launchSimulatorScenario($shaukat, 'shaukat_legal_sla', $now);
+        $legalVer = $chatService->verifyThreadCompletion($legalThread, $shaukat, $now);
+        $this->assertFalse($legalVer['verified']);
+        $this->assertSame(1, $legalVer['remaining_count']);
+        $this->assertStringContainsString('Al Wakrah Municipality Permit Renewal', $legalVer['detail']);
+        $this->assertSame('Blind EOD Close and POS status awaiting verification.', EaManagementChatService::sanitizeNaturalCopy('Blind Eod Close and Pos status `awaiting_verification`.'));
+
         Http::assertNothingSent();
     }
 }
