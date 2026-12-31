@@ -1644,6 +1644,7 @@ class EaLiveCrmReadService
         $totalRevenueQar = 0.0;
         $ctrVals = [];
         $cpcVals = [];
+        $cpcQarVals = [];
         $freqVals = [];
         $campaigns = [];
 
@@ -1674,12 +1675,27 @@ class EaLiveCrmReadService
             }
             if ($row->cpc !== null) {
                 $cpcVals[] = (float) $row->cpc;
+                $rowCurr = strtoupper((string) ($row->account_currency ?: 'USD'));
+                $cpcQarVals[] = round((float) $row->cpc * ($rowCurr === 'QAR' ? 1.0 : $fx), 2);
             }
             if ($row->frequency !== null) {
                 $freqVals[] = (float) $row->frequency;
             }
 
             if (count($campaigns) < 15) {
+                $acctCurrency = strtoupper((string) ($row->account_currency ?: 'USD'));
+                $cplAccount = $row->cpl !== null
+                    ? round((float) $row->cpl, 2)
+                    : ($leads > 0 && $spentAcct > 0 ? round($spentAcct / $leads, 2) : null);
+                $cplQar = ($leads > 0 && $spentQar > 0)
+                    ? round($spentQar / $leads, 2)
+                    : ($cplAccount !== null ? round($cplAccount * ($acctCurrency === 'QAR' ? 1.0 : $fx), 2) : null);
+                $cplDisplay = $cplQar !== null
+                    ? ($acctCurrency === 'QAR'
+                        ? "{$cplQar} QAR"
+                        : ($cplAccount !== null ? "{$cplQar} QAR ({$cplAccount} {$acctCurrency})" : "{$cplQar} QAR"))
+                    : null;
+
                 $campaigns[] = [
                     'id' => (int) $row->id,
                     'campaign_name' => (string) $row->campaign_name,
@@ -1689,12 +1705,16 @@ class EaLiveCrmReadService
                     'delivery_status' => $row->delivery_status ?: null,
                     'date_from' => $row->date_from ? $row->date_from->toDateString() : null,
                     'date_to' => $row->date_to ? $row->date_to->toDateString() : null,
-                    'account_currency' => (string) ($row->account_currency ?: 'USD'),
+                    'account_currency' => $acctCurrency,
                     'amount_spent' => $spentAcct,
                     'amount_spent_qar' => $spentQar,
                     'leads_count' => $leads,
                     'purchases' => $purchases,
-                    'cpl' => $row->cpl !== null ? round((float) $row->cpl, 2) : ($leads > 0 && $spentAcct > 0 ? round($spentAcct / $leads, 2) : null),
+                    'cpl_qar' => $cplQar,
+                    'cpl_account_currency' => $cplAccount,
+                    'cpl_account_currency_code' => $acctCurrency,
+                    'cpl_display' => $cplDisplay,
+                    'cpl' => $cplAccount,
                     'ctr' => $row->ctr !== null ? round((float) $row->ctr, 2) : null,
                     'cpc' => $row->cpc !== null ? round((float) $row->cpc, 2) : null,
                     'cpm' => $row->cpm !== null ? round((float) $row->cpm, 2) : null,
@@ -1715,6 +1735,7 @@ class EaLiveCrmReadService
         $blendedRoas = ($totalSpentQar > 0 && $totalRevenueQar > 0) ? round($totalRevenueQar / $totalSpentQar, 2) : null;
         $avgCtr = ! empty($ctrVals) ? round(array_sum($ctrVals) / count($ctrVals), 2) : null;
         $avgCpc = ! empty($cpcVals) ? round(array_sum($cpcVals) / count($cpcVals), 2) : null;
+        $avgCpcQar = ! empty($cpcQarVals) ? round(array_sum($cpcQarVals) / count($cpcQarVals), 2) : null;
         $avgFreq = ! empty($freqVals) ? round(array_sum($freqVals) / count($freqVals), 2) : null;
 
         $spoken = $rows->isEmpty()
@@ -1745,9 +1766,11 @@ class EaLiveCrmReadService
                 'total_purchases' => $totalPurchases,
                 'total_revenue_qar' => $totalRevenueQar,
                 'blended_cpl_qar' => $blendedCplQar,
+                'cpl_currency_note' => 'Always quote QAR campaign CPL from cpl_qar (or cpl_display); cpl_account_currency is in account_currency (e.g. USD) and must NEVER be labeled as QAR.',
                 'blended_roas' => $blendedRoas,
                 'avg_ctr_pct' => $avgCtr,
                 'avg_cpc' => $avgCpc,
+                'avg_cpc_qar' => $avgCpcQar,
                 'avg_frequency' => $avgFreq,
             ],
             'campaigns' => $campaigns,
@@ -3073,7 +3096,7 @@ class EaLiveCrmReadService
         $spoken = $totals['total_flagged_count'] === 0
             ? "Compliance documents ({$horizon}d horizon): 0 expired or expiring staff documents or business licenses."
             : sprintf(
-                'Compliance documents (%dd horizon): %d flagged (%d expired, %d expiring within 30d, %d expiring in 31–60d) — %d staff docs and %d legal/branch licenses.',
+                'Compliance documents (%dd horizon): %d flagged (%d expired, %d expiring within 30d, %d expiring in 31–60d) — %d staff docs and %d legal/branch licenses. Legal & Compliance Owner: Shaukat Ansari.',
                 $horizon,
                 $totals['total_flagged_count'],
                 $totals['expired_count'],
@@ -3089,6 +3112,8 @@ class EaLiveCrmReadService
             'today' => $todayStr,
             'horizon_days' => $horizon,
             'scope_filter' => $scopeFilter,
+            'compliance_owner' => 'Shaukat Ansari (Legal & Compliance)',
+            'routing_note' => 'Route all expired or expiring staff documents (QIDs, passports, visas, health cards) and branch licenses/permits (Trade License/Baladiya, Civil Defense, CRs) strictly to Shaukat Ansari (Legal & Compliance) for PRO renewal. Notify branch managers (Ahana/Rhea) only for floor compliance — never assign Trade License or cross-branch PRO renewals to a branch manager.',
             'totals' => $totals,
             'by_branch' => array_values($byBranch),
             'by_document_type' => array_values($byDocType),

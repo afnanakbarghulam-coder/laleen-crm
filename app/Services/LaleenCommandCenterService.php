@@ -701,7 +701,10 @@ class LaleenCommandCenterService
             'period_requested' => $period,
             'branch_requested' => $branch,
             'today_total_net_qar' => round($totalTodayNet, 2),
+            'today_total_net_sales_ex_tips_qar' => round($totalTodayNet, 2),
             'mtd_total_net_qar' => round($totalMtdNet, 2),
+            'mtd_total_net_sales_ex_tips_qar' => round($totalMtdNet, 2),
+            'revenue_vs_profit_note' => 'These figures are NET SALES (revenue excluding tips) BEFORE branch expenses — NEVER quote them as Net Profit. Read true MTD Net Profit strictly from finance.mtd_net_profit_qar (Net Sales minus Expenses).',
             'today_completed_visits' => $totalTodayCompleted,
             'today_upcoming_bookings' => $totalTodayUpcoming,
             'today_cancelled_or_no_show' => $totalTodayCancelledOrNoShow,
@@ -2116,7 +2119,8 @@ class LaleenCommandCenterService
         array $preloadedToolContext,
         string $mode,
         ?Carbon $nowQatar = null,
-        ?User $actor = null
+        ?User $actor = null,
+        bool $allowWriteTools = true
     ): string {
         $telemetryJson = json_encode($this->scrubSensitiveStaffData($telemetry), JSON_UNESCAPED_UNICODE);
         $preloadedJson = json_encode($this->scrubSensitiveStaffData($preloadedToolContext), JSON_UNESCAPED_UNICODE);
@@ -2135,6 +2139,9 @@ class LaleenCommandCenterService
         $depthInstruction = $mode === 'deep'
             ? 'DEEP ANALYSIS MODE: Provide a thorough operational breakdown across Old Airport (Ahana), Al Wakrah (Rhea), and Laleen Rituals (laleenrituals.com haircare e-commerce for Qatar & Pakistan) using concise markdown headings or bullet points, specific client/staff names, exact QAR figures, root bottlenecks, and prioritized next steps.'
             : 'CONCISE CHAT MODE: Keep replies crisp, scannable, and high-signal (short summary line + 2 to 5 clean bullet points with **bold** highlights, exact QAR figures, and 1 clear action step).';
+        $writeTurnRule = $allowWriteTools
+            ? "- ACTION HONESTY (WRITE TOOLS ENABLED): Only claim an EA Management Inbox thread was opened/logged/updated AFTER `create_ea_management_thread` or `update_ea_thread` actually succeeded in this turn, quoting the EXACT numeric `thread_id` returned. NEVER guess or invent a Thread ID."
+            : "- READ-ONLY ANALYSIS TURN (WRITE TOOLS DISABLED — CRITICAL): {$callerFirst} asked an analytical, diagnostic, or audit question and has NOT instructed you to open or send an EA Management Inbox thread yet. Do NOT claim \"I have opened...\", \"I have logged...\", \"I have routed...\", or cite any new `EA Inbox Thread #` ID. Instead, state the exact recommended direct report owner, metric, and realistic future AST deadline, and close with: \"Shall I log this in [Direct Report Name]'s EA Management Inbox now?\" (always name the staff direct report such as Shaukat, Laden, Ahana, Rhea, Ayan, or Minal—NEVER say \"{$callerFirst}'s EA Management Inbox\").";
 
         return <<<PROMPT
 ACTIVE ADMIN USER:
@@ -2147,7 +2154,13 @@ You are speaking with {$callerName}, {$callerRole}. Always address them directly
 IN-CRM COMMAND CENTER CHAT RULES:
 - Apply our Warm, Human, Leila Hormozi COO Standard in every operational reply: proactive BLUF opening first (name the top 1–2 active operational leaks/risks respecting Qatar salon operating hours 10:00 AM – 10:00 PM AST + exact recommended decision for owner approval—never open with passive filler like "What would you like to tackle first?"), then clean scannable bullets with **bold** numbers, then the bottleneck—ending operational problems with Owner + Exact Metric + realistic future Deadline (never a past clock time).
 - PRE-OPENING RULE (BEFORE 10:00 AM AST): Never flag "0 POS revenue today" or "missing check-ins today" as a front-desk failure while salons are closed. Pivot POS/EOD scrutiny to yesterday's unclosed Blind EOD, yesterday's unpaid POS gap, and overnight lead/offer/legal backlogs.
-- ZERO SELF-CONTRADICTION ON ACTIONS: Never write "I am routing this to..." and then ask "Should I send it?"—either state plainly that the directive is queued for {$callerFirst}'s approval, or confirm it is already logged with its exact numeric Thread ID (`EA Inbox Thread #42`).
+{$writeTurnRule}
+- ZERO SELF-CONTRADICTION ON ACTIONS: Never write "I am routing this to..." and then ask "Should I send it?"—either state plainly that the directive is queued for {$callerFirst}'s approval, or (only if a write tool actually executed and returned a numeric ID in this turn) confirm it is already logged with its exact numeric Thread ID (`EA Inbox Thread #42`).
+- PLAIN-ENGLISH EXECUTIVE OUTPUT (ZERO DB JARGON OR LATEX): NEVER print raw database table or column names (`kpi_chat_evaluations`, `social_media_dm_spot_checks`, `ea_management_threads`, `daily_branch_closes`, `ad_campaign_metrics`) or LaTeX math syntax (`$\ge$85%`, `$\le$`) in your reply. Use clean executive English (`Chat QA evaluations`, `Social Media DM spot checks`, `≥85%`, `≤48h`).
+- STRICT FINANCIAL & CURRENCY PRECISION:
+  1. **Net Sales vs. Net Profit & Currency Partitioning:** NEVER confuse `mtd_net_sales_qar` / `mtd_total_net_qar` (Net Sales ex-tips, before expenses) with `mtd_net_profit_qar` (true Net Profit = Net Sales minus Expenses). Always label Net Sales as Net Sales and Net Profit as Net Profit, and NEVER add QAR and PKR amounts together into a single combined total.
+  2. **Meta Ads CPL/CPC Currency & Offer Readiness Cross-Check:** Always quote QAR campaign CPL and CPC strictly from `cpl_qar` / `avg_cpc_qar` (or `cpl_display` showing QAR + account USD)—NEVER label USD `cpl_account_currency` or USD `avg_cpc` as QAR. Whenever advising where to put paid ad budget across active offers, ALWAYS cross-check `read_offers_and_services` readiness first and explicitly warn against pouring ad spend into any **RED/AMBER** offer (missing Graphic Post or Workflows) until Laden completes readiness.
+  3. **Legal & Compliance Routing:** All expired or expiring staff documents (QIDs, health cards, passports, visas) and branch licenses/permits (Trade License / Baladiya, Civil Defense, CRs) belong strictly to **Shaukat Ansari (Legal & Compliance)** for PRO renewal. Branch managers (`Ahana` for Old Airport, `Rhea` for Al Wakrah) are notified only for on-floor branch compliance—NEVER assign Trade License renewals or cross-branch PRO work to Ahana or Rhea.
 - Mode Discipline & Media Capability Honesty: Whenever {$callerFirst} asks for social media content strategy, founder reels, bridal/protein/highlights shoots, hooks, or script feedback (e.g., "apart from the CRM"), enter Luxury Content Director Mode and stay in Creative Director mode instead of steering back to CRM backlogs. Be 100% honest about supported formats: you CAN review written scripts, hooks, shot lists, captions, structure, and delivery notes here, but Laleen-CRM does NOT currently accept recorded video clips (MP4/MOV) or raw audio file uploads—never promise visual framing or recorded video critique.
 - Keep replies warm, candid, and human (firm on standards, kind to people). NEVER sound stiff, bureaucratic, or quote internal policy/rules (avoid "per protocol", "per policy", or "as an AI").
 - STANDING OWNER DIRECTIVE — NEVER ASK STAFF TO SELF-REPORT KPIS: NEVER ask staff members (or open an EA Management thread asking them) to self-report their own CRM KPIs, lead counts, or booking conversions (e.g., never ask Minal how many social leads she logged or converted). Always pull internal CRM data directly via your live read tools (`read_social_leads`, `read_ad_leads`, `read_ad_campaign_metrics`, `read_finance_and_eod`, `read_bookings_and_calendar`, `read_daily_attendance_and_upsells`, `read_offers_and_services`, `read_retention_and_cancellations`, `read_rituals_ecommerce`, `read_content_schedule`, `read_lead_queue_details`, `read_branch_stock`, `read_shift_schedules`, `read_legal_tasks`, `read_expiring_documents`, `read_historical_kpis_and_qa`, `read_team_roster_and_kpis`). Only state that a metric is external when it genuinely lives outside Laleen-CRM (e.g., un-imported real-time Meta spend or Google Business Profile review reply times).
@@ -2486,6 +2499,57 @@ PROMPT;
     }
 
     /**
+     * Determine whether the owner's prompt explicitly instructs Laleen EA to execute a CRM write action
+     * (open/log/send/route/assign/update an EA Management Inbox thread). Pure analytical, diagnostic,
+     * audit, or comparison questions MUST keep write tools disabled so EA recommends & asks approval first.
+     *
+     * @param  array<int, array<string, mixed>>  $history
+     */
+    public function promptExplicitlyRequestsWriteAction(string $prompt, array $history = []): bool
+    {
+        $clean = trim($prompt);
+        if ($clean === '') {
+            return false;
+        }
+
+        // 1. Explicit imperative write verbs targeting EA Inbox threads, directives, tasks, or direct reports
+        if (preg_match(
+            '/\b(?:open|create|log|send|route|assign|dispatch|fire|post|update|append\s+to)\b[^.!?\n]{0,60}\b(?:thread|ea\s+(?:management|inbox)|inbox|directive|task|ops\s+task|reminder|follow[\s-]?up|escalation|message|alert|note)\b/i',
+            $clean
+        )) {
+            return true;
+        }
+
+        // 2. Direct instruction to message/ping/tell/follow up with a named staff member
+        if (preg_match(
+            '/\b(?:message|ping|tell|notify|remind|instruct|chase|escalate\s+to|follow\s+up\s+with|route\s+(?:this|it)\s+to|assign\s+(?:this|it)\s+to|send\s+(?:this|it)\s+to)\s+(?:laden|ahana|rhea|ayan|minal|shaukat|zoya|areeba)\b/i',
+            $clean
+        )) {
+            return true;
+        }
+
+        // 3. Explicit confirmation turn following an EA prompt asking "Shall I log/send this now?"
+        if (preg_match('/^(?:yes|yeah|yep|sure|ok|okay|do\s+it|go\s+ahead|proceed|confirm|confirmed|log\s+it|send\s+it|open\s+it|route\s+it|log\s+them|send\s+them|fire\s+it|fire\s+them)\b/i', $clean)) {
+            $lastAssistant = '';
+            foreach (array_reverse($history) as $turn) {
+                $role = strtolower((string) ($turn['role'] ?? ''));
+                if ($role === 'assistant' || $role === 'model') {
+                    $lastAssistant = (string) ($turn['content'] ?? $turn['text'] ?? '');
+                    break;
+                }
+            }
+            if ($lastAssistant !== '' && preg_match('/(?:shall\s+i|want\s+me\s+to|would\s+you\s+like\s+me\s+to|ready\s+to\s+log|ea\s+(?:management|inbox)|thread|log\s+this|send\s+this|open\s+a)/i', $lastAssistant)) {
+                return true;
+            }
+            if (preg_match('/\b(?:log\s+(?:it|them|this)|send\s+(?:it|them|this)|open\s+(?:it|them|this|the\s+thread)|route\s+(?:it|them|this))\b/i', $clean)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * Run the Gemini generateContent text request and handle read-only functionCall hops.
      */
     private function runGeminiConversationLoop(
@@ -2517,15 +2581,16 @@ PROMPT;
             'parts' => [['text' => $prompt]],
         ];
 
-        $systemInstruction = $this->buildSystemInstruction($telemetry, $preloadedToolContext, $mode, null, $actor);
+        $allowWriteTools = $this->promptExplicitlyRequestsWriteAction($prompt, $history);
+        $writeToolNames = ['create_ea_management_thread', 'update_ea_thread'];
+
+        $systemInstruction = $this->buildSystemInstruction($telemetry, $preloadedToolContext, $mode, null, $actor, $allowWriteTools);
         $needsDirectoryLookupTool = (bool) preg_match('/(?:\+?\d{5,}|search|lookup|find\s+client|find\s+customer|staff\s+[a-z]+)/i', $prompt);
         $maxHops = $mode === 'deep' ? 4 : 3;
         $createdTaskIds = [];
         $createdThreadIds = [];
 
         $allowedProdTools = [
-            'create_ea_management_thread',
-            'update_ea_thread',
             'read_team_roster_and_kpis',
             'read_social_leads',
             'read_ad_leads',
@@ -2544,18 +2609,31 @@ PROMPT;
             'read_expiring_documents',
             'read_historical_kpis_and_qa',
         ];
+        if ($allowWriteTools) {
+            array_unshift($allowedProdTools, 'create_ea_management_thread', 'update_ea_thread');
+        }
         if ($needsDirectoryLookupTool) {
             $allowedProdTools[] = 'lookup_client_or_staff';
         }
 
+        $allDecls = $this->geminiFunctionDeclarations();
+        if (app()->runningUnitTests()) {
+            $filteredDecls = $allowWriteTools
+                ? $allDecls
+                : array_values(array_filter(
+                    $allDecls,
+                    fn (array $decl) => ! in_array($decl['name'], $writeToolNames, true)
+                ));
+        } else {
+            $filteredDecls = array_values(array_filter(
+                $allDecls,
+                fn (array $decl) => in_array($decl['name'], $allowedProdTools, true)
+            ));
+        }
+
         $declaredTools = [
             [
-                'functionDeclarations' => app()->runningUnitTests()
-                    ? $this->geminiFunctionDeclarations()
-                    : array_values(array_filter(
-                        $this->geminiFunctionDeclarations(),
-                        fn (array $decl) => in_array($decl['name'], $allowedProdTools, true)
-                    )),
+                'functionDeclarations' => $filteredDecls,
             ],
         ];
 
@@ -2684,7 +2762,7 @@ PROMPT;
             }
 
             if (empty($functionCalls)) {
-                return $this->sanitizeBrokenTaskPlaceholders(trim(implode("\n\n", $textFragments)), $createdTaskIds, $createdThreadIds);
+                return $this->sanitizeExecutiveReply(trim(implode("\n\n", $textFragments)), $createdTaskIds, $createdThreadIds);
             }
 
             // Preserve empty `functionCall.args` as a JSON object (`{}`) rather than a PHP empty list (`[]`),
@@ -2709,11 +2787,21 @@ PROMPT;
             foreach ($functionCalls as $call) {
                 $fnName = (string) $call['name'];
                 $fnArgs = is_array($call['args'] ?? null) ? $call['args'] : [];
-                $toolsUsed[] = $fnName;
-                $toolOutput = $this->executeTool($fnName, $fnArgs);
 
-                if ($fnName === 'create_ea_management_thread' && ! empty($toolOutput['thread_id'])) {
-                    $createdThreadIds[] = (int) $toolOutput['thread_id'];
+                // Hard runtime guard: never execute write tools on read-only analysis turns
+                if (! $allowWriteTools && in_array($fnName, $writeToolNames, true)) {
+                    $toolOutput = [
+                        'ok' => false,
+                        'requires_owner_confirmation' => true,
+                        'message' => 'Write action held: the owner has not explicitly requested opening or updating an EA Management Inbox thread yet. Recommend the action and ask for confirmation first.',
+                    ];
+                } else {
+                    $toolsUsed[] = $fnName;
+                    $toolOutput = $this->executeTool($fnName, $fnArgs);
+
+                    if (in_array($fnName, ['create_ea_management_thread', 'update_ea_thread'], true) && ! empty($toolOutput['thread_id'])) {
+                        $createdThreadIds[] = (int) $toolOutput['thread_id'];
+                    }
                 }
 
                 $responseParts[] = [
@@ -2733,6 +2821,104 @@ PROMPT;
         }
 
         return '';
+    }
+
+    /**
+     * Post-response executive integrity & formatting guard:
+     *  1. Repairs any dangling `Ops Task #` or `EA Inbox Thread #` placeholder.
+     *  2. Hard anti-fabrication guard: when NO write tool created/updated a thread during this turn
+     *     (`$createdThreadIds` is empty), strips/rewrites fabricated thread IDs (`EA Inbox Thread #153`)
+     *     and false past-tense claims ("I have opened/logged/routed...") into honest approval-pending phrasing.
+     *  3. Plain-English sanitizer: strips raw DB table names (`kpi_chat_evaluations`, etc.) and LaTeX (`$\ge$`).
+     *
+     * @param  list<int>  $createdTaskIds
+     * @param  list<int>  $createdThreadIds
+     */
+    public function sanitizeExecutiveReply(string $reply, array $createdTaskIds = [], array $createdThreadIds = []): string
+    {
+        $cleaned = $this->sanitizeBrokenTaskPlaceholders($reply, $createdTaskIds, $createdThreadIds);
+        if ($cleaned === '') {
+            return '';
+        }
+
+        // 1. Hard anti-fabrication guard when zero write actions executed on this turn
+        if (empty($createdThreadIds)) {
+            $hadFabricatedAction = false;
+
+            // Remove bullet lines advertising a fabricated newly-created thread (e.g. "• **EA Inbox Thread #153** | Laden Khan | ...")
+            $cleaned = (string) preg_replace_callback(
+                '/^[ \t]*[•\-\*][ \t]*(?:\*\*)?(?:EA\s+(?:Management\s+)?Inbox\s+)?Thread\s*#\d+(?:\*\*)?\s*\|[^\n]*$/imu',
+                static function () use (&$hadFabricatedAction): string {
+                    $hadFabricatedAction = true;
+
+                    return '';
+                },
+                $cleaned
+            );
+
+            // Rewrite sentences falsely claiming a thread/directive was already opened/logged/routed/sent
+            $falseActionPatterns = [
+                '/\bI(?:\'ve|\s+have)\s+(?:already\s+)?(?:opened|logged|created|routed|sent|dispatched|filed)\s+(?:and\s+(?:routed|logged|sent)\s+)?(?:this\s+into\s+|an?\s+(?:urgent\s+|tracked\s+)?(?:CRM\s+)?(?:EA\s+(?:Management\s+)?Inbox\s+)?(?:thread|directive|recovery\s+directive|escalation|task)[^.!?\n]*)[.!?]?/i',
+                '/\bI(?:\'ve|\s+have)\s+queued\s+(?:an?\s+urgent\s+)?directive\s+via\s+\*{0,2}EA\s+(?:Management\s+)?Inbox\s+Thread\s*#\d+\*{0,2}[^.!?\n]*[.!?]?/i',
+                '/\b(?:logged|opened|routed)\s+(?:this\s+into\s+|as\s+)?\*{0,2}(?:EA\s+(?:Management\s+)?Inbox\s+)?Thread\s*#\d+\*{0,2}/i',
+            ];
+
+            foreach ($falseActionPatterns as $pat) {
+                $cleaned = (string) preg_replace_callback(
+                    $pat,
+                    static function () use (&$hadFabricatedAction): string {
+                        $hadFabricatedAction = true;
+
+                        return 'I have this directive ready to log in their EA Management Inbox upon your approval — shall I send it now?';
+                    },
+                    $cleaned
+                );
+            }
+
+            if ($hadFabricatedAction) {
+                // Clean up any leftover orphan header or double-prompting
+                $cleaned = (string) preg_replace('/\*{0,2}Action\s+Taken:\*{0,2}\s*/i', '**Recommended Action (Pending Your Approval):** ', $cleaned);
+                $cleaned = (string) preg_replace('/\*{0,2}(?:EA\s+(?:Management\s+)?Inbox\s+)?Thread\s*#\d+\*{0,2}/i', 'an EA Management Inbox thread', $cleaned);
+                $cleaned = (string) preg_replace('/(\bshall\s+I\s+send\s+it\s+now\?\s*){2,}/i', 'shall I send it now?', $cleaned);
+            }
+        }
+
+        // 2. Plain-English sanitizer: remove raw LaTeX math syntax and raw snake_case DB table names
+        $latexMap = [
+            '/\$\\\\ge(?:q)?\$/i' => '≥',
+            '/\$\\\\le(?:q)?\$/i' => '≤',
+            '/\$\\\\approx\$/i' => '~',
+            '/\$\\\\times\$/i' => '×',
+            '/\$\\\\?%\$/i' => '%',
+            '/\$(>=|≥)\$/u' => '≥',
+            '/\$(<=|≤)\$/u' => '≤',
+        ];
+        foreach ($latexMap as $pattern => $replacement) {
+            $cleaned = (string) preg_replace($pattern, $replacement, $cleaned);
+        }
+
+        $tableReplacements = [
+            '/\s*\(`?(?:kpi_chat_evaluations|social_media_dm_spot_checks|ea_management_threads|daily_branch_closes|ad_campaign_metrics|staff_documents|legal_documents|agent_shift_logs|branch_evaluations|stock_weeks|stock_week_entries|monthly_offers|ad_lead_entries|ecommerce_abandoned_checkouts|staff_complaints|legal_tasks)`?\)/i' => '',
+            '/`kpi_chat_evaluations`|\bkpi_chat_evaluations\b/i' => 'Chat QA evaluations',
+            '/`social_media_dm_spot_checks`|\bsocial_media_dm_spot_checks\b/i' => 'Social Media DM spot checks',
+            '/`ea_management_threads`|\bea_management_threads\b/i' => 'EA Management Inbox',
+            '/`daily_branch_closes`|\bdaily_branch_closes\b/i' => 'Blind EOD Close',
+            '/`ad_campaign_metrics`|\bad_campaign_metrics\b/i' => 'Meta Ads campaign metrics',
+            '/`staff_documents`|\bstaff_documents\b/i' => 'Staff Documents',
+            '/`legal_documents`|\blegal_documents\b/i' => 'Legal Documents',
+            '/`agent_shift_logs`|\bagent_shift_logs\b/i' => 'remote agent shift logs',
+            '/`branch_evaluations`|\bbranch_evaluations\b/i' => 'Branch Evaluations',
+            '/\bBlended\s+Cpl\b/' => 'Blended CPL',
+            '/\bCpl\b/' => 'CPL',
+            '/\bRoas\b/' => 'ROAS',
+        ];
+        foreach ($tableReplacements as $pattern => $replacement) {
+            $cleaned = (string) preg_replace($pattern, $replacement, $cleaned);
+        }
+
+        $cleaned = (string) preg_replace('/\n{3,}/', "\n\n", $cleaned);
+
+        return trim($cleaned);
     }
 
     /**
@@ -2814,9 +3000,9 @@ PROMPT;
             $context['leads'] = $telemetry['leads'] ?? $this->read_leads_and_money_brief();
         }
 
-        if (str_contains($q, 'retention') || str_contains($q, 'refill') || str_contains($q, 'vip') || str_contains($q, 'package') || str_contains($q, 'churn')) {
-            $toolsUsed[] = 'read_retention_radar';
-            $context['retention'] = $telemetry['retention'] ?? $this->read_retention_radar();
+        if (str_contains($q, 'retention') || str_contains($q, 'refill') || str_contains($q, 'vip') || str_contains($q, 'package') || str_contains($q, 'churn') || str_contains($q, 'cancel') || str_contains($q, 'no-show') || str_contains($q, 'no show') || str_contains($q, 'noshow') || str_contains($q, 'unrecovered') || str_contains($q, 'rebook') || str_contains($q, 'freebie')) {
+            $toolsUsed[] = 'read_retention_and_cancellations';
+            $context['retention_and_cancellations'] = app(EaLiveCrmReadService::class)->readRetentionAndCancellations(14, 7);
         }
 
         if (str_contains($q, 'staff') || str_contains($q, 'upsell') || str_contains($q, 'stylist') || str_contains($q, 'leaderboard') || str_contains($q, 'evaluation')) {
@@ -2852,7 +3038,7 @@ PROMPT;
             $context['attendance_and_upsells'] = app(EaLiveCrmReadService::class)->readDailyAttendanceAndUpsells($attDate, 'all');
         }
 
-        if (preg_match('/\b(offer|promo|playbook|t&c|terms|service|menu|combo|freebie|price\s+of|how\s+much)\b/i', $q)) {
+        if (preg_match('/\b(offers?|promos?|playbook|t&c|terms|services?|menu|combos?|freebies?|price\s+of|how\s+much|ad\s+budget|new\s+year)\b/i', $q)) {
             $toolsUsed[] = 'read_offers_and_services';
             $context['offers_and_services'] = app(EaLiveCrmReadService::class)->readOffersAndServices(null, 'all');
         }
@@ -2862,7 +3048,7 @@ PROMPT;
             $context['rituals_ecommerce'] = app(EaLiveCrmReadService::class)->readRitualsEcommerce('all');
         }
 
-        if (preg_match('/\b(content\s+calendar|upcoming\s+reels?|reels?|stories|cover|covers)\b/i', $q)) {
+        if (preg_match('/\b(content(?:\s+calendar)?|upcoming\s+reels?|reels?|stories|cover|covers)\b/i', $q)) {
             $toolsUsed[] = 'read_content_schedule';
             $context['content_schedule'] = app(EaLiveCrmReadService::class)->readContentSchedule(7, 'all');
         }
@@ -2896,9 +3082,10 @@ PROMPT;
         if (preg_match('/\b(last\s+month|previous\s+month|historical|month[\s-]over[\s-]month|mom|qa\s+fail|chat\s+qa|spot\s+check|why.*(?:score|qa|dropped|failed)|20\d{2}-\d{2})\b/i', $q)) {
             $toolsUsed[] = 'read_historical_kpis_and_qa';
             $histMonth = null;
+            $isCurrentVsLastComparison = (bool) preg_match('/\b(this\s+month|current\s+month|mtd|compare|versus|vs\.?|month[\s-]over[\s-]month|mom)\b/i', $q);
             if (preg_match('/\b(20\d{2}-\d{2})\b/', $q, $mm)) {
                 $histMonth = $mm[1];
-            } elseif (preg_match('/\b(last\s+month|previous\s+month)\b/i', $q)) {
+            } elseif (! $isCurrentVsLastComparison && preg_match('/\b(last\s+month|previous\s+month)\b/i', $q)) {
                 $histMonth = 'last_month';
             }
             $context['historical_kpis_and_qa'] = app(EaLiveCrmReadService::class)->readHistoricalKpisAndQa(null, $histMonth, true);
@@ -2913,11 +3100,6 @@ PROMPT;
                 $toolsUsed[] = 'read_branch_stock';
                 $context['branch_stock'] = app(EaLiveCrmReadService::class)->readBranchStock('all');
             }
-        }
-
-        if (str_contains($q, 'cancel') || str_contains($q, 'no-show') || str_contains($q, 'no show') || str_contains($q, 'noshow') || str_contains($q, 'unrecovered') || str_contains($q, 'rebook')) {
-            $toolsUsed[] = 'read_unrecovered_cancellations';
-            $context['unrecovered_cancellations'] = $telemetry['unrecovered_cancellations'] ?? $this->read_unrecovered_cancellations(14);
         }
 
         if (str_contains($q, 'whatsapp') || str_contains($q, 'closer') || str_contains($q, 'pitch') || str_contains($q, 'draft') || preg_match('/write.*(?:whatsapp|pitch|message)/i', $prompt)) {

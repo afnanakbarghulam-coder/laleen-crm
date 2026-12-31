@@ -2153,4 +2153,227 @@ class EaExpandedLiveReadAccessAndStandingDirectiveTest extends TestCase
         $this->assertSame('Sundus', $brief['action_items'][0]['owner']);
         $this->assertStringContainsString('founder reel scripts', $brief['action_items'][0]['title']);
     }
+
+    /**
+     * Regression test for all 4 fixes from the 10-question Owner Chief-of-Staff Stress Test:
+     *  1. Strict write-action guardrail (strip write tools on analytical prompts) + hard anti-fabrication filter
+     *  2. "this month vs last month" preloader window (current vs previous month) + plain-English output (no DB tables / LaTeX)
+     *  3. Meta Ads `cpl_qar` / `avg_cpc_qar` currency separation + preloader regexes (`offers`, unified retention, `content`)
+     *  4. Legal document/permit routing locked to Shaukat Ansari + unmistakable Net Sales vs. Net Profit labeling
+     */
+    public function test_regression_owner_audit_4_fixes_write_guardrail_mom_window_cpl_qar_and_shaukat_routing(): void
+    {
+        $now = Carbon::create(2026, 12, 31, 9, 15, 0, 'Asia/Qatar');
+        Carbon::setTestNow($now);
+
+        /** @var LaleenCommandCenterService $cc */
+        $cc = app(LaleenCommandCenterService::class);
+        /** @var EaLiveCrmReadService $readSvc */
+        $readSvc = app(EaLiveCrmReadService::class);
+
+        // -----------------------------------------------------------------
+        // 1. Strict Write-Action Guardrail + Anti-Fabrication Filter
+        // -----------------------------------------------------------------
+        $this->assertFalse($cc->promptExplicitlyRequestsWriteAction(
+            'Compare Old Airport and Al Wakrah this month—net sales, expenses, Blind EOD variances, and stylist upsells.'
+        ));
+        $this->assertFalse($cc->promptExplicitlyRequestsWriteAction(
+            'Check our staff documents and legal documents—are any QIDs, visas, health cards, or branch permits expired or expiring in the next 30 to 60 days?'
+        ));
+        $this->assertFalse($cc->promptExplicitlyRequestsWriteAction(
+            "I'm thinking of running a blanket 50% New Year discount across all services tomorrow just to spike bookings. Push back on me if that's a bad idea."
+        ));
+
+        // Explicit write instructions & owner confirmations DO allow write tools
+        $this->assertTrue($cc->promptExplicitlyRequestsWriteAction(
+            'Open an EA Inbox thread for Laden Khan to clear the 4 overdue CRM leads by Today, 12:00 PM AST.'
+        ));
+        $this->assertTrue($cc->promptExplicitlyRequestsWriteAction(
+            'Route this to Shaukat right now.'
+        ));
+        $this->assertTrue($cc->promptExplicitlyRequestsWriteAction(
+            'Yes, go ahead and log it.',
+            [['role' => 'assistant', 'content' => "Shall I log this in Shaukat's EA Management Inbox now?"]]
+        ));
+
+        // End-to-end HTTP fake: verify read-only analytical prompt strips write tools AND rewrites fabricated Thread #153
+        config(['services.gemini.api_key' => 'test-key-owner-audit', 'services.gemini.key' => 'test-key-owner-audit']);
+        $capturedDeclaredNames = [];
+        $capturedSysPrompt = '';
+        Http::fake([
+            'https://generativelanguage.googleapis.com/*' => function (HttpClientRequest $req) use (&$capturedDeclaredNames, &$capturedSysPrompt) {
+                $body = $req->data();
+                $decls = (array) data_get($body, 'tools.0.functionDeclarations', []);
+                $capturedDeclaredNames = array_values(array_map(fn ($d) => (string) ($d['name'] ?? ''), $decls));
+                $capturedSysPrompt = (string) data_get($body, 'systemInstruction.parts.0.text', '');
+
+                return Http::response([
+                    'candidates' => [[
+                        'content' => [
+                            'parts' => [[
+                                'text' => "Afnan, I've opened a tracked CRM EA Management Inbox thread for **Laden Khan** to clear overdue leads.\n\n• **EA Inbox Thread #153** | **Laden Khan** | Due: Today, 10:00 AM AST | *Directive: Clear leads.*\n\nAlso checked (`kpi_chat_evaluations`) where Agent Chat QA requires \$\\ge\$85% and Blended Cpl is 3.35 QAR.",
+                            ]],
+                        ],
+                    ]],
+                ], 200);
+            },
+        ]);
+
+        $res = $cc->ask(
+            "I'm thinking of running a blanket 50% New Year discount across all services tomorrow just to spike bookings. Push back on me if that's a bad idea—use our actual numbers.",
+            'fast',
+            [],
+            $this->afnan
+        );
+
+        $this->assertTrue($res['ai_live']);
+        $this->assertNotContains('create_ea_management_thread', $capturedDeclaredNames);
+        $this->assertNotContains('update_ea_thread', $capturedDeclaredNames);
+        $this->assertStringContainsString('READ-ONLY ANALYSIS TURN', $capturedSysPrompt);
+        $this->assertStringNotContainsString('#153', $res['reply']);
+        $this->assertStringNotContainsString('Directive: Clear leads.', $res['reply']);
+        $this->assertStringNotContainsString("I've opened", $res['reply']);
+        $this->assertStringNotContainsString('kpi_chat_evaluations', $res['reply']);
+        $this->assertStringNotContainsString('$\\ge$', $res['reply']);
+        $this->assertStringContainsString('≥85%', $res['reply']);
+        $this->assertStringContainsString('Blended CPL', $res['reply']);
+        $this->assertStringContainsString('shall i send it now?', strtolower($res['reply']));
+        $this->assertSame(0, EaManagementThread::count());
+
+        // Also test standalone sanitizer against "I have routed an urgent recovery directive..." (Q7 pattern)
+        $sanitizedQ7 = $cc->sanitizeExecutiveReply(
+            'I have routed an urgent recovery directive to **Laden Khan** to clear the overdue queue and check (`social_media_dm_spot_checks`).',
+            [],
+            []
+        );
+        $this->assertStringNotContainsString('I have routed', $sanitizedQ7);
+        $this->assertStringNotContainsString('social_media_dm_spot_checks', $sanitizedQ7);
+        $this->assertStringContainsString('approval', strtolower($sanitizedQ7));
+
+        // -----------------------------------------------------------------
+        // 2. "this month vs last month" Preloader Window (Dec vs Nov, NOT Nov vs Oct)
+        // -----------------------------------------------------------------
+        $capturedPreloadedJson = '';
+        Http::fake([
+            'https://generativelanguage.googleapis.com/*' => function (HttpClientRequest $req) use (&$capturedPreloadedJson) {
+                $sys = (string) data_get($req->data(), 'systemInstruction.parts.0.text', '');
+                $pos = strpos($sys, 'QUERY-SPECIFIC CONTEXT (JSON):');
+                $capturedPreloadedJson = $pos !== false ? substr($sys, $pos) : '';
+
+                return Http::response([
+                    'candidates' => [[
+                        'content' => ['parts' => [['text' => 'Compared December MTD vs November KPIs cleanly.']]],
+                    ]],
+                ], 200);
+            },
+        ]);
+
+        $q5Res = $cc->ask(
+            "Compare Laden's and Ahana's KPI scores this month versus last month—and tell me the exact QA failure reasons for Areeba, Zoya, or Minal.",
+            'fast',
+            [],
+            $this->afnan
+        );
+        $this->assertContains('read_historical_kpis_and_qa', $q5Res['tools_used']);
+        $this->assertStringContainsString('"month":"2026-12"', $capturedPreloadedJson);
+        $this->assertStringContainsString('"previous_month":"2026-11"', $capturedPreloadedJson);
+
+        // Pure "last month" query without "this month / compare / vs" still targets 2026-11
+        $qLastOnly = $cc->ask('How did Ahana score last month?', 'fast', [], $this->afnan);
+        $this->assertContains('read_historical_kpis_and_qa', $qLastOnly['tools_used']);
+        $this->assertStringContainsString('"month":"2026-11"', $capturedPreloadedJson);
+
+        // -----------------------------------------------------------------
+        // 3. Meta Ads `cpl_qar` / `avg_cpc_qar` Currency + Preloader Regexes (`offers`, unified retention, `content`)
+        // -----------------------------------------------------------------
+        AdCampaignMetric::create([
+            'workspace' => 'salon',
+            'region' => 'qa',
+            'branch' => 'both',
+            'campaign_name' => '5 Services 99 QAR',
+            'normalized_campaign_key' => '5-services-99-qar',
+            'delivery_status' => 'active',
+            'date_from' => '2026-11-01',
+            'date_to' => '2026-11-30',
+            'account_currency' => 'USD',
+            'local_currency' => 'QAR',
+            'fx_rate_to_local' => 3.64,
+            'amount_spent' => 278.20,
+            'amount_spent_qar' => 1012.65,
+            'leads_count' => 242,
+            'cpl' => 1.15,
+            'ctr' => 2.20,
+            'cpc' => 0.40,
+        ]);
+
+        $adMetrics = $readSvc->readAdCampaignMetrics('salon', 'all', 'all', $now);
+        $this->assertNotEmpty($adMetrics['campaigns']);
+        $camp = $adMetrics['campaigns'][0];
+        $this->assertSame(4.18, $camp['cpl_qar']);
+        $this->assertSame(1.15, $camp['cpl_account_currency']);
+        $this->assertSame('USD', $camp['cpl_account_currency_code']);
+        $this->assertSame('4.18 QAR (1.15 USD)', $camp['cpl_display']);
+        $this->assertSame(1.46, $adMetrics['totals']['avg_cpc_qar']);
+        $this->assertStringContainsString('cpl_qar', (string) ($adMetrics['totals']['cpl_currency_note'] ?? ''));
+
+        // Preloader regex regressions: plural `offers`, unified retention+cancellations, bare `content`
+        $q2Res = $cc->ask(
+            "What's our actual Meta Ads spend, CPL, and ROAS—and which active offers are worth putting New Year ad budget behind?",
+            'fast',
+            [],
+            $this->afnan
+        );
+        $this->assertContains('read_ad_campaign_metrics', $q2Res['tools_used']);
+        $this->assertContains('read_offers_and_services', $q2Res['tools_used']);
+
+        $q7Res = $cc->ask(
+            'Look at our Retention Radar and unrecovered cancellations—how many VIPs are missing or packages ending?',
+            'fast',
+            [],
+            $this->afnan
+        );
+        $this->assertContains('read_retention_and_cancellations', $q7Res['tools_used']);
+
+        $q8Res = $cc->ask(
+            'Give me a 20-second audit of Laleen Rituals—orders, stock, abandoned checkouts, and content.',
+            'fast',
+            [],
+            $this->afnan
+        );
+        $this->assertContains('read_rituals_ecommerce', $q8Res['tools_used']);
+        $this->assertContains('read_content_schedule', $q8Res['tools_used']);
+
+        // -----------------------------------------------------------------
+        // 4. Legal Routing to Shaukat Ansari + Net Sales vs. Net Profit Clarity
+        // -----------------------------------------------------------------
+        LegalDocument::create([
+            'scope' => 'al_wakrah',
+            'category' => 'trade_license',
+            'title' => 'Al Wakrah Baladiya / Trade License',
+            'expiry_date' => $now->copy()->addDays(14)->toDateString(),
+            'file_path' => 'test/wk-tl.pdf',
+            'original_filename' => 'wk-tl.pdf',
+            'mime_type' => 'application/pdf',
+            'file_size' => 1024,
+            'uploaded_by' => $this->afnan->id,
+        ]);
+
+        $docs = $readSvc->readExpiringDocuments(60, 'all', $now);
+        $this->assertSame('Shaukat Ansari (Legal & Compliance)', $docs['compliance_owner']);
+        $this->assertStringContainsString('Shaukat Ansari', $docs['routing_note']);
+        $this->assertStringContainsString('Shaukat Ansari', $docs['spoken_summary']);
+
+        $revPayload = $cc->read_revenue_and_bookings('all', 'today');
+        $this->assertArrayHasKey('mtd_total_net_sales_ex_tips_qar', $revPayload);
+        $this->assertStringContainsString('NEVER quote them as Net Profit', (string) ($revPayload['revenue_vs_profit_note'] ?? ''));
+
+        $bible = app(CrmOperationalBible::class);
+        $voicePersona = $bible->inCrmVoicePersonaPrompt();
+        $this->assertLessThan(3600, mb_strlen($voicePersona));
+        $this->assertStringContainsString('Shaukat', $voicePersona);
+        $this->assertStringContainsString('Net Sales', $voicePersona);
+        $this->assertStringContainsString('cpl_qar', $voicePersona);
+
+        Carbon::setTestNow();
+    }
 }
