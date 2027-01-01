@@ -30,12 +30,6 @@
         </div>
 
         <div class="cc-header-actions">
-            @if (! $inlineInVoice)
-                <a href="{{ route('command-center.index', ['tab' => 'voice']) }}" class="ea-p2-btn-primary ea-p2-btn-sm">
-                    <i class="bx bx-phone-call"></i>
-                    <span>Talk to Laleen EA</span>
-                </a>
-            @endif
             <div class="cc-mode-switch" role="group" aria-label="Response depth">
                 <button type="button" class="cc-mode-btn active" data-cc-mode="fast">Concise</button>
                 <button type="button" class="cc-mode-btn" data-cc-mode="deep">Deep Analysis</button>

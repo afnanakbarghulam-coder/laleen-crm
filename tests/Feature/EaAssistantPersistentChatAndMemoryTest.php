@@ -634,25 +634,17 @@ class EaAssistantPersistentChatAndMemoryTest extends TestCase
         $this->assertStringNotContainsString($expectedBase64, $turn2Json);
     }
 
-    public function test_laleen_orb_renders_cleanly_on_both_assistant_chat_and_live_voice_tabs(): void
+    public function test_laleen_orb_renders_cleanly_on_unified_live_voice_and_legacy_chat_routes(): void
     {
-        // 1. Assistant Chat renders empty-state md hero orb (showWaves=true) and compact sm header orb (showWaves=false)
-        $chatResp = $this->actingAs($this->afnan)->get(route('command-center.index', ['tab' => 'chat']));
-        $chatResp->assertOk()
-            ->assertSee('id="ccEmptyHeroOrb"', false)
+        // 1. Default unified Command Center landing renders Live Voice lg orb, compact inline sm chat orb,
+        //    section-level collapsed Recent Voice Sessions, and zero separate Assistant tab pill or Talk to Laleen EA header button
+        $defaultResp = $this->actingAs($this->afnan)->get(route('command-center.index'));
+        $defaultResp->assertOk()
+            ->assertSee('id="eaVoiceHeroOrb"', false)
             ->assertSee('id="ccHeaderCompactOrb"', false)
             ->assertSee('data-laleen-orb="1"', false)
-            ->assertSee('data-size="md"', false)
-            ->assertSee('data-size="sm"', false)
-            ->assertSee('js/laleen-orb.js', false)
-            ->assertDontSee('bx-microphone');
-
-        // 2. Live Voice renders centered dark-luxury hero lg orb (showWaves=true), status badge, vertical waveform, and dock controls
-        $voiceResp = $this->actingAs($this->afnan)->get(route('command-center.index', ['tab' => 'voice']));
-        $voiceResp->assertOk()
-            ->assertSee('id="eaVoiceHeroOrb"', false)
-            ->assertSee('data-laleen-orb="1"', false)
             ->assertSee('data-size="lg"', false)
+            ->assertSee('data-size="sm"', false)
             ->assertSee('data-show-waves="true"', false)
             ->assertSee('Laleen EA &middot; Live Voice &middot; Doha Time', false)
             ->assertSee('id="eaVoiceWaveform"', false)
@@ -660,6 +652,20 @@ class EaAssistantPersistentChatAndMemoryTest extends TestCase
             ->assertSee('id="eaVoiceEndBtn"', false)
             ->assertSee('id="eaVoiceKeyboardBtn"', false)
             ->assertSee('id="eaVoiceTranscriptDrawer"', false)
-            ->assertSee('js/laleen-orb.js', false);
+            ->assertSee('id="eaVoiceToggleSessionsSectionBtn"', false)
+            ->assertSee('Show Sessions')
+            ->assertSee('js/laleen-orb.js', false)
+            ->assertDontSee('<span>Assistant</span>', false)
+            ->assertDontSee('<span>Talk to Laleen EA</span>', false);
+
+        // 2. Legacy `?tab=chat` and `?tab=assistant` load unified Live Voice with inline Assistant Chat auto-opened
+        foreach (['chat', 'assistant'] as $legacyTab) {
+            $legacyResp = $this->actingAs($this->afnan)->get(route('command-center.index', ['tab' => $legacyTab]));
+            $legacyResp->assertOk()
+                ->assertSee('data-auto-open-chat="1"', false)
+                ->assertSee('lv-inline-chat-wrap is-open', false)
+                ->assertSee('id="eaVoiceHeroOrb"', false)
+                ->assertSee('id="ccHeaderCompactOrb"', false);
+        }
     }
 }

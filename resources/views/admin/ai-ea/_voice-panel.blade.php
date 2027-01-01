@@ -1,5 +1,6 @@
 @php
     $voiceCallerIdentity = \App\Services\Ea\GeminiLiveVoiceService::resolveCallerIdentity(auth()->user());
+    $autoOpenInlineChat = (bool) ($autoOpenInlineChat ?? false);
 @endphp
 
 <style>
@@ -483,7 +484,43 @@
         border: 0;
     }
 
-    /* Collapsible Recent Voice Sessions (Desktop + 100% Width Mobile-Safe) */
+    /* Collapsible Recent Voice Sessions (Section-Level Default Collapsed + Card-Level Collapsible) */
+    .lv-sessions-section-head {
+        cursor: pointer;
+        user-select: none;
+        transition: background 0.15s ease;
+    }
+
+    .lv-sessions-section-head:hover {
+        background: rgba(221, 162, 158, 0.035);
+    }
+
+    .lv-sessions-section:not(.is-section-open) .lv-sessions-section-head {
+        border-bottom: none;
+    }
+
+    .lv-sessions-list-wrap {
+        display: none;
+    }
+
+    .lv-sessions-section.is-section-open .lv-sessions-list-wrap {
+        display: block;
+    }
+
+    .lv-sessions-section:not(.is-section-open) #eaVoiceToggleAllSessionsBtn {
+        display: none !important;
+    }
+
+    .lv-section-chevron {
+        font-size: 1rem;
+        line-height: 1;
+        transition: transform 0.2s ease;
+    }
+
+    .lv-sessions-section.is-section-open .lv-section-chevron {
+        transform: rotate(180deg);
+    }
+
     .lv-sessions-head-actions {
         display: flex;
         align-items: center;
@@ -672,11 +709,11 @@
 </style>
 
 {{-- Phase 2A: Talk to Laleen EA (Live Voice — `gemini-live-1` + `Nika`) --}}
-<div class="ea-voice-wrap"
+<div class="ea-voice-wrap {{ $autoOpenInlineChat ? 'is-chat-open' : '' }}"
      id="eaVoiceStudio"
      data-session-url="{{ route('ai-ea.voice.session') }}"
      data-tool-url="{{ route('ai-ea.voice.tool') }}"
-     data-chat-url="{{ route('command-center.index', ['tab' => 'chat']) }}"
+     data-auto-open-chat="{{ $autoOpenInlineChat ? '1' : '0' }}"
      data-csrf="{{ csrf_token() }}"
      data-voice-name="{{ $liveVoiceName }}"
      data-caller-name="{{ $voiceCallerIdentity['name'] }}"
@@ -796,8 +833,8 @@
             <div class="lv-dock-slot">
                 <button type="button"
                         id="eaVoiceKeyboardBtn"
-                        class="lv-dock-circle"
-                        aria-expanded="false"
+                        class="lv-dock-circle {{ $autoOpenInlineChat ? 'is-active' : '' }}"
+                        aria-expanded="{{ $autoOpenInlineChat ? 'true' : 'false' }}"
                         aria-controls="eaVoiceInlineChatWrap"
                         title="Toggle inline Assistant Chat below Live Voice"
                         aria-label="Toggle inline Assistant Chat">
@@ -806,7 +843,7 @@
                         <path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M6 13h.01M10 13h.01M14 13h.01M18 13h.01M8 16h8"></path>
                     </svg>
                 </button>
-                <span class="lv-dock-lbl" id="eaVoiceKeyboardLabel">Chat</span>
+                <span class="lv-dock-lbl" id="eaVoiceKeyboardLabel">{{ $autoOpenInlineChat ? 'Hide Chat' : 'Chat' }}</span>
             </div>
         </div>
 
@@ -858,19 +895,27 @@
     </section>
 
     {{-- INLINE ASSISTANT CHAT PANEL (TOGGLED BY DOCK "CHAT" BUTTON — SHARES PERSISTENT THREADS & VISION) --}}
-    <section class="lv-inline-chat-wrap" id="eaVoiceInlineChatWrap" aria-label="Inline Assistant Chat">
+    <section class="lv-inline-chat-wrap {{ $autoOpenInlineChat ? 'is-open' : '' }}" id="eaVoiceInlineChatWrap" aria-label="Inline Assistant Chat">
         @include('command-center._assistant-chat-panel', ['inlineInVoice' => true])
     </section>
 
-    {{-- RECENT SAVED VOICE SESSIONS (`ai_ea_voice_sessions`) — COLLAPSIBLE BY DEFAULT, 100% WIDTH MOBILE-SAFE --}}
-    <section class="ea-p2-surface" id="eaVoiceSessionsSection" aria-label="Recent Live Voice Sessions">
-        <div class="ea-p2-head">
+    {{-- RECENT SAVED VOICE SESSIONS (`ai_ea_voice_sessions`) — SECTION DEFAULT COLLAPSED + INDIVIDUAL CARDS COLLAPSIBLE --}}
+    <section class="ea-p2-surface lv-sessions-section" id="eaVoiceSessionsSection" aria-label="Recent Live Voice Sessions">
+        <div class="ea-p2-head lv-sessions-section-head" id="eaVoiceSessionsSectionHead" role="button" tabindex="0" aria-expanded="false" aria-controls="eaVoiceSessionsListWrap">
             <div>
                 <h2 class="ea-p2-title mb-0">Recent Voice Sessions</h2>
                 <p class="ea-p2-sub mt-1 mb-0">Auto-saved call summaries, transcripts, and action items.</p>
             </div>
             <div class="lv-sessions-head-actions">
                 <span class="ea-p2-chip ea-num">{{ $voiceSessions->count() }} Saved</span>
+                <button type="button"
+                        class="lv-drawer-toggle"
+                        id="eaVoiceToggleSessionsSectionBtn"
+                        aria-expanded="false"
+                        aria-controls="eaVoiceSessionsListWrap">
+                    <span id="eaVoiceToggleSessionsSectionLabel">Show Sessions</span>
+                    <i class="bx bx-chevron-down lv-section-chevron" aria-hidden="true"></i>
+                </button>
                 @if ($voiceSessions->isNotEmpty())
                     <button type="button"
                             class="lv-drawer-toggle"
@@ -883,6 +928,7 @@
             </div>
         </div>
 
+        <div class="lv-sessions-list-wrap" id="eaVoiceSessionsListWrap">
         @forelse ($voiceSessions as $vs)
             @php
                 $vsActions = is_array($vs->action_items_json) ? $vs->action_items_json : [];
@@ -985,7 +1031,8 @@
                 No voice calls recorded yet. Start a live call above to generate your first executive voice brief.
             </div>
         @endforelse
+        </div>
     </section>
 </div>
 
-<script defer src="{{ asset('js/ai-ea-voice.js') }}?v={{ @filemtime(public_path('js/ai-ea-voice.js')) ?: '4' }}"></script>
+<script defer src="{{ asset('js/ai-ea-voice.js') }}?v={{ @filemtime(public_path('js/ai-ea-voice.js')) ?: '5' }}"></script>

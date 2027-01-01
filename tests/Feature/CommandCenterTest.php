@@ -47,6 +47,7 @@ class CommandCenterTest extends TestCase
         $response->assertOk();
         $response->assertSee('AI Chief of Staff');
         $response->assertSee('Command Center');
+        $response->assertSee('Live Voice');
         $response->assertSee('@Laleen_bot Console');
         $response->assertSee('id="ccCopyChatBtn" disabled', false);
         $response->assertSee('Copy Chat');
@@ -59,12 +60,11 @@ class CommandCenterTest extends TestCase
         $response->assertSee('Ask AI Chief of Staff anything about leads, bookings, ops, or staff...');
         $response->assertSee('AI assistant key is not configured');
 
-        // Zero voice, microphone, waveform, or TTS elements/endpoints
-        $response->assertDontSee('bx-microphone');
+        // Zero legacy Friday orb, SpeechRecognition, or TTS elements/endpoints; separate Assistant tab removed
+        $response->assertDontSee('<span>Assistant</span>', false);
         $response->assertDontSee('SpeechRecognition');
         $response->assertDontSee('webkitSpeechRecognition');
         $response->assertDontSee('MediaRecorder');
-        $response->assertDontSee('getUserMedia');
         $response->assertDontSee('fridayOrbBtn');
         $response->assertDontSee('fridayVisualizer');
         $response->assertDontSee('/command-center/tts');

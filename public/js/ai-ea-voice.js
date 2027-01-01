@@ -15,7 +15,7 @@
 
     const sessionEndpoint = root.getAttribute('data-session-url') || '';
     const defaultToolEndpoint = root.getAttribute('data-tool-url') || '';
-    const chatUrl = root.getAttribute('data-chat-url') || '/command-center?tab=chat';
+    const autoOpenChat = root.getAttribute('data-auto-open-chat') === '1';
     const csrfToken = root.getAttribute('data-csrf') || '';
     const voiceLabel = root.getAttribute('data-voice-name') || 'Nika';
     let callerSpeakerLabel = root.getAttribute('data-caller-speaker') || root.getAttribute('data-caller-name') || 'Owner';
@@ -28,6 +28,10 @@
     const keyboardLabelEl = document.getElementById('eaVoiceKeyboardLabel');
     const inlineChatWrapEl = document.getElementById('eaVoiceInlineChatWrap');
     const inlineChatCloseBtn = document.getElementById('eaVoiceInlineChatCloseBtn');
+    const sessionsSectionEl = document.getElementById('eaVoiceSessionsSection');
+    const sessionsSectionHeadEl = document.getElementById('eaVoiceSessionsSectionHead');
+    const toggleSessionsSectionBtn = document.getElementById('eaVoiceToggleSessionsSectionBtn');
+    const toggleSessionsSectionLabel = document.getElementById('eaVoiceToggleSessionsSectionLabel');
     const toggleAllSessionsBtn = document.getElementById('eaVoiceToggleAllSessionsBtn');
     const transcriptToggleBtn = document.getElementById('eaVoiceTranscriptToggleBtn');
     const transcriptCountEl = document.getElementById('eaVoiceTranscriptCount');
@@ -54,7 +58,30 @@
         return heroOrbController;
     }
 
-    let isInlineChatOpen = false;
+    const SESSIONS_SECTION_STORAGE_KEY = 'laleen_ea_voice_sessions_open';
+    let isInlineChatOpen = autoOpenChat || Boolean(inlineChatWrapEl && inlineChatWrapEl.classList.contains('is-open'));
+    let isSessionsSectionOpen = false;
+
+    function setSessionsSectionOpen(open, persist) {
+        if (!sessionsSectionEl) return;
+        isSessionsSectionOpen = Boolean(open);
+        sessionsSectionEl.classList.toggle('is-section-open', isSessionsSectionOpen);
+        if (sessionsSectionHeadEl) {
+            sessionsSectionHeadEl.setAttribute('aria-expanded', isSessionsSectionOpen ? 'true' : 'false');
+        }
+        if (toggleSessionsSectionBtn) {
+            toggleSessionsSectionBtn.setAttribute('aria-expanded', isSessionsSectionOpen ? 'true' : 'false');
+            toggleSessionsSectionBtn.classList.toggle('is-open', isSessionsSectionOpen);
+        }
+        if (toggleSessionsSectionLabel) {
+            toggleSessionsSectionLabel.textContent = isSessionsSectionOpen ? 'Hide Sessions' : 'Show Sessions';
+        }
+        if (persist) {
+            try {
+                window.localStorage.setItem(SESSIONS_SECTION_STORAGE_KEY, isSessionsSectionOpen ? '1' : '0');
+            } catch (e) {}
+        }
+    }
 
     function setInlineChatOpen(open) {
         if (!inlineChatWrapEl) return;
@@ -1141,7 +1168,40 @@
         });
     }
 
-    // Collapsible Recent Voice Sessions (collapsed by default + Expand All / Collapse All)
+    // Section-level collapsible Recent Voice Sessions (default collapsed, localStorage-persisted)
+    (function initSessionsSectionState() {
+        let initialOpen = false;
+        try {
+            initialOpen = window.localStorage.getItem(SESSIONS_SECTION_STORAGE_KEY) === '1';
+        } catch (e) {}
+        setSessionsSectionOpen(initialOpen, false);
+    })();
+
+    if (sessionsSectionHeadEl) {
+        sessionsSectionHeadEl.addEventListener('click', (e) => {
+            // Do not toggle the outer section when clicking the inner Expand All / Collapse All button
+            if (toggleAllSessionsBtn && (e.target === toggleAllSessionsBtn || toggleAllSessionsBtn.contains(e.target))) {
+                return;
+            }
+            setSessionsSectionOpen(!isSessionsSectionOpen, true);
+        });
+        sessionsSectionHeadEl.addEventListener('keydown', (e) => {
+            if (e.target !== sessionsSectionHeadEl) {
+                return;
+            }
+            if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                setSessionsSectionOpen(!isSessionsSectionOpen, true);
+            }
+        });
+    }
+
+    // Auto-open inline Assistant Chat cleanly when landing from legacy `?tab=chat` or `?tab=assistant`
+    if (autoOpenChat) {
+        setInlineChatOpen(true);
+    }
+
+    // Collapsible Recent Voice Sessions (individual cards collapsed by default + Expand All / Collapse All)
     document.querySelectorAll('.js-lv-session-toggle').forEach((headerBtn) => {
         headerBtn.addEventListener('click', () => {
             const card = headerBtn.closest('[data-voice-session-card]');
@@ -1154,7 +1214,8 @@
     });
 
     if (toggleAllSessionsBtn) {
-        toggleAllSessionsBtn.addEventListener('click', () => {
+        toggleAllSessionsBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
             const cards = Array.from(document.querySelectorAll('[data-voice-session-card]'));
             const shouldExpandAll = toggleAllSessionsBtn.getAttribute('data-expanded-all') !== '1';
             cards.forEach((card) => {

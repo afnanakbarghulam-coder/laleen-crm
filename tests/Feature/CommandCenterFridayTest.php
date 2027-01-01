@@ -78,13 +78,14 @@ class CommandCenterFridayTest extends TestCase
         $response->assertOk();
         $response->assertSee('AI Chief of Staff');
         $response->assertSee('Command Center');
+        $response->assertSee('Live Voice');
         $response->assertSee('New Chat');
         $response->assertSee('History');
         $response->assertSee("Today's Leads Summary", false);
         $response->assertSee('Pending Ops Actions');
         $response->assertSee('Ask AI Chief of Staff anything about leads, bookings, ops, or staff...');
         $response->assertDontSee('TAP ORB TO START LIVE CONVERSATION');
-        $response->assertDontSee('bx-microphone');
+        $response->assertDontSee('<span>Assistant</span>', false);
 
         $telResponse = $this->actingAs($this->admin)->getJson(route('command-center.telemetry'));
         $telResponse->assertOk()

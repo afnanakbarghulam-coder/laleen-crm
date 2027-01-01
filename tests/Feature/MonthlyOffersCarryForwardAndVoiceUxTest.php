@@ -292,16 +292,25 @@ class MonthlyOffersCarryForwardAndVoiceUxTest extends TestCase
             'mode' => 'fast',
         ]);
 
-        $resp = $this->actingAs($this->admin)->get(route('command-center.index', ['tab' => 'voice']));
+        // Default `/command-center` lands on unified Live Voice (no separate Assistant tab pill)
+        $resp = $this->actingAs($this->admin)->get(route('command-center.index'));
         $resp->assertOk()
-            // Inline Assistant Chat panel + shared persistent thread hydration + vision upload controls
+            ->assertDontSee('tab=chat', false)
+            ->assertDontSee('<span>Assistant</span>', false)
+            // Inline Assistant Chat panel (closed by default on Live Voice landing) + shared persistent thread hydration + vision upload controls
+            ->assertSee('data-auto-open-chat="0"', false)
             ->assertSee('id="eaVoiceInlineChatWrap"', false)
             ->assertSee('id="ccChatShell"', false)
             ->assertSee('id="ccHistoryToggleBtn"', false)
             ->assertSee('id="ccNewChatBtn"', false)
             ->assertSee('id="ccAttachImageBtn"', false)
             ->assertSee('Old Airport collected 2,400 QAR across 8 bookings.', false)
-            // Collapsible Recent Voice Sessions (collapsed by default) + Expand All toggle
+            // Section-level collapsible Recent Voice Sessions (default collapsed) + Show Sessions button + individual collapsible cards
+            ->assertSee('class="ea-p2-surface lv-sessions-section"', false)
+            ->assertSee('id="eaVoiceSessionsSectionHead"', false)
+            ->assertSee('id="eaVoiceToggleSessionsSectionBtn"', false)
+            ->assertSee('Show Sessions')
+            ->assertSee('id="eaVoiceSessionsListWrap"', false)
             ->assertSee('id="eaVoiceToggleAllSessionsBtn"', false)
             ->assertSee('Expand All')
             ->assertSee('data-voice-session-card="' . $session->id . '"', false)
@@ -312,5 +321,17 @@ class MonthlyOffersCarryForwardAndVoiceUxTest extends TestCase
             ->assertSee('height: 350px;', false)
             ->assertSee('height: 390px;', false)
             ->assertSee('.ea-voice-wrap.is-chat-open', false);
+
+        // Legacy `?tab=chat` and `?tab=assistant` gracefully load unified Live Voice with inline chat auto-opened
+        foreach (['chat', 'assistant'] as $legacyTab) {
+            $legacyResp = $this->actingAs($this->admin)->get(route('command-center.index', ['tab' => $legacyTab]));
+            $legacyResp->assertOk()
+                ->assertSee('data-auto-open-chat="1"', false)
+                ->assertSee('ea-voice-wrap is-chat-open', false)
+                ->assertSee('lv-inline-chat-wrap is-open', false)
+                ->assertSee('Hide Chat')
+                ->assertSee('id="eaVoiceHeroOrb"', false)
+                ->assertSee('id="ccChatShell"', false);
+        }
     }
 }

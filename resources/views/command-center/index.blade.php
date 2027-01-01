@@ -1708,33 +1708,28 @@
 
         <div class="cc-top-controls">
             <nav class="cc-tab-bar" aria-label="AI Chief of Staff views">
-                <a href="{{ route('command-center.index', ['tab' => 'chat']) }}"
-                   class="cc-tab-pill {{ ($activeTab ?? 'chat') === 'chat' ? 'active' : '' }}">
-                    <i class="bx bx-message-square-dots"></i>
-                    <span>Assistant</span>
-                </a>
                 <a href="{{ route('command-center.index', ['tab' => 'voice']) }}"
-                   class="cc-tab-pill {{ ($activeTab ?? 'chat') === 'voice' ? 'active' : '' }}">
+                   class="cc-tab-pill {{ ($activeTab ?? 'voice') === 'voice' ? 'active' : '' }}">
                     <i class="bx bx-phone-call"></i>
                     <span>Live Voice</span>
                 </a>
                 <a href="{{ route('command-center.index', ['tab' => 'meetings']) }}"
-                   class="cc-tab-pill {{ ($activeTab ?? 'chat') === 'meetings' ? 'active' : '' }}">
+                   class="cc-tab-pill {{ ($activeTab ?? 'voice') === 'meetings' ? 'active' : '' }}">
                     <i class="bx bx-video"></i>
                     <span>Meetings</span>
                 </a>
                 <a href="{{ route('command-center.index', ['tab' => 'oversight']) }}"
-                   class="cc-tab-pill {{ ($activeTab ?? 'chat') === 'oversight' ? 'active' : '' }}">
+                   class="cc-tab-pill {{ ($activeTab ?? 'voice') === 'oversight' ? 'active' : '' }}">
                     <i class="bx bx-group"></i>
                     <span>Team Oversight</span>
                     @if (($oversightEscalatedCount ?? 0) > 0)
-                        <span class="ea-num" style="padding: 1px 6px; border-radius: 999px; font-size: 0.68rem; font-weight: 700; background: rgba(244, 63, 94, 0.24); color: {{ ($activeTab ?? 'chat') === 'oversight' ? '#191013' : '#fda4af' }};">
+                        <span class="ea-num" style="padding: 1px 6px; border-radius: 999px; font-size: 0.68rem; font-weight: 700; background: rgba(244, 63, 94, 0.24); color: {{ ($activeTab ?? 'voice') === 'oversight' ? '#191013' : '#fda4af' }};">
                             {{ $oversightEscalatedCount }}
                         </span>
                     @endif
                 </a>
                 <a href="{{ route('command-center.index', ['tab' => 'bot']) }}"
-                   class="cc-tab-pill {{ ($activeTab ?? 'chat') === 'bot' ? 'active' : '' }}">
+                   class="cc-tab-pill {{ ($activeTab ?? 'voice') === 'bot' ? 'active' : '' }}">
                     <i class="bx bx-bot"></i>
                     <span>@Laleen_bot Console</span>
                 </a>
@@ -1750,7 +1745,7 @@
                 <span class="em-count-pill ea-num">{{ isset($activeExecutiveMemories) ? $activeExecutiveMemories->count() : 0 }}</span>
             </button>
 
-            @if (($activeTab ?? 'chat') === 'bot')
+            @if (($activeTab ?? 'voice') === 'bot')
                 <a href="{{ route('command-center.index', ['tab' => 'bot', 'refresh' => 1]) }}" class="ea-btn-ghost">
                     <i class="bx bx-refresh"></i> Refresh Status
                 </a>
@@ -1766,22 +1761,20 @@
         </div>
     </header>
 
-    @if (($activeTab ?? 'chat') === 'bot')
+    @if (($activeTab ?? 'voice') === 'bot')
         @include('admin.ai-ea._console')
-    @elseif (($activeTab ?? 'chat') === 'voice')
-        @include('admin.ai-ea._voice-panel')
-    @elseif (($activeTab ?? 'chat') === 'meetings')
+    @elseif (($activeTab ?? 'voice') === 'meetings')
         @include('admin.ai-ea._meetings-panel')
-    @elseif (($activeTab ?? 'chat') === 'oversight')
+    @elseif (($activeTab ?? 'voice') === 'oversight')
         @include('admin.ai-ea._oversight-panel')
     @else
-        @include('command-center._assistant-chat-panel', ['inlineInVoice' => false])
+        @include('admin.ai-ea._voice-panel')
     @endif
 </div>
 
 @include('admin.ai-ea._memory-modal')
 
-@if (in_array($activeTab ?? 'chat', ['chat', 'voice'], true))
+@if (($activeTab ?? 'voice') === 'voice')
 @php
     $ccEndpoint = route('command-center.ask');
     $ccThreadsEndpoint = route('command-center.threads.index');

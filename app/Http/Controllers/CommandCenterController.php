@@ -44,8 +44,10 @@ class CommandCenterController extends Controller
             'You do not have permission to access this section.'
         );
 
-        $rawTab = strtolower(trim((string) $request->query('tab', 'chat')));
-        $activeTab = in_array($rawTab, ['chat', 'voice', 'meetings', 'oversight', 'bot'], true) ? $rawTab : 'chat';
+        $rawTab = strtolower(trim((string) $request->query('tab', 'voice')));
+        $autoOpenInlineChat = in_array($rawTab, ['chat', 'assistant'], true);
+        $normalizedTab = $autoOpenInlineChat ? 'voice' : $rawTab;
+        $activeTab = in_array($normalizedTab, ['voice', 'meetings', 'oversight', 'bot'], true) ? $normalizedTab : 'voice';
 
         $apiKey = trim((string) (config('services.gemini.api_key') ?: config('services.gemini.key')));
         $aiConfigured = $apiKey !== '';
@@ -69,7 +71,7 @@ class CommandCenterController extends Controller
         $activeExecutiveMemories = app(EaExecutiveMemoryService::class)->activeMemories(50);
 
         $chatThreadService = app(EaChatThreadService::class);
-        $loadAssistantChat = in_array($activeTab, ['chat', 'voice'], true) && $request->user();
+        $loadAssistantChat = $activeTab === 'voice' && $request->user();
         $chatThreads = $loadAssistantChat
             ? $chatThreadService->listThreads($request->user(), 40)
             : collect();
@@ -79,6 +81,7 @@ class CommandCenterController extends Controller
 
         return view('command-center.index', array_merge($eaData, $oversightData, [
             'activeTab' => $activeTab,
+            'autoOpenInlineChat' => $autoOpenInlineChat,
             'aiConfigured' => $aiConfigured,
             'commandModel' => $commandModel,
             'thinkingModel' => $thinkingModel,
