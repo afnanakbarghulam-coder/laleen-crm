@@ -170,7 +170,15 @@ class EaOwnershipMonthlyPrepMemoryAndInboxRedesignTest extends TestCase
         ];
         $this->assertSame($expectedLadenItems, $map['sales_coordinator']['responsibilities']);
 
-        $this->assertContains('Offer ad readiness, pre-launch creative/tracking verification, and monthly ad research', $map['marketing_specialist']['responsibilities']);
+        $expectedAyanItems = [
+            'Ad & Content Scripts: Prepare scripts for paid ads and supporting content.',
+            'Budget Allocation & Monthly Tracking: Assign budgets to ad campaigns and monitor overall monthly ad spend against the monthly budget.',
+            'Creative Testing & Scaling: Continuously test ad creatives and scale winning ads.',
+            'Ads Performance Analysis: Analyze live ad performance metrics (CPL, CTR, spend efficiency, and campaign results) to guide optimization.',
+            'Sales Coordination (with Laden): Coordinate with the Sales Coordinator on lead conversion and bookings—using real conversion and objection feedback to optimize targeting, scripts, and creatives.',
+        ];
+        $this->assertSame($expectedAyanItems, $map['marketing_specialist']['responsibilities']);
+        $this->assertNotContains('Offer ad readiness, pre-launch creative/tracking verification, and monthly ad research', $map['marketing_specialist']['responsibilities']);
 
         $this->assertContains('Front-desk POS checkout discipline (0 unpaid gaps before same-night Blind EOD Close)', $map['salon_manager']['responsibilities']);
         $this->assertContains('Branch floor chain-of-command and facility/equipment readiness', $map['salon_manager']['responsibilities']);
@@ -181,7 +189,7 @@ class EaOwnershipMonthlyPrepMemoryAndInboxRedesignTest extends TestCase
         $kpiResp = $rosterSvc->buildStaffKpiResponse();
         $this->assertArrayHasKey('non_kpi_operational_ownership', $kpiResp);
         $this->assertSame($expectedLadenItems, $rosterSvc->roleKpiStructure('sales_coordinator')['non_kpi_ownership'] ?? []);
-        $this->assertNotEmpty($rosterSvc->roleKpiStructure('marketing_specialist')['non_kpi_ownership'] ?? []);
+        $this->assertSame($expectedAyanItems, $rosterSvc->roleKpiStructure('marketing_specialist')['non_kpi_ownership'] ?? []);
         $this->assertNotEmpty($rosterSvc->roleKpiStructure('salon_manager')['non_kpi_ownership'] ?? []);
 
         // Injected across ALL 4 prompt channels (Executive, Voice, MeetStream, Routine)
@@ -192,7 +200,12 @@ class EaOwnershipMonthlyPrepMemoryAndInboxRedesignTest extends TestCase
             $this->assertStringContainsString('Hiring & Recruitment', $prompt);
             $this->assertStringContainsString('Marketing Coordination', $prompt);
             $this->assertStringContainsString('Mon & Thu', $prompt);
-            $this->assertStringContainsString('pre-launch creative/tracking verification, and monthly ad research', $prompt);
+            $this->assertStringContainsString('Ad & Content Scripts', $prompt);
+            $this->assertStringContainsString('Budget Allocation & Monthly Tracking', $prompt);
+            $this->assertStringContainsString('Creative Testing & Scaling', $prompt);
+            $this->assertStringContainsString('Ads Performance Analysis', $prompt);
+            $this->assertStringContainsString('Sales Coordination (with Laden)', $prompt);
+            $this->assertStringNotContainsString('pre-launch creative/tracking verification, and monthly ad research', $prompt);
             $this->assertStringContainsString('Front-desk POS checkout discipline', $prompt);
             $this->assertStringContainsString('facility/equipment readiness', $prompt);
             $this->assertStringContainsString('What Happened', $prompt);

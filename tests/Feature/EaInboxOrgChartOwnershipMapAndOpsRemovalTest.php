@@ -348,7 +348,17 @@ class EaInboxOrgChartOwnershipMapAndOpsRemovalTest extends TestCase
             ->assertSee('Hiring &amp; Recruitment:', false)
             ->assertSee('schedule interviews with Afnan or Sundus.')
             ->assertSee('Marketing Coordination (with Ayan):')
-            ->assertSee('Offer ad readiness')
+            ->assertSee('Ad &amp; Content Scripts:', false)
+            ->assertSee('Prepare scripts for paid ads and supporting content.')
+            ->assertSee('Budget Allocation &amp; Monthly Tracking:', false)
+            ->assertSee('Assign budgets to ad campaigns and monitor overall monthly ad spend against the monthly budget.')
+            ->assertSee('Creative Testing &amp; Scaling:', false)
+            ->assertSee('Continuously test ad creatives and scale winning ads.')
+            ->assertSee('Ads Performance Analysis:')
+            ->assertSee('Analyze live ad performance metrics (CPL, CTR, spend efficiency, and campaign results) to guide optimization.')
+            ->assertSee('Sales Coordination (with Laden):')
+            ->assertSee('Coordinate with the Sales Coordinator on lead conversion and bookings—using real conversion and objection feedback to optimize targeting, scripts, and creatives.')
+            ->assertDontSee('Offer ad readiness, pre-launch creative/tracking verification, and monthly ad research')
             ->assertSee('Front-desk POS checkout discipline')
             ->assertSee('24th of every month');
     }

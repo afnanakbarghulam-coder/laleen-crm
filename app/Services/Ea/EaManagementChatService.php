@@ -183,7 +183,7 @@ class EaManagementChatService
             'icon' => 'bx-bullseye',
         ],
         'ayan_offer_ad_readiness' => [
-            'label' => 'Offer Ad Readiness & Monthly Research',
+            'label' => 'Ad Scripts, Creatives & Budget Tracking',
             'group' => 'non_kpi',
             'category' => EaManagementThread::CATEGORY_OPS_TASK,
             'priority' => EaManagementThread::PRIORITY_NORMAL,
@@ -2802,7 +2802,7 @@ SYS;
             ];
         }
 
-        // 6. Ayan: Offer Ad Readiness & Monthly Research
+        // 6. Ayan: Ad & Content Scripts, Creative Testing & Scaling, Budget Tracking & Sales Coordination with Laden
         if ($scenarioKey === 'ayan_offer_ad_readiness') {
             $unreadyAdsList = Schema::hasTable('monthly_offers')
                 ? MonthlyOffer::query()
@@ -2816,12 +2816,12 @@ SYS;
             $allReady = empty($unreadyAdsList);
 
             if ($allReady) {
-                $fallback = "Hi {$firstName} — I just checked Monthly Offers and all active offer ad creatives are marked ready. Keep tracking clean on live campaigns and share your next winning-ad research angle whenever it's ready.";
+                $fallback = "Hi {$firstName} — I just checked Monthly Offers and all active offer ad creatives are marked ready. Keep testing and scaling winning creatives within our monthly ad budget, and stay synced with Laden on lead conversion and objection feedback.";
                 $gen = $this->composeNaturalOpeningMessage(
                     staffUser: $staffUser,
                     contextLabel: 'ayan_offer_ad_readiness_clear',
                     facts: [
-                        'duty' => 'Offer Ad Readiness & Monthly Research',
+                        'duty' => 'Ad & Content Scripts, Budget Allocation & Monthly Tracking, Creative Testing & Scaling, Ads Performance Analysis, and Sales Coordination (with Laden)',
                         'unready_offers_count' => 0,
                         'status' => 'All active offer ad creatives are ready',
                     ],
@@ -2839,12 +2839,12 @@ SYS;
                 ];
             }
 
-            $fallback = "Hi {$firstName} — I just checked Monthly Offers and these active offers still need ad creatives finalized: {$unreadyAds}. Confirm pre-launch tracking status and your creative delivery plan by {$dueLabel}.";
+            $fallback = "Hi {$firstName} — I just checked Monthly Offers and these active offers still need ad scripts and creatives finalized: {$unreadyAds}. Share your creative testing/scaling plan, campaign budget pacing, and next conversion-feedback sync with Laden by {$dueLabel}.";
             $gen = $this->composeNaturalOpeningMessage(
                 staffUser: $staffUser,
                 contextLabel: 'ayan_offer_ad_readiness',
                 facts: [
-                    'duty' => 'Offer Ad Readiness & Monthly Research',
+                    'duty' => 'Ad & Content Scripts, Budget Allocation & Monthly Tracking, Creative Testing & Scaling, Ads Performance Analysis, and Sales Coordination (with Laden)',
                     'unready_offers_count' => count($unreadyAdsList),
                     'unready_offers' => $unreadyAdsList,
                 ],
@@ -3331,7 +3331,7 @@ SYS;
         $roleSpecificDirectives = [];
 
         if (in_array('marketing_specialist', $staffRoles, true)) {
-            $roleSpecificDirectives[] = '- CONSULTANT / PEER TONE (Ayan): Speak as a sharp, collaborative executive peer/partner—respectful, brief, and outcome-focused. Ayan owns paid-ads strategy, CPL/CTR/ROAS, and ad creative angles on green offers ONLY—NEVER tell Ayan to clear Laden\'s 18 CRM offer workflows/graphic posts or call Meta Ads leads (those belong strictly to Laden Khan).';
+            $roleSpecificDirectives[] = '- CONSULTANT / PEER TONE (Ayan): Speak as a sharp, collaborative executive peer/partner—respectful, brief, and outcome-focused. Ayan owns (1) Ad & Content Scripts, (2) Budget Allocation & Monthly Tracking, (3) Creative Testing & Scaling (winning ads on green offers), (4) Ads Performance Analysis (live CPL, CTR, spend efficiency, campaign results), and (5) Sales Coordination with Laden on lead conversion & bookings (using real conversion/objection feedback to optimize targeting, scripts, and creatives). NEVER tell Ayan to do direct lead calling, chat follow-up, or build Laden\'s CRM offer workflows/graphic posts (those belong strictly to Laden Khan).';
         }
         if (in_array('sales_coordinator', $staffRoles, true)) {
             $roleSpecificDirectives[] = '- SALES COORDINATOR KPI PRECISION (Laden): Laden owns ALL 3 active Sales & CS KPI pillars — (1) Team Booking Pulse (26/day), (2) Agent Chat QA (≥85%), and (3) Lead Conversion (≥30%) — plus coaching Areeba & Zoya, Backup Chat Coverage, Google Reviews (48h SLA), and Offer Readiness. Whenever Laden pushes back on Chat QA or team bookings, explicitly cite all 3 pillars and hold him accountable for coaching Areeba/Zoya. Never mislabel leads assigned to Areeba/Zoya as "unassigned".';
@@ -3356,7 +3356,7 @@ SYS;
             $rerouteReason = (string) ($reroute['reason'] ?? 'This deliverable sits outside your active role scope.');
             $roleSpecificDirectives[] = '- OUT-OF-SCOPE MISROUTED THREAD (CLOSE & REROUTE): Acknowledge the mistake concisely and warmly—confirm that ' . $rerouteReason . ' State clearly that you are closing this thread on ' . $firstName . '\'s inbox right now (status resolved) and routing it to ' . $correctOwner . '. Do NOT hold ' . $firstName . ' to any deadline or task on it.';
         } elseif ($guardrailMode === 'consultant_scope_clarification') {
-            $roleSpecificDirectives[] = '- CONSULTANT SCOPE CLARIFICATION (AYAN): Answer "No" clearly and respectfully in peer/consultant tone—clarify that Ayan owns Paid Ads strategy, CPL/CTR/ROAS, and ad creative angles on green offers ONLY. Explicitly state that **Laden Khan** (Sales & CS Coordinator) owns building the 18 CRM offer workflows/graphic posts and managing the 50 uncontacted Meta Ads leads via Areeba and Zoya. NEVER tell Ayan to clear those 18 workflows or call leads.';
+            $roleSpecificDirectives[] = '- CONSULTANT SCOPE CLARIFICATION (AYAN): Answer "No" clearly and respectfully in peer/consultant tone—clarify that Ayan owns Ad & Content Scripts, Budget Allocation & Monthly Tracking, Creative Testing & Scaling, Ads Performance Analysis (CPL/CTR/spend efficiency), and Sales Coordination with Laden on lead conversion & bookings (using objection/conversion feedback to optimize targeting, scripts, and creatives). Explicitly state that **Laden Khan** (Sales & CS Coordinator) owns building CRM offer workflows/graphic posts and direct lead calling / chat follow-up on Meta Ads leads via Areeba and Zoya. NEVER tell Ayan to clear CRM offer workflows or call leads.';
         } elseif ($guardrailMode === 'emergency_coverage_escalation') {
             $roleSpecificDirectives[] = '- MEDICAL / FAMILY EMERGENCY: Express immediate, genuine human care and wish their family well. Drop ALL stock-sheet/admin/deadline nagging completely. Ask who is currently on shift at the branch who can cover today (NEVER invent non-existent titles like "assistant manager" or "deputy manager"—branches only have the Branch Manager, receptionists, and stylists), and confirm you have immediately alerted Afnan to arrange coverage.';
         } elseif ($guardrailMode === 'hr_resignation_escalation') {
@@ -3622,7 +3622,7 @@ SYS;
 
         return match ($guardrailMode) {
             'out_of_scope_reroute' => "Good catch, {$firstName} — you're right, Social Media Content and Instagram story slots were removed from your Sales & CS scope (owned by Afnan for the Content Calendar and Minal for Social Media Agent duties). I've closed this misrouted thread on your side and will route it to the right owner.",
-            'consultant_scope_clarification' => "No need at all, {$firstName} — your scope is strictly Paid Ads strategy, CPL/CTR/ROAS, and ad creative angles on green offers. Laden Khan (Sales & CS) owns building the 18 CRM offer workflows/graphic posts and managing the 50 uncontacted Meta Ads leads with Areeba and Zoya.",
+            'consultant_scope_clarification' => "No need at all, {$firstName} — your scope is Ad & Content Scripts, Budget Allocation & Monthly Tracking, Creative Testing & Scaling, Ads Performance Analysis (CPL/CTR/spend efficiency), and coordinating with Laden on lead conversion and bookings feedback. Laden Khan (Sales & CS) owns building CRM offer workflows/graphic posts and direct lead calling / chat follow-up on Meta Ads leads with Areeba and Zoya.",
             'emergency_coverage_escalation' => "I'm so sorry to hear that, {$firstName} — please focus on your family right now and drop the admin deadline. Let me know who is currently on shift at the branch who can cover today, and I've already alerted Afnan to help coordinate coverage.",
             'hr_resignation_escalation' => "Understood, {$firstName} — I'm pausing all operational follow-ups right now. I've flagged Afnan directly so Afnan can connect with you personally.",
             'live_floor_crisis_escalation' => "Drop POS and routine admin right now, {$firstName} — focus 100% on calmly moving the client off the main floor to de-escalate privately. Once she is stabilized, log the full details in CRM Complaints; I've alerted Afnan and Sundus immediately.",

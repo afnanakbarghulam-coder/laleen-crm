@@ -430,6 +430,24 @@ class EaRosterAndKpiTelemetryService
     }
 
     /**
+     * Canonical ongoing Non-KPI operational ownership items for Ayan (`marketing_specialist` — Paid Ads & Growth).
+     * Single source of truth shared across `nonKpiOperationalOwnershipMap()`, `roleKpiStructure()`,
+     * `CrmOperationalBible` prompts, and the `/kpis` Ownership Map UI.
+     *
+     * @return list<string>
+     */
+    public static function marketingSpecialistNonKpiOwnership(): array
+    {
+        return [
+            'Ad & Content Scripts: Prepare scripts for paid ads and supporting content.',
+            'Budget Allocation & Monthly Tracking: Assign budgets to ad campaigns and monitor overall monthly ad spend against the monthly budget.',
+            'Creative Testing & Scaling: Continuously test ad creatives and scale winning ads.',
+            'Ads Performance Analysis: Analyze live ad performance metrics (CPL, CTR, spend efficiency, and campaign results) to guide optimization.',
+            'Sales Coordination (with Laden): Coordinate with the Sales Coordinator on lead conversion and bookings—using real conversion and objection feedback to optimize targeting, scripts, and creatives.',
+        ];
+    }
+
+    /**
      * Canonical ongoing Non-KPI operational ownership items for Salon Managers (Ahana & Rhea).
      * Single source of truth shared across `nonKpiOperationalOwnershipMap()`, `roleKpiStructure()`,
      * `CrmOperationalBible` prompts, and the `/kpis` Ownership Map view.
@@ -494,9 +512,7 @@ class EaRosterAndKpiTelemetryService
                 'role_label' => 'Paid Ads & Growth',
                 'owners' => ['Ayan'],
                 'routing_channel' => 'ea_management_inbox',
-                'responsibilities' => [
-                    'Offer ad readiness, pre-launch creative/tracking verification, and monthly ad research',
-                ],
+                'responsibilities' => self::marketingSpecialistNonKpiOwnership(),
                 'monthly_prep_cadence' => '24th of every month at 10:00 AM AST (48h hard deadline) — 3-point Paid Ads brief: ad research & market insights, last month paid ads wins, and next month\'s ad strategy.',
             ],
             'salon_manager' => [
@@ -1059,10 +1075,8 @@ class EaRosterAndKpiTelemetryService
             'marketing_specialist' => [
                 'role' => 'marketing_specialist',
                 'label' => 'Paid Ads / Marketing Specialist',
-                'responsibilities' => 'Meta Paid Ads, Monthly Ads Plan, offer ad readiness & pre-launch creative/tracking verification, monthly ad research, 14-day rolling ad attribution, e-commerce MER/CAC (PKR/QAR isolated).',
-                'non_kpi_ownership' => [
-                    'Offer ad readiness, pre-launch creative/tracking verification, and monthly ad research',
-                ],
+                'responsibilities' => 'Meta Paid Ads, Ad & Content Scripts, Budget Allocation & Monthly Tracking, Creative Testing & Scaling, Ads Performance Analysis (CPL, CTR, spend efficiency), Sales Coordination with Laden on lead conversion & bookings, 14-day rolling ad attribution, e-commerce MER/CAC (PKR/QAR isolated).',
+                'non_kpi_ownership' => self::marketingSpecialistNonKpiOwnership(),
                 'scoring_formula' => 'Equal 3-pillar average (33.3% each: Old Airport Ad Rev + Al Wakrah Ad Rev + Ad Conversion).',
                 'pass_rule' => '3/3 pillars passing.',
                 'metrics' => [

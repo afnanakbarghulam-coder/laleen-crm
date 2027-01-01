@@ -336,7 +336,7 @@ class KpiOwnershipAndBranchShiftsTest extends TestCase
             ->getContent();
 
         // Filter bar: ONLY All Locations, Old Airport, Al Wakrah, Both Branches — ZERO Remote filter pill
-        preg_match('/aria-label="Branch Shift Selector".*?<\/div>/s', $shiftsHtml, $filterBar);
+        preg_match('/<div[^>]*aria-label="Branch Shift Selector"[^>]*>.*?<\/div>/s', $shiftsHtml, $filterBar);
         $this->assertNotEmpty($filterBar[0] ?? '');
         $this->assertStringContainsString('All Locations', $filterBar[0]);
         $this->assertStringContainsString('Old Airport', $filterBar[0]);
