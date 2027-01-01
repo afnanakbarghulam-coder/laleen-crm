@@ -56,6 +56,16 @@ use Illuminate\Support\Facades\Schema;
  */
 class LaleenCommandCenterService
 {
+    public const GEMINI_CONNECT_TIMEOUT_SECONDS = 15;
+
+    public const GEMINI_DEEP_TIMEOUT_SECONDS = 90;
+
+    public const GEMINI_CONVERSATIONAL_TIMEOUT_SECONDS = 45;
+
+    public const GEMINI_TRANSIENT_MAX_RETRIES = 1;
+
+    public const GEMINI_RETRY_BACKOFF_MICROSECONDS = 1500000;
+
     public const TOOL_LABELS = [
         'read_revenue_and_bookings' => 'Revenue & Bookings',
         'read_leads_and_money_brief' => 'Leads & Follow-Ups',
@@ -236,12 +246,16 @@ class LaleenCommandCenterService
             'label' => self::TOOL_LABELS[$name] ?? $name,
         ], $uniqueTools);
 
+        $aiFailed = ($apiKey !== '' && ! $aiLive);
+
         return [
             'ok' => true,
             'reply' => $replyText,
             'mode' => $mode,
             'model' => $resolvedModel,
             'ai_live' => $aiLive,
+            'ai_failed' => $aiFailed,
+            'retryable' => $aiFailed,
             'tools_used' => $uniqueTools,
             'tool_badges' => $toolBadges,
             'whatsapp_action' => $whatsappAction,
@@ -3132,16 +3146,26 @@ PROMPT;
     ): string {
         $contents = [];
 
+        // Guard against failed turns or dangling unanswered user messages in history hijacking the new prompt
+        $cleanHistory = [];
         foreach (array_slice($history, -8) as $turn) {
+            if (! is_array($turn) || ! empty($turn['failed']) || ! empty($turn['metadata']['failed'])) {
+                continue;
+            }
             $role = ($turn['role'] ?? 'user') === 'assistant' || ($turn['role'] ?? '') === 'model' ? 'model' : 'user';
             $text = trim((string) ($turn['content'] ?? $turn['text'] ?? ''));
             if ($text !== '') {
-                $contents[] = [
+                $cleanHistory[] = [
                     'role' => $role,
                     'parts' => [['text' => $text]],
                 ];
             }
         }
+        // Drop any trailing orphaned `user` message(s) lacking a paired model reply so consecutive user turns never hijack the new prompt
+        while (! empty($cleanHistory) && ($cleanHistory[count($cleanHistory) - 1]['role'] ?? '') === 'user') {
+            array_pop($cleanHistory);
+        }
+        $contents = $cleanHistory;
 
         $currentUserParts = [
             ['text' => $prompt !== '' ? $prompt : EaChatThreadService::DEFAULT_IMAGE_PROMPT],
@@ -3286,149 +3310,191 @@ PROMPT;
                 ? array_values(array_unique(array_merge([$activeHopModel], $baseModels)))
                 : $baseModels;
 
-            $timeoutSeconds = $isConversationalOnly ? 25 : 45;
+            $timeoutSeconds = $isConversationalOnly
+                ? self::GEMINI_CONVERSATIONAL_TIMEOUT_SECONDS
+                : self::GEMINI_DEEP_TIMEOUT_SECONDS;
             $response = null;
             $parts = [];
             $hopSucceededModel = null;
 
-            foreach ($modelsToTry as $candidateModel) {
-                $rpdKey = 'cc_text_rpd_' . $candidateModel . '_' . now()->toDateString();
-                if (! app()->runningUnitTests() && $this->safeCacheGet($rpdKey)) {
-                    $attemptErrors[] = [
-                        'model' => $candidateModel,
-                        'hop' => $hop,
-                        'reason' => 'skipped_rpd_cooldown',
-                    ];
-                    continue;
+            // Execute up to (1 + GEMINI_TRANSIENT_MAX_RETRIES) passes across candidate models:
+            // Pass 0 tries primary -> fallbacks immediately; if all candidates fail and at least one
+            // failure was transient (5xx / connection / timeout), back off briefly (1.5s) and retry once.
+            $maxPasses = 1 + self::GEMINI_TRANSIENT_MAX_RETRIES;
+            for ($pass = 0; $pass < $maxPasses; $pass++) {
+                $sawTransientErrorInPass = false;
+
+                foreach ($modelsToTry as $candidateModel) {
+                    $rpdKey = 'cc_text_rpd_' . $candidateModel . '_' . now()->toDateString();
+                    if (! app()->runningUnitTests() && $this->safeCacheGet($rpdKey)) {
+                        $attemptErrors[] = [
+                            'model' => $candidateModel,
+                            'hop' => $hop,
+                            'pass' => $pass,
+                            'reason' => 'skipped_rpd_cooldown',
+                        ];
+                        continue;
+                    }
+
+                    $candidatePayload = $payload;
+                    if ($activeHopModel !== null && $candidateModel !== $activeHopModel) {
+                        $candidatePayload['contents'] = $this->stripForeignThoughtMetadataForFallback($candidatePayload['contents']);
+                    }
+
+                    $thinkingConfig = $this->buildThinkingConfigForModel($candidateModel, $isConversationalOnly);
+                    if ($thinkingConfig !== null) {
+                        $candidatePayload['generationConfig']['thinkingConfig'] = $thinkingConfig;
+                    }
+
+                    $candidateEndpoint = "https://generativelanguage.googleapis.com/v1beta/models/{$candidateModel}:generateContent?key={$apiKey}";
+
+                    try {
+                        $response = Http::connectTimeout(self::GEMINI_CONNECT_TIMEOUT_SECONDS)
+                            ->timeout($timeoutSeconds)
+                            ->acceptJson()
+                            ->when(! $verifySsl || app()->environment('local'), fn ($h) => $h->withoutVerifying())
+                            ->post($candidateEndpoint, $candidatePayload);
+                    } catch (\Throwable $e) {
+                        $sawTransientErrorInPass = true;
+                        $attemptErrors[] = [
+                            'model' => $candidateModel,
+                            'hop' => $hop,
+                            'pass' => $pass,
+                            'exception' => $e::class,
+                            'error' => mb_substr($e->getMessage(), 0, 300),
+                        ];
+                        Log::warning('Command Center candidate Gemini model request failed; trying next fallback model.', [
+                            'model' => $candidateModel,
+                            'mode' => $mode,
+                            'hop' => $hop,
+                            'pass' => $pass,
+                            'timeout_seconds' => $timeoutSeconds,
+                            'exception' => $e::class,
+                            'error' => $e->getMessage(),
+                        ]);
+                        $response = null;
+                        continue;
+                    }
+
+                    if ($response->status() === 429) {
+                        $bodySnippet = mb_substr((string) $response->body(), 0, 400);
+                        $attemptErrors[] = [
+                            'model' => $candidateModel,
+                            'hop' => $hop,
+                            'pass' => $pass,
+                            'status' => 429,
+                            'error' => $bodySnippet,
+                        ];
+                        Log::warning('Command Center candidate Gemini model hit HTTP 429 rate limit; trying next fallback model.', [
+                            'model' => $candidateModel,
+                            'mode' => $mode,
+                            'hop' => $hop,
+                            'pass' => $pass,
+                            'status' => 429,
+                            'error_snippet' => $bodySnippet,
+                        ]);
+                        if (! app()->runningUnitTests() && str_contains(strtolower($response->body()), 'per day')) {
+                            $this->safeCachePut($rpdKey, true, 3600);
+                        }
+                        continue;
+                    }
+
+                    if ($response->successful()) {
+                        $json = $response->json();
+                        $candidateParts = data_get($json, 'candidates.0.content.parts', []);
+                        if (is_array($candidateParts) && ! empty($candidateParts)) {
+                            $hasUsableOutput = false;
+                            foreach ($candidateParts as $cp) {
+                                if (! empty($cp['functionCall']['name'])) {
+                                    $hasUsableOutput = true;
+                                    break;
+                                }
+                                if (empty($cp['thought']) && isset($cp['text']) && trim((string) $cp['text']) !== '') {
+                                    $hasUsableOutput = true;
+                                    break;
+                                }
+                            }
+                            if ($hasUsableOutput) {
+                                $parts = $candidateParts;
+                                $hopSucceededModel = $candidateModel;
+                                break;
+                            }
+                        }
+
+                        // HTTP 200 returned without usable text or tool call (e.g. MAX_TOKENS thought starvation or safety block)
+                        $finishReason = (string) data_get($json, 'candidates.0.finishReason', 'UNKNOWN');
+                        $blockReason = (string) data_get($json, 'promptFeedback.blockReason', '');
+                        $thoughtsTokens = (int) data_get($json, 'usageMetadata.thoughtsTokenCount', 0);
+                        $candidatesTokens = (int) data_get($json, 'usageMetadata.candidatesTokenCount', 0);
+                        $promptTokens = (int) data_get($json, 'usageMetadata.promptTokenCount', 0);
+
+                        $attemptErrors[] = [
+                            'model' => $candidateModel,
+                            'hop' => $hop,
+                            'pass' => $pass,
+                            'status' => 200,
+                            'finish_reason' => $finishReason,
+                            'block_reason' => $blockReason,
+                            'thoughts_tokens' => $thoughtsTokens,
+                            'candidates_tokens' => $candidatesTokens,
+                        ];
+
+                        Log::warning('Command Center candidate Gemini model returned HTTP 200 with no usable output; trying next fallback model.', [
+                            'model' => $candidateModel,
+                            'mode' => $mode,
+                            'hop' => $hop,
+                            'pass' => $pass,
+                            'status' => 200,
+                            'finish_reason' => $finishReason,
+                            'block_reason' => $blockReason,
+                            'prompt_tokens' => $promptTokens,
+                            'thoughts_tokens' => $thoughtsTokens,
+                            'candidates_tokens' => $candidatesTokens,
+                            'parts_count' => is_array($candidateParts) ? count($candidateParts) : 0,
+                        ]);
+                    } else {
+                        if ($response->serverError() || $response->status() === 408) {
+                            $sawTransientErrorInPass = true;
+                        }
+                        $apiErrMessage = (string) data_get($response->json(), 'error.message', '');
+                        $bodySnippet = mb_substr((string) $response->body(), 0, 600);
+                        $attemptErrors[] = [
+                            'model' => $candidateModel,
+                            'hop' => $hop,
+                            'pass' => $pass,
+                            'status' => $response->status(),
+                            'error' => $apiErrMessage !== '' ? $apiErrMessage : $bodySnippet,
+                        ];
+                        Log::warning('Command Center candidate Gemini model returned non-2xx; trying next fallback model.', [
+                            'model' => $candidateModel,
+                            'mode' => $mode,
+                            'hop' => $hop,
+                            'pass' => $pass,
+                            'status' => $response->status(),
+                            'api_error' => $apiErrMessage !== '' ? $apiErrMessage : null,
+                            'error_snippet' => $bodySnippet,
+                        ]);
+                    }
                 }
 
-                $candidatePayload = $payload;
-                if ($activeHopModel !== null && $candidateModel !== $activeHopModel) {
-                    $candidatePayload['contents'] = $this->stripForeignThoughtMetadataForFallback($candidatePayload['contents']);
+                if (! empty($parts)) {
+                    break;
                 }
 
-                $thinkingConfig = $this->buildThinkingConfigForModel($candidateModel, $isConversationalOnly);
-                if ($thinkingConfig !== null) {
-                    $candidatePayload['generationConfig']['thinkingConfig'] = $thinkingConfig;
-                }
-
-                $candidateEndpoint = "https://generativelanguage.googleapis.com/v1beta/models/{$candidateModel}:generateContent?key={$apiKey}";
-
-                try {
-                    $response = Http::connectTimeout(8)
-                        ->timeout($timeoutSeconds)
-                        ->acceptJson()
-                        ->when(! $verifySsl || app()->environment('local'), fn ($h) => $h->withoutVerifying())
-                        ->post($candidateEndpoint, $candidatePayload);
-                } catch (\Throwable $e) {
-                    $attemptErrors[] = [
-                        'model' => $candidateModel,
-                        'hop' => $hop,
-                        'exception' => $e::class,
-                        'error' => mb_substr($e->getMessage(), 0, 300),
-                    ];
-                    Log::warning('Command Center candidate Gemini model request failed; trying next fallback model.', [
-                        'model' => $candidateModel,
+                if ($sawTransientErrorInPass && $pass < $maxPasses - 1) {
+                    Log::info('Command Center transient Gemini failure detected; performing 1-time automatic retry after backoff.', [
                         'mode' => $mode,
                         'hop' => $hop,
-                        'timeout_seconds' => $timeoutSeconds,
-                        'exception' => $e::class,
-                        'error' => $e->getMessage(),
+                        'pass' => $pass,
+                        'models' => $modelsToTry,
                     ]);
-                    $response = null;
-                    continue;
-                }
-
-                if ($response->status() === 429) {
-                    $bodySnippet = mb_substr((string) $response->body(), 0, 400);
-                    $attemptErrors[] = [
-                        'model' => $candidateModel,
-                        'hop' => $hop,
-                        'status' => 429,
-                        'error' => $bodySnippet,
-                    ];
-                    Log::warning('Command Center candidate Gemini model hit HTTP 429 rate limit; trying next fallback model.', [
-                        'model' => $candidateModel,
-                        'mode' => $mode,
-                        'hop' => $hop,
-                        'status' => 429,
-                        'error_snippet' => $bodySnippet,
-                    ]);
-                    if (! app()->runningUnitTests() && str_contains(strtolower($response->body()), 'per day')) {
-                        $this->safeCachePut($rpdKey, true, 3600);
+                    if (! app()->runningUnitTests()) {
+                        usleep(self::GEMINI_RETRY_BACKOFF_MICROSECONDS);
                     }
                     continue;
                 }
 
-                if ($response->successful()) {
-                    $json = $response->json();
-                    $candidateParts = data_get($json, 'candidates.0.content.parts', []);
-                    if (is_array($candidateParts) && ! empty($candidateParts)) {
-                        $hasUsableOutput = false;
-                        foreach ($candidateParts as $cp) {
-                            if (! empty($cp['functionCall']['name'])) {
-                                $hasUsableOutput = true;
-                                break;
-                            }
-                            if (empty($cp['thought']) && isset($cp['text']) && trim((string) $cp['text']) !== '') {
-                                $hasUsableOutput = true;
-                                break;
-                            }
-                        }
-                        if ($hasUsableOutput) {
-                            $parts = $candidateParts;
-                            $hopSucceededModel = $candidateModel;
-                            break;
-                        }
-                    }
-
-                    // HTTP 200 returned without usable text or tool call (e.g. MAX_TOKENS thought starvation or safety block)
-                    $finishReason = (string) data_get($json, 'candidates.0.finishReason', 'UNKNOWN');
-                    $blockReason = (string) data_get($json, 'promptFeedback.blockReason', '');
-                    $thoughtsTokens = (int) data_get($json, 'usageMetadata.thoughtsTokenCount', 0);
-                    $candidatesTokens = (int) data_get($json, 'usageMetadata.candidatesTokenCount', 0);
-                    $promptTokens = (int) data_get($json, 'usageMetadata.promptTokenCount', 0);
-
-                    $attemptErrors[] = [
-                        'model' => $candidateModel,
-                        'hop' => $hop,
-                        'status' => 200,
-                        'finish_reason' => $finishReason,
-                        'block_reason' => $blockReason,
-                        'thoughts_tokens' => $thoughtsTokens,
-                        'candidates_tokens' => $candidatesTokens,
-                    ];
-
-                    Log::warning('Command Center candidate Gemini model returned HTTP 200 with no usable output; trying next fallback model.', [
-                        'model' => $candidateModel,
-                        'mode' => $mode,
-                        'hop' => $hop,
-                        'status' => 200,
-                        'finish_reason' => $finishReason,
-                        'block_reason' => $blockReason,
-                        'prompt_tokens' => $promptTokens,
-                        'thoughts_tokens' => $thoughtsTokens,
-                        'candidates_tokens' => $candidatesTokens,
-                        'parts_count' => is_array($candidateParts) ? count($candidateParts) : 0,
-                    ]);
-                } else {
-                    $apiErrMessage = (string) data_get($response->json(), 'error.message', '');
-                    $bodySnippet = mb_substr((string) $response->body(), 0, 600);
-                    $attemptErrors[] = [
-                        'model' => $candidateModel,
-                        'hop' => $hop,
-                        'status' => $response->status(),
-                        'error' => $apiErrMessage !== '' ? $apiErrMessage : $bodySnippet,
-                    ];
-                    Log::warning('Command Center candidate Gemini model returned non-2xx; trying next fallback model.', [
-                        'model' => $candidateModel,
-                        'mode' => $mode,
-                        'hop' => $hop,
-                        'status' => $response->status(),
-                        'api_error' => $apiErrMessage !== '' ? $apiErrMessage : null,
-                        'error_snippet' => $bodySnippet,
-                    ]);
-                }
+                break;
             }
 
             if (! $response || ! $response->successful() || empty($parts)) {

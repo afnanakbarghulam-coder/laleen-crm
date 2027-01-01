@@ -524,10 +524,15 @@ class CommandCenterController extends Controller
             'You do not have permission to access this section.'
         );
 
+        if (function_exists('set_time_limit')) {
+            @set_time_limit(120);
+        }
+
         $validated = $request->validate([
             'prompt' => 'nullable|string|max:4000',
             'message' => 'nullable|string|max:4000',
             'mode' => 'nullable|string|in:fast,deep,deep_analysis',
+            'retry_message_id' => 'nullable|integer|min:1',
             'images' => 'nullable|array|max:' . EaChatThreadService::MAX_IMAGES_PER_MESSAGE,
             'images.*' => 'file|mimes:jpg,jpeg,png,webp|max:' . EaChatThreadService::MAX_IMAGE_SIZE_KB,
             'attachments' => 'nullable|array|max:' . EaChatThreadService::MAX_IMAGES_PER_MESSAGE,
@@ -535,6 +540,7 @@ class CommandCenterController extends Controller
         ]);
 
         $prompt = trim((string) ($validated['prompt'] ?? $validated['message'] ?? ''));
+        $retryMessageId = isset($validated['retry_message_id']) ? (int) $validated['retry_message_id'] : null;
         $uploadedFiles = $this->extractUploadedImages($request);
 
         if (count($uploadedFiles) > EaChatThreadService::MAX_IMAGES_PER_MESSAGE) {
@@ -545,7 +551,7 @@ class CommandCenterController extends Controller
             ], 422);
         }
 
-        if ($prompt === '' && empty($uploadedFiles)) {
+        if ($prompt === '' && empty($uploadedFiles) && $retryMessageId === null) {
             return response()->json([
                 'ok' => false,
                 'message' => 'Please enter a message or attach an image for AI Chief of Staff.',
@@ -563,7 +569,8 @@ class CommandCenterController extends Controller
                 prompt: $prompt,
                 mode: $mode,
                 commandCenter: $service,
-                uploadedFiles: $uploadedFiles
+                uploadedFiles: $uploadedFiles,
+                retryMessageId: $retryMessageId
             );
 
             $result['active_memories_count'] = app(EaExecutiveMemoryService::class)->activeMemories(50)->count();
@@ -581,6 +588,9 @@ class CommandCenterController extends Controller
                 'reply' => 'AI Chief of Staff encountered a temporary issue reaching the assistant service. Please try your question again in a moment.',
                 'mode' => $mode,
                 'ai_live' => false,
+                'failed' => true,
+                'retryable' => true,
+                'retry_prompt' => $prompt,
                 'tools_used' => [],
                 'tool_badges' => [],
                 'whatsapp_action' => null,
@@ -675,11 +685,16 @@ class CommandCenterController extends Controller
             'You do not have permission to access this section.'
         );
 
+        if (function_exists('set_time_limit')) {
+            @set_time_limit(120);
+        }
+
         $validated = $request->validate([
             'prompt' => 'nullable|string|max:4000',
             'message' => 'nullable|string|max:4000',
             'mode' => 'nullable|string|in:fast,deep,deep_analysis',
             'thread_id' => 'nullable|integer|min:1',
+            'retry_message_id' => 'nullable|integer|min:1',
             'images' => 'nullable|array|max:' . EaChatThreadService::MAX_IMAGES_PER_MESSAGE,
             'images.*' => 'file|mimes:jpg,jpeg,png,webp|max:' . EaChatThreadService::MAX_IMAGE_SIZE_KB,
             'attachments' => 'nullable|array|max:' . EaChatThreadService::MAX_IMAGES_PER_MESSAGE,
@@ -691,6 +706,7 @@ class CommandCenterController extends Controller
         ]);
 
         $prompt = trim((string) ($validated['prompt'] ?? $validated['message'] ?? ''));
+        $retryMessageId = isset($validated['retry_message_id']) ? (int) $validated['retry_message_id'] : null;
         $uploadedFiles = $this->extractUploadedImages($request);
 
         if (count($uploadedFiles) > EaChatThreadService::MAX_IMAGES_PER_MESSAGE) {
@@ -701,7 +717,7 @@ class CommandCenterController extends Controller
             ], 422);
         }
 
-        if ($prompt === '' && empty($uploadedFiles)) {
+        if ($prompt === '' && empty($uploadedFiles) && $retryMessageId === null) {
             return response()->json([
                 'ok' => false,
                 'message' => 'Please enter a message for AI Chief of Staff.',
@@ -725,7 +741,8 @@ class CommandCenterController extends Controller
                     mode: $mode,
                     commandCenter: $service,
                     clientHistoryFallback: $clientHistory,
-                    uploadedFiles: $uploadedFiles
+                    uploadedFiles: $uploadedFiles,
+                    retryMessageId: $retryMessageId
                 );
                 $result['active_memories_count'] = app(EaExecutiveMemoryService::class)->activeMemories(50)->count();
 
@@ -751,6 +768,9 @@ class CommandCenterController extends Controller
                 'reply' => 'AI Chief of Staff encountered a temporary issue reaching the assistant service. Please try your question again in a moment.',
                 'mode' => $mode,
                 'ai_live' => false,
+                'failed' => true,
+                'retryable' => true,
+                'retry_prompt' => $prompt,
                 'tools_used' => [],
                 'tool_badges' => [],
                 'whatsapp_action' => null,

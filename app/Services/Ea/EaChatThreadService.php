@@ -183,7 +183,8 @@ class EaChatThreadService
         ?LaleenCommandCenterService $commandCenter = null,
         array $clientHistoryFallback = [],
         ?Carbon $now = null,
-        array $uploadedFiles = []
+        array $uploadedFiles = [],
+        ?int $retryMessageId = null
     ): array {
         $commandCenter ??= app(LaleenCommandCenterService::class);
         $cleanPrompt = trim($prompt);
@@ -201,17 +202,51 @@ class EaChatThreadService
             ]);
         }
 
-        // Store uploaded images under private `ea-chat-attachments/{thread_id}/`
-        $storedAttachments = $this->storeUploadedAttachments($thread, $uploadedFiles);
+        // Support clean in-place retry of a previously failed user message without duplicating the user bubble in DB
+        $reusedUserMessage = null;
+        if ($retryMessageId !== null && $retryMessageId > 0) {
+            $candidate = $thread->messages()
+                ->where('id', $retryMessageId)
+                ->where('role', EaChatMessage::ROLE_USER)
+                ->first();
+            if ($candidate) {
+                $reusedUserMessage = $candidate;
+                if ($cleanPrompt === '') {
+                    $cleanPrompt = trim((string) $candidate->content);
+                }
+                // Remove any prior failed error assistant bubble attached to this retried user message
+                $priorErrorIds = $thread->messages()
+                    ->where('role', EaChatMessage::ROLE_ASSISTANT)
+                    ->where('id', '>', $candidate->id)
+                    ->get()
+                    ->filter(static fn (EaChatMessage $m): bool => ! empty($m->metadata['failed'])
+                        && (int) ($m->metadata['failed_user_message_id'] ?? 0) === (int) $candidate->id)
+                    ->pluck('id')
+                    ->all();
+                if (! empty($priorErrorIds)) {
+                    EaChatMessage::whereIn('id', $priorErrorIds)->delete();
+                }
+            }
+        }
+
+        // Store uploaded images under private `ea-chat-attachments/{thread_id}/` (or reuse failed turn's stored attachments)
+        $storedAttachments = ! empty($uploadedFiles)
+            ? $this->storeUploadedAttachments($thread, $uploadedFiles)
+            : ($reusedUserMessage && is_array($reusedUserMessage->attachments) ? $reusedUserMessage->attachments : []);
+
         $effectivePromptForLlm = $cleanPrompt !== ''
             ? $cleanPrompt
             : (! empty($storedAttachments) ? self::DEFAULT_IMAGE_PROMPT : '');
 
-        // Load prior turns from DB BEFORE saving the new user prompt.
-        // Older turns stay strictly text-only (relying on EA's prior analysis + summary, never re-sending heavy base64 blobs).
-        $existingMessages = $thread->messages()
-            ->reorder('id', 'desc')
-            ->limit(self::DB_HISTORY_TURNS_LIMIT)
+        // Load prior turns from DB BEFORE saving/retrying the current user prompt.
+        // Strictly excludes failed turns and orphaned unanswered user messages so a previously failed
+        // or timed-out prompt can NEVER hijack the next message (e.g., "hi").
+        $priorQuery = $thread->messages()->reorder('id', 'desc');
+        if ($reusedUserMessage) {
+            $priorQuery->where('id', '<', $reusedUserMessage->id);
+        }
+        $existingMessages = $priorQuery
+            ->limit(self::DB_HISTORY_TURNS_LIMIT * 2)
             ->get()
             ->reverse()
             ->values();
@@ -219,37 +254,28 @@ class EaChatThreadService
         $isFirstMessage = $existingMessages->isEmpty();
 
         $historyForLlm = $existingMessages->isNotEmpty()
-            ? $existingMessages->map(static function (EaChatMessage $m): array {
-                $text = trim((string) $m->content);
-                $attList = is_array($m->attachments) ? $m->attachments : [];
-                if (! empty($attList)) {
-                    $names = array_values(array_filter(array_map(
-                        static fn ($a) => is_array($a) ? trim((string) ($a['original_name'] ?? '')) : '',
-                        $attList
-                    )));
-                    $count = count($attList);
-                    $tag = '[Attached ' . $count . ($count === 1 ? ' image' : ' images')
-                        . (! empty($names) ? ': ' . implode(', ', array_slice($names, 0, 4)) : '')
-                        . ']';
-                    $text = $text !== '' ? "{$text}\n{$tag}" : $tag;
-                }
+            ? $this->buildCleanLlmHistoryFromMessages($existingMessages)
+            : $this->sanitizeClientHistoryFallback($clientHistoryFallback);
 
-                return [
-                    'role' => $m->role,
-                    'content' => $text,
-                ];
-            })->all()
-            : $clientHistoryFallback;
-
-        // 1. Immediately persist user message (text and/or image attachments) & auto-generate title on first turn
-        $userMessage = EaChatMessage::create([
-            'thread_id' => $thread->id,
-            'role' => EaChatMessage::ROLE_USER,
-            'content' => $cleanPrompt,
-            'mode' => $safeMode,
-            'attachments' => ! empty($storedAttachments) ? $storedAttachments : null,
-            'metadata' => null,
-        ]);
+        // 1. Persist (or reuse on retry) user message & auto-generate title on first turn
+        if ($reusedUserMessage) {
+            $meta = is_array($reusedUserMessage->metadata) ? $reusedUserMessage->metadata : [];
+            unset($meta['failed'], $meta['failure_reason']);
+            $reusedUserMessage->content = $cleanPrompt;
+            $reusedUserMessage->mode = $safeMode;
+            $reusedUserMessage->metadata = ! empty($meta) ? $meta : null;
+            $reusedUserMessage->save();
+            $userMessage = $reusedUserMessage;
+        } else {
+            $userMessage = EaChatMessage::create([
+                'thread_id' => $thread->id,
+                'role' => EaChatMessage::ROLE_USER,
+                'content' => $cleanPrompt,
+                'mode' => $safeMode,
+                'attachments' => ! empty($storedAttachments) ? $storedAttachments : null,
+                'metadata' => null,
+            ]);
+        }
 
         if ($isFirstMessage || trim((string) $thread->title) === '' || $thread->title === EaChatThread::DEFAULT_TITLE) {
             $thread->title = $cleanPrompt !== ''
@@ -260,24 +286,72 @@ class EaChatThreadService
         $thread->save();
 
         // 2. Call Command Center AI engine (injects Executive Memory + last 5 recent thread summaries + current-turn inlineData vision)
-        $result = $commandCenter->ask(
-            prompt: $effectivePromptForLlm,
-            mode: $safeMode,
-            history: $historyForLlm,
-            actor: $user,
-            currentThreadId: (int) $thread->id,
-            imageAttachments: $storedAttachments
-        );
+        $turnFailed = false;
+        $failureReason = null;
+
+        try {
+            $result = $commandCenter->ask(
+                prompt: $effectivePromptForLlm,
+                mode: $safeMode,
+                history: $historyForLlm,
+                actor: $user,
+                currentThreadId: (int) $thread->id,
+                imageAttachments: $storedAttachments
+            );
+
+            if (! empty($result['ai_failed'])) {
+                $turnFailed = true;
+                $failureReason = 'gemini_unavailable_after_retry';
+            }
+        } catch (\Throwable $e) {
+            $turnFailed = true;
+            $failureReason = $e::class . ': ' . Str::limit($e->getMessage(), 180);
+            Log::warning('EaChatThreadService caught exception during Command Center ask; marking user turn failed.', [
+                'thread_id' => $thread->id,
+                'user_message_id' => $userMessage->id,
+                'exception' => $e::class,
+                'error' => $e->getMessage(),
+            ]);
+
+            $result = [
+                'ok' => true,
+                'reply' => 'AI Chief of Staff encountered a temporary issue reaching the assistant service. Click Retry below to resend your message.',
+                'mode' => $safeMode,
+                'model' => (string) config('services.gemini.thinking_model', 'gemini-4-neon'),
+                'ai_live' => false,
+                'ai_failed' => true,
+                'retryable' => true,
+                'tools_used' => [],
+                'tool_badges' => [],
+                'whatsapp_action' => null,
+            ];
+        }
 
         $replyText = trim((string) ($result['reply'] ?? ''));
         if ($replyText === '') {
-            $replyText = 'AI Chief of Staff could not generate a response right now. Please try again.';
+            $turnFailed = true;
+            $failureReason ??= 'empty_reply';
+            $replyText = 'AI Chief of Staff could not generate a response right now. Click Retry below to try again.';
         }
 
-        // 3. Immediately persist assistant reply + metadata
+        // If Gemini failed to answer this turn, tag the user message as failed so it is NEVER left
+        // as an orphaned active turn that hijacks the next message in the thread.
+        if ($turnFailed) {
+            $uMeta = is_array($userMessage->metadata) ? $userMessage->metadata : [];
+            $uMeta['failed'] = true;
+            $uMeta['failure_reason'] = $failureReason ?: 'gemini_request_failed';
+            $userMessage->metadata = $uMeta;
+            $userMessage->save();
+        }
+
+        // 3. Immediately persist assistant reply + metadata (marked failed/retryable when Gemini failed)
         $assistantMetadata = array_filter([
             'model' => $result['model'] ?? null,
             'ai_live' => $result['ai_live'] ?? false,
+            'failed' => $turnFailed ? true : null,
+            'retryable' => $turnFailed ? true : null,
+            'failed_user_message_id' => $turnFailed ? (int) $userMessage->id : null,
+            'retry_prompt' => $turnFailed ? $cleanPrompt : null,
             'tools_used' => $result['tools_used'] ?? [],
             'tool_badges' => $result['tool_badges'] ?? [],
             'whatsapp_action' => $result['whatsapp_action'] ?? null,
@@ -297,13 +371,14 @@ class EaChatThreadService
         $thread->last_message_at = now();
         $thread->save();
 
-        // 4. Periodic cross-chat memory summarization (every 6 messages: 6, 12, 18, ...)
+        // 4. Periodic cross-chat memory summarization (every 6 successful messages: 6, 12, 18, ...)
         $totalMessages = $thread->messages()->count();
         $summaryUpdated = false;
         $memoriesExtractedCount = 0;
 
         if (
-            $totalMessages >= self::PERIODIC_SUMMARY_INTERVAL
+            ! $turnFailed
+            && $totalMessages >= self::PERIODIC_SUMMARY_INTERVAL
             && ($totalMessages - (int) $thread->summarized_messages_count) >= self::PERIODIC_SUMMARY_INTERVAL
         ) {
             try {
@@ -322,6 +397,10 @@ class EaChatThreadService
         $thread->setAttribute('messages_count', $totalMessages);
 
         return array_merge($result, [
+            'failed' => $turnFailed,
+            'retryable' => $turnFailed,
+            'failed_user_message_id' => $turnFailed ? (int) $userMessage->id : null,
+            'retry_prompt' => $turnFailed ? $cleanPrompt : null,
             'thread_id' => (int) $thread->id,
             'thread' => $thread->toApiSummaryArray(),
             'user_message' => $userMessage->toApiArray(),
@@ -329,6 +408,94 @@ class EaChatThreadService
             'summary_updated' => $summaryUpdated,
             'memories_extracted_count' => $memoriesExtractedCount,
         ]);
+    }
+
+    /**
+     * Build a clean, strictly paired LLM conversation history from persisted messages.
+     * Excludes any message flagged `metadata.failed = true` AND excludes any orphaned unanswered
+     * `user` message (e.g., left behind after a timeout/crash) so it can never hijack the next prompt.
+     *
+     * @param  Collection<int, EaChatMessage>  $messages
+     * @return list<array{role: string, content: string}>
+     */
+    public function buildCleanLlmHistoryFromMessages(Collection $messages): array
+    {
+        $clean = [];
+        $pendingUser = null;
+
+        foreach ($messages as $m) {
+            $meta = is_array($m->metadata) ? $m->metadata : [];
+            if (! empty($meta['failed'])) {
+                if ($m->role === EaChatMessage::ROLE_ASSISTANT) {
+                    $pendingUser = null;
+                }
+                continue;
+            }
+
+            $text = trim((string) $m->content);
+            $attList = is_array($m->attachments) ? $m->attachments : [];
+            if (! empty($attList)) {
+                $names = array_values(array_filter(array_map(
+                    static fn ($a) => is_array($a) ? trim((string) ($a['original_name'] ?? '')) : '',
+                    $attList
+                )));
+                $count = count($attList);
+                $tag = '[Attached ' . $count . ($count === 1 ? ' image' : ' images')
+                    . (! empty($names) ? ': ' . implode(', ', array_slice($names, 0, 4)) : '')
+                    . ']';
+                $text = $text !== '' ? "{$text}\n{$tag}" : $tag;
+            }
+
+            if ($text === '') {
+                continue;
+            }
+
+            if ($m->role === EaChatMessage::ROLE_USER) {
+                // Hold until paired with a non-failed assistant reply (replaces any earlier unanswered orphan)
+                $pendingUser = [
+                    'role' => EaChatMessage::ROLE_USER,
+                    'content' => $text,
+                ];
+            } else {
+                if ($pendingUser !== null) {
+                    $clean[] = $pendingUser;
+                    $pendingUser = null;
+                }
+                $clean[] = [
+                    'role' => EaChatMessage::ROLE_ASSISTANT,
+                    'content' => $text,
+                ];
+            }
+        }
+
+        return array_slice($clean, -self::DB_HISTORY_TURNS_LIMIT);
+    }
+
+    /**
+     * Strip failed or trailing unanswered user entries from a client-supplied history fallback.
+     *
+     * @param  array<int, array<string, mixed>>  $history
+     * @return list<array{role: string, content: string}>
+     */
+    protected function sanitizeClientHistoryFallback(array $history): array
+    {
+        $clean = [];
+        foreach ($history as $turn) {
+            if (! is_array($turn) || ! empty($turn['failed']) || ! empty($turn['metadata']['failed'])) {
+                continue;
+            }
+            $role = strtolower((string) ($turn['role'] ?? 'user')) === 'assistant' ? 'assistant' : 'user';
+            $content = trim((string) ($turn['content'] ?? $turn['text'] ?? ''));
+            if ($content !== '') {
+                $clean[] = ['role' => $role, 'content' => $content];
+            }
+        }
+
+        while (! empty($clean) && $clean[count($clean) - 1]['role'] === 'user') {
+            array_pop($clean);
+        }
+
+        return $clean;
     }
 
     /**
@@ -367,6 +534,10 @@ class EaChatThreadService
 
         $transcriptLines = [];
         foreach ($messages->slice(-24) as $m) {
+            $mMeta = is_array($m->metadata) ? $m->metadata : [];
+            if (! empty($mMeta['failed'])) {
+                continue;
+            }
             $speaker = $m->role === EaChatMessage::ROLE_USER ? 'Owner' : 'Laleen EA';
             $cleanText = trim((string) preg_replace('/\s+/', ' ', (string) $m->content));
             $attList = is_array($m->attachments) ? $m->attachments : [];

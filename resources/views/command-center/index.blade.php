@@ -532,6 +532,55 @@
         border-bottom-left-radius: 4px;
     }
 
+    .cc-msg-row.user.is-failed .cc-bubble {
+        border-color: rgba(244, 63, 94, 0.42);
+        opacity: 0.85;
+    }
+
+    .cc-msg-row.assistant.is-error .cc-bubble {
+        background: rgba(244, 63, 94, 0.08);
+        border-color: rgba(244, 63, 94, 0.28);
+    }
+
+    .cc-retry-bar {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        margin-top: 10px;
+        padding-top: 8px;
+        border-top: 1px solid rgba(244, 63, 94, 0.18);
+    }
+
+    .cc-retry-btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        padding: 5px 12px;
+        border-radius: 999px;
+        border: 1px solid rgba(229, 184, 168, 0.36);
+        background: rgba(229, 184, 168, 0.12);
+        color: #f8efe6;
+        font-size: 12px;
+        font-weight: 600;
+        cursor: pointer;
+        transition: background 0.16s ease, border-color 0.16s ease;
+    }
+
+    .cc-retry-btn:hover:not(:disabled) {
+        background: rgba(229, 184, 168, 0.22);
+        border-color: rgba(229, 184, 168, 0.56);
+    }
+
+    .cc-retry-btn:disabled {
+        opacity: 0.45;
+        cursor: not-allowed;
+    }
+
+    .cc-retry-hint {
+        font-size: 11.5px;
+        color: #b8a29a;
+    }
+
     .cc-bubble p {
         margin: 0 0 8px;
     }
@@ -1806,6 +1855,7 @@
     const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
     const ALLOWED_IMAGE_MIMES = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
     const ASSISTANT_CHAT_MODE = 'deep';
+    const FETCH_TIMEOUT_MS = 120000;
 
     let isSending = false;
     let isCreatingThread = false;
@@ -2398,11 +2448,14 @@
         const hhmm = (metaOverrides && metaOverrides.hhmm) ? String(metaOverrides.hhmm) : formatTimestamp24(now);
         const timeLabel = (metaOverrides && metaOverrides.time_label) ? String(metaOverrides.time_label) : formatTimestamp(now);
 
-        visibleMessages.push({
-            role: normalizedRole,
-            content: copySummary,
-            hhmm: hhmm
-        });
+        const isFailedAssistantBubble = Boolean(metaOverrides && metaOverrides.failed && normalizedRole === 'assistant');
+        if (!isFailedAssistantBubble) {
+            visibleMessages.push({
+                role: normalizedRole,
+                content: copySummary,
+                hhmm: hhmm
+            });
+        }
         syncCopyChatState();
         syncAssistantOrbs();
 
@@ -2450,10 +2503,40 @@
                 textEl.innerHTML = escapeHtml(content).replace(/\n/g, '<br>');
                 bubble.appendChild(textEl);
             }
+            if (metaOverrides && metaOverrides.failed) {
+                row.classList.add('is-failed');
+            }
         } else {
             const bodyWrap = document.createElement('div');
             bodyWrap.innerHTML = formatMessageHtml(content);
             bubble.appendChild(bodyWrap);
+
+            if (metaOverrides && metaOverrides.failed) {
+                row.classList.add('is-error');
+                if (typeof metaOverrides.onRetry === 'function') {
+                    const retryBar = document.createElement('div');
+                    retryBar.className = 'cc-retry-bar';
+
+                    const retryBtn = document.createElement('button');
+                    retryBtn.type = 'button';
+                    retryBtn.className = 'cc-retry-btn';
+                    retryBtn.innerHTML = '<i class="bx bx-refresh" aria-hidden="true"></i><span>Retry</span>';
+                    retryBtn.addEventListener('click', function () {
+                        if (isSending) {
+                            return;
+                        }
+                        metaOverrides.onRetry(row);
+                    });
+                    retryBar.appendChild(retryBtn);
+
+                    const retryHint = document.createElement('span');
+                    retryHint.className = 'cc-retry-hint';
+                    retryHint.textContent = 'Re-send without duplicating your message';
+                    retryBar.appendChild(retryHint);
+
+                    bubble.appendChild(retryBar);
+                }
+            }
         }
         row.appendChild(bubble);
 
@@ -2539,21 +2622,101 @@
         updateActiveThreadTitleChip(threadObj);
 
         const list = Array.isArray(messagesArr) ? messagesArr : [];
-        list.forEach(function (msg) {
+        let lastUserRowEl = null;
+        let lastUserMsg = null;
+
+        list.forEach(function (msg, idx) {
             const role = msg.role === 'user' ? 'user' : 'assistant';
             const content = String(msg.content || '');
             const attachments = Array.isArray(msg.attachments) ? msg.attachments : [];
+            const meta = (msg.metadata && typeof msg.metadata === 'object') ? msg.metadata : {};
+            const isFailed = Boolean(meta.failed);
+
             if (!content && attachments.length === 0) {
                 return;
             }
-            appendMessage(role, content, msg.whatsapp_action || null, {
+
+            if (role === 'user') {
+                const nextMsg = list[idx + 1] || null;
+                const isOrphanedUnanswered = !nextMsg || nextMsg.role === 'user';
+                const rowEl = appendMessage('user', content, null, {
+                    hhmm: msg.hhmm || null,
+                    time_label: msg.time_label || null,
+                    attachments: attachments,
+                    failed: isFailed || isOrphanedUnanswered
+                });
+                lastUserRowEl = rowEl;
+                lastUserMsg = msg;
+
+                // If a prior request crashed mid-flight leaving an unanswered user row with no assistant bubble,
+                // surface an inline Retry bubble without pushing the orphaned prompt into active chatHistory.
+                if (isOrphanedUnanswered) {
+                    const orphanRowRef = rowEl;
+                    const orphanPrompt = content;
+                    const orphanMsgId = msg.id ? Number(msg.id) : null;
+                    appendMessage(
+                        'assistant',
+                        'That previous request timed out before a reply was received. Click Retry to resend it.',
+                        null,
+                        {
+                            failed: true,
+                            onRetry: function (errRowEl) {
+                                retryFailedTurn({
+                                    prompt: orphanPrompt,
+                                    files: [],
+                                    userRowEl: orphanRowRef,
+                                    errorRowEl: errRowEl,
+                                    retryMessageId: orphanMsgId
+                                });
+                            }
+                        }
+                    );
+                }
+                return;
+            }
+
+            if (isFailed) {
+                const linkedUserRow = lastUserRowEl;
+                const retryPromptText = String(meta.retry_prompt || (lastUserMsg ? lastUserMsg.content : '') || '');
+                const failedUserMsgId = meta.failed_user_message_id
+                    ? Number(meta.failed_user_message_id)
+                    : (lastUserMsg && lastUserMsg.id ? Number(lastUserMsg.id) : null);
+
+                appendMessage('assistant', content, msg.whatsapp_action || null, {
+                    hhmm: msg.hhmm || null,
+                    time_label: msg.time_label || null,
+                    failed: true,
+                    onRetry: (retryPromptText !== '' || failedUserMsgId) ? function (errRowEl) {
+                        retryFailedTurn({
+                            prompt: retryPromptText,
+                            files: [],
+                            userRowEl: linkedUserRow,
+                            errorRowEl: errRowEl,
+                            retryMessageId: failedUserMsgId
+                        });
+                    } : null
+                });
+                return;
+            }
+
+            appendMessage('assistant', content, msg.whatsapp_action || null, {
                 hhmm: msg.hhmm || null,
                 time_label: msg.time_label || null,
                 attachments: attachments
             });
+
+            if (lastUserMsg && !Boolean((lastUserMsg.metadata && lastUserMsg.metadata.failed))) {
+                const uAtts = Array.isArray(lastUserMsg.attachments) ? lastUserMsg.attachments : [];
+                const uContent = String(lastUserMsg.content || '');
+                chatHistory.push({
+                    role: 'user',
+                    content: uContent !== '' ? uContent : ('[Attached ' + uAtts.length + (uAtts.length === 1 ? ' image' : ' images') + ']')
+                });
+                lastUserMsg = null;
+            }
             chatHistory.push({
-                role: role,
-                content: content !== '' ? content : ('[Attached ' + attachments.length + (attachments.length === 1 ? ' image' : ' images') + ']')
+                role: 'assistant',
+                content: content
             });
         });
 
@@ -2681,10 +2844,32 @@
         } catch (err) {}
     }
 
-    async function sendPrompt(rawText) {
+    function retryFailedTurn(opts) {
+        if (!opts || isSending) {
+            return;
+        }
+        if (opts.errorRowEl && opts.errorRowEl.parentNode) {
+            opts.errorRowEl.parentNode.removeChild(opts.errorRowEl);
+        }
+        if (opts.userRowEl) {
+            opts.userRowEl.classList.remove('is-failed');
+        }
+        sendPrompt(opts.prompt || '', {
+            reuseUserRowEl: opts.userRowEl || null,
+            retryFiles: Array.isArray(opts.files) ? opts.files : [],
+            retryMessageId: opts.retryMessageId || null
+        });
+    }
+
+    async function sendPrompt(rawText, retryOpts) {
+        const isRetry = Boolean(retryOpts && retryOpts.reuseUserRowEl);
         const prompt = String(rawText || '').trim();
-        const filesToSend = pendingAttachments.slice();
-        if ((!prompt && filesToSend.length === 0) || isSending) {
+        const filesToSend = isRetry
+            ? (Array.isArray(retryOpts.retryFiles) ? retryOpts.retryFiles.slice() : [])
+            : pendingAttachments.slice();
+        const retryMessageId = (retryOpts && retryOpts.retryMessageId) ? Number(retryOpts.retryMessageId) : null;
+
+        if ((!prompt && filesToSend.length === 0 && !retryMessageId) || isSending) {
             return;
         }
 
@@ -2694,11 +2879,12 @@
         if (attachBtnEl) {
             attachBtnEl.disabled = true;
         }
-        inputEl.value = '';
-        autoResizeInput();
-
-        // Clear tray visually while keeping local objectUrls until server returns permanent authenticated URLs
-        clearPendingAttachments(false);
+        if (!isRetry) {
+            inputEl.value = '';
+            autoResizeInput();
+            // Clear tray visually while keeping local objectUrls until server returns permanent authenticated URLs
+            clearPendingAttachments(false);
+        }
 
         const optimisticAttachments = filesToSend.map(function (item) {
             return {
@@ -2707,12 +2893,21 @@
             };
         });
 
-        const userRowEl = appendMessage('user', prompt, null, {
-            attachments: optimisticAttachments
-        });
+        const userRowEl = isRetry
+            ? retryOpts.reuseUserRowEl
+            : appendMessage('user', prompt, null, {
+                attachments: optimisticAttachments
+            });
         typingEl.classList.add('visible');
         syncAssistantOrbs();
         scrollToBottom();
+
+        const abortController = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+        const timeoutHandle = abortController
+            ? setTimeout(function () {
+                try { abortController.abort(); } catch (e) {}
+            }, FETCH_TIMEOUT_MS)
+            : null;
 
         try {
             const endpoint = activeThreadId !== null
@@ -2724,6 +2919,9 @@
                 const fd = new FormData();
                 fd.append('prompt', prompt);
                 fd.append('mode', ASSISTANT_CHAT_MODE);
+                if (retryMessageId) {
+                    fd.append('retry_message_id', String(retryMessageId));
+                }
                 filesToSend.forEach(function (item) {
                     fd.append('images[]', item.file, item.name);
                 });
@@ -2740,6 +2938,9 @@
                     prompt: prompt,
                     mode: ASSISTANT_CHAT_MODE
                 };
+                if (retryMessageId) {
+                    bodyPayload.retry_message_id = retryMessageId;
+                }
                 if (activeThreadId === null) {
                     bodyPayload.history = chatHistory.slice(-8);
                 }
@@ -2752,6 +2953,10 @@
                     },
                     body: JSON.stringify(bodyPayload)
                 };
+            }
+
+            if (abortController) {
+                fetchOptions.signal = abortController.signal;
             }
 
             const response = await fetch(endpoint, fetchOptions);
@@ -2787,17 +2992,6 @@
                 });
             }
 
-            const replyText = (data && (data.reply || data.message))
-                ? String(data.reply || data.message)
-                : 'AI Chief of Staff could not process that request right now. Please try again.';
-
-            const assistantMeta = (data && data.assistant_message) ? {
-                hhmm: data.assistant_message.hhmm,
-                time_label: data.assistant_message.time_label
-            } : null;
-
-            appendMessage('assistant', replyText, data ? data.whatsapp_action : null, assistantMeta);
-
             if (data && data.thread && data.thread.id) {
                 activeThreadId = Number(data.thread.id);
                 writeStoredThreadId(activeThreadId);
@@ -2809,21 +3003,76 @@
                 syncExecutiveMemoryBadge(data.active_memories_count);
             }
 
-            if (response.ok && data && data.reply) {
-                chatHistory.push({
-                    role: 'user',
-                    content: prompt !== '' ? prompt : ('[Attached ' + filesToSend.length + (filesToSend.length === 1 ? ' image' : ' images') + ']')
-                });
-                chatHistory.push({ role: 'assistant', content: replyText });
+            const serverFailed = !response.ok || Boolean(data && data.failed);
+            const replyText = (data && (data.reply || data.message))
+                ? String(data.reply || data.message)
+                : 'AI Chief of Staff could not process that request right now. Click Retry below to try again.';
+
+            const assistantMeta = (data && data.assistant_message) ? {
+                hhmm: data.assistant_message.hhmm,
+                time_label: data.assistant_message.time_label
+            } : {};
+
+            if (serverFailed) {
+                if (userRowEl) {
+                    userRowEl.classList.add('is-failed');
+                }
+                const savedFailedUserId = (data && data.failed_user_message_id)
+                    ? Number(data.failed_user_message_id)
+                    : ((data && data.user_message && data.user_message.id) ? Number(data.user_message.id) : retryMessageId);
+
+                appendMessage('assistant', replyText, data ? data.whatsapp_action : null, Object.assign({}, assistantMeta, {
+                    failed: true,
+                    onRetry: function (errRowEl) {
+                        retryFailedTurn({
+                            prompt: prompt,
+                            files: savedFailedUserId ? [] : filesToSend,
+                            userRowEl: userRowEl,
+                            errorRowEl: errRowEl,
+                            retryMessageId: savedFailedUserId
+                        });
+                    }
+                }));
+            } else {
+                if (userRowEl) {
+                    userRowEl.classList.remove('is-failed');
+                }
+                appendMessage('assistant', replyText, data ? data.whatsapp_action : null, assistantMeta);
+
+                if (data && data.reply) {
+                    chatHistory.push({
+                        role: 'user',
+                        content: prompt !== '' ? prompt : ('[Attached ' + filesToSend.length + (filesToSend.length === 1 ? ' image' : ' images') + ']')
+                    });
+                    chatHistory.push({ role: 'assistant', content: replyText });
+                }
             }
         } catch (networkErr) {
             typingEl.classList.remove('visible');
-            appendMessage(
-                'assistant',
-                'Connection interrupted while reaching AI Chief of Staff. Please check your connection and try again.',
-                null
-            );
+            if (userRowEl) {
+                userRowEl.classList.add('is-failed');
+            }
+            const isTimeoutAbort = Boolean(networkErr && networkErr.name === 'AbortError');
+            const errMessage = isTimeoutAbort
+                ? 'That Deep Analysis request timed out after 2 minutes. Click Retry below to resend your message.'
+                : 'Connection interrupted while reaching AI Chief of Staff. Click Retry below to resend your message.';
+
+            appendMessage('assistant', errMessage, null, {
+                failed: true,
+                onRetry: function (errRowEl) {
+                    retryFailedTurn({
+                        prompt: prompt,
+                        files: filesToSend,
+                        userRowEl: userRowEl,
+                        errorRowEl: errRowEl,
+                        retryMessageId: retryMessageId
+                    });
+                }
+            });
         } finally {
+            if (timeoutHandle !== null) {
+                clearTimeout(timeoutHandle);
+            }
             isSending = false;
             sendBtnEl.disabled = false;
             if (attachBtnEl) {

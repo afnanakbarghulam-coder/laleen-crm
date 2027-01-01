@@ -133,99 +133,118 @@ class GeminiEaService
             }
         }
 
-        foreach ($modelsToTry as $idx => $model) {
-            $payload = [
-                'system_instruction' => [
-                    'parts' => [['text' => $systemPrompt]],
-                ],
-                'contents' => [
-                    [
-                        'role' => 'user',
-                        'parts' => $userParts,
+        for ($pass = 0; $pass < 2; $pass++) {
+            $sawTransientError = false;
+
+            foreach ($modelsToTry as $idx => $model) {
+                $payload = [
+                    'system_instruction' => [
+                        'parts' => [['text' => $systemPrompt]],
                     ],
-                ],
-                'generationConfig' => [
-                    'temperature' => $expectJson ? 0.1 : 0.3,
-                    'maxOutputTokens' => $maxOutputTokens,
-                ],
-            ];
+                    'contents' => [
+                        [
+                            'role' => 'user',
+                            'parts' => $userParts,
+                        ],
+                    ],
+                    'generationConfig' => [
+                        'temperature' => $expectJson ? 0.1 : 0.3,
+                        'maxOutputTokens' => $maxOutputTokens,
+                    ],
+                ];
 
-            if ($expectJson) {
-                $payload['generationConfig']['responseMimeType'] = 'application/json';
-                if ($responseSchema !== null) {
-                    $payload['generationConfig']['responseSchema'] = $responseSchema;
+                if ($expectJson) {
+                    $payload['generationConfig']['responseMimeType'] = 'application/json';
+                    if ($responseSchema !== null) {
+                        $payload['generationConfig']['responseSchema'] = $responseSchema;
+                    }
                 }
-            }
 
-            // Keep thinking cost & latency tightly aligned to each model's documented thinkingLevel support:
-            // - `gemini-3.5-flash-lite` supports: minimal (default), low, medium, high -> use `minimal`
-            // - `gemini-4-neon` supports: low, medium, high (default), xhigh -> use `low` (never `minimal`)
-            if (str_contains($model, 'flash-lite')) {
-                $payload['generationConfig']['thinkingConfig'] = [
-                    'thinkingLevel' => 'minimal',
-                ];
-            } elseif ($tier === self::TIER_EXECUTIVE) {
-                $payload['generationConfig']['thinkingConfig'] = [
-                    'thinkingLevel' => 'low',
-                ];
-            }
+                // Keep thinking cost & latency tightly aligned to each model's documented thinkingLevel support:
+                // - `gemini-3.5-flash-lite` supports: minimal (default), low, medium, high -> use `minimal`
+                // - `gemini-4-neon` supports: low, medium, high (default), xhigh -> use `low` (never `minimal`)
+                if (str_contains($model, 'flash-lite')) {
+                    $payload['generationConfig']['thinkingConfig'] = [
+                        'thinkingLevel' => 'minimal',
+                    ];
+                } elseif ($tier === self::TIER_EXECUTIVE) {
+                    $payload['generationConfig']['thinkingConfig'] = [
+                        'thinkingLevel' => 'low',
+                    ];
+                }
 
-            $endpoint = "https://generativelanguage.googleapis.com/v1beta/models/{$model}:generateContent?key={$apiKey}";
+                $endpoint = "https://generativelanguage.googleapis.com/v1beta/models/{$model}:generateContent?key={$apiKey}";
 
-            try {
-                $response = Http::connectTimeout(5)
-                    ->timeout($tier === self::TIER_EXECUTIVE ? 35 : 15)
-                    ->acceptJson()
-                    ->when(! $verifySsl || app()->environment('local'), fn ($h) => $h->withoutVerifying())
-                    ->post($endpoint, $payload);
+                try {
+                    $response = Http::connectTimeout(15)
+                        ->timeout($tier === self::TIER_EXECUTIVE ? 90 : 30)
+                        ->acceptJson()
+                        ->when(! $verifySsl || app()->environment('local'), fn ($h) => $h->withoutVerifying())
+                        ->post($endpoint, $payload);
 
-                if (! $response->successful()) {
-                    $lastError = "Gemini {$model} HTTP {$response->status()}: " . Str::limit($response->body(), 180);
-                    Log::warning('GeminiEaService request failed, attempting fallback if available.', [
+                    if (! $response->successful()) {
+                        if ($response->serverError() || $response->status() === 408) {
+                            $sawTransientError = true;
+                        }
+                        $lastError = "Gemini {$model} HTTP {$response->status()}: " . Str::limit($response->body(), 180);
+                        Log::warning('GeminiEaService request failed, attempting fallback if available.', [
+                            'model' => $model,
+                            'status' => $response->status(),
+                            'pass' => $pass,
+                        ]);
+                        continue;
+                    }
+
+                    $json = $response->json();
+                    $text = $this->extractTextFromResponse($json);
+                    $tokensIn = (int) data_get($json, 'usageMetadata.promptTokenCount', 0);
+                    $tokensOut = (int) data_get($json, 'usageMetadata.candidatesTokenCount', 0)
+                        + (int) data_get($json, 'usageMetadata.thoughtsTokenCount', 0);
+
+                    if ($text === '') {
+                        $lastError = "Gemini {$model} returned empty text.";
+                        continue;
+                    }
+
+                    $this->recordLog(
+                        direction: AiEaLog::DIRECTION_OUT,
+                        channel: $channel,
+                        modelUsed: $model,
+                        promptSummary: $promptSummary ?: Str::limit($userPrompt, 200),
+                        responseSummary: Str::limit(strip_tags($text), 300),
+                        tokensIn: $tokensIn,
+                        tokensOut: $tokensOut
+                    );
+
+                    return [
+                        'ok' => true,
+                        'text' => $text,
+                        'model_used' => $model,
+                        'fallback_used' => $idx > 0 || $pass > 0,
+                        'tokens_in' => $tokensIn,
+                        'tokens_out' => $tokensOut,
+                        'error' => null,
+                    ];
+                } catch (Throwable $e) {
+                    $sawTransientError = true;
+                    $lastError = "Gemini {$model} exception: " . $e->getMessage();
+                    Log::warning('GeminiEaService exception, attempting fallback if available.', [
                         'model' => $model,
-                        'status' => $response->status(),
+                        'pass' => $pass,
+                        'exception' => $e::class,
+                        'error' => $e->getMessage(),
                     ]);
-                    continue;
                 }
-
-                $json = $response->json();
-                $text = $this->extractTextFromResponse($json);
-                $tokensIn = (int) data_get($json, 'usageMetadata.promptTokenCount', 0);
-                $tokensOut = (int) data_get($json, 'usageMetadata.candidatesTokenCount', 0)
-                    + (int) data_get($json, 'usageMetadata.thoughtsTokenCount', 0);
-
-                if ($text === '') {
-                    $lastError = "Gemini {$model} returned empty text.";
-                    continue;
-                }
-
-                $this->recordLog(
-                    direction: AiEaLog::DIRECTION_OUT,
-                    channel: $channel,
-                    modelUsed: $model,
-                    promptSummary: $promptSummary ?: Str::limit($userPrompt, 200),
-                    responseSummary: Str::limit(strip_tags($text), 300),
-                    tokensIn: $tokensIn,
-                    tokensOut: $tokensOut
-                );
-
-                return [
-                    'ok' => true,
-                    'text' => $text,
-                    'model_used' => $model,
-                    'fallback_used' => $idx > 0,
-                    'tokens_in' => $tokensIn,
-                    'tokens_out' => $tokensOut,
-                    'error' => null,
-                ];
-            } catch (Throwable $e) {
-                $lastError = "Gemini {$model} exception: " . $e->getMessage();
-                Log::warning('GeminiEaService exception, attempting fallback if available.', [
-                    'model' => $model,
-                    'exception' => $e::class,
-                    'error' => $e->getMessage(),
-                ]);
             }
+
+            if ($sawTransientError && $pass === 0) {
+                if (! app()->runningUnitTests()) {
+                    usleep(1500000);
+                }
+                continue;
+            }
+
+            break;
         }
 
         $this->recordLog(

@@ -924,4 +924,175 @@ class EaAssistantPersistentChatAndMemoryTest extends TestCase
         $this->assertStringContainsString('EA Inbox Thread #' . $fallbackThread->id, (string) $fallbackConfirmResp->json('reply'));
         $this->assertStringContainsString('/command-center?tab=oversight&thread=' . $fallbackThread->id, (string) $fallbackConfirmResp->json('reply'));
     }
+
+    public function test_transient_5xx_retry_recovery_orphan_isolation_and_inline_retry_without_duplicating_user_message(): void
+    {
+        config([
+            'services.gemini.api_key' => 'test-retry-and-orphan-key',
+            'services.gemini.thinking_model' => 'gemini-4-neon',
+        ]);
+
+        // 0. Verify frontend includes 120s AbortController timeout & inline Retry UI controls
+        $page = $this->actingAs($this->afnan)->get(route('command-center.index'));
+        $page->assertOk()
+            ->assertSee('FETCH_TIMEOUT_MS = 120000', false)
+            ->assertSee('new AbortController()', false)
+            ->assertSee('retry_message_id', false)
+            ->assertSee('cc-retry-btn', false);
+
+        // Single unified Http::fake router across all 4 sub-scenarios (avoiding Laravel stubCallback stacking)
+        $scenario = 'transient_503_then_200';
+        $retryAttempts = 0;
+        $capturedHiContents = [];
+
+        Http::fake(function (HttpClientRequest $req) use (&$scenario, &$retryAttempts, &$capturedHiContents) {
+            if ($scenario === 'transient_503_then_200') {
+                $retryAttempts++;
+                if ($retryAttempts === 1) {
+                    return Http::response(['error' => ['message' => 'Upstream temporarily unavailable']], 503);
+                }
+
+                return Http::response([
+                    'candidates' => [[
+                        'content' => [
+                            'parts' => [[
+                                'text' => '**Recovered via Retry:** Old Airport and Al Wakrah operations verified live.',
+                            ]],
+                        ],
+                    ]],
+                ], 200);
+            }
+
+            if ($scenario === 'always_503') {
+                return Http::response(['error' => ['message' => 'Service overloaded']], 503);
+            }
+
+            if ($scenario === 'hi_after_failure') {
+                $capturedHiContents = (array) data_get($req->data(), 'contents', []);
+
+                return Http::response([
+                    'candidates' => [[
+                        'content' => [
+                            'parts' => [[
+                                'text' => 'Hi Afnan! Doing great — what would you like to dive into today?',
+                            ]],
+                        ],
+                    ]],
+                ], 200);
+            }
+
+            return Http::response([
+                'candidates' => [[
+                    'content' => [
+                        'parts' => [[
+                            'text' => '**Full Old Airport Audit:** 0 open complaints and 3 tracked SKUs verified.',
+                        ]],
+                    ],
+                ]],
+            ], 200);
+        });
+
+        // 1. Automatic 1-time retry recovers transparently from a transient 503 / connection timeout
+        $transientThread = EaChatThread::create([
+            'user_id' => $this->afnan->id,
+            'title' => 'New Chat',
+        ]);
+        $transientUrl = route('command-center.threads.messages.store', ['thread' => $transientThread->id]);
+
+        $recoveredResp = $this->actingAs($this->afnan)->postJson($transientUrl, [
+            'prompt' => 'Audit Old Airport branch bookings right now.',
+        ]);
+        $recoveredResp->assertOk()
+            ->assertJsonPath('ok', true)
+            ->assertJsonPath('ai_live', true)
+            ->assertJsonPath('failed', false)
+            ->assertJsonPath('retryable', false);
+        $this->assertSame(2, $retryAttempts, 'Expected initial 503 attempt plus 1 automatic retry pass.');
+        $this->assertStringContainsString('Recovered via Retry', (string) $recoveredResp->json('reply'));
+
+        // 2. Persistent failure marks the user message failed & retryable so a subsequent "hi" is NEVER hijacked
+        $thread = EaChatThread::create([
+            'user_id' => $this->afnan->id,
+            'title' => 'New Chat',
+        ]);
+        $msgUrl = route('command-center.threads.messages.store', ['thread' => $thread->id]);
+
+        $scenario = 'always_503';
+        $failedPrompt = 'Audit every Old Airport complaint and retail stock sheet in full detail.';
+        $failResp = $this->actingAs($this->afnan)->postJson($msgUrl, [
+            'prompt' => $failedPrompt,
+        ]);
+
+        $failResp->assertOk()
+            ->assertJsonPath('ok', true)
+            ->assertJsonPath('ai_live', false)
+            ->assertJsonPath('failed', true)
+            ->assertJsonPath('retryable', true);
+
+        $failedUserMsgId = (int) $failResp->json('failed_user_message_id');
+        $this->assertGreaterThan(0, $failedUserMsgId);
+
+        $failedUserMsg = EaChatMessage::findOrFail($failedUserMsgId);
+        $this->assertTrue((bool) ($failedUserMsg->metadata['failed'] ?? false));
+
+        // Also seed a raw orphaned unanswered user message (simulating a mid-flight PHP fatal/nginx 504)
+        EaChatMessage::create([
+            'thread_id' => $thread->id,
+            'role' => EaChatMessage::ROLE_USER,
+            'content' => 'ORPHANED_TIMED_OUT_PROMPT_MUST_NOT_HIJACK_HI',
+            'mode' => 'deep',
+            'metadata' => null,
+        ]);
+
+        // Next turn: Owner sends "hi" -> Gemini payload MUST NOT contain the failed or orphaned prompt!
+        $scenario = 'hi_after_failure';
+        $hiResp = $this->actingAs($this->afnan)->postJson($msgUrl, [
+            'prompt' => 'hi',
+        ]);
+
+        $hiResp->assertOk()
+            ->assertJsonPath('ai_live', true)
+            ->assertJsonPath('failed', false);
+
+        $hiJson = json_encode($capturedHiContents) ?: '';
+        $this->assertCount(1, $capturedHiContents, 'Only the fresh "hi" turn should be sent to Gemini (failed & orphaned turns excluded).');
+        $this->assertSame('hi', data_get($capturedHiContents, '0.parts.0.text'));
+        $this->assertStringNotContainsString($failedPrompt, $hiJson);
+        $this->assertStringNotContainsString('ORPHANED_TIMED_OUT_PROMPT_MUST_NOT_HIJACK_HI', $hiJson);
+
+        // 3. Inline Retry re-submits the exact failed prompt using `retry_message_id` WITHOUT duplicating the user message
+        $userCountBeforeRetry = EaChatMessage::where('thread_id', $thread->id)
+            ->where('role', EaChatMessage::ROLE_USER)
+            ->count();
+
+        $scenario = 'retry_success';
+        $retryResp = $this->actingAs($this->afnan)->postJson($msgUrl, [
+            'prompt' => $failedPrompt,
+            'retry_message_id' => $failedUserMsgId,
+        ]);
+
+        $retryResp->assertOk()
+            ->assertJsonPath('ok', true)
+            ->assertJsonPath('ai_live', true)
+            ->assertJsonPath('failed', false)
+            ->assertJsonPath('user_message.id', $failedUserMsgId);
+
+        $this->assertStringContainsString('Full Old Airport Audit', (string) $retryResp->json('reply'));
+
+        // User message count MUST NOT increase (reused in place, no duplicate user bubble)
+        $userCountAfterRetry = EaChatMessage::where('thread_id', $thread->id)
+            ->where('role', EaChatMessage::ROLE_USER)
+            ->count();
+        $this->assertSame($userCountBeforeRetry, $userCountAfterRetry, 'Retrying a failed turn must NOT duplicate the user message.');
+
+        // Failed flag cleared on the retried user message and old failed error assistant bubble cleaned up
+        $failedUserMsg->refresh();
+        $this->assertFalse((bool) ($failedUserMsg->metadata['failed'] ?? false));
+        $remainingFailedErrorBubbles = EaChatMessage::where('thread_id', $thread->id)
+            ->where('role', EaChatMessage::ROLE_ASSISTANT)
+            ->get()
+            ->filter(fn (EaChatMessage $m) => ! empty($m->metadata['failed']) && (int) ($m->metadata['failed_user_message_id'] ?? 0) === $failedUserMsgId)
+            ->count();
+        $this->assertSame(0, $remainingFailedErrorBubbles);
+    }
 }
