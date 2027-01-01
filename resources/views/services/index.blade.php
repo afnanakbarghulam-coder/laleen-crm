@@ -732,9 +732,15 @@
             <button class="btn btn-dark svc-tab-action {{ $initialCatalogTab !== 'freebies' ? 'd-none' : '' }}" data-tab="freebies" id="addFreebieBtn">
                 <i class="bx bx-plus me-1"></i> Add Service + Freebies
             </button>
-            <button class="btn btn-dark svc-tab-action {{ $initialCatalogTab !== 'offers' ? 'd-none' : '' }}" data-tab="offers" id="addOfferBtn">
-                <i class="bx bx-plus me-1"></i> Add Monthly Offer
-            </button>
+            <div class="d-inline-flex align-items-center flex-wrap gap-2 svc-tab-action {{ $initialCatalogTab !== 'offers' ? 'd-none' : '' }}" data-tab="offers">
+                <button type="button" class="btn svc-cf-btn" id="carryForwardOffersBtn"
+                        style="background:rgba(255,255,255,0.04); border:1px solid rgba(221,162,158,0.34); color:#f2dfd9; border-radius:999px; font-weight:600; font-size:0.84rem; padding:7px 15px;">
+                    <i class="bx bx-copy-alt me-1"></i> Carry Forward Offers
+                </button>
+                <button class="btn btn-dark" id="addOfferBtn">
+                    <i class="bx bx-plus me-1"></i> Add Monthly Offer
+                </button>
+            </div>
         @endmoduleEdit
     </div>
 

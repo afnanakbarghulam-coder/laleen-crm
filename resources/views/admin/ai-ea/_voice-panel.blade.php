@@ -16,7 +16,8 @@
         border-radius: 20px;
         box-shadow: 0 24px 60px rgba(0, 0, 0, 0.48);
         overflow: hidden;
-        min-height: 560px;
+        min-height: 580px;
+        transition: min-height 0.28s cubic-bezier(0.22, 1, 0.36, 1), border-radius 0.24s ease;
     }
 
     .lv-topbar {
@@ -126,9 +127,10 @@
         align-items: center;
         justify-content: center;
         padding: 8px 20px 14px;
-        gap: 10px;
+        gap: 12px;
         text-align: center;
         min-width: 0;
+        transition: padding 0.24s ease, gap 0.24s ease;
     }
 
     .lv-orb-stage {
@@ -139,15 +141,19 @@
         position: relative;
     }
 
+    .lv-orb-stage .laleen-orb-host.is-lg.has-waves {
+        transition: height 0.28s cubic-bezier(0.22, 1, 0.36, 1), max-width 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
     .lv-status-label {
         font-family: 'Playfair Display', serif;
-        font-size: 1.16rem;
+        font-size: 1.24rem;
         font-weight: 600;
         letter-spacing: 0.01em;
         color: #FCF8F8;
         margin: 0;
         min-height: 28px;
-        transition: color 0.18s ease;
+        transition: color 0.18s ease, font-size 0.24s ease;
     }
 
     .lv-status-label.is-speaking {
@@ -163,13 +169,14 @@
     }
 
     .lv-wave-canvas {
-        width: min(100%, 280px);
-        height: 40px;
+        width: min(100%, 300px);
+        height: 44px;
         display: block;
+        transition: width 0.24s ease, height 0.24s ease;
     }
 
     .lv-live-snippet {
-        max-width: 560px;
+        max-width: 600px;
         min-height: 44px;
         padding: 4px 12px;
         display: flex;
@@ -188,7 +195,7 @@
     }
 
     .lv-snippet-text {
-        font-size: 0.90rem;
+        font-size: 0.92rem;
         line-height: 1.5;
         color: rgba(252, 248, 248, 0.90);
         margin: 0;
@@ -200,7 +207,7 @@
     }
 
     .lv-snippet-text.is-placeholder {
-        font-size: 0.82rem;
+        font-size: 0.84rem;
         color: #9e8780;
     }
 
@@ -209,10 +216,11 @@
         display: flex;
         align-items: center;
         justify-content: center;
-        gap: 22px;
-        padding: 14px 20px 24px;
+        gap: 24px;
+        padding: 16px 20px 26px;
         border-top: 1px solid rgba(255, 255, 255, 0.05);
         background: linear-gradient(180deg, rgba(20, 15, 16, 0) 0%, rgba(13, 9, 10, 0.72) 100%);
+        transition: padding 0.24s ease, gap 0.24s ease;
     }
 
     .lv-dock-slot {
@@ -224,15 +232,15 @@
     }
 
     .lv-dock-lbl {
-        font-size: 0.69rem;
+        font-size: 0.70rem;
         font-weight: 600;
         color: #a68f88;
         letter-spacing: 0.02em;
     }
 
     .lv-dock-circle {
-        width: 54px;
-        height: 54px;
+        width: 56px;
+        height: 56px;
         border-radius: 50%;
         border: 1px solid rgba(221, 162, 158, 0.24);
         background: rgba(255, 255, 255, 0.045);
@@ -243,7 +251,7 @@
         justify-content: center;
         text-decoration: none;
         cursor: pointer;
-        transition: transform 0.16s ease, border-color 0.16s ease, background 0.16s ease, color 0.16s ease, opacity 0.16s ease;
+        transition: transform 0.16s ease, border-color 0.16s ease, background 0.16s ease, color 0.16s ease, opacity 0.16s ease, width 0.22s ease, height 0.22s ease;
     }
 
     .lv-dock-circle:hover:not(:disabled) {
@@ -264,14 +272,21 @@
         color: #fcd882;
     }
 
+    .lv-dock-circle.is-active {
+        background: rgba(221, 162, 158, 0.22);
+        border-color: rgba(242, 196, 190, 0.72);
+        color: #FCF8F8;
+        box-shadow: 0 0 0 3px rgba(221, 162, 158, 0.16);
+    }
+
     .lv-dock-start {
         height: 60px;
-        padding: 0 30px;
+        padding: 0 32px;
         border-radius: 999px;
         border: none;
         background: linear-gradient(135deg, #F2C4BE 0%, #DDA29E 55%, #c98680 100%);
         color: #191013;
-        font-size: 0.92rem;
+        font-size: 0.94rem;
         font-weight: 700;
         letter-spacing: 0.01em;
         display: inline-flex;
@@ -280,7 +295,7 @@
         gap: 9px;
         cursor: pointer;
         box-shadow: 0 10px 30px rgba(221, 162, 158, 0.30);
-        transition: transform 0.16s ease, filter 0.16s ease, box-shadow 0.16s ease, opacity 0.16s ease;
+        transition: transform 0.16s ease, filter 0.16s ease, box-shadow 0.16s ease, opacity 0.16s ease, height 0.22s ease, padding 0.22s ease;
     }
 
     .lv-dock-start:hover:not(:disabled) {
@@ -308,7 +323,7 @@
         justify-content: center;
         cursor: pointer;
         box-shadow: 0 12px 32px rgba(212, 77, 86, 0.42);
-        transition: transform 0.16s ease, filter 0.16s ease, box-shadow 0.16s ease;
+        transition: transform 0.16s ease, filter 0.16s ease, box-shadow 0.16s ease, width 0.22s ease, height 0.22s ease;
     }
 
     .lv-dock-end:hover:not(:disabled) {
@@ -321,6 +336,119 @@
         opacity: 0.38;
         cursor: not-allowed;
         box-shadow: none;
+    }
+
+    /* Larger Desktop Orb (340px-400px) & Stage Scaling (lg / xl) */
+    @media (min-width: 1024px) {
+        .lv-hero-card {
+            min-height: 670px;
+        }
+        .lv-orb-stage .laleen-orb-host.is-lg.has-waves {
+            width: min(100%, 860px);
+            height: 350px;
+        }
+        .lv-status-label {
+            font-size: 1.44rem;
+        }
+        .lv-wave-canvas {
+            width: 360px;
+            height: 50px;
+        }
+        .lv-snippet-text {
+            font-size: 0.98rem;
+        }
+        .lv-dock {
+            gap: 32px;
+            padding: 18px 24px 28px;
+        }
+        .lv-dock-circle {
+            width: 60px;
+            height: 60px;
+            font-size: 1.38rem;
+        }
+        .lv-dock-start {
+            height: 64px;
+            padding: 0 36px;
+            font-size: 0.98rem;
+        }
+        .lv-dock-end {
+            width: 70px;
+            height: 70px;
+            font-size: 1.62rem;
+        }
+    }
+
+    @media (min-width: 1280px) {
+        .lv-hero-card {
+            min-height: 710px;
+        }
+        .lv-orb-stage .laleen-orb-host.is-lg.has-waves {
+            width: min(100%, 980px);
+            height: 390px;
+        }
+    }
+
+    /* Compact Live Voice Stage when Inline Assistant Chat is Toggled Open */
+    .ea-voice-wrap.is-chat-open .lv-hero-card {
+        min-height: 0;
+    }
+
+    .ea-voice-wrap.is-chat-open .lv-stage-center {
+        padding: 4px 16px 8px;
+        gap: 6px;
+    }
+
+    .ea-voice-wrap.is-chat-open .lv-orb-stage .laleen-orb-host.is-lg.has-waves {
+        width: min(100%, 480px);
+        height: 156px;
+    }
+
+    .ea-voice-wrap.is-chat-open .lv-status-label {
+        font-size: 1.02rem;
+        min-height: 22px;
+    }
+
+    .ea-voice-wrap.is-chat-open .lv-wave-canvas {
+        width: min(100%, 220px);
+        height: 28px;
+    }
+
+    .ea-voice-wrap.is-chat-open .lv-live-snippet {
+        min-height: 26px;
+        padding: 0 10px;
+    }
+
+    .ea-voice-wrap.is-chat-open .lv-dock {
+        padding: 10px 16px 14px;
+        gap: 20px;
+    }
+
+    .ea-voice-wrap.is-chat-open .lv-dock-circle {
+        width: 48px;
+        height: 48px;
+        font-size: 1.18rem;
+    }
+
+    .ea-voice-wrap.is-chat-open .lv-dock-start {
+        height: 48px;
+        padding: 0 24px;
+        font-size: 0.86rem;
+    }
+
+    .ea-voice-wrap.is-chat-open .lv-dock-end {
+        width: 52px;
+        height: 52px;
+        font-size: 1.32rem;
+    }
+
+    /* Inline Assistant Chat Panel Directly Below Live Voice Stage */
+    .lv-inline-chat-wrap {
+        display: none;
+        margin-bottom: 1.5rem;
+    }
+
+    .lv-inline-chat-wrap.is-open {
+        display: block;
     }
 
     /* State visibility for center Call/End toggle */
@@ -355,10 +483,118 @@
         border: 0;
     }
 
+    /* Collapsible Recent Voice Sessions (Desktop + 100% Width Mobile-Safe) */
+    .lv-sessions-head-actions {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex-wrap: wrap;
+        flex-shrink: 0;
+    }
+
+    .lv-session-card {
+        border-bottom: 1px solid rgba(221, 162, 158, 0.14);
+    }
+
+    .lv-session-card:last-child {
+        border-bottom: none;
+    }
+
+    .lv-session-header {
+        width: 100%;
+        border: none;
+        background: transparent;
+        color: inherit;
+        text-align: left;
+        padding: 15px 22px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        cursor: pointer;
+        transition: background 0.15s ease;
+    }
+
+    .lv-session-header:hover {
+        background: rgba(221, 162, 158, 0.045);
+    }
+
+    .lv-session-header-main {
+        min-width: 0;
+        flex: 1 1 auto;
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+    }
+
+    .lv-session-pills {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 6px 8px;
+    }
+
+    .lv-session-chevron {
+        flex-shrink: 0;
+        width: 28px;
+        height: 28px;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.04);
+        border: 1px solid rgba(221, 162, 158, 0.18);
+        color: #c9b5ad;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 1.05rem;
+        transition: transform 0.2s ease, color 0.15s ease, border-color 0.15s ease;
+    }
+
+    .lv-session-card.is-expanded .lv-session-chevron {
+        transform: rotate(180deg);
+        color: #F2C4BE;
+        border-color: rgba(221, 162, 158, 0.45);
+    }
+
+    .lv-session-body {
+        display: none;
+        width: 100%;
+        padding: 0 22px 18px;
+        border-top: 1px solid rgba(255, 255, 255, 0.045);
+    }
+
+    .lv-session-card.is-expanded .lv-session-body {
+        display: block;
+    }
+
+    .lv-session-body-inner {
+        padding-top: 14px;
+        width: 100%;
+        min-width: 0;
+    }
+
+    .lv-session-actions {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin: 12px 0;
+        width: 100%;
+    }
+
+    .lv-session-actions form {
+        margin: 0;
+    }
+
     @media (max-width: 767.98px) {
         .lv-hero-card {
             min-height: calc(100dvh - 178px);
             border-radius: 16px;
+        }
+        .ea-voice-wrap.is-chat-open .lv-hero-card {
+            min-height: 0;
+        }
+        .ea-voice-wrap.is-chat-open .lv-orb-stage .laleen-orb-host.is-lg.has-waves {
+            height: 128px;
         }
         .lv-topbar {
             padding: 12px 14px 6px;
@@ -392,6 +628,10 @@
             gap: 18px;
             padding: 14px 14px calc(20px + env(safe-area-inset-bottom, 0px));
         }
+        .ea-voice-wrap.is-chat-open .lv-dock {
+            padding: 10px 12px 14px;
+            gap: 16px;
+        }
         .lv-dock-slot {
             min-width: 60px;
         }
@@ -410,6 +650,23 @@
         }
         .lv-transcript-drawer {
             padding: 14px 14px 16px;
+        }
+        /* Mobile 100%-Width Recent Voice Sessions (Zero Squeezing) */
+        .lv-session-header {
+            padding: 13px 14px;
+            align-items: flex-start;
+        }
+        .lv-session-body {
+            padding: 0 14px 16px;
+        }
+        .lv-session-actions {
+            flex-direction: column;
+            align-items: stretch;
+        }
+        .lv-session-actions form,
+        .lv-session-actions button {
+            width: 100%;
+            justify-content: center;
         }
     }
 </style>
@@ -480,8 +737,8 @@
 
             <canvas id="eaVoiceWaveform"
                     class="lv-wave-canvas"
-                    width="280"
-                    height="40"
+                    width="360"
+                    height="50"
                     aria-label="Live audio waveform"></canvas>
 
             {{-- Live Tool Call Pills (e.g. "Checking Old Airport bookings...") --}}
@@ -540,8 +797,10 @@
                 <button type="button"
                         id="eaVoiceKeyboardBtn"
                         class="lv-dock-circle"
-                        title="Switch to Assistant Chat or type mid-call barge-in"
-                        aria-label="Keyboard or switch to chat">
+                        aria-expanded="false"
+                        aria-controls="eaVoiceInlineChatWrap"
+                        title="Toggle inline Assistant Chat below Live Voice"
+                        aria-label="Toggle inline Assistant Chat">
                     <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                         <rect x="2" y="5" width="20" height="14" rx="3"></rect>
                         <path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M6 13h.01M10 13h.01M14 13h.01M18 13h.01M8 16h8"></path>
@@ -555,10 +814,7 @@
         <div class="lv-transcript-drawer" id="eaVoiceTranscriptDrawer">
             <div class="ea-voice-transcript-head">
                 <span class="ea-p2-eyebrow">Live Transcript</span>
-                <a href="{{ route('command-center.index', ['tab' => 'chat']) }}"
-                   style="font-size: 0.74rem; font-weight: 600; color: #e5b8a8; text-decoration: none;">
-                    Switch to Assistant Chat &nearr;
-                </a>
+                <span class="ea-voice-hint">Mid-call live transcription &amp; instant barge-in</span>
             </div>
 
             <div class="ea-voice-transcript-body" id="eaVoiceTranscript" aria-live="polite">
@@ -601,14 +857,30 @@
         </div>
     </section>
 
-    {{-- RECENT SAVED VOICE SESSIONS (`ai_ea_voice_sessions`) --}}
-    <section class="ea-p2-surface" aria-label="Recent Live Voice Sessions">
+    {{-- INLINE ASSISTANT CHAT PANEL (TOGGLED BY DOCK "CHAT" BUTTON — SHARES PERSISTENT THREADS & VISION) --}}
+    <section class="lv-inline-chat-wrap" id="eaVoiceInlineChatWrap" aria-label="Inline Assistant Chat">
+        @include('command-center._assistant-chat-panel', ['inlineInVoice' => true])
+    </section>
+
+    {{-- RECENT SAVED VOICE SESSIONS (`ai_ea_voice_sessions`) — COLLAPSIBLE BY DEFAULT, 100% WIDTH MOBILE-SAFE --}}
+    <section class="ea-p2-surface" id="eaVoiceSessionsSection" aria-label="Recent Live Voice Sessions">
         <div class="ea-p2-head">
             <div>
                 <h2 class="ea-p2-title mb-0">Recent Voice Sessions</h2>
                 <p class="ea-p2-sub mt-1 mb-0">Auto-saved call summaries, transcripts, and action items.</p>
             </div>
-            <span class="ea-p2-chip ea-num">{{ $voiceSessions->count() }} Saved</span>
+            <div class="lv-sessions-head-actions">
+                <span class="ea-p2-chip ea-num">{{ $voiceSessions->count() }} Saved</span>
+                @if ($voiceSessions->isNotEmpty())
+                    <button type="button"
+                            class="lv-drawer-toggle"
+                            id="eaVoiceToggleAllSessionsBtn"
+                            data-expanded-all="0">
+                        <i class="bx bx-chevrons-down" aria-hidden="true"></i>
+                        <span>Expand All</span>
+                    </button>
+                @endif
+            </div>
         </div>
 
         @forelse ($voiceSessions as $vs)
@@ -617,22 +889,32 @@
                 $vsTranscript = is_array($vs->transcript_json) ? $vs->transcript_json : [];
                 $vsCaller = \App\Services\Ea\GeminiLiveVoiceService::resolveCallerIdentity($vs->user);
             @endphp
-            <div class="ea-p2-list-row">
-                <div class="d-flex align-items-start justify-content-between gap-3 flex-wrap">
-                    <div style="min-width: 0; flex: 1;">
-                        <div class="d-flex align-items-center gap-2 flex-wrap mb-1">
-                            <span class="ea-p2-row-title">Call #{{ $vs->id }} &middot; {{ $vs->voice_name ?: 'Nika' }}</span>
+            <article class="lv-session-card" data-voice-session-card="{{ $vs->id }}">
+                <button type="button"
+                        class="lv-session-header js-lv-session-toggle"
+                        aria-expanded="false"
+                        aria-controls="lvSessionBody-{{ $vs->id }}">
+                    <div class="lv-session-header-main">
+                        <div class="ea-p2-row-title">Call #{{ $vs->id }} &middot; {{ $vs->voice_name ?: 'Nika' }}</div>
+                        <div class="lv-session-pills">
                             @if ($vs->user)
-                                <span class="ea-badge-soft">{{ $vsCaller['speaker_label'] }}</span>
+                                <span class="ea-badge-soft m-0">{{ $vsCaller['speaker_label'] }}</span>
                             @endif
-                            <span class="ea-p2-status is-{{ $vs->status }}">{{ ucfirst($vs->status) }}</span>
+                            <span class="ea-p2-status is-{{ $vs->status }}">{{ strtoupper($vs->status) }}</span>
                             <span class="ea-p2-meta ea-num">{{ $vs->formattedDuration() }}</span>
                             <span class="ea-p2-meta">{{ optional($vs->started_at ?? $vs->created_at)->timezone('Asia/Qatar')->format('d M Y, g:i A') }} AST</span>
                             @if ($vs->sent_to_owner_at)
                                 <span class="ea-p2-sent-pill">Sent to Owner DM</span>
                             @endif
                         </div>
+                    </div>
+                    <span class="lv-session-chevron" aria-hidden="true">
+                        <i class="bx bx-chevron-down"></i>
+                    </span>
+                </button>
 
+                <div class="lv-session-body" id="lvSessionBody-{{ $vs->id }}">
+                    <div class="lv-session-body-inner">
                         @if ($vs->summary)
                             <p class="ea-p2-summary-copy mb-2">{{ $vs->summary }}</p>
                         @endif
@@ -657,6 +939,23 @@
                             </ul>
                         @endif
 
+                        <div class="lv-session-actions">
+                            @if (! empty($vsActions))
+                                <form action="{{ route('ai-ea.voice.create-ops', $vs) }}" method="POST">
+                                    @csrf
+                                    <button type="submit" class="ea-p2-btn-ghost ea-p2-btn-sm">
+                                        <i class="bx bx-task"></i> Send to EA Inbox
+                                    </button>
+                                </form>
+                            @endif
+                            <form action="{{ route('ai-ea.voice.send-dm', $vs) }}" method="POST">
+                                @csrf
+                                <button type="submit" class="ea-p2-btn-primary ea-p2-btn-sm">
+                                    <i class="bx bx-paper-plane"></i> Send Summary to Owner DM
+                                </button>
+                            </form>
+                        </div>
+
                         @if (! empty($vsTranscript))
                             <details class="ea-p2-details">
                                 <summary>View Full Transcript ({{ count($vsTranscript) }} {{ count($vsTranscript) === 1 ? 'turn' : 'turns' }})</summary>
@@ -679,25 +978,8 @@
                             </details>
                         @endif
                     </div>
-
-                    <div class="d-flex align-items-center gap-2 flex-wrap flex-shrink-0">
-                        @if (! empty($vsActions))
-                            <form action="{{ route('ai-ea.voice.create-ops', $vs) }}" method="POST" class="m-0">
-                                @csrf
-                                <button type="submit" class="ea-p2-btn-ghost ea-p2-btn-sm">
-                                    <i class="bx bx-task"></i> Send to EA Inbox
-                                </button>
-                            </form>
-                        @endif
-                        <form action="{{ route('ai-ea.voice.send-dm', $vs) }}" method="POST" class="m-0">
-                            @csrf
-                            <button type="submit" class="ea-p2-btn-primary ea-p2-btn-sm">
-                                <i class="bx bx-paper-plane"></i> Send Summary to Owner DM
-                            </button>
-                        </form>
-                    </div>
                 </div>
-            </div>
+            </article>
         @empty
             <div class="ea-p2-empty">
                 No voice calls recorded yet. Start a live call above to generate your first executive voice brief.
@@ -706,4 +988,4 @@
     </section>
 </div>
 
-<script defer src="{{ asset('js/ai-ea-voice.js') }}?v={{ @filemtime(public_path('js/ai-ea-voice.js')) ?: '3' }}"></script>
+<script defer src="{{ asset('js/ai-ea-voice.js') }}?v={{ @filemtime(public_path('js/ai-ea-voice.js')) ?: '4' }}"></script>

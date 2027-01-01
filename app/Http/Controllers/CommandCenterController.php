@@ -69,10 +69,11 @@ class CommandCenterController extends Controller
         $activeExecutiveMemories = app(EaExecutiveMemoryService::class)->activeMemories(50);
 
         $chatThreadService = app(EaChatThreadService::class);
-        $chatThreads = $activeTab === 'chat' && $request->user()
+        $loadAssistantChat = in_array($activeTab, ['chat', 'voice'], true) && $request->user();
+        $chatThreads = $loadAssistantChat
             ? $chatThreadService->listThreads($request->user(), 40)
             : collect();
-        $initialChatThread = $activeTab === 'chat' && $request->user()
+        $initialChatThread = $loadAssistantChat
             ? $chatThreadService->latestActiveThread($request->user())
             : null;
 

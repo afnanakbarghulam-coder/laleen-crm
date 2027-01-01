@@ -89,6 +89,13 @@
         overflow: hidden;
     }
 
+    .cc-shell.is-inline-voice {
+        min-height: 440px;
+        max-height: 62vh;
+        border-radius: 18px;
+        border-color: rgba(221, 162, 158, 0.22);
+    }
+
     /* 1. Compact Header */
     .cc-header {
         display: flex;
@@ -1538,6 +1545,10 @@
             overflow: visible;
             border-radius: 14px;
         }
+        .cc-shell.is-inline-voice {
+            min-height: 410px;
+            max-height: none;
+        }
         .cc-header {
             padding: 12px 14px;
             gap: 8px;
@@ -1636,43 +1647,13 @@
             font-size: 0.75rem;
         }
 
-        /* Live Voice Studio Mobile Ergonomics (390px thumb-friendly) */
+        /* Live Voice Studio Mobile Ergonomics */
         .ea-p2-head {
             padding: 14px 14px;
         }
-        .ea-voice-status-box {
-            width: 100%;
-            justify-content: center;
-            min-height: 40px;
-        }
-        .ea-voice-stage {
-            padding: 18px 14px 16px;
-            gap: 14px;
-        }
-        .ea-voice-controls {
-            width: 100%;
-            display: grid;
-            grid-template-columns: repeat(2, minmax(0, 1fr));
-            gap: 8px;
-        }
-        #eaVoiceStartBtn {
-            grid-column: 1 / -1;
-            justify-content: center;
-            min-height: 50px;
-            font-size: 0.92rem;
-            padding: 12px 20px;
-        }
-        #eaVoiceMuteBtn,
-        #eaVoiceEndBtn {
-            justify-content: center;
-            min-height: 46px;
-        }
-        .ea-voice-transcript-zone {
-            padding: 14px 14px 16px;
-        }
         .ea-voice-transcript-body {
-            min-height: 170px;
-            max-height: 42dvh;
+            min-height: 160px;
+            max-height: 40dvh;
         }
         .ea-vt-row {
             max-width: 92%;
@@ -1794,162 +1775,13 @@
     @elseif (($activeTab ?? 'chat') === 'oversight')
         @include('admin.ai-ea._oversight-panel')
     @else
-    <div class="cc-shell" id="ccChatShell">
-        {{-- Drag & Drop Screenshot Overlay --}}
-        <div class="cc-drop-overlay" id="ccDropOverlay" aria-hidden="true">
-            <i class="bx bx-image-add"></i>
-            <div class="cc-drop-overlay-title">Drop screenshots or images</div>
-            <div class="cc-drop-overlay-sub">JPG, PNG, or WEBP &middot; up to 4 images (max 10MB each)</div>
-        </div>
-
-        {{-- 1. Header --}}
-        <div class="cc-header">
-            <div class="cc-header-left">
-                <div class="cc-header-orb-slot" id="ccHeaderOrbSlot" aria-hidden="true">
-                    <x-laleen-orb
-                        id="ccHeaderCompactOrb"
-                        size="sm"
-                        state="idle"
-                        :show-waves="false"
-                        label="Laleen EA Assistant status orb"
-                    />
-                </div>
-                <span class="cc-status-pill" id="ccStatusPill">
-                    <span class="cc-status-dot {{ $aiConfigured ? 'online' : 'snapshot' }}"></span>
-                    <span>{{ $aiConfigured ? 'Ready · Live CRM' : 'Live CRM Summary' }}</span>
-                </span>
-                <span class="cc-thread-title-chip" id="ccActiveThreadTitle" title=""></span>
-            </div>
-
-            <div class="cc-header-actions">
-                <a href="{{ route('command-center.index', ['tab' => 'voice']) }}" class="ea-p2-btn-primary ea-p2-btn-sm">
-                    <i class="bx bx-phone-call"></i>
-                    <span>Talk to Laleen EA</span>
-                </a>
-                <div class="cc-mode-switch" role="group" aria-label="Response depth">
-                    <button type="button" class="cc-mode-btn active" data-cc-mode="fast">Concise</button>
-                    <button type="button" class="cc-mode-btn" data-cc-mode="deep">Deep Analysis</button>
-                </div>
-
-                <div class="cc-history-wrap" id="ccHistoryWrap">
-                    <button type="button"
-                            class="cc-clear-btn cc-history-btn"
-                            id="ccHistoryToggleBtn"
-                            aria-haspopup="true"
-                            aria-expanded="false"
-                            title="Browse and reopen previous chats">
-                        <i class="bx bx-history" aria-hidden="true"></i>
-                        <span>History</span>
-                        <span class="cc-history-count ea-num" id="ccHistoryCount">{{ !empty($initialChatThreads) ? count($initialChatThreads) : '' }}</span>
-                    </button>
-                    <div class="cc-history-backdrop" id="ccHistoryBackdrop"></div>
-                    <div class="cc-history-popover" id="ccHistoryPopover" role="menu" aria-label="Chat history">
-                        <div class="cc-history-head">
-                            <span class="cc-history-head-title">Recent Chats</span>
-                            <button type="button" class="cc-history-new-link" id="ccHistoryNewLink">
-                                <i class="bx bx-plus" aria-hidden="true"></i>
-                                <span>New Chat</span>
-                            </button>
-                        </div>
-                        <div class="cc-history-list" id="ccHistoryList"></div>
-                    </div>
-                </div>
-
-                <button type="button" class="cc-clear-btn cc-copy-btn" id="ccCopyChatBtn" disabled title="Copy full conversation transcript">
-                    <i class="bx bx-copy" aria-hidden="true"></i>
-                    <span>Copy Chat</span>
-                </button>
-                <button type="button" class="cc-clear-btn" id="ccNewChatBtn" title="Save summary & start a fresh chat with cross-chat continuity">
-                    <i class="bx bx-plus" aria-hidden="true"></i>
-                    <span>New Chat</span>
-                </button>
-            </div>
-        </div>
-
-        {{-- 2. Message Thread & Empty State --}}
-        <div class="cc-thread" id="ccMessageThread">
-            <div class="cc-empty-state" id="ccEmptyState">
-                <x-laleen-orb
-                    id="ccEmptyHeroOrb"
-                    size="md"
-                    state="idle"
-                    :show-waves="true"
-                    label="Laleen EA luminous welcome orb"
-                />
-                <h2 class="cc-empty-heading">How can I help with salon operations today?</h2>
-                <p class="cc-empty-sub">
-                    Ask anything across Old Airport and Wakrah—leads, branch bookings, pending ops actions, ad performance, or floor upsells.
-                </p>
-                @if (!$aiConfigured)
-                    <p class="cc-inline-credential-note" id="ccCredentialNote">
-                        AI assistant key is not configured — instant live CRM summaries are active.
-                    </p>
-                @endif
-                <div class="cc-chips-row">
-                    <button type="button" class="cc-prompt-chip" data-prompt="Today's Leads Summary">Today's Leads Summary</button>
-                    <button type="button" class="cc-prompt-chip" data-prompt="Pending Ops Actions">Pending Ops Actions</button>
-                    <button type="button" class="cc-prompt-chip" data-prompt="Branch Bookings Overview">Branch Bookings Overview</button>
-                    <button type="button" class="cc-prompt-chip" data-prompt="Ad & Follow-Up Check">Ad &amp; Follow-Up Check</button>
-                </div>
-            </div>
-
-            <div class="cc-typing" id="ccTypingIndicator" aria-live="polite" aria-label="AI Chief of Staff is replying">
-                <span class="cc-typing-dot"></span>
-                <span class="cc-typing-dot"></span>
-                <span class="cc-typing-dot"></span>
-            </div>
-        </div>
-
-        {{-- 3. Bottom Text & Image Input Bar --}}
-        <div class="cc-composer">
-            <div class="cc-upload-notice" id="ccUploadNotice" role="alert"></div>
-            <div class="cc-attachment-tray" id="ccAttachmentTray" aria-label="Selected image previews"></div>
-            <form id="ccChatForm" class="cc-composer-form">
-                @csrf
-                <input
-                    type="file"
-                    id="ccImageFileInput"
-                    accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp"
-                    multiple
-                    hidden
-                >
-                <button
-                    type="button"
-                    id="ccAttachImageBtn"
-                    class="cc-attach-btn"
-                    title="Attach screenshots or images (Ctrl+V paste or drag &amp; drop supported)"
-                    aria-label="Attach images"
-                >
-                    <i class="bx bx-image-add" aria-hidden="true"></i>
-                    <span class="cc-attach-badge ea-num" id="ccAttachBadge"></span>
-                </button>
-                <textarea
-                    id="ccPromptInput"
-                    class="cc-textarea"
-                    rows="1"
-                    placeholder="Ask AI Chief of Staff anything about leads, bookings, ops, or staff..."
-                    autocomplete="off"
-                ></textarea>
-                <button type="submit" id="ccSendBtn" class="cc-send-btn">Send</button>
-            </form>
-        </div>
-    </div>
-
-    {{-- Click-to-Expand Image Preview Lightbox --}}
-    <div class="cc-lightbox" id="ccImageLightbox" role="dialog" aria-modal="true" aria-label="Image preview">
-        <img src="" alt="" class="cc-lightbox-img" id="ccLightboxImg">
-        <div class="cc-lightbox-bar">
-            <span id="ccLightboxCaption"></span>
-            <a href="#" target="_blank" rel="noopener noreferrer" class="cc-lightbox-link" id="ccLightboxOpenLink">Open original ↗</a>
-            <button type="button" class="cc-lightbox-close" id="ccLightboxCloseBtn">Close</button>
-        </div>
-    </div>
+        @include('command-center._assistant-chat-panel', ['inlineInVoice' => false])
     @endif
 </div>
 
 @include('admin.ai-ea._memory-modal')
 
-@if (($activeTab ?? 'chat') === 'chat')
+@if (in_array($activeTab ?? 'chat', ['chat', 'voice'], true))
 @php
     $ccEndpoint = route('command-center.ask');
     $ccThreadsEndpoint = route('command-center.threads.index');
@@ -3277,6 +3109,19 @@
     document.addEventListener('DOMContentLoaded', function () {
         syncAssistantOrbs();
     });
+
+    window.LaleenAssistantChat = {
+        onInlineReveal: function () {
+            syncAssistantOrbs();
+            scrollToBottom();
+            refreshThreadsList();
+            if (inputEl) {
+                setTimeout(function () { inputEl.focus(); }, 120);
+            }
+        },
+        refreshHistory: refreshThreadsList,
+        syncOrbs: syncAssistantOrbs,
+    };
 
     inputEl.addEventListener('input', autoResizeInput);
 

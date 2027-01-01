@@ -128,6 +128,290 @@ class MonthlyOfferController extends Controller
             ->with('success', 'Monthly offer published successfully.');
     }
 
+    /**
+     * Clone selected (or all) offers from `source_month` into `target_month` as brand-new records
+     * inside a DB transaction, preserving historical offers untouched and skipping duplicates.
+     */
+    public function carryForward(Request $request)
+    {
+        abort_unless(
+            $request->user()?->canEdit('services'),
+            403,
+            'You do not have permission to carry forward monthly offers.'
+        );
+
+        $validated = $request->validate([
+            'source_month' => ['required', 'string', 'regex:/^\d{4}-(0[1-9]|1[0-2])$/'],
+            'target_month' => ['required', 'string', 'regex:/^\d{4}-(0[1-9]|1[0-2])$/', 'different:source_month'],
+            'offer_ids' => ['nullable', 'array'],
+            'offer_ids.*' => ['integer', 'exists:monthly_offers,id'],
+            'replace_month_in_title' => ['nullable', 'boolean'],
+            'status' => ['nullable', 'string', Rule::in(['active', 'draft'])],
+        ], [
+            'source_month.regex' => 'Source month must be in YYYY-MM format.',
+            'target_month.regex' => 'Target month must be in YYYY-MM format.',
+            'target_month.different' => 'Target month must be different from the source month.',
+        ]);
+
+        $sourceMonth = (string) $validated['source_month'];
+        $targetMonth = (string) $validated['target_month'];
+        $replaceMonthInTitle = array_key_exists('replace_month_in_title', $validated)
+            ? filter_var($validated['replace_month_in_title'], FILTER_VALIDATE_BOOLEAN)
+            : true;
+        $targetStatus = (string) ($validated['status'] ?? 'active');
+        $isActive = ($targetStatus === 'active');
+
+        $sourceStart = Carbon::createFromFormat('Y-m', $sourceMonth, 'Asia/Qatar')->startOfMonth();
+        $sourceEnd = $sourceStart->copy()->endOfMonth();
+        $targetStart = Carbon::createFromFormat('Y-m', $targetMonth, 'Asia/Qatar')->startOfMonth();
+        $targetEnd = $targetStart->copy()->endOfMonth();
+
+        $sourceQuery = MonthlyOffer::with(['services', 'serviceFreebiePackages', 'combos'])
+            ->whereDate('valid_from', '<=', $sourceEnd->toDateString())
+            ->whereDate('valid_until', '>=', $sourceStart->toDateString())
+            ->orderBy('id');
+
+        if (array_key_exists('offer_ids', $validated) && is_array($validated['offer_ids'])) {
+            $selectedIds = array_values(array_unique(array_map('intval', $validated['offer_ids'])));
+            if (empty($selectedIds)) {
+                return response()->json([
+                    'ok' => false,
+                    'message' => 'Please select at least one offer to carry forward.',
+                ], 422);
+            }
+            $sourceQuery->whereIn('id', $selectedIds);
+        }
+
+        $sourceOffers = $sourceQuery->get();
+
+        // Build normalized duplicate key set from all offers already present in target_month
+        $existingTargetOffers = MonthlyOffer::query()
+            ->whereDate('valid_from', '<=', $targetEnd->toDateString())
+            ->whereDate('valid_until', '>=', $targetStart->toDateString())
+            ->get(['title', 'branch_scope']);
+
+        $existingKeys = [];
+        foreach ($existingTargetOffers as $existing) {
+            $existingKeys[self::normalizeCarryForwardDuplicateKey((string) $existing->title, (string) $existing->branch_scope)] = true;
+        }
+
+        $createdIds = [];
+        $skippedCount = 0;
+        $copiedPublicFiles = [];
+        $copiedLocalFiles = [];
+
+        try {
+            DB::transaction(function () use (
+                $sourceOffers,
+                $sourceStart,
+                $targetStart,
+                $targetEnd,
+                $replaceMonthInTitle,
+                $isActive,
+                &$existingKeys,
+                &$createdIds,
+                &$skippedCount,
+                &$copiedPublicFiles,
+                &$copiedLocalFiles
+            ): void {
+                foreach ($sourceOffers as $source) {
+                    $newTitle = $replaceMonthInTitle
+                        ? self::replaceMonthInOfferTitle((string) $source->title, $sourceStart, $targetStart)
+                        : trim((string) $source->title);
+
+                    $branchScope = (string) ($source->branch_scope ?: 'all');
+                    $dupKey = self::normalizeCarryForwardDuplicateKey($newTitle, $branchScope);
+
+                    if (isset($existingKeys[$dupKey])) {
+                        $skippedCount++;
+                        continue;
+                    }
+
+                    $clone = $source->replicate(['quota_shared_with_offer_id']);
+                    $clone->title = Str::limit($newTitle, 180, '');
+                    $clone->valid_from = $targetStart->toDateString();
+                    $clone->valid_until = $targetEnd->toDateString();
+                    $clone->is_active = $isActive;
+                    $clone->created_by = Auth::id();
+                    $clone->quota_shared_with_offer_id = null;
+
+                    // Duplicate stored graphic/flyer assets into isolated paths so historical offers stay immutable
+                    $clone->graphic_post_path = null;
+                    if (filled($source->graphic_post_path) && Storage::disk('public')->exists($source->graphic_post_path)) {
+                        $ext = strtolower((string) pathinfo((string) $source->graphic_post_path, PATHINFO_EXTENSION)) ?: 'png';
+                        $newGraphicPath = 'monthly-offers/graphics/' . Str::uuid()->toString() . '.' . $ext;
+                        if (Storage::disk('public')->copy($source->graphic_post_path, $newGraphicPath)) {
+                            $clone->graphic_post_path = $newGraphicPath;
+                            $copiedPublicFiles[] = $newGraphicPath;
+                        }
+                    }
+
+                    $clone->flyer_path = null;
+                    if (filled($source->flyer_path) && Storage::disk(MonthlyOffer::FLYER_STORAGE_DISK)->exists($source->flyer_path)) {
+                        $ext = strtolower((string) pathinfo((string) $source->flyer_path, PATHINFO_EXTENSION)) ?: 'png';
+                        $newFlyerPath = MonthlyOffer::FLYER_STORAGE_DIR . '/' . Str::uuid()->toString() . '.' . $ext;
+                        if (Storage::disk(MonthlyOffer::FLYER_STORAGE_DISK)->copy($source->flyer_path, $newFlyerPath)) {
+                            $clone->flyer_path = $newFlyerPath;
+                            $copiedLocalFiles[] = $newFlyerPath;
+                        }
+                    } else {
+                        $clone->flyer_name = null;
+                        $clone->flyer_mime = null;
+                        $clone->flyer_uploaded_at = null;
+                    }
+
+                    $clone->save();
+
+                    // Clone linked service / combo / freebie pivot relations cleanly
+                    $serviceIds = $source->services->pluck('id')->map(fn ($id) => (int) $id)->values()->all();
+                    if (! empty($serviceIds)) {
+                        $clone->services()->sync($serviceIds);
+                    }
+
+                    $freebieSync = [];
+                    foreach ($source->serviceFreebiePackages->values() as $idx => $pkg) {
+                        $freebieSync[(int) $pkg->id] = ['sort_order' => (int) ($pkg->pivot?->sort_order ?? $idx)];
+                    }
+                    if (! empty($freebieSync)) {
+                        $clone->serviceFreebiePackages()->sync($freebieSync);
+                    }
+
+                    $comboSync = [];
+                    foreach ($source->combos->values() as $idx => $combo) {
+                        $comboSync[(int) $combo->id] = ['sort_order' => (int) ($combo->pivot?->sort_order ?? $idx)];
+                    }
+                    if (! empty($comboSync)) {
+                        $clone->combos()->sync($comboSync);
+                    }
+
+                    $existingKeys[$dupKey] = true;
+                    $createdIds[] = (int) $clone->id;
+                }
+            });
+        } catch (\Throwable $e) {
+            foreach ($copiedPublicFiles as $p) {
+                Storage::disk('public')->delete($p);
+            }
+            foreach ($copiedLocalFiles as $p) {
+                Storage::disk(MonthlyOffer::FLYER_STORAGE_DISK)->delete($p);
+            }
+            throw $e;
+        }
+
+        $todayQatar = Carbon::now('Asia/Qatar');
+        $createdOffers = ! empty($createdIds)
+            ? MonthlyOffer::with(self::OFFER_RELATIONS)->whereIn('id', $createdIds)->orderBy('id')->get()
+            : collect();
+
+        $createdCount = $createdOffers->count();
+        $targetMonthLabel = $targetStart->format('F Y');
+        $targetTab = ! $isActive
+            ? 'all'
+            : ($todayQatar->copy()->startOfDay()->lt($targetStart)
+                ? 'upcoming'
+                : ($todayQatar->copy()->startOfDay()->gt($targetEnd) ? 'expired' : 'active'));
+
+        if ($createdCount > 0 && $skippedCount > 0) {
+            $message = sprintf(
+                'Carried forward %d %s to %s (%d %s skipped).',
+                $createdCount,
+                Str::plural('offer', $createdCount),
+                $targetMonthLabel,
+                $skippedCount,
+                Str::plural('duplicate', $skippedCount)
+            );
+        } elseif ($createdCount > 0) {
+            $message = sprintf(
+                'Carried forward %d %s to %s.',
+                $createdCount,
+                Str::plural('offer', $createdCount),
+                $targetMonthLabel
+            );
+        } elseif ($skippedCount > 0) {
+            $message = sprintf(
+                'All %d selected %s already exist in %s (0 new offers created).',
+                $skippedCount,
+                Str::plural('offer', $skippedCount),
+                $targetMonthLabel
+            );
+        } else {
+            $message = 'No matching offers found in ' . $sourceStart->format('F Y') . ' to carry forward.';
+        }
+
+        return response()->json([
+            'ok' => true,
+            'source_month' => $sourceMonth,
+            'target_month' => $targetMonth,
+            'target_tab' => $targetTab,
+            'created_count' => $createdCount,
+            'skipped_count' => $skippedCount,
+            'created_offers' => $createdOffers->map(fn (MonthlyOffer $o) => $o->toPlaybookPayload($todayQatar))->values()->all(),
+            'message' => $message,
+        ]);
+    }
+
+    /**
+     * Normalize title + branch_scope for idempotent Carry Forward duplicate detection.
+     */
+    private static function normalizeCarryForwardDuplicateKey(string $title, string $branchScope): string
+    {
+        $normTitle = strtolower(trim((string) preg_replace('/\s+/', ' ', $title)));
+        $normBranch = strtolower(trim($branchScope ?: 'all'));
+
+        return $normTitle . '|' . $normBranch;
+    }
+
+    /**
+     * Replace source month name (full or 3-letter abbreviation) and rolled-over year in offer titles,
+     * preserving original uppercase/title/lowercase formatting cleanly.
+     */
+    private static function replaceMonthInOfferTitle(string $title, Carbon $sourceMonth, Carbon $targetMonth): string
+    {
+        $updated = trim($title);
+        if ($updated === '') {
+            return $updated;
+        }
+
+        $matchCase = static function (string $matched, string $replacement): string {
+            if ($matched === strtoupper($matched)) {
+                return strtoupper($replacement);
+            }
+            if ($matched === strtolower($matched)) {
+                return strtolower($replacement);
+            }
+
+            return $replacement;
+        };
+
+        $srcFull = $sourceMonth->format('F');
+        $tgtFull = $targetMonth->format('F');
+        $updated = (string) preg_replace_callback(
+            '/\b' . preg_quote($srcFull, '/') . '\b/i',
+            static fn (array $m): string => $matchCase($m[0], $tgtFull),
+            $updated
+        );
+
+        $srcShort = $sourceMonth->format('M');
+        $tgtShort = $targetMonth->format('M');
+        if (strcasecmp($srcShort, $srcFull) !== 0) {
+            $updated = (string) preg_replace_callback(
+                '/\b' . preg_quote($srcShort, '/') . '\b/i',
+                static fn (array $m): string => $matchCase($m[0], $tgtShort),
+                $updated
+            );
+        }
+
+        if ($sourceMonth->year !== $targetMonth->year) {
+            $updated = (string) preg_replace(
+                '/\b' . preg_quote((string) $sourceMonth->year, '/') . '\b/',
+                (string) $targetMonth->year,
+                $updated
+            );
+        }
+
+        return trim((string) preg_replace('/\s+/', ' ', $updated));
+    }
+
     public function update(Request $request, MonthlyOffer $monthlyOffer)
     {
         abort_unless($request->user()?->canEdit('services'), 403, 'You do not have permission to edit monthly offers.');

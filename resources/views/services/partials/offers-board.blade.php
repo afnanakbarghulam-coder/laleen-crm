@@ -83,6 +83,39 @@
     $hasOfferTab2Err = $errors->hasAny($offerFieldNamesTab2);
     $hasOfferTab3Err = $errors->hasAny($offerFieldNamesTab3);
     $hasAnyOfferValidationErr = $hasOfferTab1Err || $hasOfferTab2Err || $hasOfferTab3Err;
+
+    // Default months & compact dataset for Carry Forward Offers modal
+    $currentMonthKey = $todayQatar->format('Y-m');
+    $nextMonthKey = $todayQatar->copy()->addMonthNoOverflow()->format('Y-m');
+    $cfTargetMonthDefault = $offerStatusCounts['active'] === 0 ? $currentMonthKey : $nextMonthKey;
+
+    $distinctOfferMonths = $offersCollection
+        ->map(fn ($o) => $o->valid_from ? $o->valid_from->format('Y-m') : null)
+        ->filter()
+        ->unique()
+        ->sortDesc()
+        ->values();
+
+    $cfSourceMonthDefault = $distinctOfferMonths->first(fn (string $ym) => $ym !== $cfTargetMonthDefault)
+        ?? $distinctOfferMonths->first()
+        ?? $todayQatar->copy()->subMonthNoOverflow()->format('Y-m');
+
+    $cfOffersCatalog = $offersCollection->map(static function ($o) use ($todayQatar): array {
+        $st = $o->liveStatus($todayQatar);
+        return [
+            'id' => (int) $o->id,
+            'title' => (string) $o->title,
+            'category' => (string) ($o->category ?: 'uncategorized'),
+            'category_label' => $o->categoryLabel(),
+            'branch_scope' => (string) ($o->branch_scope ?: 'all'),
+            'branch_label' => $o->branchScopeLabel(),
+            'display_price_label' => $o->displayPriceLabel(),
+            'valid_from' => $o->valid_from?->toDateString(),
+            'valid_until' => $o->valid_until?->toDateString(),
+            'status_key' => $st['key'],
+            'is_active' => (bool) $o->is_active,
+        ];
+    })->values()->all();
 @endphp
 
 <style>
@@ -2389,6 +2422,111 @@
         border-radius: 10px;
         background: #140e10;
     }
+
+    /* Carry Forward Offers Modal & Buttons */
+    .mo-cf-btn {
+        background: rgba(255, 255, 255, 0.04);
+        border: 1px solid rgba(221, 162, 158, 0.34);
+        color: #f2dfd9;
+        border-radius: 999px;
+        font-size: 12.5px;
+        font-weight: 600;
+        padding: 6px 14px;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        cursor: pointer;
+        transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+    }
+
+    .mo-cf-btn:hover {
+        border-color: rgba(221, 162, 158, 0.65);
+        background: rgba(221, 162, 158, 0.12);
+        color: #ffffff;
+    }
+
+    .mo-cf-checklist {
+        max-height: 310px;
+        overflow-y: auto;
+        border: 1px solid rgba(221, 162, 158, 0.18);
+        border-radius: 12px;
+        background: #120c0e;
+    }
+
+    .mo-cf-row {
+        display: flex;
+        align-items: flex-start;
+        gap: 10px;
+        padding: 10px 13px;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.055);
+        cursor: pointer;
+        margin: 0;
+        transition: background 0.12s ease;
+    }
+
+    .mo-cf-row:last-child {
+        border-bottom: none;
+    }
+
+    .mo-cf-row:hover {
+        background: rgba(221, 162, 158, 0.06);
+    }
+
+    .mo-cf-row.is-dup {
+        background: rgba(245, 158, 11, 0.045);
+    }
+
+    .mo-cf-checkbox {
+        accent-color: #d98f83;
+        width: 16px;
+        height: 16px;
+        margin-top: 2px;
+        flex-shrink: 0;
+        cursor: pointer;
+    }
+
+    .mo-cf-row-main {
+        min-width: 0;
+        flex: 1 1 auto;
+    }
+
+    .mo-cf-title {
+        font-size: 13px;
+        font-weight: 600;
+        color: #f8efe6;
+        line-height: 1.35;
+    }
+
+    .mo-cf-preview {
+        font-size: 11.5px;
+        color: #e5b8a8;
+        margin-top: 2px;
+    }
+
+    .mo-cf-tags {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 6px;
+        margin-top: 5px;
+    }
+
+    .mo-cf-tag {
+        display: inline-flex;
+        align-items: center;
+        padding: 2px 8px;
+        border-radius: 999px;
+        font-size: 10.5px;
+        font-weight: 600;
+        background: rgba(255, 255, 255, 0.055);
+        color: #cbb8b0;
+    }
+
+    .mo-cf-tag.is-dup-badge {
+        background: rgba(245, 158, 11, 0.16);
+        border: 1px solid rgba(251, 191, 36, 0.36);
+        color: #fcd34d;
+    }
 </style>
 
 @if (session('success') && $isStandaloneOffersPage)
@@ -2449,6 +2587,10 @@
             <span id="moNeedsUpdateCountLabel">{{ $initialNeedsUpdateCount }} {{ \Illuminate\Support\Str::plural('offer', $initialNeedsUpdateCount) }} {{ $initialNeedsUpdateCount === 1 ? 'needs' : 'need' }} updates</span>
         </button>
         @if ($canEditOffers && $isStandaloneOffersPage)
+            <button type="button" class="mo-cf-btn" id="carryForwardOffersStandaloneBtn">
+                <i class="bx bx-copy-alt"></i>
+                <span>Carry Forward Offers</span>
+            </button>
             <button type="button" class="btn btn-sm fw-bold px-3 py-2" id="addOfferStandaloneBtn"
                 style="background:linear-gradient(135deg,#d98f83,#c48479); color:#1b1315; border:none; border-radius:999px;">
                 <i class="bx bx-plus me-1"></i> Add Monthly Offer
@@ -2742,7 +2884,79 @@
     <i class="bx bx-purchase-tag-alt fs-2 d-block mb-2" style="color:#d98f83;"></i>
     <div class="fw-semibold" style="color:#cbb8b0;">No monthly offers match this view.</div>
     <div class="small mt-1">Switch filter tabs above{{ $canEditOffers ? ' or publish a new Master Offer.' : '.' }}</div>
+    @if ($canEditOffers && $offerStatusCounts['expired'] > 0)
+        <div class="mt-3" id="moEmptyCarryForwardWrap">
+            <button type="button" class="mo-playbook-btn" id="moEmptyCarryForwardBtn">
+                <i class="bx bx-copy-alt"></i>
+                <span>Carry Forward Offers</span>
+            </button>
+        </div>
+    @endif
 </div>
+
+@if ($canEditOffers)
+{{-- CARRY FORWARD MONTHLY OFFERS MODAL --}}
+<div class="modal fade mo-modal" id="carryForwardOffersModal" tabindex="-1" aria-labelledby="carryForwardOffersModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-lg modal-dialog-scrollable">
+        <div class="modal-content">
+            <div class="modal-header">
+                <div>
+                    <h5 class="modal-title fw-bold mb-0" id="carryForwardOffersModalLabel">Carry Forward Monthly Offers</h5>
+                    <div class="small mt-1" style="color:#b8a29a;">
+                        Clone selected offers into a new month as fresh records — historical expired offers remain untouched.
+                    </div>
+                </div>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body">
+                <div id="moCfErrorBox" class="alert py-2 px-3 mb-3 d-none" style="background:rgba(251,113,133,0.12); border:1px solid rgba(251,113,133,0.34); color:#fda4af; border-radius:10px; font-size:12.5px;"></div>
+
+                <div class="row g-3 mb-3">
+                    <div class="col-sm-4">
+                        <label for="moCfSourceMonth" class="form-label small fw-semibold mb-1" style="color:#e5d5ce;">From Month</label>
+                        <input type="month" id="moCfSourceMonth" class="form-control form-control-sm mo-input" value="{{ $cfSourceMonthDefault }}">
+                    </div>
+                    <div class="col-sm-4">
+                        <label for="moCfTargetMonth" class="form-label small fw-semibold mb-1" style="color:#e5d5ce;">To Month</label>
+                        <input type="month" id="moCfTargetMonth" class="form-control form-control-sm mo-input" value="{{ $cfTargetMonthDefault }}">
+                    </div>
+                    <div class="col-sm-4">
+                        <label for="moCfStatus" class="form-label small fw-semibold mb-1" style="color:#e5d5ce;">Initial Status</label>
+                        <select id="moCfStatus" class="mo-toolbar-select w-100" style="height:31px;">
+                            <option value="active" selected>Active (Published)</option>
+                            <option value="draft">Draft (Archived)</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-2">
+                    <div class="small fw-semibold" style="color:#d6c2bc;">
+                        Offers in Source Month (<span id="moCfSourceCount" class="mo-num">0</span>)
+                    </div>
+                    <div class="d-flex align-items-center gap-3">
+                        <button type="button" id="moCfSelectAllBtn" class="mo-collapse-header-btn">Select All</button>
+                        <button type="button" id="moCfDeselectAllBtn" class="mo-collapse-header-btn" style="color:#b8a29a;">Deselect All</button>
+                    </div>
+                </div>
+
+                <div class="mo-cf-checklist mb-3" id="moCfChecklist"></div>
+
+                <label class="d-inline-flex align-items-center gap-2 small mb-0" style="color:#f2e6e1; cursor:pointer; user-select:none;">
+                    <input type="checkbox" id="moCfReplaceMonth" class="mo-cf-checkbox" style="margin-top:0;" checked>
+                    <span>Auto-update month name in offer titles (e.g., December &rarr; January)</span>
+                </label>
+            </div>
+            <div class="modal-footer justify-content-between">
+                <button type="button" class="btn mo-footer-ghost-btn" data-bs-dismiss="modal">Cancel</button>
+                <button type="button" id="moCfSubmitBtn" class="mo-playbook-btn">
+                    <i class="bx bx-copy-alt"></i>
+                    <span id="moCfSubmitLabel">Carry Forward (0 Offers)</span>
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+@endif
 
 {{-- EXECUTIVE OFFER PLAYBOOK SLIDE-OVER DRAWER (5 COMPACT TABS — ALL OPERATIONAL ROLES) --}}
 <div id="moPlaybookBackdrop" class="mo-drawer-backdrop" aria-hidden="true"></div>
@@ -3988,6 +4202,10 @@
 
             if (emptyState) {
                 emptyState.classList.toggle('d-none', visibleCount > 0);
+                const emptyCfWrap = document.getElementById('moEmptyCarryForwardWrap');
+                if (emptyCfWrap) {
+                    emptyCfWrap.classList.toggle('d-none', activeStatus !== 'active');
+                }
             }
         }
 
@@ -6849,6 +7067,263 @@
         renderSelectedServicesStrip();
         renderSelectedFreebiesStrip(false);
         renderSelectedCombosStrip(false);
+
+        // ---------------- CARRY FORWARD MONTHLY OFFERS MODAL ----------------
+        (function initCarryForwardOffers() {
+            const cfModalEl = document.getElementById('carryForwardOffersModal');
+            const cfSourceInput = document.getElementById('moCfSourceMonth');
+            const cfTargetInput = document.getElementById('moCfTargetMonth');
+            const cfStatusSelect = document.getElementById('moCfStatus');
+            const cfChecklistEl = document.getElementById('moCfChecklist');
+            const cfSourceCountEl = document.getElementById('moCfSourceCount');
+            const cfReplaceMonthEl = document.getElementById('moCfReplaceMonth');
+            const cfSubmitBtn = document.getElementById('moCfSubmitBtn');
+            const cfSubmitLabel = document.getElementById('moCfSubmitLabel');
+            const cfErrorBox = document.getElementById('moCfErrorBox');
+            const cfSelectAllBtn = document.getElementById('moCfSelectAllBtn');
+            const cfDeselectAllBtn = document.getElementById('moCfDeselectAllBtn');
+            const cfOffersCatalog = @json($cfOffersCatalog);
+            const carryForwardEndpoint = '{{ route('offers.carry-forward') }}';
+
+            // Apply post-reload feedback toast & target tab switch
+            try {
+                const rawState = sessionStorage.getItem('moCarryForwardFeedback');
+                if (rawState) {
+                    sessionStorage.removeItem('moCarryForwardFeedback');
+                    const parsed = JSON.parse(rawState);
+                    if (parsed && parsed.targetTab) {
+                        const tabBtn = document.querySelector(`[data-mo-status="${parsed.targetTab}"]`);
+                        if (tabBtn) tabBtn.click();
+                    }
+                    if (parsed && parsed.toast) {
+                        showMoToast(parsed.toast);
+                    }
+                }
+            } catch (e) {}
+
+            if (!cfModalEl || !cfChecklistEl) return;
+
+            const MONTH_FULL = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+            const MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+            function parseYm(ym) {
+                const m = /^(\d{4})-(0[1-9]|1[0-2])$/.exec(String(ym || '').trim());
+                if (!m) return null;
+                return { year: parseInt(m[1], 10), monthIdx: parseInt(m[2], 10) - 1 };
+            }
+
+            function monthBounds(ym) {
+                const p = parseYm(ym);
+                if (!p) return null;
+                const lastDay = new Date(p.year, p.monthIdx + 1, 0).getDate();
+                const mm = String(p.monthIdx + 1).padStart(2, '0');
+                return {
+                    start: `${p.year}-${mm}-01`,
+                    end: `${p.year}-${mm}-${String(lastDay).padStart(2, '0')}`,
+                };
+            }
+
+            function offerMatchesMonth(offer, ym) {
+                const bounds = monthBounds(ym);
+                if (!bounds || !offer.valid_from || !offer.valid_until) return false;
+                return offer.valid_from <= bounds.end && offer.valid_until >= bounds.start;
+            }
+
+            function matchCase(matched, replacement) {
+                if (matched === matched.toUpperCase()) return replacement.toUpperCase();
+                if (matched === matched.toLowerCase()) return replacement.toLowerCase();
+                return replacement;
+            }
+
+            function previewCarriedTitle(title, srcYm, tgtYm, replaceMonth) {
+                let out = String(title || '').trim();
+                if (!replaceMonth || !out) return out;
+                const sp = parseYm(srcYm);
+                const tp = parseYm(tgtYm);
+                if (!sp || !tp) return out;
+
+                const srcFull = MONTH_FULL[sp.monthIdx];
+                const tgtFull = MONTH_FULL[tp.monthIdx];
+                out = out.replace(new RegExp(`\\b${srcFull}\\b`, 'gi'), m => matchCase(m, tgtFull));
+
+                const srcShort = MONTH_SHORT[sp.monthIdx];
+                const tgtShort = MONTH_SHORT[tp.monthIdx];
+                if (srcShort.toLowerCase() !== srcFull.toLowerCase()) {
+                    out = out.replace(new RegExp(`\\b${srcShort}\\b`, 'gi'), m => matchCase(m, tgtShort));
+                }
+
+                if (sp.year !== tp.year) {
+                    out = out.replace(new RegExp(`\\b${sp.year}\\b`, 'g'), String(tp.year));
+                }
+
+                return out.replace(/\s+/g, ' ').trim();
+            }
+
+            function dupKey(title, branchScope) {
+                return String(title || '').trim().replace(/\s+/g, ' ').toLowerCase()
+                    + '|' + String(branchScope || 'all').trim().toLowerCase();
+            }
+
+            function showCfError(msg) {
+                if (!cfErrorBox) return;
+                if (!msg) {
+                    cfErrorBox.textContent = '';
+                    cfErrorBox.classList.add('d-none');
+                    return;
+                }
+                cfErrorBox.textContent = msg;
+                cfErrorBox.classList.remove('d-none');
+            }
+
+            function syncCfSubmitState() {
+                const checked = cfChecklistEl.querySelectorAll('.js-mo-cf-check:checked').length;
+                const srcYm = cfSourceInput ? cfSourceInput.value : '';
+                const tgtYm = cfTargetInput ? cfTargetInput.value : '';
+                const sameMonth = srcYm !== '' && srcYm === tgtYm;
+                if (cfSubmitLabel) {
+                    cfSubmitLabel.textContent = `Carry Forward (${checked} ${checked === 1 ? 'Offer' : 'Offers'})`;
+                }
+                if (cfSubmitBtn) {
+                    cfSubmitBtn.disabled = checked === 0 || !parseYm(srcYm) || !parseYm(tgtYm) || sameMonth;
+                }
+                if (sameMonth) {
+                    showCfError('Target month must be different from source month.');
+                } else {
+                    showCfError('');
+                }
+            }
+
+            function renderCfChecklist(preserveSelection = false) {
+                const srcYm = cfSourceInput ? cfSourceInput.value : '';
+                const tgtYm = cfTargetInput ? cfTargetInput.value : '';
+                const replaceMonth = Boolean(cfReplaceMonthEl && cfReplaceMonthEl.checked);
+
+                const prevCheckedIds = new Set();
+                if (preserveSelection) {
+                    cfChecklistEl.querySelectorAll('.js-mo-cf-check:checked').forEach(cb => prevCheckedIds.add(Number(cb.value)));
+                }
+
+                const sourceOffers = cfOffersCatalog.filter(o => offerMatchesMonth(o, srcYm));
+                const targetOffers = cfOffersCatalog.filter(o => offerMatchesMonth(o, tgtYm));
+                const targetKeySet = new Set(targetOffers.map(o => dupKey(o.title, o.branch_scope)));
+
+                if (cfSourceCountEl) cfSourceCountEl.textContent = String(sourceOffers.length);
+
+                if (sourceOffers.length === 0) {
+                    cfChecklistEl.innerHTML = `<div class="text-center py-4 small" style="color:#9e8780;">No offers found in the selected source month. Choose another month above.</div>`;
+                    syncCfSubmitState();
+                    return;
+                }
+
+                cfChecklistEl.innerHTML = sourceOffers.map(offer => {
+                    const nextTitle = previewCarriedTitle(offer.title, srcYm, tgtYm, replaceMonth);
+                    const isDup = targetKeySet.has(dupKey(nextTitle, offer.branch_scope));
+                    const isChecked = preserveSelection ? prevCheckedIds.has(Number(offer.id)) : !isDup;
+                    const titleChanged = nextTitle && nextTitle !== offer.title;
+
+                    return `
+                        <label class="mo-cf-row ${isDup ? 'is-dup' : ''}">
+                            <input type="checkbox" class="mo-cf-checkbox js-mo-cf-check" value="${offer.id}" ${isChecked ? 'checked' : ''}>
+                            <div class="mo-cf-row-main">
+                                <div class="mo-cf-title">${escapeHtml(offer.title)}</div>
+                                ${titleChanged ? `<div class="mo-cf-preview">&rarr; ${escapeHtml(nextTitle)}</div>` : ''}
+                                <div class="mo-cf-tags">
+                                    <span class="mo-cf-tag">${escapeHtml(offer.branch_label)}</span>
+                                    <span class="mo-cf-tag">${escapeHtml(offer.category_label)}</span>
+                                    <span class="mo-cf-tag mo-num">${escapeHtml(offer.display_price_label || '')}</span>
+                                    ${isDup ? '<span class="mo-cf-tag is-dup-badge">Already in target month</span>' : ''}
+                                </div>
+                            </div>
+                        </label>
+                    `;
+                }).join('');
+
+                cfChecklistEl.querySelectorAll('.js-mo-cf-check').forEach(cb => {
+                    cb.addEventListener('change', syncCfSubmitState);
+                });
+
+                syncCfSubmitState();
+            }
+
+            window.openCarryForwardOffersModal = function () {
+                showCfError('');
+                renderCfChecklist(false);
+                bootstrap.Modal.getOrCreateInstance(cfModalEl).show();
+            };
+
+            document.getElementById('carryForwardOffersBtn')?.addEventListener('click', window.openCarryForwardOffersModal);
+            document.getElementById('carryForwardOffersStandaloneBtn')?.addEventListener('click', window.openCarryForwardOffersModal);
+            document.getElementById('moEmptyCarryForwardBtn')?.addEventListener('click', window.openCarryForwardOffersModal);
+
+            cfSourceInput?.addEventListener('change', () => renderCfChecklist(false));
+            cfTargetInput?.addEventListener('change', () => renderCfChecklist(false));
+            cfReplaceMonthEl?.addEventListener('change', () => renderCfChecklist(true));
+
+            cfSelectAllBtn?.addEventListener('click', () => {
+                cfChecklistEl.querySelectorAll('.js-mo-cf-check').forEach(cb => { cb.checked = true; });
+                syncCfSubmitState();
+            });
+            cfDeselectAllBtn?.addEventListener('click', () => {
+                cfChecklistEl.querySelectorAll('.js-mo-cf-check').forEach(cb => { cb.checked = false; });
+                syncCfSubmitState();
+            });
+
+            cfSubmitBtn?.addEventListener('click', async () => {
+                const selectedIds = Array.from(cfChecklistEl.querySelectorAll('.js-mo-cf-check:checked'))
+                    .map(cb => Number(cb.value))
+                    .filter(n => Number.isFinite(n) && n > 0);
+                if (selectedIds.length === 0) return;
+
+                showCfError('');
+                cfSubmitBtn.disabled = true;
+                if (cfSubmitLabel) cfSubmitLabel.textContent = 'Carrying forward…';
+
+                try {
+                    const res = await fetch(carryForwardEndpoint, {
+                        method: 'POST',
+                        headers: {
+                            'X-CSRF-TOKEN': csrfToken,
+                            'Accept': 'application/json',
+                            'Content-Type': 'application/json',
+                        },
+                        body: JSON.stringify({
+                            source_month: cfSourceInput?.value || '',
+                            target_month: cfTargetInput?.value || '',
+                            offer_ids: selectedIds,
+                            replace_month_in_title: Boolean(cfReplaceMonthEl?.checked),
+                            status: cfStatusSelect?.value || 'active',
+                        }),
+                    });
+
+                    const data = await res.json().catch(() => ({}));
+                    if (!res.ok || !data.ok) {
+                        const errMsg = data.errors
+                            ? Object.values(data.errors).flat()[0]
+                            : (data.message || 'Unable to carry forward offers.');
+                        showCfError(errMsg);
+                        syncCfSubmitState();
+                        return;
+                    }
+
+                    try {
+                        sessionStorage.setItem('moCarryForwardFeedback', JSON.stringify({
+                            toast: data.message || 'Offers carried forward.',
+                            targetTab: data.target_tab || 'active',
+                        }));
+                    } catch (e) {}
+
+                    bootstrap.Modal.getInstance(cfModalEl)?.hide();
+                    const url = new URL(window.location.href);
+                    if (url.pathname.includes('/services')) {
+                        url.searchParams.set('tab', 'offers');
+                    }
+                    window.location.href = url.toString();
+                } catch (err) {
+                    showCfError('Network error while carrying forward offers. Please try again.');
+                    syncCfSubmitState();
+                }
+            });
+        })();
 
         @if ($hasAnyOfferValidationErr && $canEditOffers)
             // Re-open modal automatically on server-side validation error at the first tab with errors

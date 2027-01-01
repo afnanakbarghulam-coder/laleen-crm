@@ -468,6 +468,8 @@ Route::middleware(['auth', 'active', 'portal-isolated'])->group(function () {
             ->name('service-freebies.destroy');
 
         Route::post('/monthly-offers', [MonthlyOfferController::class, 'store'])->name('offers.store');
+        Route::post('/monthly-offers/carry-forward', [MonthlyOfferController::class, 'carryForward'])->name('offers.carry-forward');
+        Route::post('/api/offers/carry-forward', [MonthlyOfferController::class, 'carryForward'])->name('api.offers.carry-forward');
         Route::match(['put', 'patch'], '/monthly-offers/{monthlyOffer}', [MonthlyOfferController::class, 'update'])
             ->whereNumber('monthlyOffer')
             ->name('offers.update');

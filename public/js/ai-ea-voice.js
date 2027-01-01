@@ -26,6 +26,9 @@
     const endBtn = document.getElementById('eaVoiceEndBtn');
     const keyboardBtn = document.getElementById('eaVoiceKeyboardBtn');
     const keyboardLabelEl = document.getElementById('eaVoiceKeyboardLabel');
+    const inlineChatWrapEl = document.getElementById('eaVoiceInlineChatWrap');
+    const inlineChatCloseBtn = document.getElementById('eaVoiceInlineChatCloseBtn');
+    const toggleAllSessionsBtn = document.getElementById('eaVoiceToggleAllSessionsBtn');
     const transcriptToggleBtn = document.getElementById('eaVoiceTranscriptToggleBtn');
     const transcriptCountEl = document.getElementById('eaVoiceTranscriptCount');
     const transcriptDrawerEl = document.getElementById('eaVoiceTranscriptDrawer');
@@ -49,6 +52,43 @@
             heroOrbController = window.LaleenOrb.get('eaVoiceHeroOrb');
         }
         return heroOrbController;
+    }
+
+    let isInlineChatOpen = false;
+
+    function setInlineChatOpen(open) {
+        if (!inlineChatWrapEl) return;
+        isInlineChatOpen = Boolean(open);
+        root.classList.toggle('is-chat-open', isInlineChatOpen);
+        inlineChatWrapEl.classList.toggle('is-open', isInlineChatOpen);
+        if (keyboardBtn) {
+            keyboardBtn.classList.toggle('is-active', isInlineChatOpen);
+            keyboardBtn.setAttribute('aria-expanded', isInlineChatOpen ? 'true' : 'false');
+        }
+        if (keyboardLabelEl) {
+            keyboardLabelEl.textContent = isInlineChatOpen ? 'Hide Chat' : 'Chat';
+        }
+        if (isInlineChatOpen) {
+            if (window.LaleenAssistantChat && typeof window.LaleenAssistantChat.onInlineReveal === 'function') {
+                window.LaleenAssistantChat.onInlineReveal();
+            }
+            setTimeout(() => {
+                try {
+                    inlineChatWrapEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                } catch (e) {}
+            }, 100);
+        }
+    }
+
+    function syncExpandAllSessionsBtn() {
+        if (!toggleAllSessionsBtn) return;
+        const cards = Array.from(document.querySelectorAll('[data-voice-session-card]'));
+        if (!cards.length) return;
+        const allOpen = cards.every((c) => c.classList.contains('is-expanded'));
+        toggleAllSessionsBtn.setAttribute('data-expanded-all', allOpen ? '1' : '0');
+        toggleAllSessionsBtn.innerHTML = allOpen
+            ? '<i class="bx bx-chevrons-up" aria-hidden="true"></i><span>Collapse All</span>'
+            : '<i class="bx bx-chevrons-down" aria-hidden="true"></i><span>Expand All</span>';
     }
 
     function setDrawerOpen(open) {
@@ -204,7 +244,7 @@
         if (endBtn) endBtn.disabled = !isCallActive;
         if (bargeInput) bargeInput.disabled = !isCallActive;
         if (keyboardLabelEl) {
-            keyboardLabelEl.textContent = isCallActive ? 'Type' : 'Chat';
+            keyboardLabelEl.textContent = isInlineChatOpen ? 'Hide Chat' : 'Chat';
         }
     }
 
@@ -1091,15 +1131,38 @@
 
     if (keyboardBtn) {
         keyboardBtn.addEventListener('click', () => {
-            if (isCallActive) {
-                const isOpen = transcriptDrawerEl && transcriptDrawerEl.classList.contains('is-open');
-                setDrawerOpen(!isOpen);
-                if (!isOpen && bargeInput) {
-                    setTimeout(() => bargeInput.focus(), 60);
-                }
-            } else {
-                window.location.href = chatUrl;
-            }
+            setInlineChatOpen(!isInlineChatOpen);
+        });
+    }
+
+    if (inlineChatCloseBtn) {
+        inlineChatCloseBtn.addEventListener('click', () => {
+            setInlineChatOpen(false);
+        });
+    }
+
+    // Collapsible Recent Voice Sessions (collapsed by default + Expand All / Collapse All)
+    document.querySelectorAll('.js-lv-session-toggle').forEach((headerBtn) => {
+        headerBtn.addEventListener('click', () => {
+            const card = headerBtn.closest('[data-voice-session-card]');
+            if (!card) return;
+            const willExpand = !card.classList.contains('is-expanded');
+            card.classList.toggle('is-expanded', willExpand);
+            headerBtn.setAttribute('aria-expanded', willExpand ? 'true' : 'false');
+            syncExpandAllSessionsBtn();
+        });
+    });
+
+    if (toggleAllSessionsBtn) {
+        toggleAllSessionsBtn.addEventListener('click', () => {
+            const cards = Array.from(document.querySelectorAll('[data-voice-session-card]'));
+            const shouldExpandAll = toggleAllSessionsBtn.getAttribute('data-expanded-all') !== '1';
+            cards.forEach((card) => {
+                card.classList.toggle('is-expanded', shouldExpandAll);
+                const btn = card.querySelector('.js-lv-session-toggle');
+                if (btn) btn.setAttribute('aria-expanded', shouldExpandAll ? 'true' : 'false');
+            });
+            syncExpandAllSessionsBtn();
         });
     }
 

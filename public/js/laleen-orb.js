@@ -468,7 +468,9 @@
             const cy = cssH * 0.5;
             const baseRadius = size === 'sm'
                 ? Math.min(cssW, cssH) * 0.37
-                : Math.min(cssW * 0.36, cssH * 0.37);
+                : (size === 'lg'
+                    ? Math.min(cssW * 0.36, cssH * 0.39)
+                    : Math.min(cssW * 0.36, cssH * 0.37));
             const radius = Math.max(8, baseRadius * cur.radiusScale * (1 + smoothAudio * 0.09));
 
             drawSilkWaves(cx, cy, radius, time, smoothAudio);
