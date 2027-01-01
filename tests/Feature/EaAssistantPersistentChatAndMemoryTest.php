@@ -5,14 +5,19 @@ namespace Tests\Feature;
 use App\Models\EaChatMessage;
 use App\Models\EaChatThread;
 use App\Models\EaExecutiveMemory;
+use App\Models\Staff;
+use App\Models\StaffComplaint;
 use App\Models\User;
 use App\Services\Ea\EaChatThreadService;
+use App\Services\Ea\EaLiveCrmReadService;
 use App\Services\Ea\EaManagementChatService;
+use App\Services\Ea\GeminiLiveVoiceService;
 use App\Services\LaleenCommandCenterService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request as HttpClientRequest;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
@@ -1262,5 +1267,204 @@ class EaAssistantPersistentChatAndMemoryTest extends TestCase
                 }
             }
         }
+    }
+
+    public function test_complaints_assistant_chat_turn_uses_valid_staff_schema_and_tool_exceptions_return_structured_errors(): void
+    {
+        config([
+            'services.gemini.api_key' => 'test-complaints-schema-key',
+            'services.gemini.thinking_model' => 'gemini-4-neon',
+        ]);
+
+        // Seed active salon-evaluatable staff in Old Airport & Al Wakrah (staff table has NO `status` column!)
+        Staff::create([
+            'name' => 'Maya Stylist',
+            'branch' => 'old_airport',
+            'is_remote' => false,
+            'bookable' => true,
+            'start_date' => now()->subMonths(3)->toDateString(),
+        ]);
+
+        Staff::create([
+            'name' => 'Nadia Colorist',
+            'branch' => 'wakrah',
+            'is_remote' => false,
+            'bookable' => true,
+            'start_date' => now()->subMonths(2)->toDateString(),
+        ]);
+
+        // Seed 1 open branch complaint in Old Airport (resolved_at = null, is_staff_mistake = null)
+        $complaint = StaffComplaint::create([
+            'complaint_date' => now()->toDateString(),
+            'complaint_time' => '14:30',
+            'branch' => 'old_airport',
+            'customer_name' => 'Hessa Al-Thani',
+            'customer_phone' => '+97450001122',
+            'category' => 'Service Quality',
+            'description' => 'Keratin treatment felt overly dry after wash.',
+            'what_happened' => 'Keratin treatment felt overly dry after wash.',
+            'corrective_action' => null,
+            'manager_feedback' => null,
+            'is_staff_mistake' => null,
+            'resolved_at' => null,
+            'created_by' => $this->afnan->id,
+        ]);
+
+        // Record every executed SQL query during the turn to guarantee ZERO references to non-existent `staff.status`
+        $executedSql = [];
+        DB::listen(function ($query) use (&$executedSql): void {
+            $executedSql[] = (string) $query->sql;
+        });
+
+        $thread = EaChatThread::create([
+            'user_id' => $this->afnan->id,
+            'title' => 'New Chat',
+        ]);
+        $msgUrl = route('command-center.threads.messages.store', ['thread' => $thread->id]);
+
+        $phase = 'normal';
+        $callCount = 0;
+        $capturedToolResult = null;
+        $errorTurnCalls = 0;
+        $capturedErrorToolResult = null;
+
+        Http::fake(function (HttpClientRequest $req) use (&$phase, &$callCount, &$capturedToolResult, &$errorTurnCalls, &$capturedErrorToolResult) {
+            $body = $req->data();
+
+            if ($phase === 'normal') {
+                $callCount++;
+                // Hop 0: Gemini explicitly invokes `read_branch_complaints_and_evals`
+                if ($callCount === 1) {
+                    return Http::response([
+                        'candidates' => [[
+                            'content' => [
+                                'parts' => [[
+                                    'functionCall' => [
+                                        'name' => 'read_branch_complaints_and_evals',
+                                        'args' => ['branch' => 'all'],
+                                    ],
+                                ]],
+                            ],
+                        ]],
+                    ], 200);
+                }
+
+                // Hop 1: Capture the exact live tool payload returned to Gemini
+                $contents = (array) ($body['contents'] ?? []);
+                $lastTurn = end($contents);
+                $capturedToolResult = data_get($lastTurn, 'parts.0.functionResponse.response.result');
+
+                return Http::response([
+                    'candidates' => [[
+                        'content' => [
+                            'parts' => [[
+                                'text' => 'Old Airport currently has 1 open Service Quality complaint (Hessa Al-Thani, Keratin treatment) awaiting Ahana\'s corrective action, and 0/1 weekly staff evaluations submitted.',
+                            ]],
+                        ],
+                    ]],
+                ], 200);
+            }
+
+            $errorTurnCalls++;
+            if ($errorTurnCalls === 1) {
+                return Http::response([
+                    'candidates' => [[
+                        'content' => [
+                            'parts' => [[
+                                'functionCall' => [
+                                    'name' => 'read_branch_complaints_and_evals',
+                                    'args' => ['branch' => 'all'],
+                                ],
+                            ]],
+                        ],
+                    ]],
+                ], 200);
+            }
+
+            $contents = (array) ($body['contents'] ?? []);
+            $lastTurn = end($contents);
+            $capturedErrorToolResult = data_get($lastTurn, 'parts.0.functionResponse.response.result');
+
+            return Http::response([
+                'candidates' => [[
+                    'content' => [
+                        'parts' => [[
+                            'text' => 'I could not pull the live branch complaints table due to a temporary query error; please check Staff Management -> Complaints directly.',
+                        ]],
+                    ],
+                ]],
+            ], 200);
+        });
+
+        $resp = $this->actingAs($this->afnan)->postJson($msgUrl, [
+            'prompt' => 'Give me a live breakdown of all open branch complaints and weekly staff evaluations.',
+        ]);
+
+        $resp->assertOk()
+            ->assertJsonPath('ok', true)
+            ->assertJsonPath('ai_live', true)
+            ->assertJsonPath('failed', false);
+
+        $this->assertContains('read_branch_complaints_and_evals', (array) $resp->json('tools_used'));
+        $this->assertStringContainsString('Hessa Al-Thani', (string) $resp->json('reply'));
+
+        // Verify live tool payload accurately read BOTH open complaint and real evaluatable branch staff count
+        $this->assertIsArray($capturedToolResult);
+        $this->assertTrue((bool) ($capturedToolResult['ok'] ?? false));
+        $this->assertSame(1, (int) data_get($capturedToolResult, 'branches.old_airport.complaints.open_count'));
+        $this->assertSame(
+            $complaint->reference_number,
+            (string) data_get($capturedToolResult, 'branches.old_airport.complaints.open_tickets.0.reference')
+        );
+        $this->assertSame(1, (int) data_get($capturedToolResult, 'branches.old_airport.weekly_staff_evaluations.expected_staff_count'));
+        $this->assertSame(1, (int) data_get($capturedToolResult, 'branches.wakrah.weekly_staff_evaluations.expected_staff_count'));
+
+        // Verify ZERO SQL queries referenced non-existent `staff.status`
+        $staffStatusQueries = array_values(array_filter($executedSql, static function (string $sql): bool {
+            return preg_match('/from\s+["`]?staff["`]?\b/i', $sql) === 1
+                && preg_match('/["`]?status["`]?\s*(?:=|is\s+null|in\s*\()/i', $sql) === 1;
+        }));
+        $this->assertSame([], $staffStatusQueries, 'Found SQL query referencing non-existent staff.status column: ' . implode(' | ', $staffStatusQueries));
+
+        // Verify try/catch tool hardening: unexpected DB/runtime exception inside a tool returns a structured error
+        // payload to Gemini instead of crashing Assistant Chat or Live Voice.
+        $failingReader = new class extends EaLiveCrmReadService
+        {
+            public function readBranchComplaintsAndEvals(string $branch = 'all', ?Carbon $nowQatar = null): array
+            {
+                throw new \RuntimeException('Simulated production SQL failure in complaints reader');
+            }
+
+            public function readSocialLeads(string $period = 'month', ?string $staffName = null, ?string $platform = null, ?Carbon $nowQatar = null): array
+            {
+                throw new \RuntimeException('Simulated production SQL failure in social leads reader');
+            }
+        };
+        $this->app->instance(EaLiveCrmReadService::class, $failingReader);
+
+        $ccError = app(LaleenCommandCenterService::class)->executeTool('read_branch_complaints_and_evals', ['branch' => 'all']);
+        $this->assertFalse((bool) ($ccError['ok'] ?? true));
+        $this->assertTrue((bool) ($ccError['error'] ?? false));
+        $this->assertSame('read_branch_complaints_and_evals', $ccError['tool'] ?? null);
+        $this->assertSame('RuntimeException', $ccError['exception'] ?? null);
+
+        $voiceError = app(GeminiLiveVoiceService::class)->executeTool('read_social_leads', ['period' => 'month']);
+        $this->assertFalse((bool) ($voiceError['ok'] ?? true));
+        $this->assertTrue((bool) ($voiceError['error'] ?? false));
+        $this->assertSame('read_social_leads', $voiceError['tool'] ?? null);
+        $this->assertSame('RuntimeException', $voiceError['exception'] ?? null);
+
+        // And a full Assistant Chat turn still completes cleanly when preloaded + called tools throw
+        $phase = 'failing_tool';
+        $gracefulResp = $this->actingAs($this->afnan)->postJson($msgUrl, [
+            'prompt' => 'Check branch complaints again.',
+        ]);
+
+        $gracefulResp->assertOk()
+            ->assertJsonPath('ok', true)
+            ->assertJsonPath('ai_live', true)
+            ->assertJsonPath('failed', false);
+        $this->assertFalse((bool) ($capturedErrorToolResult['ok'] ?? true));
+        $this->assertTrue((bool) ($capturedErrorToolResult['error'] ?? false));
     }
 }

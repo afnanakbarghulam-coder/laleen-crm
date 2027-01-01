@@ -918,96 +918,113 @@ SYS;
     ): array {
         $cleanTool = trim($toolName);
 
-        $result = match ($cleanTool) {
-            'get_live_ops_audit' => $this->toolGetLiveOpsAudit(),
-            'get_branch_pulse' => $this->toolGetBranchPulse(
-                (string) ($arguments['branch'] ?? 'all'),
-                isset($arguments['range']) ? (string) $arguments['range'] : 'today'
-            ),
-            'get_staff_kpi_status' => $this->toolGetStaffKpiStatus(
-                isset($arguments['staff_name']) ? (string) $arguments['staff_name'] : null,
-                isset($arguments['month']) ? (string) $arguments['month'] : null
-            ),
-            'read_ea_management_threads' => $this->toolReadEaManagementThreads($arguments),
-            'read_branch_complaints_and_evals' => $this->toolReadBranchComplaintsAndEvals((string) ($arguments['branch'] ?? 'all')),
-            'read_social_leads' => app(EaLiveCrmReadService::class)->readSocialLeads(
-                period: (string) ($arguments['period'] ?? 'month'),
-                staffName: isset($arguments['staff_name']) ? (string) $arguments['staff_name'] : null,
-                platform: isset($arguments['platform']) ? (string) $arguments['platform'] : null
-            ),
-            'read_ad_leads' => app(EaLiveCrmReadService::class)->readAdLeadsByRange(
-                range: (string) ($arguments['range'] ?? 'today'),
-                branch: (string) ($arguments['branch'] ?? 'all')
-            ),
-            'read_bookings_and_calendar' => app(EaLiveCrmReadService::class)->readBookingsAndCalendar(
-                date: isset($arguments['date']) ? (string) $arguments['date'] : 'today',
-                branch: (string) ($arguments['branch'] ?? 'all'),
-                stylistName: isset($arguments['stylist_name']) ? (string) $arguments['stylist_name'] : null
-            ),
-            'read_branch_stock' => app(EaLiveCrmReadService::class)->readBranchStock(
-                branch: (string) ($arguments['branch'] ?? 'all'),
-                category: isset($arguments['category']) ? (string) $arguments['category'] : null
-            ),
-            'read_shift_schedules' => app(EaLiveCrmReadService::class)->readShiftSchedules(
-                date: isset($arguments['date']) ? (string) $arguments['date'] : 'today',
-                branch: (string) ($arguments['branch'] ?? 'all')
-            ),
-            'read_legal_tasks' => app(EaLiveCrmReadService::class)->readLegalTasks(
-                status: (string) ($arguments['status'] ?? 'open')
-            ),
-            'read_finance_and_eod' => app(EaLiveCrmReadService::class)->readFinanceAndEod(
-                branch: (string) ($arguments['branch'] ?? 'all'),
-                date: isset($arguments['date']) ? (string) $arguments['date'] : 'today'
-            ),
-            'read_ad_campaign_metrics' => app(EaLiveCrmReadService::class)->readAdCampaignMetrics(
-                workspace: (string) ($arguments['workspace'] ?? 'all'),
-                branch: (string) ($arguments['branch'] ?? 'all'),
-                region: (string) ($arguments['region'] ?? 'all')
-            ),
-            'read_daily_attendance_and_upsells' => app(EaLiveCrmReadService::class)->readDailyAttendanceAndUpsells(
-                date: isset($arguments['date']) ? (string) $arguments['date'] : 'today',
-                branch: (string) ($arguments['branch'] ?? 'all')
-            ),
-            'read_offers_and_services' => app(EaLiveCrmReadService::class)->readOffersAndServices(
-                query: isset($arguments['query']) ? (string) $arguments['query'] : null,
-                branch: (string) ($arguments['branch'] ?? 'all')
-            ),
-            'lookup_client' => app(EaLiveCrmReadService::class)->lookupClient(
-                query: (string) ($arguments['query'] ?? '')
-            ),
-            'read_retention_and_cancellations' => app(EaLiveCrmReadService::class)->readRetentionAndCancellations(
-                cancellationDays: isset($arguments['cancellation_days']) ? (int) $arguments['cancellation_days'] : 14,
-                freebieWindowDays: isset($arguments['freebie_window_days']) ? (int) $arguments['freebie_window_days'] : 7
-            ),
-            'read_rituals_ecommerce' => app(EaLiveCrmReadService::class)->readRitualsEcommerce(
-                region: (string) ($arguments['region'] ?? 'all')
-            ),
-            'read_content_schedule' => app(EaLiveCrmReadService::class)->readContentSchedule(
-                days: isset($arguments['days']) ? (int) $arguments['days'] : 7,
-                brand: (string) ($arguments['brand'] ?? 'all')
-            ),
-            'read_lead_queue_details' => app(EaLiveCrmReadService::class)->readLeadQueueDetails(
-                bucket: (string) ($arguments['bucket'] ?? 'overdue'),
-                agentName: isset($arguments['agent_name']) ? (string) $arguments['agent_name'] : null
-            ),
-            'read_expiring_documents' => app(EaLiveCrmReadService::class)->readExpiringDocuments(
-                horizonDays: isset($arguments['horizon_days']) ? (int) $arguments['horizon_days'] : 60,
-                scope: (string) ($arguments['scope'] ?? 'all')
-            ),
-            'read_historical_kpis_and_qa' => app(EaLiveCrmReadService::class)->readHistoricalKpisAndQa(
-                staffName: isset($arguments['staff_name']) ? (string) $arguments['staff_name'] : null,
-                month: isset($arguments['month']) ? (string) $arguments['month'] : null,
-                comparePreviousMonth: isset($arguments['compare_previous_month'])
-                    ? filter_var($arguments['compare_previous_month'], FILTER_VALIDATE_BOOLEAN)
-                    : true
-            ),
-            'create_ea_management_thread' => $this->toolCreateEaManagementThread($arguments, $actor),
-            'update_ea_thread' => $this->toolUpdateEaThread($arguments, $actor),
-            default => [
+        try {
+            $result = match ($cleanTool) {
+                'get_live_ops_audit' => $this->toolGetLiveOpsAudit(),
+                'get_branch_pulse' => $this->toolGetBranchPulse(
+                    (string) ($arguments['branch'] ?? 'all'),
+                    isset($arguments['range']) ? (string) $arguments['range'] : 'today'
+                ),
+                'get_staff_kpi_status' => $this->toolGetStaffKpiStatus(
+                    isset($arguments['staff_name']) ? (string) $arguments['staff_name'] : null,
+                    isset($arguments['month']) ? (string) $arguments['month'] : null
+                ),
+                'read_ea_management_threads' => $this->toolReadEaManagementThreads($arguments),
+                'read_branch_complaints_and_evals' => $this->toolReadBranchComplaintsAndEvals((string) ($arguments['branch'] ?? 'all')),
+                'read_social_leads' => app(EaLiveCrmReadService::class)->readSocialLeads(
+                    period: (string) ($arguments['period'] ?? 'month'),
+                    staffName: isset($arguments['staff_name']) ? (string) $arguments['staff_name'] : null,
+                    platform: isset($arguments['platform']) ? (string) $arguments['platform'] : null
+                ),
+                'read_ad_leads' => app(EaLiveCrmReadService::class)->readAdLeadsByRange(
+                    range: (string) ($arguments['range'] ?? 'today'),
+                    branch: (string) ($arguments['branch'] ?? 'all')
+                ),
+                'read_bookings_and_calendar' => app(EaLiveCrmReadService::class)->readBookingsAndCalendar(
+                    date: isset($arguments['date']) ? (string) $arguments['date'] : 'today',
+                    branch: (string) ($arguments['branch'] ?? 'all'),
+                    stylistName: isset($arguments['stylist_name']) ? (string) $arguments['stylist_name'] : null
+                ),
+                'read_branch_stock' => app(EaLiveCrmReadService::class)->readBranchStock(
+                    branch: (string) ($arguments['branch'] ?? 'all'),
+                    category: isset($arguments['category']) ? (string) $arguments['category'] : null
+                ),
+                'read_shift_schedules' => app(EaLiveCrmReadService::class)->readShiftSchedules(
+                    date: isset($arguments['date']) ? (string) $arguments['date'] : 'today',
+                    branch: (string) ($arguments['branch'] ?? 'all')
+                ),
+                'read_legal_tasks' => app(EaLiveCrmReadService::class)->readLegalTasks(
+                    status: (string) ($arguments['status'] ?? 'open')
+                ),
+                'read_finance_and_eod' => app(EaLiveCrmReadService::class)->readFinanceAndEod(
+                    branch: (string) ($arguments['branch'] ?? 'all'),
+                    date: isset($arguments['date']) ? (string) $arguments['date'] : 'today'
+                ),
+                'read_ad_campaign_metrics' => app(EaLiveCrmReadService::class)->readAdCampaignMetrics(
+                    workspace: (string) ($arguments['workspace'] ?? 'all'),
+                    branch: (string) ($arguments['branch'] ?? 'all'),
+                    region: (string) ($arguments['region'] ?? 'all')
+                ),
+                'read_daily_attendance_and_upsells' => app(EaLiveCrmReadService::class)->readDailyAttendanceAndUpsells(
+                    date: isset($arguments['date']) ? (string) $arguments['date'] : 'today',
+                    branch: (string) ($arguments['branch'] ?? 'all')
+                ),
+                'read_offers_and_services' => app(EaLiveCrmReadService::class)->readOffersAndServices(
+                    query: isset($arguments['query']) ? (string) $arguments['query'] : null,
+                    branch: (string) ($arguments['branch'] ?? 'all')
+                ),
+                'lookup_client' => app(EaLiveCrmReadService::class)->lookupClient(
+                    query: (string) ($arguments['query'] ?? '')
+                ),
+                'read_retention_and_cancellations' => app(EaLiveCrmReadService::class)->readRetentionAndCancellations(
+                    cancellationDays: isset($arguments['cancellation_days']) ? (int) $arguments['cancellation_days'] : 14,
+                    freebieWindowDays: isset($arguments['freebie_window_days']) ? (int) $arguments['freebie_window_days'] : 7
+                ),
+                'read_rituals_ecommerce' => app(EaLiveCrmReadService::class)->readRitualsEcommerce(
+                    region: (string) ($arguments['region'] ?? 'all')
+                ),
+                'read_content_schedule' => app(EaLiveCrmReadService::class)->readContentSchedule(
+                    days: isset($arguments['days']) ? (int) $arguments['days'] : 7,
+                    brand: (string) ($arguments['brand'] ?? 'all')
+                ),
+                'read_lead_queue_details' => app(EaLiveCrmReadService::class)->readLeadQueueDetails(
+                    bucket: (string) ($arguments['bucket'] ?? 'overdue'),
+                    agentName: isset($arguments['agent_name']) ? (string) $arguments['agent_name'] : null
+                ),
+                'read_expiring_documents' => app(EaLiveCrmReadService::class)->readExpiringDocuments(
+                    horizonDays: isset($arguments['horizon_days']) ? (int) $arguments['horizon_days'] : 60,
+                    scope: (string) ($arguments['scope'] ?? 'all')
+                ),
+                'read_historical_kpis_and_qa' => app(EaLiveCrmReadService::class)->readHistoricalKpisAndQa(
+                    staffName: isset($arguments['staff_name']) ? (string) $arguments['staff_name'] : null,
+                    month: isset($arguments['month']) ? (string) $arguments['month'] : null,
+                    comparePreviousMonth: isset($arguments['compare_previous_month'])
+                        ? filter_var($arguments['compare_previous_month'], FILTER_VALIDATE_BOOLEAN)
+                        : true
+                ),
+                'create_ea_management_thread' => $this->toolCreateEaManagementThread($arguments, $actor),
+                'update_ea_thread' => $this->toolUpdateEaThread($arguments, $actor),
+                default => [
+                    'ok' => false,
+                    'error' => "Unsupported voice tool: {$cleanTool}",
+                ],
+            };
+        } catch (\Throwable $e) {
+            Log::error('Live Voice EA tool execution threw an exception; returning structured error to Gemini.', [
+                'tool' => $cleanTool,
+                'args' => $this->scrubSensitiveData($arguments),
+                'exception' => $e::class,
+                'error' => $e->getMessage(),
+            ]);
+
+            $result = [
                 'ok' => false,
-                'error' => "Unsupported voice tool: {$cleanTool}",
-            ],
-        };
+                'tool' => $cleanTool,
+                'error' => true,
+                'exception' => class_basename($e),
+                'message' => 'Temporarily unable to read ' . $cleanTool . ' (' . class_basename($e) . '). Acknowledge this gap honestly instead of guessing.',
+            ];
+        }
 
         $scrubbed = $this->scrubSensitiveData($result);
 

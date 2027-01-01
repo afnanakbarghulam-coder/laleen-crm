@@ -510,137 +510,155 @@ class LaleenCommandCenterService
     }
 
     /**
-     * Execute any of the read-only tools by name.
+     * Execute any of the EA Command Center tools by name.
+     * Wrapped in a protective try/catch so a single module query error never crashes the entire chat turn.
      */
     public function executeTool(string $toolName, array $args = []): array
     {
-        $raw = match ($toolName) {
-            'read_revenue_and_bookings' => $this->read_revenue_and_bookings(
-                (string) ($args['branch'] ?? 'all'),
-                (string) ($args['period'] ?? 'today')
-            ),
-            'read_leads_and_money_brief' => $this->read_leads_and_money_brief(),
-            'read_ops_actions' => $this->read_ops_actions(),
-            'create_ea_management_thread' => $this->create_ea_management_thread(
-                (string) ($args['staff_name'] ?? ($args['owner'] ?? ($args['assigned_to'] ?? ''))),
-                (string) ($args['title'] ?? ''),
-                (string) ($args['directive'] ?? ($args['notes'] ?? '')),
-                (string) ($args['deadline'] ?? ''),
-                (string) ($args['category'] ?? 'ops_task'),
-                (string) ($args['priority'] ?? 'high'),
-                ! empty($args['no_deadline'])
-                    || ! array_key_exists('deadline', $args)
-                    || trim((string) ($args['deadline'] ?? '')) === ''
-            ),
-            'update_ea_thread' => app(EaManagementThreadCreator::class)->updateThread(
-                threadId: isset($args['thread_id']) && is_numeric($args['thread_id']) ? (int) $args['thread_id'] : null,
-                instructions: (string) ($args['instructions'] ?? ($args['directive'] ?? ($args['notes'] ?? ''))),
-                staffName: isset($args['staff_name']) ? (string) $args['staff_name'] : null,
-                title: isset($args['title']) ? (string) $args['title'] : null,
-                deadlineRaw: (string) ($args['deadline'] ?? ''),
-                priorityRaw: isset($args['priority']) ? (string) $args['priority'] : null,
-                sourceLabel: 'CRM Assistant Chat',
-                modelUsed: 'crm-chat:update_ea_thread'
-            ),
-            'read_retention_radar' => $this->read_retention_radar(),
-            'read_staff_upsells_and_evaluations' => $this->read_staff_upsells_and_evaluations(
-                (string) ($args['branch'] ?? 'all')
-            ),
-            'read_branch_complaints_and_evals' => app(EaLiveCrmReadService::class)->readBranchComplaintsAndEvals(
-                (string) ($args['branch'] ?? 'all')
-            ),
-            'read_team_roster_and_kpis' => $this->read_team_roster_and_kpis(
-                isset($args['staff_name']) ? (string) $args['staff_name'] : null,
-                isset($args['month']) ? (string) $args['month'] : null
-            ),
-            'read_marketing_and_ads_pulse' => $this->read_marketing_and_ads_pulse(),
-            'read_social_leads' => app(EaLiveCrmReadService::class)->readSocialLeads(
-                period: (string) ($args['period'] ?? 'month'),
-                staffName: isset($args['staff_name']) ? (string) $args['staff_name'] : null,
-                platform: isset($args['platform']) ? (string) $args['platform'] : null
-            ),
-            'read_ad_leads' => app(EaLiveCrmReadService::class)->readAdLeadsByRange(
-                range: (string) ($args['range'] ?? 'today'),
-                branch: (string) ($args['branch'] ?? 'all')
-            ),
-            'read_bookings_and_calendar' => app(EaLiveCrmReadService::class)->readBookingsAndCalendar(
-                date: isset($args['date']) ? (string) $args['date'] : 'today',
-                branch: (string) ($args['branch'] ?? 'all'),
-                stylistName: isset($args['stylist_name']) ? (string) $args['stylist_name'] : null
-            ),
-            'read_branch_stock' => app(EaLiveCrmReadService::class)->readBranchStock(
-                branch: (string) ($args['branch'] ?? 'all'),
-                category: isset($args['category']) ? (string) $args['category'] : null
-            ),
-            'read_shift_schedules' => app(EaLiveCrmReadService::class)->readShiftSchedules(
-                date: isset($args['date']) ? (string) $args['date'] : 'today',
-                branch: (string) ($args['branch'] ?? 'all')
-            ),
-            'read_legal_tasks' => app(EaLiveCrmReadService::class)->readLegalTasks(
-                status: (string) ($args['status'] ?? 'open')
-            ),
-            'read_finance_and_eod' => app(EaLiveCrmReadService::class)->readFinanceAndEod(
-                branch: (string) ($args['branch'] ?? 'all'),
-                date: isset($args['date']) ? (string) $args['date'] : 'today'
-            ),
-            'read_ad_campaign_metrics' => app(EaLiveCrmReadService::class)->readAdCampaignMetrics(
-                workspace: (string) ($args['workspace'] ?? 'all'),
-                branch: (string) ($args['branch'] ?? 'all'),
-                region: (string) ($args['region'] ?? 'all')
-            ),
-            'read_daily_attendance_and_upsells' => app(EaLiveCrmReadService::class)->readDailyAttendanceAndUpsells(
-                date: isset($args['date']) ? (string) $args['date'] : 'today',
-                branch: (string) ($args['branch'] ?? 'all')
-            ),
-            'read_offers_and_services' => app(EaLiveCrmReadService::class)->readOffersAndServices(
-                query: isset($args['query']) ? (string) $args['query'] : null,
-                branch: (string) ($args['branch'] ?? 'all')
-            ),
-            'read_retention_and_cancellations' => app(EaLiveCrmReadService::class)->readRetentionAndCancellations(
-                cancellationDays: isset($args['cancellation_days']) ? (int) $args['cancellation_days'] : 14,
-                freebieWindowDays: isset($args['freebie_window_days']) ? (int) $args['freebie_window_days'] : 7
-            ),
-            'read_rituals_ecommerce' => app(EaLiveCrmReadService::class)->readRitualsEcommerce(
-                region: (string) ($args['region'] ?? 'all')
-            ),
-            'read_content_schedule' => app(EaLiveCrmReadService::class)->readContentSchedule(
-                days: isset($args['days']) ? (int) $args['days'] : 7,
-                brand: (string) ($args['brand'] ?? 'all')
-            ),
-            'read_lead_queue_details' => app(EaLiveCrmReadService::class)->readLeadQueueDetails(
-                bucket: (string) ($args['bucket'] ?? 'overdue'),
-                agentName: isset($args['agent_name']) ? (string) $args['agent_name'] : null
-            ),
-            'read_expiring_documents' => app(EaLiveCrmReadService::class)->readExpiringDocuments(
-                horizonDays: isset($args['horizon_days']) ? (int) $args['horizon_days'] : 60,
-                scope: (string) ($args['scope'] ?? 'all')
-            ),
-            'read_historical_kpis_and_qa' => app(EaLiveCrmReadService::class)->readHistoricalKpisAndQa(
-                staffName: isset($args['staff_name']) ? (string) $args['staff_name'] : null,
-                month: isset($args['month']) ? (string) $args['month'] : null,
-                comparePreviousMonth: isset($args['compare_previous_month'])
-                    ? filter_var($args['compare_previous_month'], FILTER_VALIDATE_BOOLEAN)
-                    : true
-            ),
-            'lookup_client_or_staff' => $this->lookup_client_or_staff(
-                (string) ($args['query'] ?? '')
-            ),
-            'read_calendar_gaps_and_idle_capacity' => $this->read_calendar_gaps_and_idle_capacity(
-                (string) ($args['branch'] ?? 'all'),
-                isset($args['date']) ? (string) $args['date'] : null
-            ),
-            'read_unrecovered_cancellations' => $this->read_unrecovered_cancellations(
-                isset($args['days']) ? (int) $args['days'] : 14
-            ),
-            'draft_whatsapp_closer_pitch' => $this->draft_whatsapp_closer_pitch(
-                (string) ($args['client_query'] ?? $args['query'] ?? 'top_lead'),
-                (string) ($args['angle'] ?? 'auto')
-            ),
-            'read_full_crm_catalog_inventory_finance_and_ecommerce' => $this->read_full_crm_catalog_inventory_finance_and_ecommerce(
-                (string) ($args['scope'] ?? 'all')
-            ),
-            default => ['error' => "Unknown Command Center tool: {$toolName}"],
-        };
+        try {
+            $raw = match ($toolName) {
+                'read_revenue_and_bookings' => $this->read_revenue_and_bookings(
+                    (string) ($args['branch'] ?? 'all'),
+                    (string) ($args['period'] ?? 'today')
+                ),
+                'read_leads_and_money_brief' => $this->read_leads_and_money_brief(),
+                'read_ops_actions' => $this->read_ops_actions(),
+                'create_ea_management_thread' => $this->create_ea_management_thread(
+                    (string) ($args['staff_name'] ?? ($args['owner'] ?? ($args['assigned_to'] ?? ''))),
+                    (string) ($args['title'] ?? ''),
+                    (string) ($args['directive'] ?? ($args['notes'] ?? '')),
+                    (string) ($args['deadline'] ?? ''),
+                    (string) ($args['category'] ?? 'ops_task'),
+                    (string) ($args['priority'] ?? 'high'),
+                    ! empty($args['no_deadline'])
+                        || ! array_key_exists('deadline', $args)
+                        || trim((string) ($args['deadline'] ?? '')) === ''
+                ),
+                'update_ea_thread' => app(EaManagementThreadCreator::class)->updateThread(
+                    threadId: isset($args['thread_id']) && is_numeric($args['thread_id']) ? (int) $args['thread_id'] : null,
+                    instructions: (string) ($args['instructions'] ?? ($args['directive'] ?? ($args['notes'] ?? ''))),
+                    staffName: isset($args['staff_name']) ? (string) $args['staff_name'] : null,
+                    title: isset($args['title']) ? (string) $args['title'] : null,
+                    deadlineRaw: (string) ($args['deadline'] ?? ''),
+                    priorityRaw: isset($args['priority']) ? (string) $args['priority'] : null,
+                    sourceLabel: 'CRM Assistant Chat',
+                    modelUsed: 'crm-chat:update_ea_thread'
+                ),
+                'read_retention_radar' => $this->read_retention_radar(),
+                'read_staff_upsells_and_evaluations' => $this->read_staff_upsells_and_evaluations(
+                    (string) ($args['branch'] ?? 'all')
+                ),
+                'read_branch_complaints_and_evals' => app(EaLiveCrmReadService::class)->readBranchComplaintsAndEvals(
+                    (string) ($args['branch'] ?? 'all')
+                ),
+                'read_team_roster_and_kpis' => $this->read_team_roster_and_kpis(
+                    isset($args['staff_name']) ? (string) $args['staff_name'] : null,
+                    isset($args['month']) ? (string) $args['month'] : null
+                ),
+                'read_marketing_and_ads_pulse' => $this->read_marketing_and_ads_pulse(),
+                'read_social_leads' => app(EaLiveCrmReadService::class)->readSocialLeads(
+                    period: (string) ($args['period'] ?? 'month'),
+                    staffName: isset($args['staff_name']) ? (string) $args['staff_name'] : null,
+                    platform: isset($args['platform']) ? (string) $args['platform'] : null
+                ),
+                'read_ad_leads' => app(EaLiveCrmReadService::class)->readAdLeadsByRange(
+                    range: (string) ($args['range'] ?? 'today'),
+                    branch: (string) ($args['branch'] ?? 'all')
+                ),
+                'read_bookings_and_calendar' => app(EaLiveCrmReadService::class)->readBookingsAndCalendar(
+                    date: isset($args['date']) ? (string) $args['date'] : 'today',
+                    branch: (string) ($args['branch'] ?? 'all'),
+                    stylistName: isset($args['stylist_name']) ? (string) $args['stylist_name'] : null
+                ),
+                'read_branch_stock' => app(EaLiveCrmReadService::class)->readBranchStock(
+                    branch: (string) ($args['branch'] ?? 'all'),
+                    category: isset($args['category']) ? (string) $args['category'] : null
+                ),
+                'read_shift_schedules' => app(EaLiveCrmReadService::class)->readShiftSchedules(
+                    date: isset($args['date']) ? (string) $args['date'] : 'today',
+                    branch: (string) ($args['branch'] ?? 'all')
+                ),
+                'read_legal_tasks' => app(EaLiveCrmReadService::class)->readLegalTasks(
+                    status: (string) ($args['status'] ?? 'open')
+                ),
+                'read_finance_and_eod' => app(EaLiveCrmReadService::class)->readFinanceAndEod(
+                    branch: (string) ($args['branch'] ?? 'all'),
+                    date: isset($args['date']) ? (string) $args['date'] : 'today'
+                ),
+                'read_ad_campaign_metrics' => app(EaLiveCrmReadService::class)->readAdCampaignMetrics(
+                    workspace: (string) ($args['workspace'] ?? 'all'),
+                    branch: (string) ($args['branch'] ?? 'all'),
+                    region: (string) ($args['region'] ?? 'all')
+                ),
+                'read_daily_attendance_and_upsells' => app(EaLiveCrmReadService::class)->readDailyAttendanceAndUpsells(
+                    date: isset($args['date']) ? (string) $args['date'] : 'today',
+                    branch: (string) ($args['branch'] ?? 'all')
+                ),
+                'read_offers_and_services' => app(EaLiveCrmReadService::class)->readOffersAndServices(
+                    query: isset($args['query']) ? (string) $args['query'] : null,
+                    branch: (string) ($args['branch'] ?? 'all')
+                ),
+                'read_retention_and_cancellations' => app(EaLiveCrmReadService::class)->readRetentionAndCancellations(
+                    cancellationDays: isset($args['cancellation_days']) ? (int) $args['cancellation_days'] : 14,
+                    freebieWindowDays: isset($args['freebie_window_days']) ? (int) $args['freebie_window_days'] : 7
+                ),
+                'read_rituals_ecommerce' => app(EaLiveCrmReadService::class)->readRitualsEcommerce(
+                    region: (string) ($args['region'] ?? 'all')
+                ),
+                'read_content_schedule' => app(EaLiveCrmReadService::class)->readContentSchedule(
+                    days: isset($args['days']) ? (int) $args['days'] : 7,
+                    brand: (string) ($args['brand'] ?? 'all')
+                ),
+                'read_lead_queue_details' => app(EaLiveCrmReadService::class)->readLeadQueueDetails(
+                    bucket: (string) ($args['bucket'] ?? 'overdue'),
+                    agentName: isset($args['agent_name']) ? (string) $args['agent_name'] : null
+                ),
+                'read_expiring_documents' => app(EaLiveCrmReadService::class)->readExpiringDocuments(
+                    horizonDays: isset($args['horizon_days']) ? (int) $args['horizon_days'] : 60,
+                    scope: (string) ($args['scope'] ?? 'all')
+                ),
+                'read_historical_kpis_and_qa' => app(EaLiveCrmReadService::class)->readHistoricalKpisAndQa(
+                    staffName: isset($args['staff_name']) ? (string) $args['staff_name'] : null,
+                    month: isset($args['month']) ? (string) $args['month'] : null,
+                    comparePreviousMonth: isset($args['compare_previous_month'])
+                        ? filter_var($args['compare_previous_month'], FILTER_VALIDATE_BOOLEAN)
+                        : true
+                ),
+                'lookup_client_or_staff' => $this->lookup_client_or_staff(
+                    (string) ($args['query'] ?? '')
+                ),
+                'read_calendar_gaps_and_idle_capacity' => $this->read_calendar_gaps_and_idle_capacity(
+                    (string) ($args['branch'] ?? 'all'),
+                    isset($args['date']) ? (string) $args['date'] : null
+                ),
+                'read_unrecovered_cancellations' => $this->read_unrecovered_cancellations(
+                    isset($args['days']) ? (int) $args['days'] : 14
+                ),
+                'draft_whatsapp_closer_pitch' => $this->draft_whatsapp_closer_pitch(
+                    (string) ($args['client_query'] ?? $args['query'] ?? 'top_lead'),
+                    (string) ($args['angle'] ?? 'auto')
+                ),
+                'read_full_crm_catalog_inventory_finance_and_ecommerce' => $this->read_full_crm_catalog_inventory_finance_and_ecommerce(
+                    (string) ($args['scope'] ?? 'all')
+                ),
+                default => ['ok' => false, 'error' => "Unknown Command Center tool: {$toolName}"],
+            };
+        } catch (\Throwable $e) {
+            Log::error('Command Center EA tool execution threw an exception; returning structured error to Gemini.', [
+                'tool' => $toolName,
+                'args' => $this->scrubSensitiveStaffData($args),
+                'exception' => $e::class,
+                'error' => $e->getMessage(),
+            ]);
+
+            return [
+                'ok' => false,
+                'tool' => $toolName,
+                'error' => true,
+                'exception' => class_basename($e),
+                'message' => 'Temporarily unable to query ' . (self::TOOL_LABELS[$toolName] ?? $toolName) . ' (' . class_basename($e) . '). Acknowledge this gap honestly instead of guessing.',
+            ];
+        }
 
         return $this->scrubSensitiveStaffData($raw);
     }
@@ -3825,6 +3843,33 @@ PROMPT;
     }
 
     /**
+     * Safely execute a preloaded read tool without allowing an individual module query error
+     * to crash the entire Assistant Chat turn.
+     */
+    private function safePreloadTool(string $toolName, callable $callback): array
+    {
+        try {
+            $res = $callback();
+
+            return is_array($res) ? $res : ['ok' => true, 'data' => $res];
+        } catch (\Throwable $e) {
+            Log::error('Command Center preloaded EA tool threw an exception; continuing turn with structured tool error.', [
+                'tool' => $toolName,
+                'exception' => $e::class,
+                'error' => $e->getMessage(),
+            ]);
+
+            return [
+                'ok' => false,
+                'tool' => $toolName,
+                'error' => true,
+                'exception' => class_basename($e),
+                'message' => 'Temporarily unable to preload ' . (self::TOOL_LABELS[$toolName] ?? $toolName) . ' (' . class_basename($e) . ').',
+            ];
+        }
+    }
+
+    /**
      * Pre-inspect relevant read-only tools based on the prompt keywords using the cached
      * telemetry snapshot so zero duplicate DB queries run during a turn.
      */
@@ -3840,18 +3885,18 @@ PROMPT;
         if ($q === '' || str_contains($q, 'morning') || str_contains($q, 'brief') || str_contains($q, 'executive') || str_contains($q, 'overview') || str_contains($q, 'summary')) {
             $toolsUsed[] = 'read_revenue_and_bookings';
             $toolsUsed[] = 'read_leads_and_money_brief';
-            $context['revenue'] = $telemetry['revenue'] ?? $this->read_revenue_and_bookings('all', 'today');
-            $context['leads'] = $telemetry['leads'] ?? $this->read_leads_and_money_brief();
+            $context['revenue'] = $telemetry['revenue'] ?? $this->safePreloadTool('read_revenue_and_bookings', fn () => $this->read_revenue_and_bookings('all', 'today'));
+            $context['leads'] = $telemetry['leads'] ?? $this->safePreloadTool('read_leads_and_money_brief', fn () => $this->read_leads_and_money_brief());
         }
 
         if (str_contains($q, 'ops') || str_contains($q, 'pending action') || str_contains($q, 'pending ops') || str_contains($q, 'tracker') || str_contains($q, 'action item') || str_contains($q, 'deadline')) {
             $toolsUsed[] = 'read_ops_actions';
-            $context['ops_actions'] = $telemetry['ops_actions'] ?? $this->read_ops_actions();
+            $context['ops_actions'] = $telemetry['ops_actions'] ?? $this->safePreloadTool('read_ops_actions', fn () => $this->read_ops_actions());
         }
 
         if (str_contains($q, 'cash') || str_contains($q, 'revenue') || str_contains($q, 'airport') || str_contains($q, 'wakrah') || str_contains($q, 'booking') || str_contains($q, 'sale') || str_contains($q, 'branch')) {
             $toolsUsed[] = 'read_revenue_and_bookings';
-            $context['revenue'] = $telemetry['revenue'] ?? $this->read_revenue_and_bookings('all', 'today');
+            $context['revenue'] = $telemetry['revenue'] ?? $this->safePreloadTool('read_revenue_and_bookings', fn () => $this->read_revenue_and_bookings('all', 'today'));
         }
 
         if (
@@ -3860,19 +3905,19 @@ PROMPT;
             str_contains($q, 'overdue') || str_contains($q, 'conversion')
         ) {
             $toolsUsed[] = 'read_leads_and_money_brief';
-            $context['leads'] = $telemetry['leads'] ?? $this->read_leads_and_money_brief();
+            $context['leads'] = $telemetry['leads'] ?? $this->safePreloadTool('read_leads_and_money_brief', fn () => $this->read_leads_and_money_brief());
         }
 
         if (str_contains($q, 'retention') || str_contains($q, 'refill') || str_contains($q, 'vip') || str_contains($q, 'package') || str_contains($q, 'churn') || str_contains($q, 'cancel') || str_contains($q, 'no-show') || str_contains($q, 'no show') || str_contains($q, 'noshow') || str_contains($q, 'unrecovered') || str_contains($q, 'rebook') || str_contains($q, 'freebie')) {
             $toolsUsed[] = 'read_retention_and_cancellations';
-            $context['retention_and_cancellations'] = app(EaLiveCrmReadService::class)->readRetentionAndCancellations(14, 7);
+            $context['retention_and_cancellations'] = $this->safePreloadTool('read_retention_and_cancellations', fn () => app(EaLiveCrmReadService::class)->readRetentionAndCancellations(14, 7));
         }
 
         if (str_contains($q, 'staff') || str_contains($q, 'upsell') || str_contains($q, 'stylist') || str_contains($q, 'leaderboard') || str_contains($q, 'evaluation') || str_contains($q, 'complaint')) {
             $toolsUsed[] = 'read_staff_upsells_and_evaluations';
             $toolsUsed[] = 'read_branch_complaints_and_evals';
-            $context['staff'] = $telemetry['staff'] ?? $this->read_staff_upsells_and_evaluations('all');
-            $context['branch_complaints_and_evals'] = app(EaLiveCrmReadService::class)->readBranchComplaintsAndEvals('all');
+            $context['staff'] = $telemetry['staff'] ?? $this->safePreloadTool('read_staff_upsells_and_evaluations', fn () => $this->read_staff_upsells_and_evaluations('all'));
+            $context['branch_complaints_and_evals'] = $this->safePreloadTool('read_branch_complaints_and_evals', fn () => app(EaLiveCrmReadService::class)->readBranchComplaintsAndEvals('all'));
         }
 
         // Org-wide KPI accountability maps & branch-manager 4-pillar comparisons (#11 / #15)
@@ -3882,21 +3927,21 @@ PROMPT;
             $toolsUsed[] = 'read_branch_complaints_and_evals';
             $toolsUsed[] = 'read_branch_stock';
             $toolsUsed[] = 'read_finance_and_eod';
-            $context['team_roster_and_kpis'] = $this->read_team_roster_and_kpis();
-            $context['staff'] = $telemetry['staff'] ?? $this->read_staff_upsells_and_evaluations('all');
-            $context['branch_complaints_and_evals'] = app(EaLiveCrmReadService::class)->readBranchComplaintsAndEvals('all');
-            $context['branch_stock'] = app(EaLiveCrmReadService::class)->readBranchStock('all');
-            $context['finance_and_eod'] = app(EaLiveCrmReadService::class)->readFinanceAndEod('all', 'yesterday');
+            $context['team_roster_and_kpis'] = $this->safePreloadTool('read_team_roster_and_kpis', fn () => $this->read_team_roster_and_kpis());
+            $context['staff'] = $telemetry['staff'] ?? $this->safePreloadTool('read_staff_upsells_and_evaluations', fn () => $this->read_staff_upsells_and_evaluations('all'));
+            $context['branch_complaints_and_evals'] = $this->safePreloadTool('read_branch_complaints_and_evals', fn () => app(EaLiveCrmReadService::class)->readBranchComplaintsAndEvals('all'));
+            $context['branch_stock'] = $this->safePreloadTool('read_branch_stock', fn () => app(EaLiveCrmReadService::class)->readBranchStock('all'));
+            $context['finance_and_eod'] = $this->safePreloadTool('read_finance_and_eod', fn () => app(EaLiveCrmReadService::class)->readFinanceAndEod('all', 'yesterday'));
             if (preg_match('/\b(social|minal|ownership\s+map|across\s+sales)\b/i', $q)) {
                 $toolsUsed[] = 'read_social_leads';
-                $context['social_leads'] = app(EaLiveCrmReadService::class)->readSocialLeads('month');
+                $context['social_leads'] = $this->safePreloadTool('read_social_leads', fn () => app(EaLiveCrmReadService::class)->readSocialLeads('month'));
             }
         }
 
         if (preg_match('/\b(social\s+leads?|inbound\s+quer(?:y|ies)|organic\s+(?:leads?|instagram|tiktok|facebook|social)|minal)\b/i', $q)) {
             $toolsUsed[] = 'read_social_leads';
             $socialPeriod = str_contains($q, 'today') ? 'today' : (str_contains($q, 'week') ? 'week' : 'month');
-            $context['social_leads'] = app(EaLiveCrmReadService::class)->readSocialLeads($socialPeriod);
+            $context['social_leads'] = $this->safePreloadTool('read_social_leads', fn () => app(EaLiveCrmReadService::class)->readSocialLeads($socialPeriod));
         }
 
         if (preg_match('/\b(ads?|ad_leads?|ad\s+leads?|marketing|reels?|stories|roas|cpl|ctr|cpc|cpm|spend|campaign|kanban)\b/i', $q)) {
@@ -3904,62 +3949,62 @@ PROMPT;
             $toolsUsed[] = 'read_ad_leads';
             $toolsUsed[] = 'read_ad_campaign_metrics';
             $adRange = str_contains($q, 'yesterday') ? 'yesterday' : (str_contains($q, '14') ? '14d' : (str_contains($q, '7') || str_contains($q, 'week') ? '7d' : 'today'));
-            $context['marketing'] = $telemetry['marketing'] ?? $this->read_marketing_and_ads_pulse();
-            $context['ad_leads'] = app(EaLiveCrmReadService::class)->readAdLeadsByRange($adRange, 'all');
-            $context['ad_campaign_metrics'] = app(EaLiveCrmReadService::class)->readAdCampaignMetrics('all', 'all', 'all');
+            $context['marketing'] = $telemetry['marketing'] ?? $this->safePreloadTool('read_marketing_and_ads_pulse', fn () => $this->read_marketing_and_ads_pulse());
+            $context['ad_leads'] = $this->safePreloadTool('read_ad_leads', fn () => app(EaLiveCrmReadService::class)->readAdLeadsByRange($adRange, 'all'));
+            $context['ad_campaign_metrics'] = $this->safePreloadTool('read_ad_campaign_metrics', fn () => app(EaLiveCrmReadService::class)->readAdCampaignMetrics('all', 'all', 'all'));
         }
 
         if (preg_match('/\b(eod|blind\s+eod|shortage|overage|variance|close|expense|profit|cash|card|finance)\b/i', $q)) {
             $eodDate = str_contains($q, 'yesterday') ? 'yesterday' : 'today';
             $toolsUsed[] = 'read_finance_and_eod';
-            $context['finance_and_eod'] = app(EaLiveCrmReadService::class)->readFinanceAndEod('all', $eodDate);
+            $context['finance_and_eod'] = $this->safePreloadTool('read_finance_and_eod', fn () => app(EaLiveCrmReadService::class)->readFinanceAndEod('all', $eodDate));
         }
 
         if (preg_match('/\b(attendance|late|absent|clock|check\s*in|punctual|upsell|notice|warning)\b/i', $q)) {
             $attDate = str_contains($q, 'yesterday') ? 'yesterday' : 'today';
             $toolsUsed[] = 'read_daily_attendance_and_upsells';
-            $context['attendance_and_upsells'] = app(EaLiveCrmReadService::class)->readDailyAttendanceAndUpsells($attDate, 'all');
+            $context['attendance_and_upsells'] = $this->safePreloadTool('read_daily_attendance_and_upsells', fn () => app(EaLiveCrmReadService::class)->readDailyAttendanceAndUpsells($attDate, 'all'));
         }
 
         if (preg_match('/\b(offers?|promos?|playbook|t&c|terms|services?|menu|combos?|freebies?|price\s+of|how\s+much|ad\s+budget|new\s+year)\b/i', $q)) {
             $toolsUsed[] = 'read_offers_and_services';
-            $context['offers_and_services'] = app(EaLiveCrmReadService::class)->readOffersAndServices(null, 'all');
+            $context['offers_and_services'] = $this->safePreloadTool('read_offers_and_services', fn () => app(EaLiveCrmReadService::class)->readOffersAndServices(null, 'all'));
         }
 
         if (preg_match('/\b(rituals?|ecommerce|e-commerce|shopify|abandoned|pakistan|pkr)\b/i', $q)) {
             $toolsUsed[] = 'read_rituals_ecommerce';
-            $context['rituals_ecommerce'] = app(EaLiveCrmReadService::class)->readRitualsEcommerce('all');
+            $context['rituals_ecommerce'] = $this->safePreloadTool('read_rituals_ecommerce', fn () => app(EaLiveCrmReadService::class)->readRitualsEcommerce('all'));
         }
 
         if (preg_match('/\b(content(?:\s+calendar)?|upcoming\s+reels?|reels?|stories|cover|covers)\b/i', $q)) {
             $toolsUsed[] = 'read_content_schedule';
-            $context['content_schedule'] = app(EaLiveCrmReadService::class)->readContentSchedule(7, 'all');
+            $context['content_schedule'] = $this->safePreloadTool('read_content_schedule', fn () => app(EaLiveCrmReadService::class)->readContentSchedule(7, 'all'));
         }
 
         if (str_contains($q, 'gap') || str_contains($q, 'chair') || str_contains($q, 'idle') || str_contains($q, 'capacity') || str_contains($q, 'schedule') || str_contains($q, 'empty') || str_contains($q, 'slot') || str_contains($q, 'calendar') || str_contains($q, 'tomorrow') || str_contains($q, 'booking')) {
             $calDate = str_contains($q, 'tomorrow') ? 'tomorrow' : (str_contains($q, 'yesterday') ? 'yesterday' : 'today');
             $toolsUsed[] = 'read_calendar_gaps_and_idle_capacity';
             $toolsUsed[] = 'read_bookings_and_calendar';
-            $context['calendar_gaps'] = $telemetry['calendar_gaps'] ?? $this->read_calendar_gaps_and_idle_capacity('all');
-            $context['bookings_calendar'] = app(EaLiveCrmReadService::class)->readBookingsAndCalendar($calDate, 'all');
+            $context['calendar_gaps'] = $telemetry['calendar_gaps'] ?? $this->safePreloadTool('read_calendar_gaps_and_idle_capacity', fn () => $this->read_calendar_gaps_and_idle_capacity('all'));
+            $context['bookings_calendar'] = $this->safePreloadTool('read_bookings_and_calendar', fn () => app(EaLiveCrmReadService::class)->readBookingsAndCalendar($calDate, 'all'));
         }
 
         if (preg_match('/\b(shifts?|on\s+duty|off\s+duty|off-duty|on\s+leave|who\s+is\s+working|roster|scheduled\s+shifts?)\b/i', $q)) {
             $shiftDate = str_contains($q, 'tomorrow') ? 'tomorrow' : (str_contains($q, 'yesterday') ? 'yesterday' : 'today');
             $toolsUsed[] = 'read_shift_schedules';
-            $context['shift_schedules'] = app(EaLiveCrmReadService::class)->readShiftSchedules($shiftDate, 'all');
+            $context['shift_schedules'] = $this->safePreloadTool('read_shift_schedules', fn () => app(EaLiveCrmReadService::class)->readShiftSchedules($shiftDate, 'all'));
         }
 
         if (preg_match('/\b(stock|low\s+stock|out\s+of\s+stock|backbar|par\s+level|reorder|inventory)\b/i', $q)) {
             $toolsUsed[] = 'read_branch_stock';
-            $context['branch_stock'] = app(EaLiveCrmReadService::class)->readBranchStock('all');
+            $context['branch_stock'] = $this->safePreloadTool('read_branch_stock', fn () => app(EaLiveCrmReadService::class)->readBranchStock('all'));
         }
 
         if (preg_match('/\b(legal|shaukat|compliance|license|licences|permit|trademark|qid|passport|visa|health\s*card|expir(?:ing|ed)|commercial\s+registration|\bcr\b|contract\s+renewal)\b/i', $q)) {
             $toolsUsed[] = 'read_legal_tasks';
             $toolsUsed[] = 'read_expiring_documents';
-            $context['legal_tasks'] = app(EaLiveCrmReadService::class)->readLegalTasks('open');
-            $context['expiring_documents'] = app(EaLiveCrmReadService::class)->readExpiringDocuments(60, 'all');
+            $context['legal_tasks'] = $this->safePreloadTool('read_legal_tasks', fn () => app(EaLiveCrmReadService::class)->readLegalTasks('open'));
+            $context['expiring_documents'] = $this->safePreloadTool('read_expiring_documents', fn () => app(EaLiveCrmReadService::class)->readExpiringDocuments(60, 'all'));
         }
 
         if (preg_match('/\b(last\s+month|previous\s+month|historical|month[\s-]over[\s-]month|mom|qa\s+fail|chat\s+qa|spot\s+check|why.*(?:score|qa|dropped|failed)|20\d{2}-\d{2})\b/i', $q)) {
@@ -3971,24 +4016,24 @@ PROMPT;
             } elseif (! $isCurrentVsLastComparison && preg_match('/\b(last\s+month|previous\s+month)\b/i', $q)) {
                 $histMonth = 'last_month';
             }
-            $context['historical_kpis_and_qa'] = app(EaLiveCrmReadService::class)->readHistoricalKpisAndQa(null, $histMonth, true);
+            $context['historical_kpis_and_qa'] = $this->safePreloadTool('read_historical_kpis_and_qa', fn () => app(EaLiveCrmReadService::class)->readHistoricalKpisAndQa(null, $histMonth, true));
         }
 
         if (preg_match('/\b(lost\s+leads?|losing\s+leads?|lost\s+reason|disqualif|shrinkage|negative\s+usage|pending\s+approval)\b/i', $q)) {
             if (preg_match('/\b(lost|losing|disqualif)\b/i', $q)) {
                 $toolsUsed[] = 'read_lead_queue_details';
-                $context['lead_queue_details'] = app(EaLiveCrmReadService::class)->readLeadQueueDetails('lost');
+                $context['lead_queue_details'] = $this->safePreloadTool('read_lead_queue_details', fn () => app(EaLiveCrmReadService::class)->readLeadQueueDetails('lost'));
             }
             if (preg_match('/\b(shrinkage|negative\s+usage|pending\s+approval)\b/i', $q)) {
                 $toolsUsed[] = 'read_branch_stock';
-                $context['branch_stock'] = app(EaLiveCrmReadService::class)->readBranchStock('all');
+                $context['branch_stock'] = $this->safePreloadTool('read_branch_stock', fn () => app(EaLiveCrmReadService::class)->readBranchStock('all'));
             }
         }
 
         if (str_contains($q, 'whatsapp') || str_contains($q, 'closer') || str_contains($q, 'pitch') || str_contains($q, 'draft') || preg_match('/write.*(?:whatsapp|pitch|message)/i', $prompt)) {
             $toolsUsed[] = 'draft_whatsapp_closer_pitch';
             $target = $this->extractWhatsappTargetFromPrompt($prompt);
-            $context['whatsapp_pitch'] = $this->draft_whatsapp_closer_pitch($target);
+            $context['whatsapp_pitch'] = $this->safePreloadTool('draft_whatsapp_closer_pitch', fn () => $this->draft_whatsapp_closer_pitch($target));
         }
 
         if (
@@ -4000,14 +4045,14 @@ PROMPT;
             str_contains($q, 'pakistan') || str_contains($q, 'legal')
         ) {
             $toolsUsed[] = 'read_full_crm_catalog_inventory_finance_and_ecommerce';
-            $context['crm_operations'] = $telemetry['crm_operations'] ?? $this->read_full_crm_catalog_inventory_finance_and_ecommerce('all');
+            $context['crm_operations'] = $telemetry['crm_operations'] ?? $this->safePreloadTool('read_full_crm_catalog_inventory_finance_and_ecommerce', fn () => $this->read_full_crm_catalog_inventory_finance_and_ecommerce('all'));
         }
 
         if (preg_match('/(?:lookup|search|find\s+client|find\s+customer)\s+([a-z0-9\+\s]{2,30})/i', $prompt, $m)) {
             $searchTerm = trim($m[1]);
             if ($searchTerm !== '') {
                 $toolsUsed[] = 'lookup_client_or_staff';
-                $context['lookup'] = $this->lookup_client_or_staff($searchTerm);
+                $context['lookup'] = $this->safePreloadTool('lookup_client_or_staff', fn () => $this->lookup_client_or_staff($searchTerm));
             }
         }
 

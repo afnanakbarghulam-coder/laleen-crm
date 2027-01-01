@@ -537,7 +537,11 @@ class EaManagementChatService
                     $failedCriteria = [];
                     $answers = is_array($evalRow->answers) ? $evalRow->answers : [];
                     foreach ($answers as $qKey => $val) {
-                        if (strtolower((string) $val) === 'fail' || $val === false || $val === 0 || $val === '0') {
+                        $scalarVal = is_array($val)
+                            ? ($val['status'] ?? $val['answer'] ?? $val['result'] ?? $val['value'] ?? '')
+                            : $val;
+                        $normVal = is_scalar($scalarVal) ? strtolower(trim((string) $scalarVal)) : '';
+                        if ($normVal === 'fail' || $normVal === 'no' || $scalarVal === false || $scalarVal === 0 || $normVal === '0') {
                             $qNum = (int) ltrim((string) $qKey, 'qQ');
                             $qText = KpiChatEvaluation::QUESTIONS[$qNum]['text'] ?? null;
                             if ($qText !== null) {

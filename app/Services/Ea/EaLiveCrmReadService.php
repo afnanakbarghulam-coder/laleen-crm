@@ -3589,15 +3589,10 @@ class EaLiveCrmReadService
                 ? round((($resolvedWithin48h + count(array_filter($openTickets, static fn (array $t) => ! $t['breached_48h_sla']))) / $slaDenom) * 100.0, 1)
                 : 100.0;
 
-            // Weekly Monday Staff Evaluations (branch salon staff only)
+            // Weekly Monday Staff Evaluations (branch salon staff only — uses canonical Staff::salonEvaluatable scope)
             $eligibleStaff = Schema::hasTable('staff')
-                ? Staff::query()
-                    ->where('branch', $bKey)
-                    ->where('is_remote', false)
-                    ->where(function ($q) {
-                        $q->whereNull('status')->orWhere('status', 'active');
-                    })
-                    ->where('bookable', true)
+                ? Staff::salonEvaluatable($bKey, $weekStart->toDateString())
+                    ->orderBy('name')
                     ->get(['id', 'name'])
                 : collect();
 
