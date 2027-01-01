@@ -18,11 +18,13 @@ class EaChatMessage extends Model
         'role',
         'content',
         'mode',
+        'attachments',
         'metadata',
     ];
 
     protected $casts = [
         'thread_id' => 'integer',
+        'attachments' => 'array',
         'metadata' => 'array',
     ];
 
@@ -40,6 +42,7 @@ class EaChatMessage extends Model
     {
         $ts = ($this->created_at ?? now())->copy()->timezone(OpsAuditService::TIMEZONE);
         $meta = is_array($this->metadata) ? $this->metadata : [];
+        $attachments = is_array($this->attachments) ? array_values($this->attachments) : [];
 
         return [
             'id' => (int) $this->id,
@@ -47,6 +50,7 @@ class EaChatMessage extends Model
             'role' => $this->role === self::ROLE_USER ? self::ROLE_USER : self::ROLE_ASSISTANT,
             'content' => (string) $this->content,
             'mode' => (string) ($this->mode ?: 'fast'),
+            'attachments' => $attachments,
             'metadata' => $meta,
             'whatsapp_action' => is_array($meta['whatsapp_action'] ?? null) ? $meta['whatsapp_action'] : null,
             'created_at' => $this->created_at?->toIso8601String(),

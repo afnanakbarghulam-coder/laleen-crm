@@ -18,8 +18,10 @@ use App\Services\Ea\GeminiLiveVoiceService;
 use App\Services\Ea\MeetStreamService;
 use App\Services\LaleenCommandCenterService;
 use Illuminate\Http\Request;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\Storage;
 
 class CommandCenterController extends Controller
 {
@@ -502,7 +504,8 @@ class CommandCenterController extends Controller
     }
 
     /**
-     * Persist a user prompt to an owned thread, generate Laleen EA's reply with cross-chat memory,
+     * Persist a user prompt (text and/or up to 4 images) to an owned thread,
+     * generate Laleen EA's reply with multimodal vision + cross-chat memory,
      * and persist the assistant message immediately.
      */
     public function sendThreadMessage(
@@ -521,15 +524,28 @@ class CommandCenterController extends Controller
             'prompt' => 'nullable|string|max:4000',
             'message' => 'nullable|string|max:4000',
             'mode' => 'nullable|string|in:fast,deep',
+            'images' => 'nullable|array|max:' . EaChatThreadService::MAX_IMAGES_PER_MESSAGE,
+            'images.*' => 'file|mimes:jpg,jpeg,png,webp|max:' . EaChatThreadService::MAX_IMAGE_SIZE_KB,
+            'attachments' => 'nullable|array|max:' . EaChatThreadService::MAX_IMAGES_PER_MESSAGE,
+            'attachments.*' => 'file|mimes:jpg,jpeg,png,webp|max:' . EaChatThreadService::MAX_IMAGE_SIZE_KB,
         ]);
 
         $prompt = trim((string) ($validated['prompt'] ?? $validated['message'] ?? ''));
+        $uploadedFiles = $this->extractUploadedImages($request);
 
-        if ($prompt === '') {
+        if (count($uploadedFiles) > EaChatThreadService::MAX_IMAGES_PER_MESSAGE) {
             return response()->json([
                 'ok' => false,
-                'message' => 'Please enter a message for AI Chief of Staff.',
-                'reply' => 'Please enter a message for AI Chief of Staff.',
+                'message' => 'You can attach up to ' . EaChatThreadService::MAX_IMAGES_PER_MESSAGE . ' images per message.',
+                'errors' => ['images' => ['You can attach up to ' . EaChatThreadService::MAX_IMAGES_PER_MESSAGE . ' images per message.']],
+            ], 422);
+        }
+
+        if ($prompt === '' && empty($uploadedFiles)) {
+            return response()->json([
+                'ok' => false,
+                'message' => 'Please enter a message or attach an image for AI Chief of Staff.',
+                'reply' => 'Please enter a message or attach an image for AI Chief of Staff.',
             ], 422);
         }
 
@@ -542,7 +558,8 @@ class CommandCenterController extends Controller
                 thread: $model,
                 prompt: $prompt,
                 mode: $mode,
-                commandCenter: $service
+                commandCenter: $service,
+                uploadedFiles: $uploadedFiles
             );
 
             $result['active_memories_count'] = app(EaExecutiveMemoryService::class)->activeMemories(50)->count();
@@ -570,6 +587,55 @@ class CommandCenterController extends Controller
     }
 
     /**
+     * Serve an uploaded chat image attachment strictly to the authenticated admin who owns the thread.
+     */
+    public function showThreadAttachment(
+        Request $request,
+        int $thread,
+        string $filename,
+        EaChatThreadService $threadService
+    ) {
+        abort_unless(
+            $request->user()?->isAdmin(),
+            403,
+            'You do not have permission to access this section.'
+        );
+
+        // Strictly verify thread ownership (returns 404 for foreign/deleted threads)
+        $model = $threadService->findOwnedThread($request->user(), $thread);
+
+        // Guard strictly against any path traversal
+        if (
+            $filename === ''
+            || basename($filename) !== $filename
+            || str_contains($filename, '..')
+            || preg_match('/^[A-Za-z0-9._-]+$/', $filename) !== 1
+        ) {
+            abort(404);
+        }
+
+        $relativePath = EaChatThreadService::ATTACHMENT_BASE_DIR . '/' . $model->id . '/' . $filename;
+        $disk = Storage::disk(EaChatThreadService::ATTACHMENT_DISK);
+
+        if (! $disk->exists($relativePath)) {
+            abort(404);
+        }
+
+        $ext = strtolower(pathinfo($filename, PATHINFO_EXTENSION));
+        $contentType = match ($ext) {
+            'png' => 'image/png',
+            'webp' => 'image/webp',
+            default => 'image/jpeg',
+        };
+
+        return response()->file($disk->path($relativePath), [
+            'Content-Type' => $contentType,
+            'Cache-Control' => 'private, max-age=86400',
+            'X-Content-Type-Options' => 'nosniff',
+        ]);
+    }
+
+    /**
      * Delete (default) or archive (`?archive=1`) an owned Assistant chat thread.
      */
     public function destroyThread(Request $request, int $thread, EaChatThreadService $threadService)
@@ -594,7 +660,7 @@ class CommandCenterController extends Controller
     }
 
     /**
-     * Process a text chat message against read-only CRM operational context (Admin-only).
+     * Process a text and/or image chat message against read-only CRM operational context (Admin-only).
      * Supports optional `thread_id` and persists turns automatically to `ea_chat_threads` / `ea_chat_messages`.
      */
     public function ask(Request $request, LaleenCommandCenterService $service, EaChatThreadService $threadService)
@@ -610,6 +676,10 @@ class CommandCenterController extends Controller
             'message' => 'nullable|string|max:4000',
             'mode' => 'nullable|string|in:fast,deep',
             'thread_id' => 'nullable|integer|min:1',
+            'images' => 'nullable|array|max:' . EaChatThreadService::MAX_IMAGES_PER_MESSAGE,
+            'images.*' => 'file|mimes:jpg,jpeg,png,webp|max:' . EaChatThreadService::MAX_IMAGE_SIZE_KB,
+            'attachments' => 'nullable|array|max:' . EaChatThreadService::MAX_IMAGES_PER_MESSAGE,
+            'attachments.*' => 'file|mimes:jpg,jpeg,png,webp|max:' . EaChatThreadService::MAX_IMAGE_SIZE_KB,
             'history' => 'nullable|array|max:12',
             'history.*.role' => 'nullable|string|max:20',
             'history.*.content' => 'nullable|string|max:4000',
@@ -617,8 +687,17 @@ class CommandCenterController extends Controller
         ]);
 
         $prompt = trim((string) ($validated['prompt'] ?? $validated['message'] ?? ''));
+        $uploadedFiles = $this->extractUploadedImages($request);
 
-        if ($prompt === '') {
+        if (count($uploadedFiles) > EaChatThreadService::MAX_IMAGES_PER_MESSAGE) {
+            return response()->json([
+                'ok' => false,
+                'message' => 'You can attach up to ' . EaChatThreadService::MAX_IMAGES_PER_MESSAGE . ' images per message.',
+                'errors' => ['images' => ['You can attach up to ' . EaChatThreadService::MAX_IMAGES_PER_MESSAGE . ' images per message.']],
+            ], 422);
+        }
+
+        if ($prompt === '' && empty($uploadedFiles)) {
             return response()->json([
                 'ok' => false,
                 'message' => 'Please enter a message for AI Chief of Staff.',
@@ -641,7 +720,8 @@ class CommandCenterController extends Controller
                     prompt: $prompt,
                     mode: $mode,
                     commandCenter: $service,
-                    clientHistoryFallback: $clientHistory
+                    clientHistoryFallback: $clientHistory,
+                    uploadedFiles: $uploadedFiles
                 );
                 $result['active_memories_count'] = app(EaExecutiveMemoryService::class)->activeMemories(50)->count();
 
@@ -672,6 +752,30 @@ class CommandCenterController extends Controller
                 'whatsapp_action' => null,
             ], 200);
         }
+    }
+
+    /**
+     * Collect uploaded image files from `images` and/or `attachments` multipart fields.
+     *
+     * @return list<UploadedFile>
+     */
+    protected function extractUploadedImages(Request $request): array
+    {
+        $files = [];
+        foreach (['images', 'attachments'] as $key) {
+            $incoming = $request->file($key);
+            if ($incoming instanceof UploadedFile) {
+                $files[] = $incoming;
+            } elseif (is_array($incoming)) {
+                foreach ($incoming as $item) {
+                    if ($item instanceof UploadedFile) {
+                        $files[] = $item;
+                    }
+                }
+            }
+        }
+
+        return $files;
     }
 
     /**

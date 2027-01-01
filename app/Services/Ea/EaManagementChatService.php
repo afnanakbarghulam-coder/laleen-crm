@@ -295,6 +295,29 @@ class EaManagementChatService
     }
 
     /**
+     * Build Gemini REST multimodal user `parts` for the current turn (text prompt + base64 `inlineData` images).
+     * Defaults empty text prompts with image attachments to "Analyze this image", while older turns remain text-only.
+     *
+     * @param  array<int, array<string, mixed>>  $attachments
+     * @return list<array<string, mixed>>
+     */
+    public static function buildMultimodalUserParts(string $prompt, array $attachments = []): array
+    {
+        $cleanPrompt = trim($prompt);
+        $parts = [
+            ['text' => $cleanPrompt !== '' ? $cleanPrompt : EaChatThreadService::DEFAULT_IMAGE_PROMPT],
+        ];
+
+        if (! empty($attachments)) {
+            foreach (EaChatThreadService::buildGeminiInlineImageParts($attachments) as $inlinePart) {
+                $parts[] = $inlinePart;
+            }
+        }
+
+        return $parts;
+    }
+
+    /**
      * Build strictly role-scoped live telemetry for ONE specific staff member.
      * NEVER exposes other staff members' KPIs, salaries, PINs, or owner-only financials.
      *

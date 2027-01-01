@@ -211,6 +211,10 @@ Route::middleware(['auth', 'active', 'portal-isolated'])->group(function () {
         Route::post('/command-center/threads', [CommandCenterController::class, 'storeThread'])->middleware('throttle:30,1')->name('command-center.threads.store');
         Route::get('/command-center/threads/{thread}', [CommandCenterController::class, 'showThread'])->whereNumber('thread')->name('command-center.threads.show');
         Route::post('/command-center/threads/{thread}/messages', [CommandCenterController::class, 'sendThreadMessage'])->whereNumber('thread')->middleware('throttle:20,1')->name('command-center.threads.messages.store');
+        Route::get('/command-center/threads/{thread}/attachments/{filename}', [CommandCenterController::class, 'showThreadAttachment'])
+            ->whereNumber('thread')
+            ->where('filename', '[A-Za-z0-9._-]+')
+            ->name('command-center.threads.attachments.show');
         Route::delete('/command-center/threads/{thread}', [CommandCenterController::class, 'destroyThread'])->whereNumber('thread')->name('command-center.threads.destroy');
 
         // Phase 2: Real-Time Live Voice (`gemini-live-1` + `Nika`)

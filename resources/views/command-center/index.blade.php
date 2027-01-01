@@ -77,6 +77,7 @@
     }
 
     .cc-shell {
+        position: relative;
         min-height: calc(100vh - 210px);
         max-height: calc(100vh - 180px);
         display: flex;
@@ -691,17 +692,278 @@
         40% { opacity: 1; transform: translateY(-2px); }
     }
 
-    /* 3. Bottom Input Bar */
+    /* 3. Bottom Input Bar & Image Attachments */
     .cc-composer {
-        padding: 14px 20px 16px;
+        padding: 12px 20px 16px;
         border-top: 1px solid rgba(255, 255, 255, 0.06);
         background: rgba(16, 11, 14, 0.65);
+    }
+
+    .cc-upload-notice {
+        display: none;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        margin-bottom: 8px;
+        padding: 7px 12px;
+        border-radius: 10px;
+        font-size: 12px;
+        color: #fda4af;
+        background: rgba(244, 63, 94, 0.12);
+        border: 1px solid rgba(244, 63, 94, 0.30);
+    }
+
+    .cc-upload-notice.is-visible {
+        display: flex;
+    }
+
+    .cc-attachment-tray {
+        display: none;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 10px;
+        margin-bottom: 10px;
+    }
+
+    .cc-attachment-tray.has-items {
+        display: flex;
+    }
+
+    .cc-att-thumb {
+        position: relative;
+        width: 66px;
+        height: 66px;
+        border-radius: 10px;
+        overflow: hidden;
+        border: 1px solid rgba(229, 184, 168, 0.30);
+        background: rgba(255, 255, 255, 0.04);
+        flex-shrink: 0;
+    }
+
+    .cc-att-thumb img {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        display: block;
+    }
+
+    .cc-att-remove {
+        position: absolute;
+        top: 3px;
+        right: 3px;
+        width: 20px;
+        height: 20px;
+        border: none;
+        border-radius: 999px;
+        background: rgba(16, 10, 12, 0.86);
+        color: #f8efe6;
+        font-size: 13px;
+        line-height: 1;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+        transition: background 0.14s ease, color 0.14s ease;
+    }
+
+    .cc-att-remove:hover {
+        background: rgba(244, 63, 94, 0.9);
+        color: #ffffff;
     }
 
     .cc-composer-form {
         display: flex;
         align-items: flex-end;
         gap: 10px;
+    }
+
+    .cc-attach-btn {
+        position: relative;
+        width: 42px;
+        height: 42px;
+        border-radius: 12px;
+        border: 1px solid rgba(229, 184, 168, 0.22);
+        background: rgba(255, 255, 255, 0.035);
+        color: #d7c3bc;
+        font-size: 19px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+        flex-shrink: 0;
+        transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease;
+    }
+
+    .cc-attach-btn:hover:not(:disabled) {
+        border-color: rgba(229, 184, 168, 0.50);
+        background: rgba(229, 184, 168, 0.10);
+        color: #f8efe6;
+    }
+
+    .cc-attach-btn:disabled {
+        opacity: 0.45;
+        cursor: not-allowed;
+    }
+
+    .cc-attach-badge {
+        display: none;
+        position: absolute;
+        top: -5px;
+        right: -5px;
+        min-width: 17px;
+        height: 17px;
+        padding: 0 4px;
+        border-radius: 999px;
+        font-size: 10px;
+        font-weight: 700;
+        background: linear-gradient(135deg, #e5b8a8 0%, #d98f83 100%);
+        color: #191013;
+        align-items: center;
+        justify-content: center;
+    }
+
+    .cc-attach-badge.is-visible {
+        display: inline-flex;
+    }
+
+    .cc-msg-attachments {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-bottom: 8px;
+    }
+
+    .cc-msg-attachments.is-only {
+        margin-bottom: 0;
+    }
+
+    .cc-msg-att-btn {
+        padding: 0;
+        border: 1px solid rgba(229, 184, 168, 0.30);
+        border-radius: 10px;
+        background: rgba(12, 8, 10, 0.45);
+        overflow: hidden;
+        cursor: zoom-in;
+        display: block;
+        max-width: 210px;
+        transition: transform 0.14s ease, border-color 0.14s ease;
+    }
+
+    .cc-msg-att-btn:hover {
+        transform: translateY(-1px);
+        border-color: rgba(229, 184, 168, 0.62);
+    }
+
+    .cc-msg-att-btn img {
+        display: block;
+        max-width: 210px;
+        max-height: 175px;
+        width: auto;
+        height: auto;
+        object-fit: cover;
+    }
+
+    /* Drag & Drop Overlay */
+    .cc-drop-overlay {
+        display: none;
+        position: absolute;
+        inset: 10px;
+        z-index: 60;
+        border-radius: 14px;
+        border: 2px dashed rgba(229, 184, 168, 0.65);
+        background: rgba(18, 11, 14, 0.88);
+        backdrop-filter: blur(4px);
+        align-items: center;
+        justify-content: center;
+        flex-direction: column;
+        gap: 8px;
+        text-align: center;
+        padding: 20px;
+        pointer-events: none;
+    }
+
+    .cc-drop-overlay.is-active {
+        display: flex;
+    }
+
+    .cc-drop-overlay i {
+        font-size: 36px;
+        color: #e5b8a8;
+    }
+
+    .cc-drop-overlay-title {
+        font-family: 'Playfair Display', serif;
+        font-size: 18px;
+        font-weight: 700;
+        color: #f8efe6;
+    }
+
+    .cc-drop-overlay-sub {
+        font-size: 12.5px;
+        color: #b8a29a;
+    }
+
+    /* Click-to-Expand Image Lightbox */
+    .cc-lightbox {
+        display: none;
+        position: fixed;
+        inset: 0;
+        z-index: 2000;
+        background: rgba(10, 6, 8, 0.90);
+        backdrop-filter: blur(6px);
+        padding: 24px;
+        align-items: center;
+        justify-content: center;
+        flex-direction: column;
+        gap: 14px;
+    }
+
+    .cc-lightbox.is-open {
+        display: flex;
+    }
+
+    .cc-lightbox-img {
+        max-width: min(92vw, 1100px);
+        max-height: 80vh;
+        border-radius: 12px;
+        border: 1px solid rgba(229, 184, 168, 0.28);
+        box-shadow: 0 24px 64px rgba(0, 0, 0, 0.7);
+        object-fit: contain;
+    }
+
+    .cc-lightbox-bar {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        flex-wrap: wrap;
+        gap: 12px;
+        font-size: 12.5px;
+        color: #e6d7cf;
+    }
+
+    .cc-lightbox-link {
+        color: #e5b8a8 !important;
+        font-weight: 600;
+        text-decoration: none !important;
+    }
+
+    .cc-lightbox-link:hover {
+        text-decoration: underline !important;
+    }
+
+    .cc-lightbox-close {
+        border: 1px solid rgba(229, 184, 168, 0.30);
+        background: rgba(255, 255, 255, 0.06);
+        color: #f8efe6;
+        border-radius: 999px;
+        padding: 5px 14px;
+        font-size: 12px;
+        font-weight: 600;
+        cursor: pointer;
+    }
+
+    .cc-lightbox-close:hover {
+        background: rgba(229, 184, 168, 0.16);
     }
 
     .cc-textarea {
@@ -1520,7 +1782,14 @@
     @elseif (($activeTab ?? 'chat') === 'oversight')
         @include('admin.ai-ea._oversight-panel')
     @else
-    <div class="cc-shell">
+    <div class="cc-shell" id="ccChatShell">
+        {{-- Drag & Drop Screenshot Overlay --}}
+        <div class="cc-drop-overlay" id="ccDropOverlay" aria-hidden="true">
+            <i class="bx bx-image-add"></i>
+            <div class="cc-drop-overlay-title">Drop screenshots or images</div>
+            <div class="cc-drop-overlay-sub">JPG, PNG, or WEBP &middot; up to 4 images (max 10MB each)</div>
+        </div>
+
         {{-- 1. Header --}}
         <div class="cc-header">
             <div class="cc-header-left">
@@ -1603,10 +1872,29 @@
             </div>
         </div>
 
-        {{-- 3. Bottom Text Input Bar --}}
+        {{-- 3. Bottom Text & Image Input Bar --}}
         <div class="cc-composer">
+            <div class="cc-upload-notice" id="ccUploadNotice" role="alert"></div>
+            <div class="cc-attachment-tray" id="ccAttachmentTray" aria-label="Selected image previews"></div>
             <form id="ccChatForm" class="cc-composer-form">
                 @csrf
+                <input
+                    type="file"
+                    id="ccImageFileInput"
+                    accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp"
+                    multiple
+                    hidden
+                >
+                <button
+                    type="button"
+                    id="ccAttachImageBtn"
+                    class="cc-attach-btn"
+                    title="Attach screenshots or images (Ctrl+V paste or drag &amp; drop supported)"
+                    aria-label="Attach images"
+                >
+                    <i class="bx bx-image-add" aria-hidden="true"></i>
+                    <span class="cc-attach-badge ea-num" id="ccAttachBadge"></span>
+                </button>
                 <textarea
                     id="ccPromptInput"
                     class="cc-textarea"
@@ -1616,6 +1904,16 @@
                 ></textarea>
                 <button type="submit" id="ccSendBtn" class="cc-send-btn">Send</button>
             </form>
+        </div>
+    </div>
+
+    {{-- Click-to-Expand Image Preview Lightbox --}}
+    <div class="cc-lightbox" id="ccImageLightbox" role="dialog" aria-modal="true" aria-label="Image preview">
+        <img src="" alt="" class="cc-lightbox-img" id="ccLightboxImg">
+        <div class="cc-lightbox-bar">
+            <span id="ccLightboxCaption"></span>
+            <a href="#" target="_blank" rel="noopener noreferrer" class="cc-lightbox-link" id="ccLightboxOpenLink">Open original ↗</a>
+            <button type="button" class="cc-lightbox-close" id="ccLightboxCloseBtn">Close</button>
         </div>
     </div>
     @endif
@@ -1651,12 +1949,24 @@
     const initialActiveThread = {{ \Illuminate\Support\Js::from($initialActiveThread ?? null) }};
     const initialActiveMessages = {{ \Illuminate\Support\Js::from($initialActiveMessages ?? []) }};
 
+    const shellEl = document.getElementById('ccChatShell');
+    const dropOverlayEl = document.getElementById('ccDropOverlay');
     const threadEl = document.getElementById('ccMessageThread');
     const emptyStateEl = document.getElementById('ccEmptyState');
     const typingEl = document.getElementById('ccTypingIndicator');
     const formEl = document.getElementById('ccChatForm');
     const inputEl = document.getElementById('ccPromptInput');
     const sendBtnEl = document.getElementById('ccSendBtn');
+    const attachBtnEl = document.getElementById('ccAttachImageBtn');
+    const attachBadgeEl = document.getElementById('ccAttachBadge');
+    const fileInputEl = document.getElementById('ccImageFileInput');
+    const attachmentTrayEl = document.getElementById('ccAttachmentTray');
+    const uploadNoticeEl = document.getElementById('ccUploadNotice');
+    const lightboxEl = document.getElementById('ccImageLightbox');
+    const lightboxImgEl = document.getElementById('ccLightboxImg');
+    const lightboxCaptionEl = document.getElementById('ccLightboxCaption');
+    const lightboxOpenLinkEl = document.getElementById('ccLightboxOpenLink');
+    const lightboxCloseBtnEl = document.getElementById('ccLightboxCloseBtn');
     const copyChatBtnEl = document.getElementById('ccCopyChatBtn');
     const newChatBtnEl = document.getElementById('ccNewChatBtn');
     const activeTitleEl = document.getElementById('ccActiveThreadTitle');
@@ -1670,6 +1980,10 @@
     const modeBtns = document.querySelectorAll('[data-cc-mode]');
     const chipBtns = document.querySelectorAll('.cc-prompt-chip');
 
+    const MAX_IMAGES = 4;
+    const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+    const ALLOWED_IMAGE_MIMES = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
+
     let currentMode = 'fast';
     let isSending = false;
     let isCreatingThread = false;
@@ -1677,6 +1991,10 @@
     let threadsList = Array.isArray(initialThreads) ? initialThreads.slice() : [];
     let chatHistory = [];
     let visibleMessages = [];
+    let pendingAttachments = [];
+    let pendingIdCounter = 1;
+    let uploadNoticeTimer = null;
+    let dragDepth = 0;
     let copyChatTimer = null;
     let armedDeleteThreadId = null;
     let armedDeleteTimer = null;
@@ -2032,6 +2350,182 @@
         }
     }
 
+    function showUploadNotice(msg) {
+        if (!uploadNoticeEl) {
+            return;
+        }
+        uploadNoticeEl.textContent = String(msg || '');
+        uploadNoticeEl.classList.add('is-visible');
+        if (uploadNoticeTimer) {
+            clearTimeout(uploadNoticeTimer);
+        }
+        uploadNoticeTimer = setTimeout(function () {
+            uploadNoticeEl.classList.remove('is-visible');
+            uploadNoticeEl.textContent = '';
+            uploadNoticeTimer = null;
+        }, 4200);
+    }
+
+    function openLightbox(url, caption) {
+        if (!lightboxEl || !lightboxImgEl || !url) {
+            return;
+        }
+        lightboxImgEl.src = url;
+        lightboxImgEl.alt = caption || 'Uploaded image';
+        if (lightboxCaptionEl) {
+            lightboxCaptionEl.textContent = caption || 'Image Preview';
+        }
+        if (lightboxOpenLinkEl) {
+            lightboxOpenLinkEl.href = url;
+        }
+        lightboxEl.classList.add('is-open');
+    }
+
+    function closeLightbox() {
+        if (!lightboxEl) {
+            return;
+        }
+        lightboxEl.classList.remove('is-open');
+        if (lightboxImgEl) {
+            lightboxImgEl.src = '';
+        }
+    }
+
+    function renderPendingAttachments() {
+        if (!attachmentTrayEl) {
+            return;
+        }
+        attachmentTrayEl.innerHTML = '';
+        const count = pendingAttachments.length;
+        attachmentTrayEl.classList.toggle('has-items', count > 0);
+
+        if (attachBadgeEl) {
+            attachBadgeEl.textContent = count > 0 ? String(count) : '';
+            attachBadgeEl.classList.toggle('is-visible', count > 0);
+        }
+
+        pendingAttachments.forEach(function (item) {
+            const card = document.createElement('div');
+            card.className = 'cc-att-thumb';
+            card.setAttribute('title', item.name);
+
+            const img = document.createElement('img');
+            img.src = item.objectUrl;
+            img.alt = item.name;
+            img.addEventListener('click', function () {
+                openLightbox(item.objectUrl, item.name);
+            });
+            card.appendChild(img);
+
+            const rmBtn = document.createElement('button');
+            rmBtn.type = 'button';
+            rmBtn.className = 'cc-att-remove';
+            rmBtn.setAttribute('aria-label', 'Remove ' + item.name);
+            rmBtn.setAttribute('title', 'Remove');
+            rmBtn.innerHTML = '&times;';
+            rmBtn.addEventListener('click', function () {
+                removePendingAttachment(item.id);
+            });
+            card.appendChild(rmBtn);
+
+            attachmentTrayEl.appendChild(card);
+        });
+    }
+
+    function removePendingAttachment(id) {
+        const idx = pendingAttachments.findIndex(function (p) { return p.id === id; });
+        if (idx === -1) {
+            return;
+        }
+        const removed = pendingAttachments.splice(idx, 1)[0];
+        if (removed && removed.objectUrl) {
+            try { URL.revokeObjectURL(removed.objectUrl); } catch (e) {}
+        }
+        renderPendingAttachments();
+    }
+
+    function clearPendingAttachments(revokeUrls) {
+        if (revokeUrls) {
+            pendingAttachments.forEach(function (p) {
+                if (p && p.objectUrl) {
+                    try { URL.revokeObjectURL(p.objectUrl); } catch (e) {}
+                }
+            });
+        }
+        pendingAttachments = [];
+        renderPendingAttachments();
+    }
+
+    function isSupportedImageFile(file) {
+        if (!file) {
+            return false;
+        }
+        const mime = String(file.type || '').toLowerCase();
+        if (ALLOWED_IMAGE_MIMES.indexOf(mime) !== -1) {
+            return true;
+        }
+        const name = String(file.name || '').toLowerCase();
+        return /\.(jpe?g|png|webp)$/.test(name);
+    }
+
+    function addCandidateImageFiles(fileList) {
+        const files = Array.from(fileList || []);
+        if (!files.length) {
+            return;
+        }
+
+        let skippedType = 0;
+        let skippedSize = 0;
+        let skippedLimit = 0;
+
+        files.forEach(function (file) {
+            if (!isSupportedImageFile(file)) {
+                skippedType++;
+                return;
+            }
+            if (file.size > MAX_IMAGE_BYTES) {
+                skippedSize++;
+                return;
+            }
+            if (pendingAttachments.length >= MAX_IMAGES) {
+                skippedLimit++;
+                return;
+            }
+
+            let fileToStore = file;
+            const rawName = String(file.name || '').trim();
+            if (!rawName || /^image\.(png|jpe?g|webp)$/i.test(rawName)) {
+                const ext = (String(file.type || '').toLowerCase() === 'image/jpeg')
+                    ? 'jpg'
+                    : (String(file.type || '').toLowerCase() === 'image/webp' ? 'webp' : 'png');
+                const stamp = formatTimestamp24(new Date()).replace(':', '');
+                const friendlyName = 'screenshot-' + stamp + '-' + pendingIdCounter + '.' + ext;
+                try {
+                    fileToStore = new File([file], friendlyName, { type: file.type || ('image/' + ext) });
+                } catch (e) {
+                    fileToStore = file;
+                }
+            }
+
+            pendingAttachments.push({
+                id: pendingIdCounter++,
+                file: fileToStore,
+                name: fileToStore.name || 'image.png',
+                objectUrl: URL.createObjectURL(fileToStore)
+            });
+        });
+
+        renderPendingAttachments();
+
+        if (skippedLimit > 0) {
+            showUploadNotice('Maximum ' + MAX_IMAGES + ' images per message.');
+        } else if (skippedSize > 0) {
+            showUploadNotice('Each image must be 10MB or smaller.');
+        } else if (skippedType > 0) {
+            showUploadNotice('Only JPG, PNG, and WEBP images are supported.');
+        }
+    }
+
     function appendMessage(role, content, whatsappAction, metaOverrides) {
         if (emptyStateEl) {
             emptyStateEl.style.display = 'none';
@@ -2039,13 +2533,19 @@
 
         const now = new Date();
         const normalizedRole = role === 'user' ? 'user' : 'assistant';
+        const attachments = (metaOverrides && Array.isArray(metaOverrides.attachments))
+            ? metaOverrides.attachments
+            : [];
         const plainMessage = toCleanPlainText(content);
+        const copySummary = plainMessage !== ''
+            ? (attachments.length > 0 ? plainMessage + ' [Attached ' + attachments.length + (attachments.length === 1 ? ' image' : ' images') + ']' : plainMessage)
+            : (attachments.length > 0 ? '[Attached ' + attachments.length + (attachments.length === 1 ? ' image' : ' images') + ']' : '');
         const hhmm = (metaOverrides && metaOverrides.hhmm) ? String(metaOverrides.hhmm) : formatTimestamp24(now);
         const timeLabel = (metaOverrides && metaOverrides.time_label) ? String(metaOverrides.time_label) : formatTimestamp(now);
 
         visibleMessages.push({
             role: normalizedRole,
-            content: plainMessage,
+            content: copySummary,
             hhmm: hhmm
         });
         syncCopyChatState();
@@ -2055,10 +2555,49 @@
 
         const bubble = document.createElement('div');
         bubble.className = 'cc-bubble';
+
+        if (attachments.length > 0) {
+            const attGrid = document.createElement('div');
+            attGrid.className = 'cc-msg-attachments' + (plainMessage === '' ? ' is-only' : '');
+
+            attachments.forEach(function (att, idx) {
+                const imgUrl = att.url || att.objectUrl || '';
+                if (!imgUrl) {
+                    return;
+                }
+                const imgName = att.original_name || att.name || ('Image ' + (idx + 1));
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = 'cc-msg-att-btn';
+                btn.setAttribute('title', 'Click to expand: ' + imgName);
+
+                const imgEl = document.createElement('img');
+                imgEl.src = imgUrl;
+                imgEl.alt = imgName;
+                imgEl.loading = 'lazy';
+                imgEl.setAttribute('data-att-idx', String(idx));
+                btn.appendChild(imgEl);
+
+                btn.addEventListener('click', function () {
+                    openLightbox(imgEl.src, imgName);
+                });
+
+                attGrid.appendChild(btn);
+            });
+
+            bubble.appendChild(attGrid);
+        }
+
         if (normalizedRole === 'user') {
-            bubble.innerHTML = '<p>' + escapeHtml(content).replace(/\n/g, '<br>') + '</p>';
+            if (plainMessage !== '') {
+                const textEl = document.createElement('p');
+                textEl.innerHTML = escapeHtml(content).replace(/\n/g, '<br>');
+                bubble.appendChild(textEl);
+            }
         } else {
-            bubble.innerHTML = formatMessageHtml(content);
+            const bodyWrap = document.createElement('div');
+            bodyWrap.innerHTML = formatMessageHtml(content);
+            bubble.appendChild(bodyWrap);
         }
         row.appendChild(bubble);
 
@@ -2105,7 +2644,7 @@
 
         let msgCopyTimer = null;
         msgCopyBtn.addEventListener('click', function () {
-            copyToClipboard(plainMessage).then(function () {
+            copyToClipboard(copySummary).then(function () {
                 if (msgCopyTimer) {
                     clearTimeout(msgCopyTimer);
                 }
@@ -2124,10 +2663,12 @@
 
         threadEl.insertBefore(row, typingEl);
         scrollToBottom();
+        return row;
     }
 
     function applyThreadState(threadObj, messagesArr) {
         clearRenderedMessages();
+        clearPendingAttachments(true);
 
         if (!threadObj || !threadObj.id) {
             activeThreadId = null;
@@ -2145,14 +2686,19 @@
         list.forEach(function (msg) {
             const role = msg.role === 'user' ? 'user' : 'assistant';
             const content = String(msg.content || '');
-            if (!content) {
+            const attachments = Array.isArray(msg.attachments) ? msg.attachments : [];
+            if (!content && attachments.length === 0) {
                 return;
             }
             appendMessage(role, content, msg.whatsapp_action || null, {
                 hhmm: msg.hhmm || null,
-                time_label: msg.time_label || null
+                time_label: msg.time_label || null,
+                attachments: attachments
             });
-            chatHistory.push({ role: role, content: content });
+            chatHistory.push({
+                role: role,
+                content: content !== '' ? content : ('[Attached ' + attachments.length + (attachments.length === 1 ? ' image' : ' images') + ']')
+            });
         });
 
         renderHistoryList();
@@ -2281,17 +2827,33 @@
 
     async function sendPrompt(rawText) {
         const prompt = String(rawText || '').trim();
-        if (!prompt || isSending) {
+        const filesToSend = pendingAttachments.slice();
+        if ((!prompt && filesToSend.length === 0) || isSending) {
             return;
         }
 
         setHistoryOpen(false);
         isSending = true;
         sendBtnEl.disabled = true;
+        if (attachBtnEl) {
+            attachBtnEl.disabled = true;
+        }
         inputEl.value = '';
         autoResizeInput();
 
-        appendMessage('user', prompt, null);
+        // Clear tray visually while keeping local objectUrls until server returns permanent authenticated URLs
+        clearPendingAttachments(false);
+
+        const optimisticAttachments = filesToSend.map(function (item) {
+            return {
+                objectUrl: item.objectUrl,
+                original_name: item.name
+            };
+        });
+
+        const userRowEl = appendMessage('user', prompt, null, {
+            attachments: optimisticAttachments
+        });
         typingEl.classList.add('visible');
         scrollToBottom();
 
@@ -2300,23 +2862,42 @@
                 ? buildThreadUrl(threadMessagesTemplate, activeThreadId)
                 : askUrl;
 
-            const bodyPayload = {
-                prompt: prompt,
-                mode: currentMode
-            };
-            if (activeThreadId === null) {
-                bodyPayload.history = chatHistory.slice(-8);
+            let fetchOptions;
+            if (filesToSend.length > 0) {
+                const fd = new FormData();
+                fd.append('prompt', prompt);
+                fd.append('mode', currentMode);
+                filesToSend.forEach(function (item) {
+                    fd.append('images[]', item.file, item.name);
+                });
+                fetchOptions = {
+                    method: 'POST',
+                    headers: {
+                        'Accept': 'application/json',
+                        'X-CSRF-TOKEN': csrfToken
+                    },
+                    body: fd
+                };
+            } else {
+                const bodyPayload = {
+                    prompt: prompt,
+                    mode: currentMode
+                };
+                if (activeThreadId === null) {
+                    bodyPayload.history = chatHistory.slice(-8);
+                }
+                fetchOptions = {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'Accept': 'application/json',
+                        'X-CSRF-TOKEN': csrfToken
+                    },
+                    body: JSON.stringify(bodyPayload)
+                };
             }
 
-            const response = await fetch(endpoint, {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'Accept': 'application/json',
-                    'X-CSRF-TOKEN': csrfToken
-                },
-                body: JSON.stringify(bodyPayload)
-            });
+            const response = await fetch(endpoint, fetchOptions);
 
             let data = {};
             try {
@@ -2326,6 +2907,28 @@
             }
 
             typingEl.classList.remove('visible');
+
+            // Swap optimistic blob URLs to permanent authenticated server attachment URLs
+            if (
+                userRowEl
+                && data
+                && data.user_message
+                && Array.isArray(data.user_message.attachments)
+                && data.user_message.attachments.length > 0
+            ) {
+                const savedAtts = data.user_message.attachments;
+                userRowEl.querySelectorAll('img[data-att-idx]').forEach(function (imgEl) {
+                    const idx = parseInt(imgEl.getAttribute('data-att-idx') || '-1', 10);
+                    if (savedAtts[idx] && savedAtts[idx].url) {
+                        imgEl.src = savedAtts[idx].url;
+                    }
+                });
+                filesToSend.forEach(function (item) {
+                    if (item && item.objectUrl) {
+                        try { URL.revokeObjectURL(item.objectUrl); } catch (e) {}
+                    }
+                });
+            }
 
             const replyText = (data && (data.reply || data.message))
                 ? String(data.reply || data.message)
@@ -2350,7 +2953,10 @@
             }
 
             if (response.ok && data && data.reply) {
-                chatHistory.push({ role: 'user', content: prompt });
+                chatHistory.push({
+                    role: 'user',
+                    content: prompt !== '' ? prompt : ('[Attached ' + filesToSend.length + (filesToSend.length === 1 ? ' image' : ' images') + ']')
+                });
                 chatHistory.push({ role: 'assistant', content: replyText });
             }
         } catch (networkErr) {
@@ -2363,6 +2969,9 @@
         } finally {
             isSending = false;
             sendBtnEl.disabled = false;
+            if (attachBtnEl) {
+                attachBtnEl.disabled = false;
+            }
             inputEl.focus();
         }
     }
@@ -2432,9 +3041,116 @@
         }
     });
 
+    // Image Attach Button, File Picker, Ctrl+V Paste, Drag & Drop, and Lightbox
+    if (attachBtnEl && fileInputEl) {
+        attachBtnEl.addEventListener('click', function () {
+            if (!isSending) {
+                fileInputEl.click();
+            }
+        });
+        fileInputEl.addEventListener('change', function () {
+            if (fileInputEl.files && fileInputEl.files.length) {
+                addCandidateImageFiles(fileInputEl.files);
+            }
+            fileInputEl.value = '';
+        });
+    }
+
+    if (inputEl) {
+        inputEl.addEventListener('paste', function (e) {
+            const clipboard = e.clipboardData || window.clipboardData;
+            if (!clipboard || !clipboard.items) {
+                return;
+            }
+            const pastedImages = [];
+            for (let i = 0; i < clipboard.items.length; i++) {
+                const item = clipboard.items[i];
+                if (item && item.kind === 'file' && String(item.type || '').toLowerCase().startsWith('image/')) {
+                    const f = item.getAsFile();
+                    if (f) {
+                        pastedImages.push(f);
+                    }
+                }
+            }
+            if (pastedImages.length > 0) {
+                e.preventDefault();
+                addCandidateImageFiles(pastedImages);
+            }
+        });
+    }
+
+    if (shellEl && dropOverlayEl) {
+        function hasDraggedFiles(e) {
+            const types = e.dataTransfer && e.dataTransfer.types ? Array.from(e.dataTransfer.types) : [];
+            return types.indexOf('Files') !== -1;
+        }
+
+        shellEl.addEventListener('dragenter', function (e) {
+            if (!hasDraggedFiles(e)) {
+                return;
+            }
+            e.preventDefault();
+            dragDepth++;
+            dropOverlayEl.classList.add('is-active');
+        });
+
+        shellEl.addEventListener('dragover', function (e) {
+            if (!hasDraggedFiles(e)) {
+                return;
+            }
+            e.preventDefault();
+            if (e.dataTransfer) {
+                e.dataTransfer.dropEffect = 'copy';
+            }
+        });
+
+        shellEl.addEventListener('dragleave', function (e) {
+            if (!hasDraggedFiles(e)) {
+                return;
+            }
+            e.preventDefault();
+            dragDepth = Math.max(0, dragDepth - 1);
+            if (dragDepth === 0) {
+                dropOverlayEl.classList.remove('is-active');
+            }
+        });
+
+        shellEl.addEventListener('drop', function (e) {
+            if (!hasDraggedFiles(e)) {
+                return;
+            }
+            e.preventDefault();
+            dragDepth = 0;
+            dropOverlayEl.classList.remove('is-active');
+            if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) {
+                addCandidateImageFiles(e.dataTransfer.files);
+            }
+        });
+    }
+
+    if (lightboxEl) {
+        lightboxEl.addEventListener('click', function (e) {
+            if (e.target === lightboxEl) {
+                closeLightbox();
+            }
+        });
+    }
+
+    if (lightboxCloseBtnEl) {
+        lightboxCloseBtnEl.addEventListener('click', function () {
+            closeLightbox();
+        });
+    }
+
     document.addEventListener('keydown', function (e) {
-        if (e.key === 'Escape' && historyPopoverEl && historyPopoverEl.classList.contains('is-open')) {
-            setHistoryOpen(false);
+        if (e.key === 'Escape') {
+            if (lightboxEl && lightboxEl.classList.contains('is-open')) {
+                closeLightbox();
+                return;
+            }
+            if (historyPopoverEl && historyPopoverEl.classList.contains('is-open')) {
+                setHistoryOpen(false);
+            }
         }
     });
 

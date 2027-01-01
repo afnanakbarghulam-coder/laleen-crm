@@ -7,11 +7,14 @@ use App\Models\EaChatThread;
 use App\Models\EaExecutiveMemory;
 use App\Models\User;
 use App\Services\Ea\EaChatThreadService;
+use App\Services\Ea\EaManagementChatService;
 use App\Services\LaleenCommandCenterService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request as HttpClientRequest;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
 class EaAssistantPersistentChatAndMemoryTest extends TestCase
@@ -403,5 +406,231 @@ class EaAssistantPersistentChatAndMemoryTest extends TestCase
         $this->assertStringNotContainsString('SUNDUS_PRIVATE_MEM', $capturedSystemPrompt);
 
         Carbon::setTestNow();
+    }
+
+    public function test_multipart_image_upload_validation_storage_authenticated_serving_and_cleanup(): void
+    {
+        Storage::fake('local');
+
+        config([
+            'services.gemini.api_key' => 'test-vision-upload-key',
+            'services.gemini.command_model' => 'gemini-2.5-flash',
+        ]);
+
+        Http::fake([
+            '*generativelanguage.googleapis.com/*' => Http::response([
+                'candidates' => [[
+                    'content' => [
+                        'parts' => [[
+                            'text' => 'Reviewed both screenshots: Meta Ads CPL is 24 QAR with 3.2% CTR.',
+                        ]],
+                    ],
+                ]],
+            ], 200),
+        ]);
+
+        $thread = EaChatThread::create([
+            'user_id' => $this->afnan->id,
+            'title' => 'New Chat',
+        ]);
+
+        $msgUrl = route('command-center.threads.messages.store', ['thread' => $thread->id]);
+
+        // 1. Validation: reject empty text + zero images (422)
+        $this->actingAs($this->afnan)->postJson($msgUrl, ['prompt' => '   '])->assertStatus(422);
+
+        // 2. Validation: reject unsupported file type (.pdf) (422)
+        $pdfFile = UploadedFile::fake()->create('report.pdf', 120, 'application/pdf');
+        $this->actingAs($this->afnan)->post($msgUrl, [
+            'prompt' => 'Analyze this',
+            'images' => [$pdfFile],
+        ], ['Accept' => 'application/json'])->assertStatus(422);
+
+        // 3. Validation: reject more than 4 images (422)
+        $fiveImages = [
+            UploadedFile::fake()->image('a.png', 40, 40),
+            UploadedFile::fake()->image('b.png', 40, 40),
+            UploadedFile::fake()->image('c.png', 40, 40),
+            UploadedFile::fake()->image('d.png', 40, 40),
+            UploadedFile::fake()->image('e.png', 40, 40),
+        ];
+        $this->actingAs($this->afnan)->post($msgUrl, [
+            'prompt' => 'Too many images',
+            'images' => $fiveImages,
+        ], ['Accept' => 'application/json'])->assertStatus(422);
+
+        // 4. Validation: reject image exceeding 10MB (10240 KB) (422)
+        $oversizedImg = UploadedFile::fake()->create('huge.png', 11000, 'image/png');
+        $this->actingAs($this->afnan)->post($msgUrl, [
+            'prompt' => 'Huge image',
+            'images' => [$oversizedImg],
+        ], ['Accept' => 'application/json'])->assertStatus(422);
+
+        // 5. Valid multipart upload (PNG + JPG) stores under `ea-chat-attachments/{thread_id}/` & saves metadata JSON
+        $pngFile = UploadedFile::fake()->image('meta-ads-screen.png', 120, 80);
+        $jpgFile = UploadedFile::fake()->image('whatsapp-lead.jpg', 120, 80);
+
+        $uploadResp = $this->actingAs($this->afnan)->post($msgUrl, [
+            'prompt' => 'Audit these two screenshots for our evening meeting',
+            'mode' => 'fast',
+            'images' => [$pngFile, $jpgFile],
+        ], ['Accept' => 'application/json']);
+
+        $uploadResp->assertOk()
+            ->assertJsonPath('ok', true)
+            ->assertJsonPath('ai_live', true)
+            ->assertJsonCount(2, 'user_message.attachments');
+
+        $savedUserMsg = EaChatMessage::query()
+            ->where('thread_id', $thread->id)
+            ->where('role', EaChatMessage::ROLE_USER)
+            ->firstOrFail();
+
+        $this->assertIsArray($savedUserMsg->attachments);
+        $this->assertCount(2, $savedUserMsg->attachments);
+
+        $firstAtt = $savedUserMsg->attachments[0];
+        $secondAtt = $savedUserMsg->attachments[1];
+
+        foreach (['path', 'url', 'mime_type', 'original_name', 'size'] as $requiredKey) {
+            $this->assertArrayHasKey($requiredKey, $firstAtt);
+            $this->assertArrayHasKey($requiredKey, $secondAtt);
+        }
+
+        $this->assertStringStartsWith('ea-chat-attachments/' . $thread->id . '/', $firstAtt['path']);
+        $this->assertSame('image/png', $firstAtt['mime_type']);
+        $this->assertSame('meta-ads-screen.png', $firstAtt['original_name']);
+        $this->assertGreaterThan(0, (int) $firstAtt['size']);
+        Storage::disk('local')->assertExists($firstAtt['path']);
+        Storage::disk('local')->assertExists($secondAtt['path']);
+
+        // 6. Authenticated attachment route enforces strict owner isolation & admin auth
+        $attUrl = $firstAtt['url'];
+
+        // Owner Afnan can load the image cleanly
+        $ownerImgResp = $this->actingAs($this->afnan)->get($attUrl);
+        $ownerImgResp->assertOk();
+        $ownerImgResp->assertHeader('Content-Type', 'image/png');
+
+        // Another admin (Sundus) gets 404 (strictly scoped to thread owner)
+        $this->actingAs($this->sundus)->get($attUrl)->assertNotFound();
+
+        // Non-admin staff gets 403
+        $this->actingAs($this->nonAdmin)->get($attUrl)->assertForbidden();
+
+        // Unauthenticated guest is redirected to login
+        auth()->logout();
+        $this->get($attUrl)->assertRedirect();
+
+        // 7. Assistant page renders attach button, drop overlay, preview tray, and click-to-expand lightbox
+        $pageResp = $this->actingAs($this->afnan)->get(route('command-center.index'));
+        $pageResp->assertOk()
+            ->assertSee('id="ccAttachImageBtn"', false)
+            ->assertSee('id="ccDropOverlay"', false)
+            ->assertSee('id="ccAttachmentTray"', false)
+            ->assertSee('id="ccImageLightbox"', false);
+
+        // 8. Deleting the thread cleans up stored attachments on disk
+        $this->actingAs($this->afnan)
+            ->deleteJson(route('command-center.threads.destroy', ['thread' => $thread->id]))
+            ->assertOk();
+
+        Storage::disk('local')->assertMissing($firstAtt['path']);
+        Storage::disk('local')->assertMissing($secondAtt['path']);
+    }
+
+    public function test_multimodal_gemini_inline_data_payload_image_only_default_prompt_and_text_only_history_on_followup(): void
+    {
+        Storage::fake('local');
+
+        config([
+            'services.gemini.api_key' => 'test-multimodal-key',
+            'services.gemini.command_model' => 'gemini-2.5-flash',
+        ]);
+
+        $recordedPayloads = [];
+        Http::fake([
+            '*generativelanguage.googleapis.com/*' => function (HttpClientRequest $request) use (&$recordedPayloads) {
+                $recordedPayloads[] = $request->data();
+
+                $turnNum = count($recordedPayloads);
+                $reply = $turnNum === 1
+                    ? 'Screenshot shows Al Wakrah Meta campaign CPL spiked to 38 QAR with frequency 4.2.'
+                    : 'Based on the 38 QAR CPL and 4.2 frequency from that screenshot, have Ayan rotate 2 fresh creatives today.';
+
+                return Http::response([
+                    'candidates' => [[
+                        'content' => [
+                            'parts' => [[
+                                'text' => $reply,
+                            ]],
+                        ],
+                    ]],
+                ], 200);
+            },
+        ]);
+
+        $thread = EaChatThread::create([
+            'user_id' => $this->afnan->id,
+            'title' => 'New Chat',
+        ]);
+
+        $msgUrl = route('command-center.threads.messages.store', ['thread' => $thread->id]);
+
+        // Turn 1: Image-ONLY message (empty text prompt + 1 PNG screenshot)
+        $screenshot = UploadedFile::fake()->image('meta_ads_wakrah.png', 100, 100);
+        $rawBytes = file_get_contents($screenshot->getRealPath());
+        $expectedBase64 = base64_encode((string) $rawBytes);
+
+        $turn1 = $this->actingAs($this->afnan)->post($msgUrl, [
+            'prompt' => '',
+            'mode' => 'fast',
+            'images' => [$screenshot],
+        ], ['Accept' => 'application/json']);
+
+        $turn1->assertOk()
+            ->assertJsonPath('ok', true)
+            ->assertJsonPath('ai_live', true)
+            ->assertJsonCount(1, 'user_message.attachments');
+
+        // Auto-generated title from descriptive image filename
+        $thread->refresh();
+        $this->assertSame('Image: Meta ads wakrah', $thread->title);
+
+        // Verify Turn 1 Gemini payload contains default "Analyze this image" text + base64 inlineData
+        $this->assertCount(1, $recordedPayloads);
+        $turn1Contents = $recordedPayloads[0]['contents'] ?? [];
+        $this->assertCount(1, $turn1Contents);
+        $turn1Parts = $turn1Contents[0]['parts'] ?? [];
+        $this->assertSame('Analyze this image', $turn1Parts[0]['text'] ?? null);
+        $this->assertSame('image/png', $turn1Parts[1]['inlineData']['mimeType'] ?? null);
+        $this->assertSame($expectedBase64, $turn1Parts[1]['inlineData']['data'] ?? null);
+
+        // Also verify EaManagementChatService::buildMultimodalUserParts helper produces identical multimodal structure
+        $savedAtts = $turn1->json('user_message.attachments');
+        $mgmtParts = EaManagementChatService::buildMultimodalUserParts('', $savedAtts);
+        $this->assertSame('Analyze this image', $mgmtParts[0]['text'] ?? null);
+        $this->assertSame('image/png', $mgmtParts[1]['inlineData']['mimeType'] ?? null);
+        $this->assertSame($expectedBase64, $mgmtParts[1]['inlineData']['data'] ?? null);
+
+        // Turn 2: Follow-up text question in SAME thread -> MUST keep text history & NOT re-send heavy base64 blobs
+        $turn2 = $this->actingAs($this->afnan)->postJson($msgUrl, [
+            'prompt' => 'What exact directive should we give Ayan based on that screenshot?',
+            'mode' => 'fast',
+        ]);
+
+        $turn2->assertOk()->assertJsonPath('ai_live', true);
+        $this->assertCount(2, $recordedPayloads);
+
+        $turn2Contents = $recordedPayloads[1]['contents'] ?? [];
+        // Expect 3 turns in contents: Turn 1 user (text marker only), Turn 1 assistant (prior analysis), Turn 2 user
+        $this->assertCount(3, $turn2Contents);
+        $this->assertStringContainsString('[Attached 1 image: meta_ads_wakrah.png]', (string) ($turn2Contents[0]['parts'][0]['text'] ?? ''));
+        $this->assertStringContainsString('CPL spiked to 38 QAR', (string) ($turn2Contents[1]['parts'][0]['text'] ?? ''));
+
+        // Strictly zero base64 `inlineData` blobs re-sent on Turn 2
+        $turn2Json = json_encode($turn2Contents) ?: '';
+        $this->assertStringNotContainsString('inlineData', $turn2Json);
+        $this->assertStringNotContainsString($expectedBase64, $turn2Json);
     }
 }

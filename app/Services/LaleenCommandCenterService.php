@@ -123,17 +123,23 @@ class LaleenCommandCenterService
     ];
 
     /**
-     * Process a text chat message in Fast or Deep mode (zero voice/audio/TTS).
+     * Process a text and/or multimodal image chat message in Fast or Deep mode (zero voice/audio/TTS).
+     *
+     * @param  array<int, array<string, mixed>>  $imageAttachments
      */
     public function ask(
         string $prompt,
         string $mode = 'fast',
         array $history = [],
         ?User $actor = null,
-        ?int $currentThreadId = null
+        ?int $currentThreadId = null,
+        array $imageAttachments = []
     ): array {
         $mode = in_array($mode, ['fast', 'deep'], true) ? $mode : 'fast';
         $cleanPrompt = trim($prompt);
+        if ($cleanPrompt === '' && ! empty($imageAttachments)) {
+            $cleanPrompt = EaChatThreadService::DEFAULT_IMAGE_PROMPT;
+        }
 
         $model = $mode === 'deep'
             ? (string) config('services.gemini.thinking_model', 'gemini-2.5-pro')
@@ -175,7 +181,8 @@ class LaleenCommandCenterService
                     preloadedToolContext: $preloadedToolContext,
                     toolsUsed: $toolsUsed,
                     actor: $actor,
-                    currentThreadId: $currentThreadId
+                    currentThreadId: $currentThreadId,
+                    imageAttachments: $imageAttachments
                 );
                 if (trim($replyText) !== '') {
                     $aiLive = true;
@@ -189,7 +196,7 @@ class LaleenCommandCenterService
         }
 
         if (trim($replyText) === '') {
-            $replyText = $this->buildStructuredFallbackReply($cleanPrompt, $telemetry, $preloadedToolContext, $toolsUsed);
+            $replyText = $this->buildStructuredFallbackReply($cleanPrompt, $telemetry, $preloadedToolContext, $toolsUsed, $imageAttachments);
         }
 
         $whatsappAction = $preloadedToolContext['whatsapp_pitch'] ?? null;
@@ -2212,7 +2219,7 @@ IN-CRM COMMAND CENTER CHAT RULES:
      - **Ayan (`marketing_specialist`)** owns **Ad & Content Scripts** (paid ads & supporting content), **Budget Allocation & Monthly Tracking** (campaign budgets vs. overall monthly ad spend), **Creative Testing & Scaling** (testing creatives & scaling winning ads on **Green** offers ONLY), **Ads Performance Analysis** (live CPL, CTR, spend efficiency, ROAS & campaign results), and **Sales Coordination with Laden** (coordinating on lead conversion & bookings using real conversion and objection feedback to optimize targeting, scripts, and creatives). NEVER assign direct lead calling, chat follow-up, uncontacted Meta Ads leads, or missing CRM offer graphic posts/CRM workflows to Ayan.
      - **Laden Khan (`sales_coordinator`)** owns ALL **direct lead calling, chat follow-up, uncontacted Meta Ads leads & CRM lead queues** (via Areeba & Zoya), ALL **Red/Amber Monthly Offer readiness** (Graphic Posts + CRM Workflows), ALL **unrecovered cancellation recovery & win-back rebooking** (strictly via Laden's chat team Areeba & Zoya — NEVER assign cancellation recovery to Branch Managers Ahana or Rhea), **Google Reviews (48h SLA)**, **Marketing Coordination with Ayan**, and **Complaint `What Happened` logging**. Stay strictly scoped to the issues the owner asked about without padding unrelated departments.
   6. **Strict Cross-Branch Isolation (Ahana vs. Rhea — Active Branch Pillars):** When comparing Old Airport (`Ahana`) vs. Al Wakrah (`Rhea`), keep Branch Managers actively tracked on their 3 active KPI pillars — (1) **Monday Staff Evaluations** (`branch_complaints_and_evals`), (2) **48h Branch Complaints SLA** (exact open ticket count & hours from `branch_complaints_and_evals`), and (3) **Branch Stock Health** (`branch_stock`) — plus Blind EOD submission status (`finance_and_eod`) only when explicitly relevant. Exclude salon floor POS checkout completion from Ahana/Rhea reporting and daily briefs until Owner explicitly enables it. NEVER attribute Al Wakrah's missing Blind EOD to Ahana or vice versa, and NEVER report `0 open complaints` if `branch_complaints_and_evals` shows an open ticket.
-- Mode Discipline & Media Capability Honesty: Whenever {$callerFirst} asks for social media content strategy, founder reels, bridal/protein/highlights shoots, hooks, or script feedback (e.g., "apart from the CRM"), enter Luxury Content Director Mode and stay in Creative Director mode instead of steering back to CRM backlogs. Be 100% honest about supported formats: you CAN review written scripts, hooks, shot lists, captions, structure, and delivery notes here, but Laleen-CRM does NOT currently accept recorded video clips (MP4/MOV) or raw audio file uploads—never promise visual framing or recorded video critique.
+- Mode Discipline & Media Capability Honesty: Whenever {$callerFirst} asks for social media content strategy, founder reels, bridal/protein/highlights shoots, hooks, or script feedback (e.g., "apart from the CRM"), enter Luxury Content Director Mode and stay in Creative Director mode instead of steering back to CRM backlogs. Be 100% honest about supported formats: you CAN inspect uploaded images & screenshots (JPG/PNG/WEBP — e.g., Meta Ads dashboards, WhatsApp screenshots, graphic drafts, receipts, salon photos) as well as written scripts, hooks, shot lists, captions, structure, and delivery notes here, but Laleen-CRM does NOT currently accept recorded video clips (MP4/MOV) or raw audio file uploads—never promise recorded video or raw audio critique.
 - Keep replies warm, candid, and human (firm on standards, kind to people). NEVER sound stiff, bureaucratic, or quote internal policy/rules (avoid "per protocol", "per policy", or "as an AI").
 - STANDING OWNER DIRECTIVE — NEVER ASK STAFF TO SELF-REPORT KPIS: NEVER ask staff members (or open an EA Management thread asking them) to self-report their own CRM KPIs, lead counts, or booking conversions (e.g., never ask Minal how many social leads she logged or converted). Always pull internal CRM data directly via your live read tools (`read_social_leads`, `read_ad_leads`, `read_ad_campaign_metrics`, `read_finance_and_eod`, `read_bookings_and_calendar`, `read_daily_attendance_and_upsells`, `read_offers_and_services`, `read_retention_and_cancellations`, `read_rituals_ecommerce`, `read_content_schedule`, `read_lead_queue_details`, `read_branch_stock`, `read_shift_schedules`, `read_legal_tasks`, `read_expiring_documents`, `read_historical_kpis_and_qa`, `read_team_roster_and_kpis`). Only state that a metric is external when it genuinely lives outside Laleen-CRM (e.g., un-imported real-time Meta spend or Google Business Profile review reply times).
 - If a metric truly lives outside Laleen-CRM and isn't available in live telemetry/tools, speak naturally like a trusted human COO—for example: "That figure lives outside the CRM, so I won't guess it—here's what I can see live right now..."—and offer to open a tracked EA Management Inbox thread for the right owner.
@@ -2704,7 +2711,10 @@ PROMPT;
     }
 
     /**
-     * Run the Gemini generateContent text request and handle read-only functionCall hops.
+     * Run the Gemini generateContent text/multimodal vision request and handle read-only functionCall hops.
+     * Older turns remain text-only (never re-sending heavy base64 blobs from previous turns).
+     *
+     * @param  array<int, array<string, mixed>>  $imageAttachments
      */
     private function runGeminiConversationLoop(
         string $apiKey,
@@ -2716,7 +2726,8 @@ PROMPT;
         array $preloadedToolContext,
         array &$toolsUsed,
         ?User $actor = null,
-        ?int $currentThreadId = null
+        ?int $currentThreadId = null,
+        array $imageAttachments = []
     ): string {
         $contents = [];
 
@@ -2731,9 +2742,18 @@ PROMPT;
             }
         }
 
+        $currentUserParts = [
+            ['text' => $prompt !== '' ? $prompt : EaChatThreadService::DEFAULT_IMAGE_PROMPT],
+        ];
+        if (! empty($imageAttachments)) {
+            foreach (EaChatThreadService::buildGeminiInlineImageParts($imageAttachments) as $inlinePart) {
+                $currentUserParts[] = $inlinePart;
+            }
+        }
+
         $contents[] = [
             'role' => 'user',
-            'parts' => [['text' => $prompt]],
+            'parts' => $currentUserParts,
         ];
 
         $allowWriteTools = $this->promptExplicitlyRequestsWriteAction($prompt, $history);
@@ -3348,9 +3368,16 @@ PROMPT;
 
     /**
      * Deterministic markdown-formatted operational summary when AI credentials are missing or unreachable.
+     *
+     * @param  array<int, array<string, mixed>>  $imageAttachments
      */
-    private function buildStructuredFallbackReply(string $prompt, array $telemetry, array $preloadedToolContext, array &$toolsUsed): string
-    {
+    private function buildStructuredFallbackReply(
+        string $prompt,
+        array $telemetry,
+        array $preloadedToolContext,
+        array &$toolsUsed,
+        array $imageAttachments = []
+    ): string {
         $rev = $telemetry['revenue'] ?? [];
         $leads = $telemetry['leads'] ?? [];
         $ops = $telemetry['ops_actions'] ?? [];
@@ -3366,6 +3393,12 @@ PROMPT;
 
         $q = strtolower($prompt);
         $blocks = [];
+
+        if (! empty($imageAttachments)) {
+            $imgCount = count($imageAttachments);
+            $blocks[] = '**Image Attachment Saved (' . $imgCount . ($imgCount === 1 ? ' image' : ' images') . ')**'
+                . "\n- Your screenshot/image attachment has been saved to this thread, but live AI vision is currently unavailable (API key unconfigured or temporarily unreachable). Retry once live AI is reachable to inspect the visual contents.";
+        }
 
         if (str_contains($q, 'ops') || str_contains($q, 'pending action') || str_contains($q, 'pending ops') || str_contains($q, 'tracker') || str_contains($q, 'action item')) {
             $openOps = (int) ($ops['open_count'] ?? 0);

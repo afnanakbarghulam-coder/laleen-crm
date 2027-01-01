@@ -10,10 +10,12 @@ use App\Models\User;
 use App\Services\GeminiEaService;
 use App\Services\LaleenCommandCenterService;
 use App\Services\OpsAuditService;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 
 /**
@@ -33,6 +35,16 @@ class EaChatThreadService
     public const RECENT_THREAD_SUMMARY_LIMIT = 5;
 
     public const DB_HISTORY_TURNS_LIMIT = 10;
+
+    public const ATTACHMENT_DISK = 'local';
+
+    public const ATTACHMENT_BASE_DIR = 'ea-chat-attachments';
+
+    public const MAX_IMAGES_PER_MESSAGE = 4;
+
+    public const MAX_IMAGE_SIZE_KB = 10240;
+
+    public const DEFAULT_IMAGE_PROMPT = 'Analyze this image';
 
     private const SENSITIVE_PATTERN = '/\b(base_salary|hourly_wage|contract_pin|pin\s*code|pin\s*number|salary|salaries|wages?|payroll\s+rate|compensation\s+amount)\b/i';
 
@@ -155,10 +167,12 @@ class EaChatThreadService
     }
 
     /**
-     * Persist a user prompt, invoke LaleenCommandCenterService with DB thread history + cross-chat memory,
+     * Persist a user prompt (text and/or uploaded images), invoke LaleenCommandCenterService
+     * with DB text history + current-turn multimodal inlineData + cross-chat memory,
      * immediately persist the assistant reply, and run periodic summarization every 6 messages.
      *
      * @param  array<int, array<string, mixed>>  $clientHistoryFallback
+     * @param  array<int, UploadedFile>  $uploadedFiles
      * @return array<string, mixed>
      */
     public function sendMessage(
@@ -168,7 +182,8 @@ class EaChatThreadService
         string $mode,
         LaleenCommandCenterService $commandCenter,
         array $clientHistoryFallback = [],
-        ?Carbon $now = null
+        ?Carbon $now = null,
+        array $uploadedFiles = []
     ): array {
         $cleanPrompt = trim($prompt);
         $safeMode = in_array($mode, ['fast', 'deep'], true) ? $mode : 'fast';
@@ -177,16 +192,23 @@ class EaChatThreadService
         if (! $thread) {
             $thread = EaChatThread::create([
                 'user_id' => $user->id,
-                'title' => $this->generateShortTitle($cleanPrompt),
+                'title' => $cleanPrompt !== '' ? $this->generateShortTitle($cleanPrompt) : EaChatThread::DEFAULT_TITLE,
                 'summary' => null,
                 'summarized_messages_count' => 0,
                 'last_message_at' => $referenceNow,
             ]);
         }
 
-        // Load prior turns from DB BEFORE saving the new user prompt so Gemini receives clean history
+        // Store uploaded images under private `ea-chat-attachments/{thread_id}/`
+        $storedAttachments = $this->storeUploadedAttachments($thread, $uploadedFiles);
+        $effectivePromptForLlm = $cleanPrompt !== ''
+            ? $cleanPrompt
+            : (! empty($storedAttachments) ? self::DEFAULT_IMAGE_PROMPT : '');
+
+        // Load prior turns from DB BEFORE saving the new user prompt.
+        // Older turns stay strictly text-only (relying on EA's prior analysis + summary, never re-sending heavy base64 blobs).
         $existingMessages = $thread->messages()
-            ->orderByDesc('id')
+            ->reorder('id', 'desc')
             ->limit(self::DB_HISTORY_TURNS_LIMIT)
             ->get()
             ->reverse()
@@ -195,34 +217,54 @@ class EaChatThreadService
         $isFirstMessage = $existingMessages->isEmpty();
 
         $historyForLlm = $existingMessages->isNotEmpty()
-            ? $existingMessages->map(static fn (EaChatMessage $m): array => [
-                'role' => $m->role,
-                'content' => $m->content,
-            ])->all()
+            ? $existingMessages->map(static function (EaChatMessage $m): array {
+                $text = trim((string) $m->content);
+                $attList = is_array($m->attachments) ? $m->attachments : [];
+                if (! empty($attList)) {
+                    $names = array_values(array_filter(array_map(
+                        static fn ($a) => is_array($a) ? trim((string) ($a['original_name'] ?? '')) : '',
+                        $attList
+                    )));
+                    $count = count($attList);
+                    $tag = '[Attached ' . $count . ($count === 1 ? ' image' : ' images')
+                        . (! empty($names) ? ': ' . implode(', ', array_slice($names, 0, 4)) : '')
+                        . ']';
+                    $text = $text !== '' ? "{$text}\n{$tag}" : $tag;
+                }
+
+                return [
+                    'role' => $m->role,
+                    'content' => $text,
+                ];
+            })->all()
             : $clientHistoryFallback;
 
-        // 1. Immediately persist user message & auto-generate title on first turn
+        // 1. Immediately persist user message (text and/or image attachments) & auto-generate title on first turn
         $userMessage = EaChatMessage::create([
             'thread_id' => $thread->id,
             'role' => EaChatMessage::ROLE_USER,
             'content' => $cleanPrompt,
             'mode' => $safeMode,
+            'attachments' => ! empty($storedAttachments) ? $storedAttachments : null,
             'metadata' => null,
         ]);
 
         if ($isFirstMessage || trim((string) $thread->title) === '' || $thread->title === EaChatThread::DEFAULT_TITLE) {
-            $thread->title = $this->generateShortTitle($cleanPrompt);
+            $thread->title = $cleanPrompt !== ''
+                ? $this->generateShortTitle($cleanPrompt)
+                : $this->generateImageOnlyTitle($storedAttachments);
         }
         $thread->last_message_at = $referenceNow;
         $thread->save();
 
-        // 2. Call Command Center AI engine (injects Executive Memory + last 5 recent thread summaries)
+        // 2. Call Command Center AI engine (injects Executive Memory + last 5 recent thread summaries + current-turn inlineData vision)
         $result = $commandCenter->ask(
-            prompt: $cleanPrompt,
+            prompt: $effectivePromptForLlm,
             mode: $safeMode,
             history: $historyForLlm,
             actor: $user,
-            currentThreadId: (int) $thread->id
+            currentThreadId: (int) $thread->id,
+            imageAttachments: $storedAttachments
         );
 
         $replyText = trim((string) ($result['reply'] ?? ''));
@@ -238,6 +280,7 @@ class EaChatThreadService
             'tool_badges' => $result['tool_badges'] ?? [],
             'whatsapp_action' => $result['whatsapp_action'] ?? null,
             'privacy_blocked' => ! empty($result['privacy_blocked']) ? true : null,
+            'vision_used' => ! empty($storedAttachments) ? true : null,
         ], static fn ($v) => $v !== null);
 
         $assistantMessage = EaChatMessage::create([
@@ -245,6 +288,7 @@ class EaChatThreadService
             'role' => EaChatMessage::ROLE_ASSISTANT,
             'content' => $replyText,
             'mode' => $safeMode,
+            'attachments' => null,
             'metadata' => $assistantMetadata,
         ]);
 
@@ -323,8 +367,21 @@ class EaChatThreadService
         foreach ($messages->slice(-24) as $m) {
             $speaker = $m->role === EaChatMessage::ROLE_USER ? 'Owner' : 'Laleen EA';
             $cleanText = trim((string) preg_replace('/\s+/', ' ', (string) $m->content));
-            if ($cleanText !== '' && preg_match(self::SENSITIVE_PATTERN, $cleanText) !== 1) {
-                $transcriptLines[] = "{$speaker}: " . Str::limit($cleanText, 700, '...');
+            $attList = is_array($m->attachments) ? $m->attachments : [];
+            $attNote = '';
+            if (! empty($attList)) {
+                $names = array_values(array_filter(array_map(
+                    static fn ($a) => is_array($a) ? trim((string) ($a['original_name'] ?? '')) : '',
+                    $attList
+                )));
+                $attNote = '[Attached ' . count($attList) . (count($attList) === 1 ? ' image' : ' images')
+                    . (! empty($names) ? ': ' . implode(', ', array_slice($names, 0, 4)) : '')
+                    . ']';
+            }
+
+            $combined = trim($cleanText . ($cleanText !== '' && $attNote !== '' ? ' ' : '') . $attNote);
+            if ($combined !== '' && preg_match(self::SENSITIVE_PATTERN, $combined) !== 1) {
+                $transcriptLines[] = "{$speaker}: " . Str::limit($combined, 700, '...');
             }
         }
 
@@ -354,6 +411,7 @@ Given an Assistant chat thread between an Owner (Afnan or Sundus) and Laleen EA,
 
 1. `summary_bullets`: 2 to 4 crisp, high-signal bullet strings (max 160 chars each, no leading bullet characters) capturing:
    - Concrete decisions made or actions approved/queued
+   - Visual findings extracted from uploaded screenshots or images (if any)
    - Open operational items, blockers, or deadlines still pending
    - Key context/numbers discussed that matter in the next conversation
 2. `memories`: 0 to 2 genuinely DURABLE executive facts for long-term Executive Memory (`owner_directive`, `team_context`, `temporary_exception`, `strategic_decision`).
@@ -502,7 +560,106 @@ SYS;
     }
 
     /**
-     * Delete (default) or archive an owned thread.
+     * Store uploaded multipart image attachments privately under `ea-chat-attachments/{thread_id}/`
+     * and return normalized metadata arrays ready for `ea_chat_messages.attachments`.
+     *
+     * @param  array<int, UploadedFile>  $uploadedFiles
+     * @return list<array{path: string, url: string, mime_type: string, original_name: string, size: int}>
+     */
+    public function storeUploadedAttachments(EaChatThread $thread, array $uploadedFiles): array
+    {
+        $stored = [];
+        $disk = Storage::disk(self::ATTACHMENT_DISK);
+        $dir = self::ATTACHMENT_BASE_DIR . '/' . $thread->id;
+
+        foreach (array_slice($uploadedFiles, 0, self::MAX_IMAGES_PER_MESSAGE) as $file) {
+            if (! $file instanceof UploadedFile || ! $file->isValid()) {
+                continue;
+            }
+
+            $mimeType = $this->normalizeImageMimeType($file);
+            $ext = match ($mimeType) {
+                'image/png' => 'png',
+                'image/webp' => 'webp',
+                default => 'jpg',
+            };
+
+            $storedFilename = Str::uuid()->toString() . '.' . $ext;
+            $relativePath = $dir . '/' . $storedFilename;
+
+            $disk->putFileAs($dir, $file, $storedFilename);
+
+            $originalName = trim((string) $file->getClientOriginalName());
+            if ($originalName === '') {
+                $originalName = 'image.' . $ext;
+            }
+
+            $size = (int) ($file->getSize() ?: ($disk->exists($relativePath) ? $disk->size($relativePath) : 0));
+
+            $stored[] = [
+                'path' => $relativePath,
+                'url' => route('command-center.threads.attachments.show', [
+                    'thread' => $thread->id,
+                    'filename' => $storedFilename,
+                ]),
+                'mime_type' => $mimeType,
+                'original_name' => Str::limit($originalName, 180, ''),
+                'size' => $size,
+            ];
+        }
+
+        return $stored;
+    }
+
+    /**
+     * Encode stored attachment metadata arrays into Gemini REST multimodal `inlineData` parts
+     * (`{ inlineData: { mimeType, data } }`) for the current user turn ONLY.
+     *
+     * @param  array<int, array<string, mixed>>  $attachments
+     * @return list<array{inlineData: array{mimeType: string, data: string}}>
+     */
+    public static function buildGeminiInlineImageParts(array $attachments): array
+    {
+        $parts = [];
+        $disk = Storage::disk(self::ATTACHMENT_DISK);
+
+        foreach (array_slice($attachments, 0, self::MAX_IMAGES_PER_MESSAGE) as $att) {
+            if (! is_array($att)) {
+                continue;
+            }
+
+            $path = trim((string) ($att['path'] ?? ''));
+            if ($path === '' || ! $disk->exists($path)) {
+                continue;
+            }
+
+            $rawBytes = $disk->get($path);
+            if (! is_string($rawBytes) || $rawBytes === '') {
+                continue;
+            }
+
+            $mime = strtolower(trim((string) ($att['mime_type'] ?? '')));
+            if (! in_array($mime, ['image/jpeg', 'image/png', 'image/webp'], true)) {
+                $mime = match (strtolower(pathinfo($path, PATHINFO_EXTENSION))) {
+                    'png' => 'image/png',
+                    'webp' => 'image/webp',
+                    default => 'image/jpeg',
+                };
+            }
+
+            $parts[] = [
+                'inlineData' => [
+                    'mimeType' => $mime,
+                    'data' => base64_encode($rawBytes),
+                ],
+            ];
+        }
+
+        return $parts;
+    }
+
+    /**
+     * Delete (default, including stored attachment directory) or archive an owned thread.
      */
     public function deleteOrArchiveThread(EaChatThread $thread, bool $archive = false): bool
     {
@@ -513,7 +670,65 @@ SYS;
             return true;
         }
 
-        return (bool) $thread->delete();
+        $threadDir = self::ATTACHMENT_BASE_DIR . '/' . $thread->id;
+        $deleted = (bool) $thread->delete();
+
+        if ($deleted) {
+            try {
+                Storage::disk(self::ATTACHMENT_DISK)->deleteDirectory($threadDir);
+            } catch (\Throwable $e) {
+                Log::warning('Failed to clean up deleted EA chat attachment directory.', [
+                    'dir' => $threadDir,
+                    'error' => $e->getMessage(),
+                ]);
+            }
+        }
+
+        return $deleted;
+    }
+
+    /**
+     * Generate a concise title when the thread starts with an image-only message.
+     *
+     * @param  array<int, array<string, mixed>>  $attachments
+     */
+    public function generateImageOnlyTitle(array $attachments): string
+    {
+        $first = $attachments[0] ?? null;
+        $origName = is_array($first) ? trim((string) ($first['original_name'] ?? '')) : '';
+        $stem = trim((string) pathinfo($origName, PATHINFO_FILENAME));
+        $stem = trim((string) preg_replace('/[_\-]+/', ' ', $stem));
+        $stem = trim((string) preg_replace('/\s+/', ' ', $stem));
+
+        $isGeneric = $stem === ''
+            || preg_match('/^(?:image|img|photo|picture|screenshot|pasted|clipboard|capture|whatsapp\s+image|dcim)[\s0-9]*$/i', $stem) === 1;
+
+        if (! $isGeneric && mb_strlen($stem) >= 3) {
+            $label = mb_strtoupper(mb_substr($stem, 0, 1)) . mb_substr($stem, 1);
+
+            return Str::limit('Image: ' . $label, 58, '…');
+        }
+
+        return count($attachments) > 1 ? 'Visual Analysis (' . count($attachments) . ' Images)' : 'Screenshot Analysis';
+    }
+
+    private function normalizeImageMimeType(UploadedFile $file): string
+    {
+        $mime = strtolower(trim((string) ($file->getMimeType() ?: $file->getClientMimeType())));
+        if ($mime === 'image/jpg') {
+            return 'image/jpeg';
+        }
+        if (in_array($mime, ['image/jpeg', 'image/png', 'image/webp'], true)) {
+            return $mime;
+        }
+
+        $ext = strtolower(trim((string) $file->getClientOriginalExtension()));
+
+        return match ($ext) {
+            'png' => 'image/png',
+            'webp' => 'image/webp',
+            default => 'image/jpeg',
+        };
     }
 
     /**

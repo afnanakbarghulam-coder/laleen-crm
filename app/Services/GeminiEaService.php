@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\AiEaLog;
 use App\Models\EaExecutiveMemory;
 use App\Services\Ea\CrmOperationalBible;
+use App\Services\Ea\EaChatThreadService;
 use App\Services\Ea\EaExecutiveMemoryService;
 use App\Services\OpsAuditService;
 use Illuminate\Support\Carbon;
@@ -89,7 +90,8 @@ class GeminiEaService
         string $promptSummary = '',
         bool $expectJson = false,
         int $maxOutputTokens = 1024,
-        ?array $responseSchema = null
+        ?array $responseSchema = null,
+        array $inlineAttachments = []
     ): array {
         $primaryModel = $tier === self::TIER_EXECUTIVE ? $this->briefModel() : $this->fastModel();
         $modelsToTry = $tier === self::TIER_EXECUTIVE
@@ -122,6 +124,15 @@ class GeminiEaService
         $lastError = null;
         $verifySsl = (bool) config('services.gemini.verify_ssl', true);
 
+        $userParts = [
+            ['text' => trim($userPrompt) !== '' ? $userPrompt : EaChatThreadService::DEFAULT_IMAGE_PROMPT],
+        ];
+        if (! empty($inlineAttachments)) {
+            foreach (EaChatThreadService::buildGeminiInlineImageParts($inlineAttachments) as $imgPart) {
+                $userParts[] = $imgPart;
+            }
+        }
+
         foreach ($modelsToTry as $idx => $model) {
             $payload = [
                 'system_instruction' => [
@@ -130,7 +141,7 @@ class GeminiEaService
                 'contents' => [
                     [
                         'role' => 'user',
-                        'parts' => [['text' => $userPrompt]],
+                        'parts' => $userParts,
                     ],
                 ],
                 'generationConfig' => [
