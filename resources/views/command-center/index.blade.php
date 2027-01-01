@@ -103,8 +103,20 @@
     .cc-header-left {
         display: flex;
         align-items: center;
-        gap: 12px;
+        gap: 10px;
         flex-wrap: wrap;
+        min-width: 0;
+    }
+
+    .cc-header-orb-slot {
+        display: none;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+    }
+
+    .cc-header-orb-slot.is-visible {
+        display: inline-flex;
     }
 
     .cc-title {
@@ -1793,6 +1805,15 @@
         {{-- 1. Header --}}
         <div class="cc-header">
             <div class="cc-header-left">
+                <div class="cc-header-orb-slot" id="ccHeaderOrbSlot" aria-hidden="true">
+                    <x-laleen-orb
+                        id="ccHeaderCompactOrb"
+                        size="sm"
+                        state="idle"
+                        :show-waves="false"
+                        label="Laleen EA Assistant status orb"
+                    />
+                </div>
                 <span class="cc-status-pill" id="ccStatusPill">
                     <span class="cc-status-dot {{ $aiConfigured ? 'online' : 'snapshot' }}"></span>
                     <span>{{ $aiConfigured ? 'Ready · Live CRM' : 'Live CRM Summary' }}</span>
@@ -1848,6 +1869,13 @@
         {{-- 2. Message Thread & Empty State --}}
         <div class="cc-thread" id="ccMessageThread">
             <div class="cc-empty-state" id="ccEmptyState">
+                <x-laleen-orb
+                    id="ccEmptyHeroOrb"
+                    size="md"
+                    state="idle"
+                    :show-waves="true"
+                    label="Laleen EA luminous welcome orb"
+                />
                 <h2 class="cc-empty-heading">How can I help with salon operations today?</h2>
                 <p class="cc-empty-sub">
                     Ask anything across Old Airport and Wakrah—leads, branch bookings, pending ops actions, ad performance, or floor upsells.
@@ -1951,6 +1979,7 @@
 
     const shellEl = document.getElementById('ccChatShell');
     const dropOverlayEl = document.getElementById('ccDropOverlay');
+    const headerOrbSlotEl = document.getElementById('ccHeaderOrbSlot');
     const threadEl = document.getElementById('ccMessageThread');
     const emptyStateEl = document.getElementById('ccEmptyState');
     const typingEl = document.getElementById('ccTypingIndicator');
@@ -2334,6 +2363,36 @@
         });
     }
 
+    function getEmptyOrb() {
+        return window.LaleenOrb ? window.LaleenOrb.get('ccEmptyHeroOrb') : null;
+    }
+
+    function getHeaderOrb() {
+        return window.LaleenOrb ? window.LaleenOrb.get('ccHeaderCompactOrb') : null;
+    }
+
+    function syncAssistantOrbs() {
+        const hasMessages = visibleMessages.length > 0;
+        if (headerOrbSlotEl) {
+            headerOrbSlotEl.classList.toggle('is-visible', hasMessages);
+        }
+        const emptyOrb = getEmptyOrb();
+        const headerOrb = getHeaderOrb();
+        if (hasMessages) {
+            if (emptyOrb) emptyOrb.pause();
+            if (headerOrb) {
+                headerOrb.setState(isSending ? 'thinking' : 'idle');
+                headerOrb.wake();
+            }
+        } else {
+            if (headerOrb) headerOrb.pause();
+            if (emptyOrb) {
+                emptyOrb.setState('idle');
+                emptyOrb.wake();
+            }
+        }
+    }
+
     function clearRenderedMessages() {
         chatHistory = [];
         visibleMessages = [];
@@ -2348,6 +2407,7 @@
         if (emptyStateEl) {
             emptyStateEl.style.display = 'flex';
         }
+        syncAssistantOrbs();
     }
 
     function showUploadNotice(msg) {
@@ -2549,6 +2609,7 @@
             hhmm: hhmm
         });
         syncCopyChatState();
+        syncAssistantOrbs();
 
         const row = document.createElement('div');
         row.className = 'cc-msg-row ' + normalizedRole;
@@ -2855,6 +2916,7 @@
             attachments: optimisticAttachments
         });
         typingEl.classList.add('visible');
+        syncAssistantOrbs();
         scrollToBottom();
 
         try {
@@ -2972,6 +3034,7 @@
             if (attachBtnEl) {
                 attachBtnEl.disabled = false;
             }
+            syncAssistantOrbs();
             inputEl.focus();
         }
     }
@@ -3208,7 +3271,12 @@
         }
 
         syncCopyChatState();
+        syncAssistantOrbs();
     })();
+
+    document.addEventListener('DOMContentLoaded', function () {
+        syncAssistantOrbs();
+    });
 
     inputEl.addEventListener('input', autoResizeInput);
 

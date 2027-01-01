@@ -15,13 +15,22 @@
 
     const sessionEndpoint = root.getAttribute('data-session-url') || '';
     const defaultToolEndpoint = root.getAttribute('data-tool-url') || '';
+    const chatUrl = root.getAttribute('data-chat-url') || '/command-center?tab=chat';
     const csrfToken = root.getAttribute('data-csrf') || '';
     const voiceLabel = root.getAttribute('data-voice-name') || 'Nika';
     let callerSpeakerLabel = root.getAttribute('data-caller-speaker') || root.getAttribute('data-caller-name') || 'Owner';
 
     const startBtn = document.getElementById('eaVoiceStartBtn');
     const muteBtn = document.getElementById('eaVoiceMuteBtn');
+    const muteLabelEl = document.getElementById('eaVoiceMuteLabel');
     const endBtn = document.getElementById('eaVoiceEndBtn');
+    const keyboardBtn = document.getElementById('eaVoiceKeyboardBtn');
+    const keyboardLabelEl = document.getElementById('eaVoiceKeyboardLabel');
+    const transcriptToggleBtn = document.getElementById('eaVoiceTranscriptToggleBtn');
+    const transcriptCountEl = document.getElementById('eaVoiceTranscriptCount');
+    const transcriptDrawerEl = document.getElementById('eaVoiceTranscriptDrawer');
+    const snippetWhoEl = document.getElementById('eaVoiceSnippetWho');
+    const snippetTextEl = document.getElementById('eaVoiceSnippetText');
     const bargeForm = document.getElementById('eaVoiceBargeForm');
     const bargeInput = document.getElementById('eaVoiceBargeInput');
     const statusDot = document.getElementById('eaVoiceStatusDot');
@@ -33,6 +42,44 @@
     const emptyTranscriptEl = document.getElementById('eaVoiceTranscriptEmpty');
     const remoteAudioEl = document.getElementById('eaVoiceRemoteAudio');
     const waveCanvas = document.getElementById('eaVoiceWaveform');
+
+    let heroOrbController = null;
+    function getHeroOrb() {
+        if (!heroOrbController && window.LaleenOrb) {
+            heroOrbController = window.LaleenOrb.get('eaVoiceHeroOrb');
+        }
+        return heroOrbController;
+    }
+
+    function setDrawerOpen(open) {
+        if (!transcriptDrawerEl) return;
+        const next = Boolean(open);
+        transcriptDrawerEl.classList.toggle('is-open', next);
+        if (transcriptToggleBtn) {
+            transcriptToggleBtn.classList.toggle('is-open', next);
+            transcriptToggleBtn.setAttribute('aria-expanded', next ? 'true' : 'false');
+        }
+    }
+
+    function updateLiveSnippet(speaker, text) {
+        if (!snippetTextEl) return;
+        const clean = String(text || '').trim();
+        if (!clean) {
+            if (snippetWhoEl) {
+                snippetWhoEl.textContent = '';
+                snippetWhoEl.classList.add('d-none');
+            }
+            snippetTextEl.classList.add('is-placeholder');
+            snippetTextEl.innerHTML = 'Tap <strong>Start Call</strong> for a live briefing with ' + escapeHtml(voiceLabel) + ' — interrupt naturally anytime.';
+            return;
+        }
+        if (snippetWhoEl) {
+            snippetWhoEl.textContent = speaker || voiceLabel;
+            snippetWhoEl.classList.remove('d-none');
+        }
+        snippetTextEl.classList.remove('is-placeholder');
+        snippetTextEl.textContent = clean;
+    }
 
     const postCallCard = document.getElementById('eaVoicePostCallCard');
     const postCallSummary = document.getElementById('eaVoicePostCallSummary');
@@ -93,6 +140,27 @@
         }
         if (statusText) {
             statusText.textContent = label;
+            statusText.classList.remove('is-speaking', 'is-thinking', 'is-muted');
+            if (state === 'speaking') {
+                statusText.classList.add('is-speaking');
+            } else if (state === 'tool' || state === 'connecting' || state === 'saving') {
+                statusText.classList.add('is-thinking');
+            } else if (state === 'muted') {
+                statusText.classList.add('is-muted');
+            }
+        }
+        const orb = getHeroOrb();
+        if (orb) {
+            if (state === 'speaking') {
+                orb.setState('speaking');
+            } else if (state === 'tool' || state === 'connecting' || state === 'saving') {
+                orb.setState('thinking');
+            } else if (state === 'live') {
+                orb.setState('listening');
+            } else {
+                orb.setState('idle');
+                orb.setAudioLevel(0);
+            }
         }
     }
 
@@ -120,16 +188,24 @@
     }
 
     function updateControlsUI() {
+        root.classList.toggle('is-call-active', isCallActive);
         if (startBtn) startBtn.disabled = isCallActive;
         if (muteBtn) {
             muteBtn.disabled = !isCallActive;
             muteBtn.classList.toggle('is-muted', isMuted);
+            muteBtn.setAttribute('aria-label', isMuted ? 'Unmute microphone' : 'Mute microphone');
             muteBtn.innerHTML = isMuted
-                ? '<i class="bx bx-volume-mute"></i><span>Unmute</span>'
-                : '<i class="bx bx-volume-full"></i><span>Mute</span>';
+                ? '<i class="bx bx-microphone-off" aria-hidden="true"></i>'
+                : '<i class="bx bx-microphone" aria-hidden="true"></i>';
+        }
+        if (muteLabelEl) {
+            muteLabelEl.textContent = isMuted ? 'Unmute' : 'Mute';
         }
         if (endBtn) endBtn.disabled = !isCallActive;
         if (bargeInput) bargeInput.disabled = !isCallActive;
+        if (keyboardLabelEl) {
+            keyboardLabelEl.textContent = isCallActive ? 'Type' : 'Chat';
+        }
     }
 
     function showToolPill(callId, toolName, args, state) {
@@ -268,6 +344,17 @@
             : (entry.finalText || entry.interimText);
         entry.text = joined;
         entry.bodyEl.textContent = joined;
+
+        if (joined.trim() !== '') {
+            updateLiveSnippet(
+                entry.source === 'model' ? voiceLabel : callerSpeakerLabel,
+                joined.trim()
+            );
+        }
+
+        if (transcriptCountEl) {
+            transcriptCountEl.textContent = transcriptOrder.length > 0 ? String(transcriptOrder.length) : '';
+        }
 
         if (isFinal && entry.text.trim() !== '') {
             entry.row.classList.add('is-final');
@@ -446,17 +533,17 @@
         } else if (type === 'output.interrupted') {
             // Immediate barge-in: user interrupted Nika mid-sentence
             isModelSpeaking = false;
-            setStatus('live', 'Interrupted · Listening...');
+            setStatus('live', 'Listening...');
         } else if (type === 'interaction.status_update') {
             const st = String(ev.status || '').toLowerCase();
             if (st === 'in_progress') {
                 isModelSpeaking = true;
-                setStatus('speaking', voiceLabel + ' speaking...');
+                setStatus('speaking', voiceLabel + ' is speaking...');
             } else if (st === 'requires_action') {
-                setStatus('tool', 'Querying live CRM...');
+                setStatus('tool', 'Thinking...');
             } else if (st === 'idle') {
                 isModelSpeaking = false;
-                setStatus('live', isMuted ? 'Muted' : 'Connected · Listening');
+                setStatus(isMuted ? 'muted' : 'live', isMuted ? 'Microphone muted' : 'Listening...');
             }
         } else if (type === 'function_call') {
             handleToolCallEvent(ev);
@@ -493,57 +580,113 @@
     }
 
     function drawWaveformFrame() {
-        if (!waveCanvas) return;
-        const ctx = waveCanvas.getContext('2d');
-        if (!ctx) return;
-
-        const w = waveCanvas.width;
-        const h = waveCanvas.height;
-        ctx.clearRect(0, 0, w, h);
-
-        const bars = 32;
-        const gap = 5;
-        const barW = Math.max(3, Math.floor((w - gap * (bars - 1)) / bars));
-        const startX = Math.floor((w - (barW * bars + gap * (bars - 1))) / 2);
+        if (document.hidden && isCallActive) {
+            rafId = null;
+            return;
+        }
 
         let dataArr = null;
-        const activeAnalyser = (isModelSpeaking && remoteAnalyser) ? remoteAnalyser : localAnalyser;
+        let audioLevel = 0;
+        const activeAnalyser = (isModelSpeaking && remoteAnalyser)
+            ? remoteAnalyser
+            : (!isMuted ? localAnalyser : null);
+
         if (activeAnalyser && isCallActive) {
             dataArr = new Uint8Array(activeAnalyser.frequencyBinCount);
             activeAnalyser.getByteFrequencyData(dataArr);
+            let sum = 0;
+            const sampleLen = Math.max(1, Math.floor(dataArr.length * 0.65));
+            for (let k = 0; k < sampleLen; k++) {
+                sum += dataArr[k] || 0;
+            }
+            const avg = sum / (sampleLen * 255);
+            audioLevel = Math.max(0, Math.min(1, avg * 2.35));
+        } else if (isCallActive && isModelSpeaking) {
+            audioLevel = 0.25 + Math.abs(Math.sin(Date.now() / 220)) * 0.35;
         }
 
-        const nowMs = Date.now();
-        for (let i = 0; i < bars; i++) {
-            let amp = 0.08;
-            if (dataArr && isCallActive) {
-                const idx = Math.min(dataArr.length - 1, Math.floor((i / bars) * (dataArr.length * 0.65)));
-                amp = Math.max(0.08, (dataArr[idx] || 0) / 255);
-            } else if (isCallActive) {
-                amp = 0.14 + Math.abs(Math.sin(nowMs / 240 + i * 0.45)) * 0.22;
-            }
+        const orb = getHeroOrb();
+        if (orb) {
+            orb.setAudioLevel(isCallActive ? audioLevel : 0);
+        }
 
-            const barH = Math.max(4, Math.round(amp * (h - 10)));
-            const x = startX + i * (barW + gap);
-            const y = Math.floor((h - barH) / 2);
+        if (waveCanvas) {
+            const ctx = waveCanvas.getContext('2d');
+            if (ctx) {
+                const rect = waveCanvas.getBoundingClientRect();
+                const cssW = Math.max(180, Math.round(rect.width || 280));
+                const cssH = Math.max(28, Math.round(rect.height || 40));
+                const dpr = Math.min(window.devicePixelRatio || 1, 2);
+                const targetW = Math.round(cssW * dpr);
+                const targetH = Math.round(cssH * dpr);
+                if (waveCanvas.width !== targetW || waveCanvas.height !== targetH) {
+                    waveCanvas.width = targetW;
+                    waveCanvas.height = targetH;
+                }
 
-            ctx.fillStyle = isModelSpeaking
-                ? 'rgba(110, 231, 183, 0.82)'
-                : (isCallActive && !isMuted ? 'rgba(221, 162, 158, 0.84)' : 'rgba(184, 162, 154, 0.28)');
+                ctx.save();
+                ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+                ctx.clearRect(0, 0, cssW, cssH);
 
-            if (ctx.roundRect) {
-                ctx.beginPath();
-                ctx.roundRect(x, y, barW, barH, 999);
-                ctx.fill();
-            } else {
-                ctx.fillRect(x, y, barW, barH);
+                const bars = 26;
+                const gap = 5;
+                const barW = Math.max(3, Math.floor((cssW - gap * (bars - 1)) / bars));
+                const startX = Math.floor((cssW - (barW * bars + gap * (bars - 1))) / 2);
+                const nowMs = Date.now();
+
+                for (let i = 0; i < bars; i++) {
+                    const centerWeight = 0.42 + 0.58 * Math.sin((i / (bars - 1)) * Math.PI);
+                    let amp = 0.08 * centerWeight;
+                    if (dataArr && isCallActive) {
+                        const mirrorIdx = Math.abs(i - (bars - 1) / 2) / ((bars - 1) / 2);
+                        const bin = Math.min(dataArr.length - 1, Math.floor(mirrorIdx * (dataArr.length * 0.55)));
+                        const binVal = (dataArr[bin] || 0) / 255;
+                        amp = Math.max(0.10, (binVal * 0.85 + audioLevel * 0.35) * centerWeight);
+                    } else if (isCallActive && !isMuted) {
+                        amp = (0.14 + Math.abs(Math.sin(nowMs / 230 + i * 0.48)) * 0.24) * centerWeight;
+                    }
+
+                    const barH = Math.max(4, Math.round(Math.min(1, amp) * (cssH - 6)));
+                    const x = startX + i * (barW + gap);
+                    const y = Math.floor((cssH - barH) / 2);
+
+                    if (isModelSpeaking) {
+                        ctx.fillStyle = 'rgba(242, 196, 190, ' + (0.48 + centerWeight * 0.46).toFixed(2) + ')';
+                    } else if (isCallActive && !isMuted) {
+                        ctx.fillStyle = 'rgba(221, 162, 158, ' + (0.44 + centerWeight * 0.46).toFixed(2) + ')';
+                    } else {
+                        ctx.fillStyle = 'rgba(221, 162, 158, 0.22)';
+                    }
+
+                    if (ctx.roundRect) {
+                        ctx.beginPath();
+                        ctx.roundRect(x, y, barW, barH, 999);
+                        ctx.fill();
+                    } else {
+                        ctx.fillRect(x, y, barW, barH);
+                    }
+                }
+                ctx.restore();
             }
         }
 
-        if (isCallActive) {
+        if (isCallActive && !document.hidden) {
             rafId = requestAnimationFrame(drawWaveformFrame);
+        } else {
+            rafId = null;
         }
     }
+
+    document.addEventListener('visibilitychange', () => {
+        if (document.hidden) {
+            if (rafId) {
+                cancelAnimationFrame(rafId);
+                rafId = null;
+            }
+        } else if (isCallActive && !rafId) {
+            drawWaveformFrame();
+        }
+    });
 
     function waitForIceGatheringComplete(peer) {
         return new Promise((resolve) => {
@@ -595,7 +738,7 @@
             eventsChannel = ch;
             try { ch.binaryType = 'arraybuffer'; } catch (e) {}
             ch.onopen = () => {
-                setStatus('live', 'Connected · ' + voiceLabel + ' Listening');
+                setStatus('live', 'Listening...');
             };
             ch.onmessage = (e) => {
                 handleServerEvent(e.data);
@@ -668,8 +811,10 @@
             transcriptEl.querySelectorAll('.ea-vt-row').forEach((n) => n.remove());
         }
         if (emptyTranscriptEl) emptyTranscriptEl.classList.remove('d-none');
+        if (transcriptCountEl) transcriptCountEl.textContent = '';
+        updateLiveSnippet(voiceLabel, 'Connecting to live voice session...');
 
-        setStatus('connecting', 'Minting secure live session...');
+        setStatus('connecting', 'Connecting...');
         if (startBtn) startBtn.disabled = true;
 
         try {
@@ -732,13 +877,16 @@
                 }
             }, 1000);
 
+            setStatus('live', 'Listening...');
+            updateLiveSnippet(voiceLabel, 'Listening — go ahead whenever you are ready.');
             drawWaveformFrame();
         } catch (err) {
             setError(err && err.message ? err.message : 'Unable to start live voice call.');
             cleanupMedia();
             isCallActive = false;
             updateControlsUI();
-            setStatus('idle', 'Ready to connect');
+            setStatus('idle', 'Ready to talk with ' + voiceLabel);
+            updateLiveSnippet('', '');
         }
     }
 
@@ -926,12 +1074,33 @@
                 t.enabled = !isMuted;
             });
             updateControlsUI();
-            setStatus(isMuted ? 'muted' : 'live', isMuted ? 'Microphone muted' : 'Connected · Listening');
+            setStatus(isMuted ? 'muted' : 'live', isMuted ? 'Microphone muted' : 'Listening...');
         });
     }
 
     if (endBtn) {
         endBtn.addEventListener('click', () => endCall('completed'));
+    }
+
+    if (transcriptToggleBtn) {
+        transcriptToggleBtn.addEventListener('click', () => {
+            const isOpen = transcriptDrawerEl && transcriptDrawerEl.classList.contains('is-open');
+            setDrawerOpen(!isOpen);
+        });
+    }
+
+    if (keyboardBtn) {
+        keyboardBtn.addEventListener('click', () => {
+            if (isCallActive) {
+                const isOpen = transcriptDrawerEl && transcriptDrawerEl.classList.contains('is-open');
+                setDrawerOpen(!isOpen);
+                if (!isOpen && bargeInput) {
+                    setTimeout(() => bargeInput.focus(), 60);
+                }
+            } else {
+                window.location.href = chatUrl;
+            }
+        });
     }
 
     if (bargeForm && bargeInput) {
