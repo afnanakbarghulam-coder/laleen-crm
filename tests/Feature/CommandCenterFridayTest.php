@@ -369,12 +369,11 @@ class CommandCenterFridayTest extends TestCase
     {
         config([
             'services.gemini.api_key' => 'test-cc-gemini-key',
-            'services.gemini.command_model' => 'gemini-2.5-flash',
-            'services.gemini.thinking_model' => 'gemini-2.5-pro',
+            'services.gemini.thinking_model' => 'gemini-4-neon',
         ]);
 
         Http::fake([
-            '*gemini-2.5-flash:generateContent*' => Http::sequence()
+            '*gemini-4-neon:generateContent*' => Http::sequence()
                 ->push([
                     'candidates' => [
                         [
@@ -403,36 +402,37 @@ class CommandCenterFridayTest extends TestCase
                             ],
                         ],
                     ],
-                ], 200),
-            '*gemini-2.5-pro:generateContent*' => Http::response([
-                'candidates' => [
-                    [
-                        'content' => [
-                            'parts' => [
-                                [
-                                    'text' => '**Deep Analysis:** Prioritize retention radar follow-ups this afternoon.',
+                ], 200)
+                ->push([
+                    'candidates' => [
+                        [
+                            'content' => [
+                                'parts' => [
+                                    [
+                                        'text' => '**Deep Analysis:** Prioritize retention radar follow-ups this afternoon.',
+                                    ],
                                 ],
                             ],
                         ],
                     ],
-                ],
-            ], 200),
+                ], 200),
         ]);
 
-        $fastResp = $this->actingAs($this->admin)->postJson(route('command-center.ask'), [
+        // Legacy callers sending `mode: fast` are locked cleanly to Deep Analysis (`mode: deep`)
+        $legacyFastResp = $this->actingAs($this->admin)->postJson(route('command-center.ask'), [
             'prompt' => 'Audit Old Airport vs Wakrah cash today.',
             'mode' => 'fast',
         ]);
 
-        $fastResp->assertOk()
+        $legacyFastResp->assertOk()
             ->assertJsonPath('ok', true)
-            ->assertJsonPath('mode', 'fast')
-            ->assertJsonPath('model', 'gemini-2.5-flash')
+            ->assertJsonPath('mode', 'deep')
+            ->assertJsonPath('model', 'gemini-4-neon')
             ->assertJsonPath('ai_live', true);
 
-        $this->assertStringContainsString('Old Airport and Wakrah revenue verified', $fastResp->json('reply'));
-        $this->assertContains('read_revenue_and_bookings', $fastResp->json('tools_used'));
-        $this->assertArrayNotHasKey('audio_base64', $fastResp->json());
+        $this->assertStringContainsString('Old Airport and Wakrah revenue verified', $legacyFastResp->json('reply'));
+        $this->assertContains('read_revenue_and_bookings', $legacyFastResp->json('tools_used'));
+        $this->assertArrayNotHasKey('audio_base64', $legacyFastResp->json());
 
         $deepResp = $this->actingAs($this->admin)->postJson(route('command-center.ask'), [
             'prompt' => 'Give me a deep retention and upsell diagnosis.',
@@ -441,7 +441,8 @@ class CommandCenterFridayTest extends TestCase
 
         $deepResp->assertOk()
             ->assertJsonPath('mode', 'deep')
-            ->assertJsonPath('model', 'gemini-2.5-pro');
+            ->assertJsonPath('model', 'gemini-4-neon')
+            ->assertJsonPath('ai_live', true);
 
         $this->assertStringContainsString('Deep Analysis', $deepResp->json('reply'));
     }

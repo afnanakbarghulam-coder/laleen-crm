@@ -49,7 +49,7 @@ class EaChatMessage extends Model
             'thread_id' => (int) $this->thread_id,
             'role' => $this->role === self::ROLE_USER ? self::ROLE_USER : self::ROLE_ASSISTANT,
             'content' => (string) $this->content,
-            'mode' => (string) ($this->mode ?: 'fast'),
+            'mode' => (string) ($this->mode ?: 'deep'),
             'attachments' => $attachments,
             'metadata' => $meta,
             'whatsapp_action' => is_array($meta['whatsapp_action'] ?? null) ? $meta['whatsapp_action'] : null,

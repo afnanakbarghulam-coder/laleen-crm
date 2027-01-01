@@ -170,33 +170,6 @@
         gap: 10px;
     }
 
-    .cc-mode-switch {
-        display: inline-flex;
-        align-items: center;
-        gap: 2px;
-        padding: 3px;
-        border-radius: 999px;
-        background: rgba(255, 255, 255, 0.04);
-    }
-
-    .cc-mode-btn {
-        border: none;
-        background: transparent;
-        color: #b8a29a;
-        font-size: 11.5px;
-        font-weight: 500;
-        padding: 4px 11px;
-        border-radius: 999px;
-        cursor: pointer;
-        transition: all 0.16s ease;
-    }
-
-    .cc-mode-btn.active {
-        background: rgba(229, 184, 168, 0.18);
-        color: #f8efe6;
-        font-weight: 600;
-    }
-
     .cc-clear-btn {
         display: inline-flex;
         align-items: center;
@@ -1563,10 +1536,6 @@
             min-height: 38px;
             padding: 6px 13px;
         }
-        .cc-mode-btn {
-            min-height: 34px;
-            white-space: nowrap;
-        }
         .cc-clear-btn {
             min-height: 36px;
             white-space: nowrap;
@@ -1831,14 +1800,13 @@
     const historyBackdropEl = document.getElementById('ccHistoryBackdrop');
     const historyListEl = document.getElementById('ccHistoryList');
     const historyNewLinkEl = document.getElementById('ccHistoryNewLink');
-    const modeBtns = document.querySelectorAll('[data-cc-mode]');
     const chipBtns = document.querySelectorAll('.cc-prompt-chip');
 
     const MAX_IMAGES = 4;
     const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
     const ALLOWED_IMAGE_MIMES = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
+    const ASSISTANT_CHAT_MODE = 'deep';
 
-    let currentMode = 'fast';
     let isSending = false;
     let isCreatingThread = false;
     let activeThreadId = null;
@@ -2753,7 +2721,7 @@
             if (filesToSend.length > 0) {
                 const fd = new FormData();
                 fd.append('prompt', prompt);
-                fd.append('mode', currentMode);
+                fd.append('mode', ASSISTANT_CHAT_MODE);
                 filesToSend.forEach(function (item) {
                     fd.append('images[]', item.file, item.name);
                 });
@@ -2768,7 +2736,7 @@
             } else {
                 const bodyPayload = {
                     prompt: prompt,
-                    mode: currentMode
+                    mode: ASSISTANT_CHAT_MODE
                 };
                 if (activeThreadId === null) {
                     bodyPayload.history = chatHistory.slice(-8);
@@ -2863,15 +2831,6 @@
             inputEl.focus();
         }
     }
-
-    modeBtns.forEach(function (btn) {
-        btn.addEventListener('click', function () {
-            currentMode = btn.getAttribute('data-cc-mode') || 'fast';
-            modeBtns.forEach(function (b) {
-                b.classList.toggle('active', b === btn);
-            });
-        });
-    });
 
     chipBtns.forEach(function (chip) {
         chip.addEventListener('click', function () {

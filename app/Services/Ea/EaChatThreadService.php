@@ -179,14 +179,16 @@ class EaChatThreadService
         User $user,
         ?EaChatThread $thread,
         string $prompt,
-        string $mode,
-        LaleenCommandCenterService $commandCenter,
+        string $mode = 'deep',
+        ?LaleenCommandCenterService $commandCenter = null,
         array $clientHistoryFallback = [],
         ?Carbon $now = null,
         array $uploadedFiles = []
     ): array {
+        $commandCenter ??= app(LaleenCommandCenterService::class);
         $cleanPrompt = trim($prompt);
-        $safeMode = in_array($mode, ['fast', 'deep'], true) ? $mode : 'fast';
+        // Lock Assistant Chat strictly to Deep Analysis mode
+        $safeMode = 'deep';
         $referenceNow = $now ? $now->copy() : now();
 
         if (! $thread) {

@@ -51,7 +51,7 @@ class CommandCenterController extends Controller
 
         $apiKey = trim((string) (config('services.gemini.api_key') ?: config('services.gemini.key')));
         $aiConfigured = $apiKey !== '';
-        $commandModel = (string) config('services.gemini.command_model', config('services.gemini.model', 'gemini-3.5-flash-lite'));
+        $commandModel = (string) config('services.gemini.command_model', config('services.gemini.model', 'gemini-helium'));
         $thinkingModel = (string) config('services.gemini.thinking_model', 'gemini-4-neon');
 
         $eaData = $aiEaController->buildConsoleData(
@@ -527,7 +527,7 @@ class CommandCenterController extends Controller
         $validated = $request->validate([
             'prompt' => 'nullable|string|max:4000',
             'message' => 'nullable|string|max:4000',
-            'mode' => 'nullable|string|in:fast,deep',
+            'mode' => 'nullable|string|in:fast,deep,deep_analysis',
             'images' => 'nullable|array|max:' . EaChatThreadService::MAX_IMAGES_PER_MESSAGE,
             'images.*' => 'file|mimes:jpg,jpeg,png,webp|max:' . EaChatThreadService::MAX_IMAGE_SIZE_KB,
             'attachments' => 'nullable|array|max:' . EaChatThreadService::MAX_IMAGES_PER_MESSAGE,
@@ -554,7 +554,7 @@ class CommandCenterController extends Controller
         }
 
         $model = $threadService->findOwnedThread($request->user(), $thread);
-        $mode = (string) ($validated['mode'] ?? 'fast');
+        $mode = 'deep';
 
         try {
             $result = $threadService->sendMessage(
@@ -678,7 +678,7 @@ class CommandCenterController extends Controller
         $validated = $request->validate([
             'prompt' => 'nullable|string|max:4000',
             'message' => 'nullable|string|max:4000',
-            'mode' => 'nullable|string|in:fast,deep',
+            'mode' => 'nullable|string|in:fast,deep,deep_analysis',
             'thread_id' => 'nullable|integer|min:1',
             'images' => 'nullable|array|max:' . EaChatThreadService::MAX_IMAGES_PER_MESSAGE,
             'images.*' => 'file|mimes:jpg,jpeg,png,webp|max:' . EaChatThreadService::MAX_IMAGE_SIZE_KB,
@@ -709,7 +709,7 @@ class CommandCenterController extends Controller
             ], 422);
         }
 
-        $mode = (string) ($validated['mode'] ?? 'fast');
+        $mode = 'deep';
         $clientHistory = is_array($validated['history'] ?? null) ? $validated['history'] : [];
         $hasChatTables = Schema::hasTable('ea_chat_threads') && Schema::hasTable('ea_chat_messages');
         $thread = ($hasChatTables && isset($validated['thread_id']))

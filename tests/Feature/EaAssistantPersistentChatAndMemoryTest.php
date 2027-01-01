@@ -111,12 +111,12 @@ class EaAssistantPersistentChatAndMemoryTest extends TestCase
         $this->assertDatabaseHas('ea_chat_messages', [
             'thread_id' => $threadId,
             'role' => 'user',
-            'mode' => 'fast',
+            'mode' => 'deep',
         ]);
         $this->assertDatabaseHas('ea_chat_messages', [
             'thread_id' => $threadId,
             'role' => 'assistant',
-            'mode' => 'fast',
+            'mode' => 'deep',
         ]);
 
         // 4. GET /command-center/threads lists the saved thread and GET /command-center/threads/{id} returns persisted messages

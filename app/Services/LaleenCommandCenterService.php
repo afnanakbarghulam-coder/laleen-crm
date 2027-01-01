@@ -123,27 +123,37 @@ class LaleenCommandCenterService
     ];
 
     /**
-     * Process a text and/or multimodal image chat message in Fast or Deep mode (zero voice/audio/TTS).
+     * Process a text and/or multimodal image chat message in locked Deep Analysis mode (zero voice/audio/TTS).
      *
      * @param  array<int, array<string, mixed>>  $imageAttachments
      */
     public function ask(
         string $prompt,
-        string $mode = 'fast',
+        string $mode = 'deep',
         array $history = [],
         ?User $actor = null,
         ?int $currentThreadId = null,
         array $imageAttachments = []
     ): array {
-        $mode = in_array($mode, ['fast', 'deep'], true) ? $mode : 'fast';
+        // Lock Assistant Chat strictly to Deep Analysis mode (legacy 'fast' / 'deep_analysis' values normalize to 'deep')
+        $mode = 'deep';
         $cleanPrompt = trim($prompt);
         if ($cleanPrompt === '' && ! empty($imageAttachments)) {
             $cleanPrompt = EaChatThreadService::DEFAULT_IMAGE_PROMPT;
         }
 
-        $model = $mode === 'deep'
-            ? (string) config('services.gemini.thinking_model', 'gemini-2.5-pro')
-            : (string) config('services.gemini.command_model', config('services.gemini.model', 'gemini-2.5-flash'));
+        $configuredModel = trim((string) config(
+            'services.gemini.thinking_model',
+            config('services.gemini.ea_brief_model', 'gemini-4-neon')
+        ));
+        $model = $configuredModel !== '' ? $configuredModel : 'gemini-4-neon';
+        if (! app()->runningUnitTests() && $this->isRetiredGeminiModel($model)) {
+            Log::info('Command Center replaced retired Gemini thinking_model with gemini-4-neon.', [
+                'configured_model' => $model,
+                'replacement_model' => 'gemini-4-neon',
+            ]);
+            $model = 'gemini-4-neon';
+        }
 
         if ($this->isRestrictedPrivacyQuery($cleanPrompt)) {
             return [
@@ -168,6 +178,7 @@ class LaleenCommandCenterService
         $apiKey = trim((string) (config('services.gemini.api_key') ?: config('services.gemini.key')));
         $replyText = '';
         $aiLive = false;
+        $resolvedModel = $model;
 
         if ($apiKey !== '') {
             try {
@@ -182,13 +193,16 @@ class LaleenCommandCenterService
                     toolsUsed: $toolsUsed,
                     actor: $actor,
                     currentThreadId: $currentThreadId,
-                    imageAttachments: $imageAttachments
+                    imageAttachments: $imageAttachments,
+                    resolvedModel: $resolvedModel
                 );
                 if (trim($replyText) !== '') {
                     $aiLive = true;
                 }
             } catch (\Throwable $e) {
-                Log::warning('Command Center Gemini request failed; using live CRM summary fallback.', [
+                Log::error('Command Center Gemini Deep Analysis request threw an unhandled exception; using live CRM summary fallback.', [
+                    'model' => $model,
+                    'mode' => $mode,
                     'exception' => $e::class,
                     'error' => $e->getMessage(),
                 ]);
@@ -226,7 +240,7 @@ class LaleenCommandCenterService
             'ok' => true,
             'reply' => $replyText,
             'mode' => $mode,
-            'model' => $model,
+            'model' => $resolvedModel,
             'ai_live' => $aiLive,
             'tools_used' => $uniqueTools,
             'tool_badges' => $toolBadges,
@@ -236,18 +250,58 @@ class LaleenCommandCenterService
     }
 
     /**
-     * Backward-compatible alias for ask() (text-only).
+     * Backward-compatible alias for ask() (text-only, locked to Deep Analysis).
      */
     public function askFriday(
         string $prompt,
-        string $mode = 'fast',
+        string $mode = 'deep',
         string $voiceProfile = 'default',
         array $history = [],
         ?string $audioBase64 = null,
         ?string $audioMime = null,
         bool $skipTts = true
     ): array {
-        return $this->ask($prompt, $mode, $history);
+        return $this->ask($prompt, 'deep', $history);
+    }
+
+    /**
+     * Detect deprecated/retired Gemini model IDs that return 404 or are superseded in production.
+     */
+    public function isRetiredGeminiModel(string $model): bool
+    {
+        $normalized = strtolower(trim($model));
+        if ($normalized === '') {
+            return true;
+        }
+
+        return (bool) preg_match(
+            '/^(?:gemini-1\.5-|gemini-2\.0-|gemini-2\.5-pro\b|gemini-2\.5-flash-lite\b|gemini-4-argon\b)/i',
+            $normalized
+        );
+    }
+
+    /**
+     * Detect pure conversational greetings / casual check-ins with zero operational query intent
+     * so Deep Analysis replies warmly and naturally instead of dumping an unrequested audit report.
+     */
+    public function isPureConversationalGreeting(string $prompt): bool
+    {
+        $clean = trim((string) preg_replace('/\s+/', ' ', $prompt));
+        if ($clean === '' || mb_strlen($clean) > 70) {
+            return false;
+        }
+
+        // Any operational / business keyword means this is NOT a pure greeting
+        if (preg_match('/\b(brief|summary|status|update|report|revenue|cash|sale|sales|booking|bookings|lead|leads|overdue|ops|task|kpi|kpis|branch|airport|wakrah|rituals|staff|stylist|upsell|complaint|eval|evaluation|stock|shift|legal|shaukat|laden|ahana|rhea|ayan|minal|zoya|areeba|ad|ads|cpl|roas|offer|offers|service|combo|finance|eod|profit|expense|retention|vip|cancel|content|reel|story|script|hook|audit|compare|priority|priorities|help\s+with|check)\b/i', $clean)) {
+            return false;
+        }
+
+        $stripped = trim((string) preg_replace('/[!?.,~]+$/u', '', strtolower($clean)));
+
+        return (bool) preg_match(
+            '/^(?:(?:hi|hey|hello|heya|yo|hola|salam|assalam(?:u)?\s*alaikum|good\s+(?:morning|afternoon|evening|night))(?:\s+(?:there|nika|laleen|laleen\s+ea|ea|chief))?(?:[\s,!.-]+(?:how\s+are\s+you(?:\s+doing)?|how(?:\'s|\s+is)\s+it\s+going|how\s+are\s+things|what(?:\'s|\s+is)\s+up|hope\s+you(?:\'re|\s+are)\s+(?:good|well|doing\s+well)))?|how\s+are\s+you(?:\s+doing)?(?:\s+(?:today|nika|laleen))?|how(?:\'s|\s+is)\s+it\s+going|how\s+are\s+things|what(?:\'s|\s+is)\s+up|thanks?(?:\s+you)?(?:\s+(?:so\s+much|nika|laleen))?|thank\s+you(?:\s+(?:so\s+much|nika|laleen))?|nice\s+to\s+meet\s+you|you\s+there|are\s+you\s+there|test|testing)$/i',
+            $stripped
+        );
     }
 
     /**
@@ -2183,9 +2237,7 @@ class LaleenCommandCenterService
             nowQatar: $nowQatar
         );
         $recentChatsSection = $recentChatsBlock !== '' ? "\n\n{$recentChatsBlock}" : '';
-        $depthInstruction = $mode === 'deep'
-            ? 'DEEP ANALYSIS MODE: Provide a thorough operational breakdown across Old Airport (Ahana), Al Wakrah (Rhea), and Laleen Rituals (laleenrituals.com haircare e-commerce for Qatar & Pakistan) using concise markdown headings or bullet points, specific client/staff names, exact QAR figures, root bottlenecks, and prioritized next steps.'
-            : 'CONCISE CHAT MODE: Keep replies crisp, scannable, and high-signal (short summary line + 2 to 5 clean bullet points with **bold** highlights, exact QAR figures, and 1 clear action step).';
+        $depthInstruction = 'DEEP ANALYSIS MODE (ALWAYS ON): When answering operational, financial, KPI, marketing, or strategic questions, deliver a thorough, executive-grade breakdown across Old Airport (Ahana), Al Wakrah (Rhea), and Laleen Rituals (laleenrituals.com haircare e-commerce for Qatar & Pakistan) using concise markdown headings or bullet points, specific client/staff names, exact QAR figures, root bottlenecks, and prioritized next steps. However, when the user simply sends a casual greeting or check-in (e.g., "hi", "hello", "how are you?", "good morning", "thanks"), respond warmly, naturally, and briefly in 1–3 human sentences addressing them by name without dumping an unrequested operational report or task list.';
 
         if ($writeGuardViolation !== null) {
             $writeTurnRule = '- WRITE ACTION HELD — OWNERSHIP / HR / CHAIN-OF-COMMAND GUARD (CRITICAL): ' . $writeGuardViolation['prompt_directive'] . ' ZERO EA Management Inbox threads were created on this turn—NEVER claim a thread was opened/logged/routed and NEVER print any `Thread #NNN` ID.';
@@ -2204,7 +2256,9 @@ You are speaking with {$callerName}, {$callerRole}. Always address them directly
 {$timeRule}{$memoriesSection}{$recentChatsSection}
 
 IN-CRM COMMAND CENTER CHAT RULES:
-- Apply our Warm, Human, Leila Hormozi COO Standard in every operational reply: proactive BLUF opening first (name the top 1–2 active operational leaks/risks respecting Qatar salon operating hours 10:00 AM – 10:00 PM AST + exact recommended decision for owner approval—never open with passive filler like "What would you like to tackle first?"), then clean scannable bullets with **bold** numbers, then the bottleneck—ending operational problems with Owner + Exact Metric + realistic future Deadline (never a past clock time).
+- CONVERSATIONAL vs. OPERATIONAL ROUTING (CRITICAL):
+  * For pure casual greetings or check-ins (e.g., "hi", "hello", "how are you?", "good morning", "thanks"): Respond warmly, naturally, and concisely (1–3 crisp human sentences addressing {$callerFirst} by name, e.g. acknowledging how you're doing and asking what they want to dive into). Do NOT dump an unrequested multi-section operational brief, bottleneck breakdown, or directive approval prompt unless they ask for a status check or operational analysis.
+  * For operational, financial, KPI, staff, lead, ad, content, legal, or strategic questions: Apply our Warm, Human, Leila Hormozi COO Standard — proactive BLUF opening first (name the top 1–2 active operational leaks/risks respecting Qatar salon operating hours 10:00 AM – 10:00 PM AST + exact recommended decision for owner approval—never open with passive filler like "What would you like to tackle first?"), then clean scannable bullets with **bold** numbers, then the bottleneck—ending operational problems with Owner + Exact Metric + realistic future Deadline (never a past clock time).
 - PRE-OPENING RULE (BEFORE 10:00 AM AST): Never flag "0 POS revenue today" or "missing check-ins today" as a front-desk failure while salons are closed. Pivot scrutiny to yesterday's unclosed Blind EOD and overnight lead/offer/legal backlogs.
 - STANDING OWNER DIRECTIVE — SALON FLOOR POS CHECKOUTS OFFLINE: Salon floor POS checkouts are NOT yet rolled out in Laleen-CRM. Exclude POS checkout completion from Branch Manager (Ahana/Rhea) reporting, daily briefs, and alerts until Owner explicitly enables it. Keep Branch Managers actively tracked on Weekly Staff Evaluations, 48h Complaints SLA, and Branch Stock Health.
 {$writeTurnRule}
@@ -2711,6 +2765,86 @@ PROMPT;
     }
 
     /**
+     * Calibrate model-appropriate `thinkingConfig` so Gemini 3.x / 4.x reasoning models never
+     * default to unconstrained `high` thinking and starve `maxOutputTokens` on long CRM prompts.
+     *
+     * @return array<string, mixed>|null
+     */
+    private function buildThinkingConfigForModel(string $candidateModel, bool $isConversationalOnly = false): ?array
+    {
+        $m = strtolower(trim($candidateModel));
+        if ($m === '') {
+            return null;
+        }
+
+        // Legacy Gemini 2.5 models use integer `thinkingBudget` (non-lite only)
+        if (str_contains($m, '2.5')) {
+            if (str_contains($m, 'lite')) {
+                return null;
+            }
+
+            return [
+                'thinkingBudget' => $isConversationalOnly ? 0 : 1024,
+            ];
+        }
+
+        // Current Flash-Lite models (`gemini-3.5-flash-lite`, `gemini-3.1-flash-lite`) support `minimal`..`high`
+        if (str_contains($m, 'flash-lite')) {
+            return [
+                'thinkingLevel' => $isConversationalOnly ? 'minimal' : 'low',
+            ];
+        }
+
+        // Gemini 4 (`gemini-4-neon`, `gemini-4-hydrogen`, `gemini-4-carbon`) supports `low`, `medium`, `high`, `xhigh`
+        // (NEVER `minimal`). Using `low` keeps multi-hop Deep Analysis sharp, fast, and immune to timeout/token starvation.
+        if (str_contains($m, 'gemini-4')) {
+            return [
+                'thinkingLevel' => 'low',
+            ];
+        }
+
+        // Gemini Helium & Gemini 3.x Flash models (`gemini-helium`, `gemini-3.5-flash`, `gemini-3.6-flash`, `gemini-3.8-flash`)
+        if (str_contains($m, 'helium') || str_contains($m, 'gemini-3')) {
+            return [
+                'thinkingLevel' => $isConversationalOnly ? 'low' : 'medium',
+            ];
+        }
+
+        return null;
+    }
+
+    /**
+     * Strip model-specific `thoughtSignature` metadata and `thought` parts when falling back
+     * to a different Gemini model mid-loop so Hop 1+ never fails HTTP 400 on a foreign signature.
+     *
+     * @param  array<int, array<string, mixed>>  $contents
+     * @return array<int, array<string, mixed>>
+     */
+    private function stripForeignThoughtMetadataForFallback(array $contents): array
+    {
+        return array_map(static function (array $turn): array {
+            if (($turn['role'] ?? '') !== 'model' || ! is_array($turn['parts'] ?? null)) {
+                return $turn;
+            }
+
+            $cleanParts = [];
+            foreach ($turn['parts'] as $part) {
+                if (! is_array($part) || ! empty($part['thought'])) {
+                    continue;
+                }
+                unset($part['thoughtSignature']);
+                $cleanParts[] = $part;
+            }
+
+            if (! empty($cleanParts)) {
+                $turn['parts'] = $cleanParts;
+            }
+
+            return $turn;
+        }, $contents);
+    }
+
+    /**
      * Run the Gemini generateContent text/multimodal vision request and handle read-only functionCall hops.
      * Older turns remain text-only (never re-sending heavy base64 blobs from previous turns).
      *
@@ -2727,7 +2861,8 @@ PROMPT;
         array &$toolsUsed,
         ?User $actor = null,
         ?int $currentThreadId = null,
-        array $imageAttachments = []
+        array $imageAttachments = [],
+        string &$resolvedModel = ''
     ): string {
         $contents = [];
 
@@ -2756,7 +2891,8 @@ PROMPT;
             'parts' => $currentUserParts,
         ];
 
-        $allowWriteTools = $this->promptExplicitlyRequestsWriteAction($prompt, $history);
+        $isConversationalOnly = empty($imageAttachments) && $this->isPureConversationalGreeting($prompt);
+        $allowWriteTools = ! $isConversationalOnly && $this->promptExplicitlyRequestsWriteAction($prompt, $history);
         $writeGuardViolation = $allowWriteTools ? $this->detectWrongOwnerOrHrWriteViolation($prompt) : null;
         if ($writeGuardViolation !== null) {
             $allowWriteTools = false;
@@ -2765,7 +2901,7 @@ PROMPT;
 
         $systemInstruction = $this->buildSystemInstruction($telemetry, $preloadedToolContext, $mode, null, $actor, $allowWriteTools, $writeGuardViolation, $currentThreadId);
         $needsDirectoryLookupTool = (bool) preg_match('/(?:\+?\d{5,}|search|lookup|find\s+client|find\s+customer|staff\s+[a-z]+)/i', $prompt);
-        $maxHops = $mode === 'deep' ? 4 : 3;
+        $maxHops = $isConversationalOnly ? 1 : 4;
         $createdTaskIds = [];
         $createdThreadIds = [];
         $existingOpenThreadIds = array_values(array_filter(array_map(
@@ -2822,10 +2958,17 @@ PROMPT;
             ],
         ];
 
+        $verifySsl = (bool) config('services.gemini.verify_ssl', true);
+        $activeHopModel = null;
+        $attemptErrors = [];
+
         for ($hop = 0; $hop < $maxHops; $hop++) {
-            $generationConfig = $mode === 'deep'
-                ? ['temperature' => 0.3, 'maxOutputTokens' => 3072]
-                : ['temperature' => 0.35, 'maxOutputTokens' => 1400];
+            // Allocate generous combined output + thinking token headroom (8192) so thinking tokens
+            // never exhaust `maxOutputTokens` and leave 0 visible characters (`finishReason: MAX_TOKENS`).
+            $generationConfig = [
+                'temperature' => $isConversationalOnly ? 0.5 : 0.3,
+                'maxOutputTokens' => $isConversationalOnly ? 2048 : 8192,
+            ];
 
             $payload = [
                 'systemInstruction' => [
@@ -2838,53 +2981,75 @@ PROMPT;
                 'tools' => $declaredTools,
             ];
 
-            if ($hop >= $maxHops - 1) {
+            if ($isConversationalOnly || $hop >= $maxHops - 1) {
                 $payload['toolConfig'] = [
                     'functionCallingConfig' => ['mode' => 'NONE'],
                 ];
             }
 
             $configuredFallbacks = config('services.gemini.command_fallback_models');
-            if (is_array($configuredFallbacks) && !empty($configuredFallbacks)) {
-                $modelsToTry = array_values(array_unique(array_merge([$model], $configuredFallbacks)));
-            } elseif (!app()->runningUnitTests()) {
-                $modelsToTry = array_values(array_unique(array_merge([$model], [
-                    'gemini-2.5-flash',
+            if (is_array($configuredFallbacks) && ! empty($configuredFallbacks)) {
+                $baseModels = array_values(array_unique(array_merge([$model], $configuredFallbacks)));
+            } elseif (! app()->runningUnitTests()) {
+                $baseModels = array_values(array_unique(array_merge([$model], [
+                    'gemini-4-neon',
+                    'gemini-helium',
                     'gemini-3.5-flash-lite',
-                    'gemini-2.5-flash-lite',
                 ])));
             } else {
-                $modelsToTry = [$model];
+                $baseModels = [$model];
             }
 
-            $timeoutSeconds = $mode === 'deep' ? 35 : 18;
+            // On Hop 1+, prioritize the exact model that generated the Hop 0 thoughtSignature first
+            $modelsToTry = ($activeHopModel !== null && in_array($activeHopModel, $baseModels, true))
+                ? array_values(array_unique(array_merge([$activeHopModel], $baseModels)))
+                : $baseModels;
+
+            $timeoutSeconds = $isConversationalOnly ? 25 : 45;
             $response = null;
             $parts = [];
+            $hopSucceededModel = null;
 
             foreach ($modelsToTry as $candidateModel) {
                 $rpdKey = 'cc_text_rpd_' . $candidateModel . '_' . now()->toDateString();
-                if (!app()->runningUnitTests() && $this->safeCacheGet($rpdKey)) {
+                if (! app()->runningUnitTests() && $this->safeCacheGet($rpdKey)) {
+                    $attemptErrors[] = [
+                        'model' => $candidateModel,
+                        'hop' => $hop,
+                        'reason' => 'skipped_rpd_cooldown',
+                    ];
                     continue;
                 }
 
                 $candidatePayload = $payload;
-                if (str_contains($candidateModel, '2.5') && !str_contains($candidateModel, 'lite')) {
-                    $candidatePayload['generationConfig']['thinkingConfig'] = [
-                        'thinkingBudget' => $mode === 'deep' ? 512 : 0,
-                    ];
+                if ($activeHopModel !== null && $candidateModel !== $activeHopModel) {
+                    $candidatePayload['contents'] = $this->stripForeignThoughtMetadataForFallback($candidatePayload['contents']);
+                }
+
+                $thinkingConfig = $this->buildThinkingConfigForModel($candidateModel, $isConversationalOnly);
+                if ($thinkingConfig !== null) {
+                    $candidatePayload['generationConfig']['thinkingConfig'] = $thinkingConfig;
                 }
 
                 $candidateEndpoint = "https://generativelanguage.googleapis.com/v1beta/models/{$candidateModel}:generateContent?key={$apiKey}";
 
                 try {
-                    $response = Http::connectTimeout(5)
+                    $response = Http::connectTimeout(8)
                         ->timeout($timeoutSeconds)
-                        ->when(app()->environment('local'), fn ($h) => $h->withoutVerifying())
+                        ->acceptJson()
+                        ->when(! $verifySsl || app()->environment('local'), fn ($h) => $h->withoutVerifying())
                         ->post($candidateEndpoint, $candidatePayload);
                 } catch (\Throwable $e) {
+                    $attemptErrors[] = [
+                        'model' => $candidateModel,
+                        'hop' => $hop,
+                        'exception' => $e::class,
+                        'error' => mb_substr($e->getMessage(), 0, 300),
+                    ];
                     Log::warning('Command Center candidate Gemini model request failed; trying next fallback model.', [
                         'model' => $candidateModel,
                         'mode' => $mode,
+                        'hop' => $hop,
                         'timeout_seconds' => $timeoutSeconds,
                         'exception' => $e::class,
                         'error' => $e->getMessage(),
@@ -2893,19 +3058,34 @@ PROMPT;
                     continue;
                 }
 
-                if ($response->status() === 429 && !app()->runningUnitTests()) {
-                    if (str_contains(strtolower($response->body()), 'per day')) {
+                if ($response->status() === 429) {
+                    $bodySnippet = mb_substr((string) $response->body(), 0, 400);
+                    $attemptErrors[] = [
+                        'model' => $candidateModel,
+                        'hop' => $hop,
+                        'status' => 429,
+                        'error' => $bodySnippet,
+                    ];
+                    Log::warning('Command Center candidate Gemini model hit HTTP 429 rate limit; trying next fallback model.', [
+                        'model' => $candidateModel,
+                        'mode' => $mode,
+                        'hop' => $hop,
+                        'status' => 429,
+                        'error_snippet' => $bodySnippet,
+                    ]);
+                    if (! app()->runningUnitTests() && str_contains(strtolower($response->body()), 'per day')) {
                         $this->safeCachePut($rpdKey, true, 3600);
                     }
                     continue;
                 }
 
                 if ($response->successful()) {
-                    $candidateParts = data_get($response->json(), 'candidates.0.content.parts', []);
-                    if (is_array($candidateParts) && !empty($candidateParts)) {
+                    $json = $response->json();
+                    $candidateParts = data_get($json, 'candidates.0.content.parts', []);
+                    if (is_array($candidateParts) && ! empty($candidateParts)) {
                         $hasUsableOutput = false;
                         foreach ($candidateParts as $cp) {
-                            if (!empty($cp['functionCall']['name'])) {
+                            if (! empty($cp['functionCall']['name'])) {
                                 $hasUsableOutput = true;
                                 break;
                             }
@@ -2916,22 +3096,74 @@ PROMPT;
                         }
                         if ($hasUsableOutput) {
                             $parts = $candidateParts;
+                            $hopSucceededModel = $candidateModel;
                             break;
                         }
                     }
+
+                    // HTTP 200 returned without usable text or tool call (e.g. MAX_TOKENS thought starvation or safety block)
+                    $finishReason = (string) data_get($json, 'candidates.0.finishReason', 'UNKNOWN');
+                    $blockReason = (string) data_get($json, 'promptFeedback.blockReason', '');
+                    $thoughtsTokens = (int) data_get($json, 'usageMetadata.thoughtsTokenCount', 0);
+                    $candidatesTokens = (int) data_get($json, 'usageMetadata.candidatesTokenCount', 0);
+                    $promptTokens = (int) data_get($json, 'usageMetadata.promptTokenCount', 0);
+
+                    $attemptErrors[] = [
+                        'model' => $candidateModel,
+                        'hop' => $hop,
+                        'status' => 200,
+                        'finish_reason' => $finishReason,
+                        'block_reason' => $blockReason,
+                        'thoughts_tokens' => $thoughtsTokens,
+                        'candidates_tokens' => $candidatesTokens,
+                    ];
+
+                    Log::warning('Command Center candidate Gemini model returned HTTP 200 with no usable output; trying next fallback model.', [
+                        'model' => $candidateModel,
+                        'mode' => $mode,
+                        'hop' => $hop,
+                        'status' => 200,
+                        'finish_reason' => $finishReason,
+                        'block_reason' => $blockReason,
+                        'prompt_tokens' => $promptTokens,
+                        'thoughts_tokens' => $thoughtsTokens,
+                        'candidates_tokens' => $candidatesTokens,
+                        'parts_count' => is_array($candidateParts) ? count($candidateParts) : 0,
+                    ]);
                 } else {
+                    $apiErrMessage = (string) data_get($response->json(), 'error.message', '');
+                    $bodySnippet = mb_substr((string) $response->body(), 0, 600);
+                    $attemptErrors[] = [
+                        'model' => $candidateModel,
+                        'hop' => $hop,
+                        'status' => $response->status(),
+                        'error' => $apiErrMessage !== '' ? $apiErrMessage : $bodySnippet,
+                    ];
                     Log::warning('Command Center candidate Gemini model returned non-2xx; trying next fallback model.', [
                         'model' => $candidateModel,
                         'mode' => $mode,
                         'hop' => $hop,
                         'status' => $response->status(),
-                        'error_snippet' => mb_substr((string) $response->body(), 0, 260),
+                        'api_error' => $apiErrMessage !== '' ? $apiErrMessage : null,
+                        'error_snippet' => $bodySnippet,
                     ]);
                 }
             }
 
-            if (!$response || !$response->successful() || empty($parts)) {
+            if (! $response || ! $response->successful() || empty($parts)) {
+                Log::error('Command Center Gemini Deep Analysis exhausted all candidate models; activating live CRM fallback.', [
+                    'mode' => $mode,
+                    'primary_model' => $model,
+                    'hop' => $hop,
+                    'prompt_preview' => mb_substr($prompt, 0, 120),
+                    'attempts' => $attemptErrors,
+                ]);
                 break;
+            }
+
+            if ($hopSucceededModel !== null) {
+                $activeHopModel = $hopSucceededModel;
+                $resolvedModel = $hopSucceededModel;
             }
 
             $functionCalls = [];
@@ -3181,6 +3413,10 @@ PROMPT;
      */
     private function preloadRelevantToolsForPrompt(string $prompt, array &$toolsUsed, array $telemetry = []): array
     {
+        if ($this->isPureConversationalGreeting($prompt)) {
+            return [];
+        }
+
         $q = strtolower($prompt);
         $context = [];
 

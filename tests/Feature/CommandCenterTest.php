@@ -527,4 +527,104 @@ class CommandCenterTest extends TestCase
         $this->assertStringContainsString('"args":{}', $hopOne['raw_body']);
         $this->assertStringNotContainsString('"args":[]', $hopOne['raw_body']);
     }
+
+    public function test_deep_analysis_locks_mode_recovers_from_max_tokens_empty_output_and_handles_greetings_naturally(): void
+    {
+        // 1. UI renders ZERO Concise / Deep Analysis toggle controls
+        $page = $this->actingAs($this->admin)->get(route('command-center.index'));
+        $page->assertOk()
+            ->assertDontSee('cc-mode-switch', false)
+            ->assertDontSee('data-cc-mode', false)
+            ->assertDontSee('>Concise<', false);
+
+        // 2. Primary model returns HTTP 200 MAX_TOKENS with thought-only empty text -> must fall back cleanly
+        //    to secondary model (NEVER silently falling back to static Live Salon Snapshot) and send 8192 maxOutputTokens + thinkingConfig
+        config([
+            'services.gemini.api_key' => 'mock-deep-recovery-key',
+            'services.gemini.thinking_model' => 'gemini-4-neon',
+            'services.gemini.command_fallback_models' => ['gemini-helium'],
+        ]);
+
+        $captured = [];
+        Http::fake(function (\Illuminate\Http\Client\Request $req) use (&$captured) {
+            $captured[] = [
+                'url' => $req->url(),
+                'data' => $req->data(),
+            ];
+
+            if (str_contains($req->url(), 'models/gemini-4-neon:generateContent') && count($captured) === 1) {
+                return Http::response([
+                    'candidates' => [[
+                        'finishReason' => 'MAX_TOKENS',
+                        'content' => [
+                            'parts' => [['text' => '']],
+                        ],
+                    ]],
+                    'usageMetadata' => [
+                        'promptTokenCount' => 18000,
+                        'thoughtsTokenCount' => 3072,
+                    ],
+                ], 200);
+            }
+
+            if (str_contains($req->url(), 'models/gemini-helium:generateContent')) {
+                return Http::response([
+                    'candidates' => [[
+                        'finishReason' => 'STOP',
+                        'content' => [
+                            'parts' => [[
+                                'text' => '**Bottom Line:** Old Airport and Al Wakrah operational audit completed cleanly via Deep Analysis.',
+                            ]],
+                        ],
+                    ]],
+                ], 200);
+            }
+
+            return Http::response([
+                'candidates' => [[
+                    'finishReason' => 'STOP',
+                    'content' => [
+                        'parts' => [[
+                            'text' => 'Doing great, Afnan — keeping a close eye on both branches for you. What would you like to look into?',
+                        ]],
+                    ],
+                ]],
+            ], 200);
+        });
+
+        // Even if a legacy client sends `mode: fast`, backend locks strictly to `deep`
+        $opsResp = $this->actingAs($this->admin)->postJson(route('command-center.ask'), [
+            'prompt' => 'Compare Old Airport and Al Wakrah operational bottlenecks this month.',
+            'mode' => 'fast',
+        ]);
+
+        $opsResp->assertOk()
+            ->assertJsonPath('ok', true)
+            ->assertJsonPath('mode', 'deep')
+            ->assertJsonPath('model', 'gemini-helium')
+            ->assertJsonPath('ai_live', true);
+        $this->assertStringContainsString('operational audit completed cleanly', (string) $opsResp->json('reply'));
+        $this->assertStringNotContainsString('Live Salon Snapshot', (string) $opsResp->json('reply'));
+
+        // Verify calibrated Deep Analysis thinkingConfig and 8192 output token headroom
+        $this->assertCount(2, $captured);
+        $this->assertSame(8192, data_get($captured[0]['data'], 'generationConfig.maxOutputTokens'));
+        $this->assertSame('low', data_get($captured[0]['data'], 'generationConfig.thinkingConfig.thinkingLevel'));
+        $this->assertSame('medium', data_get($captured[1]['data'], 'generationConfig.thinkingConfig.thinkingLevel'));
+
+        // 3. Casual greeting ("how are you?") runs live Deep Analysis with conversational routing (mode=NONE tools, natural reply)
+        $greetResp = $this->actingAs($this->admin)->postJson(route('command-center.ask'), [
+            'prompt' => 'how are you?',
+            'mode' => 'deep_analysis',
+        ]);
+
+        $greetResp->assertOk()
+            ->assertJsonPath('ok', true)
+            ->assertJsonPath('mode', 'deep')
+            ->assertJsonPath('model', 'gemini-4-neon')
+            ->assertJsonPath('ai_live', true);
+        $this->assertStringContainsString('Doing great', (string) $greetResp->json('reply'));
+        $this->assertStringNotContainsString('Live Salon Snapshot', (string) $greetResp->json('reply'));
+        $this->assertSame('NONE', data_get($captured[2]['data'], 'toolConfig.functionCallingConfig.mode'));
+    }
 }

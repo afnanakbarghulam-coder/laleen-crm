@@ -297,6 +297,9 @@ class MonthlyOffersCarryForwardAndVoiceUxTest extends TestCase
         $resp->assertOk()
             ->assertDontSee('tab=chat', false)
             ->assertDontSee('<span>Assistant</span>', false)
+            ->assertDontSee('cc-mode-switch', false)
+            ->assertDontSee('data-cc-mode', false)
+            ->assertDontSee('>Concise<', false)
             // Inline Assistant Chat panel (closed by default on Live Voice landing) + shared persistent thread hydration + vision upload controls
             ->assertSee('data-auto-open-chat="0"', false)
             ->assertSee('id="eaVoiceInlineChatWrap"', false)

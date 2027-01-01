@@ -30,11 +30,6 @@
         </div>
 
         <div class="cc-header-actions">
-            <div class="cc-mode-switch" role="group" aria-label="Response depth">
-                <button type="button" class="cc-mode-btn active" data-cc-mode="fast">Concise</button>
-                <button type="button" class="cc-mode-btn" data-cc-mode="deep">Deep Analysis</button>
-            </div>
-
             <div class="cc-history-wrap" id="ccHistoryWrap">
                 <button type="button"
                         class="cc-clear-btn cc-history-btn"
