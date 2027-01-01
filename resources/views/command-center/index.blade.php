@@ -216,6 +216,219 @@
         background: rgba(110, 231, 183, 0.10);
     }
 
+    /* Active Thread Title Chip & History Dropdown */
+    .cc-thread-title-chip {
+        display: none;
+        align-items: center;
+        gap: 6px;
+        max-width: 260px;
+        font-size: 12px;
+        font-weight: 500;
+        color: #e6d7cf;
+        padding: 3px 10px;
+        border-radius: 999px;
+        background: rgba(229, 184, 168, 0.08);
+        border: 1px solid rgba(229, 184, 168, 0.16);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    .cc-thread-title-chip.is-visible {
+        display: inline-flex;
+    }
+
+    .cc-history-wrap {
+        position: relative;
+        display: inline-flex;
+        align-items: center;
+    }
+
+    .cc-history-btn.is-open {
+        color: #f8efe6;
+        border-color: rgba(229, 184, 168, 0.46);
+        background: rgba(229, 184, 168, 0.12);
+    }
+
+    .cc-history-count {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-width: 17px;
+        height: 17px;
+        padding: 0 5px;
+        border-radius: 999px;
+        font-size: 10.5px;
+        font-weight: 700;
+        background: rgba(229, 184, 168, 0.16);
+        color: #e5b8a8;
+    }
+
+    .cc-history-count:empty {
+        display: none;
+    }
+
+    .cc-history-backdrop {
+        display: none;
+    }
+
+    .cc-history-popover {
+        display: none;
+        position: absolute;
+        top: calc(100% + 8px);
+        right: 0;
+        width: 332px;
+        max-height: min(390px, calc(100vh - 280px));
+        flex-direction: column;
+        background: #171013;
+        border: 1px solid rgba(229, 184, 168, 0.24);
+        border-radius: 14px;
+        box-shadow: 0 22px 54px rgba(0, 0, 0, 0.65);
+        z-index: 45;
+        overflow: hidden;
+    }
+
+    .cc-history-popover.is-open {
+        display: flex;
+    }
+
+    .cc-history-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 11px 14px;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+    }
+
+    .cc-history-head-title {
+        font-size: 11.5px;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.07em;
+        color: #c9b5ad;
+    }
+
+    .cc-history-new-link {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        border: none;
+        background: transparent;
+        color: #e5b8a8;
+        font-size: 11.5px;
+        font-weight: 600;
+        padding: 2px 6px;
+        border-radius: 999px;
+        cursor: pointer;
+    }
+
+    .cc-history-new-link:hover {
+        background: rgba(229, 184, 168, 0.12);
+        color: #f8efe6;
+    }
+
+    .cc-history-list {
+        flex: 1 1 auto;
+        overflow-y: auto;
+        padding: 6px;
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+    }
+
+    .cc-history-empty {
+        padding: 24px 14px;
+        text-align: center;
+        font-size: 12.5px;
+        color: #8f7b74;
+    }
+
+    .cc-history-item {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 8px 10px;
+        border-radius: 10px;
+        border: 1px solid transparent;
+        cursor: pointer;
+        transition: background 0.14s ease, border-color 0.14s ease;
+    }
+
+    .cc-history-item:hover {
+        background: rgba(255, 255, 255, 0.045);
+    }
+
+    .cc-history-item.is-active {
+        background: rgba(229, 184, 168, 0.11);
+        border-color: rgba(229, 184, 168, 0.28);
+    }
+
+    .cc-history-item-main {
+        min-width: 0;
+        flex: 1 1 auto;
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+    }
+
+    .cc-history-item-title {
+        font-size: 12.5px;
+        font-weight: 600;
+        color: #f8efe6;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    .cc-history-item-meta {
+        font-size: 11px;
+        color: #9b857e;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    .cc-history-del-btn {
+        flex-shrink: 0;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-width: 26px;
+        height: 26px;
+        padding: 0 6px;
+        border: 1px solid transparent;
+        border-radius: 8px;
+        background: transparent;
+        color: #8f7b74;
+        font-size: 13.5px;
+        cursor: pointer;
+        opacity: 0.6;
+        transition: all 0.14s ease;
+    }
+
+    .cc-history-item:hover .cc-history-del-btn,
+    .cc-history-del-btn:focus-visible,
+    .cc-history-del-btn.is-armed {
+        opacity: 1;
+    }
+
+    .cc-history-del-btn:hover {
+        color: #fda4af;
+        background: rgba(244, 63, 94, 0.12);
+        border-color: rgba(244, 63, 94, 0.30);
+    }
+
+    .cc-history-del-btn.is-armed {
+        color: #fda4af;
+        background: rgba(244, 63, 94, 0.18);
+        border-color: rgba(244, 63, 94, 0.45);
+        font-size: 10.5px;
+        font-weight: 700;
+        padding: 0 8px;
+    }
+
     /* 2. Scrollable Message Thread & Empty State */
     .cc-thread {
         flex: 1;
@@ -1073,6 +1286,36 @@
             min-height: 36px;
             white-space: nowrap;
         }
+        .cc-thread-title-chip {
+            max-width: 175px;
+        }
+        .cc-history-backdrop.is-open {
+            display: block;
+            position: fixed;
+            inset: 0;
+            background: rgba(0, 0, 0, 0.58);
+            backdrop-filter: blur(2px);
+            z-index: 1050;
+        }
+        .cc-history-popover {
+            position: fixed;
+            top: auto;
+            left: 12px;
+            right: 12px;
+            bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+            width: auto;
+            max-height: 68dvh;
+            z-index: 1055;
+            border-radius: 16px;
+        }
+        .cc-history-item {
+            padding: 11px 12px;
+        }
+        .cc-history-del-btn {
+            min-width: 34px;
+            height: 34px;
+            opacity: 0.85;
+        }
         .cc-thread {
             flex: 1 1 auto;
             min-height: 300px;
@@ -1285,6 +1528,7 @@
                     <span class="cc-status-dot {{ $aiConfigured ? 'online' : 'snapshot' }}"></span>
                     <span>{{ $aiConfigured ? 'Ready · Live CRM' : 'Live CRM Summary' }}</span>
                 </span>
+                <span class="cc-thread-title-chip" id="ccActiveThreadTitle" title=""></span>
             </div>
 
             <div class="cc-header-actions">
@@ -1296,11 +1540,39 @@
                     <button type="button" class="cc-mode-btn active" data-cc-mode="fast">Concise</button>
                     <button type="button" class="cc-mode-btn" data-cc-mode="deep">Deep Analysis</button>
                 </div>
+
+                <div class="cc-history-wrap" id="ccHistoryWrap">
+                    <button type="button"
+                            class="cc-clear-btn cc-history-btn"
+                            id="ccHistoryToggleBtn"
+                            aria-haspopup="true"
+                            aria-expanded="false"
+                            title="Browse and reopen previous chats">
+                        <i class="bx bx-history" aria-hidden="true"></i>
+                        <span>History</span>
+                        <span class="cc-history-count ea-num" id="ccHistoryCount">{{ !empty($initialChatThreads) ? count($initialChatThreads) : '' }}</span>
+                    </button>
+                    <div class="cc-history-backdrop" id="ccHistoryBackdrop"></div>
+                    <div class="cc-history-popover" id="ccHistoryPopover" role="menu" aria-label="Chat history">
+                        <div class="cc-history-head">
+                            <span class="cc-history-head-title">Recent Chats</span>
+                            <button type="button" class="cc-history-new-link" id="ccHistoryNewLink">
+                                <i class="bx bx-plus" aria-hidden="true"></i>
+                                <span>New Chat</span>
+                            </button>
+                        </div>
+                        <div class="cc-history-list" id="ccHistoryList"></div>
+                    </div>
+                </div>
+
                 <button type="button" class="cc-clear-btn cc-copy-btn" id="ccCopyChatBtn" disabled title="Copy full conversation transcript">
                     <i class="bx bx-copy" aria-hidden="true"></i>
                     <span>Copy Chat</span>
                 </button>
-                <button type="button" class="cc-clear-btn" id="ccClearChatBtn">Clear Chat</button>
+                <button type="button" class="cc-clear-btn" id="ccNewChatBtn" title="Save summary & start a fresh chat with cross-chat continuity">
+                    <i class="bx bx-plus" aria-hidden="true"></i>
+                    <span>New Chat</span>
+                </button>
             </div>
         </div>
 
@@ -1354,13 +1626,30 @@
 @if (($activeTab ?? 'chat') === 'chat')
 @php
     $ccEndpoint = route('command-center.ask');
+    $ccThreadsEndpoint = route('command-center.threads.index');
+    $ccThreadsStoreEndpoint = route('command-center.threads.store');
+    $ccThreadShowTemplate = route('command-center.threads.show', ['thread' => 999999]);
+    $ccThreadMessagesTemplate = route('command-center.threads.messages.store', ['thread' => 999999]);
+    $ccThreadDestroyTemplate = route('command-center.threads.destroy', ['thread' => 999999]);
     $ccCsrf = csrf_token();
+    $ccUserId = (int) (auth()->id() ?? 0);
 @endphp
 
 <script>
 (function () {
     const askUrl = {{ \Illuminate\Support\Js::from($ccEndpoint) }};
+    const threadsUrl = {{ \Illuminate\Support\Js::from($ccThreadsEndpoint) }};
+    const threadsStoreUrl = {{ \Illuminate\Support\Js::from($ccThreadsStoreEndpoint) }};
+    const threadShowTemplate = {{ \Illuminate\Support\Js::from($ccThreadShowTemplate) }};
+    const threadMessagesTemplate = {{ \Illuminate\Support\Js::from($ccThreadMessagesTemplate) }};
+    const threadDestroyTemplate = {{ \Illuminate\Support\Js::from($ccThreadDestroyTemplate) }};
     const csrfToken = {{ \Illuminate\Support\Js::from($ccCsrf) }};
+    const currentUserId = {{ \Illuminate\Support\Js::from($ccUserId) }};
+    const storageKey = 'laleen_ea_active_thread_id_' + currentUserId;
+
+    const initialThreads = {{ \Illuminate\Support\Js::from($initialChatThreads ?? []) }};
+    const initialActiveThread = {{ \Illuminate\Support\Js::from($initialActiveThread ?? null) }};
+    const initialActiveMessages = {{ \Illuminate\Support\Js::from($initialActiveMessages ?? []) }};
 
     const threadEl = document.getElementById('ccMessageThread');
     const emptyStateEl = document.getElementById('ccEmptyState');
@@ -1369,15 +1658,200 @@
     const inputEl = document.getElementById('ccPromptInput');
     const sendBtnEl = document.getElementById('ccSendBtn');
     const copyChatBtnEl = document.getElementById('ccCopyChatBtn');
-    const clearBtnEl = document.getElementById('ccClearChatBtn');
+    const newChatBtnEl = document.getElementById('ccNewChatBtn');
+    const activeTitleEl = document.getElementById('ccActiveThreadTitle');
+    const historyWrapEl = document.getElementById('ccHistoryWrap');
+    const historyToggleBtnEl = document.getElementById('ccHistoryToggleBtn');
+    const historyCountEl = document.getElementById('ccHistoryCount');
+    const historyPopoverEl = document.getElementById('ccHistoryPopover');
+    const historyBackdropEl = document.getElementById('ccHistoryBackdrop');
+    const historyListEl = document.getElementById('ccHistoryList');
+    const historyNewLinkEl = document.getElementById('ccHistoryNewLink');
     const modeBtns = document.querySelectorAll('[data-cc-mode]');
     const chipBtns = document.querySelectorAll('.cc-prompt-chip');
 
     let currentMode = 'fast';
     let isSending = false;
+    let isCreatingThread = false;
+    let activeThreadId = null;
+    let threadsList = Array.isArray(initialThreads) ? initialThreads.slice() : [];
     let chatHistory = [];
     let visibleMessages = [];
     let copyChatTimer = null;
+    let armedDeleteThreadId = null;
+    let armedDeleteTimer = null;
+
+    function buildThreadUrl(template, threadId) {
+        return String(template).replace('999999', String(threadId));
+    }
+
+    function readStoredThreadId() {
+        try {
+            const raw = window.localStorage.getItem(storageKey);
+            const parsed = raw ? parseInt(raw, 10) : NaN;
+            return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+        } catch (e) {
+            return null;
+        }
+    }
+
+    function writeStoredThreadId(threadId) {
+        try {
+            if (threadId && Number(threadId) > 0) {
+                window.localStorage.setItem(storageKey, String(threadId));
+            } else {
+                window.localStorage.removeItem(storageKey);
+            }
+        } catch (e) {}
+    }
+
+    function syncExecutiveMemoryBadge(count) {
+        if (typeof count !== 'number' || !Number.isFinite(count)) {
+            return;
+        }
+        document.querySelectorAll('.em-count-pill').forEach(function (el) {
+            el.textContent = String(count);
+        });
+    }
+
+    function updateActiveThreadTitleChip(threadObj) {
+        if (!activeTitleEl) {
+            return;
+        }
+        const title = threadObj && threadObj.title ? String(threadObj.title).trim() : '';
+        if (!title || title === 'New Chat') {
+            activeTitleEl.textContent = '';
+            activeTitleEl.removeAttribute('title');
+            activeTitleEl.classList.remove('is-visible');
+            return;
+        }
+        activeTitleEl.textContent = title;
+        activeTitleEl.setAttribute('title', title);
+        activeTitleEl.classList.add('is-visible');
+    }
+
+    function upsertThreadInList(threadObj) {
+        if (!threadObj || !threadObj.id) {
+            return;
+        }
+        const idNum = Number(threadObj.id);
+        threadsList = threadsList.filter(function (item) {
+            return Number(item.id) !== idNum;
+        });
+        threadsList.unshift(threadObj);
+        renderHistoryList();
+    }
+
+    function setHistoryOpen(open) {
+        if (!historyPopoverEl || !historyToggleBtnEl) {
+            return;
+        }
+        const shouldOpen = Boolean(open);
+        historyPopoverEl.classList.toggle('is-open', shouldOpen);
+        historyToggleBtnEl.classList.toggle('is-open', shouldOpen);
+        historyToggleBtnEl.setAttribute('aria-expanded', shouldOpen ? 'true' : 'false');
+        if (historyBackdropEl) {
+            historyBackdropEl.classList.toggle('is-open', shouldOpen);
+        }
+        if (!shouldOpen) {
+            clearArmedDelete();
+        }
+    }
+
+    function clearArmedDelete() {
+        armedDeleteThreadId = null;
+        if (armedDeleteTimer) {
+            clearTimeout(armedDeleteTimer);
+            armedDeleteTimer = null;
+        }
+    }
+
+    function renderHistoryList() {
+        if (!historyListEl) {
+            return;
+        }
+
+        if (historyCountEl) {
+            historyCountEl.textContent = threadsList.length > 0 ? String(threadsList.length) : '';
+        }
+
+        historyListEl.innerHTML = '';
+
+        if (!threadsList.length) {
+            const empty = document.createElement('div');
+            empty.className = 'cc-history-empty';
+            empty.textContent = 'No saved conversations yet.';
+            historyListEl.appendChild(empty);
+            return;
+        }
+
+        threadsList.forEach(function (item) {
+            const row = document.createElement('div');
+            const isActive = activeThreadId !== null && Number(item.id) === Number(activeThreadId);
+            row.className = 'cc-history-item' + (isActive ? ' is-active' : '');
+            row.setAttribute('role', 'menuitem');
+            row.setAttribute('data-thread-id', String(item.id));
+
+            const main = document.createElement('div');
+            main.className = 'cc-history-item-main';
+
+            const titleEl = document.createElement('div');
+            titleEl.className = 'cc-history-item-title';
+            titleEl.textContent = item.title || 'New Chat';
+            titleEl.setAttribute('title', item.title || 'New Chat');
+            main.appendChild(titleEl);
+
+            const metaEl = document.createElement('div');
+            metaEl.className = 'cc-history-item-meta ea-num';
+            const msgCount = Number(item.messages_count || 0);
+            const parts = [];
+            if (item.date_label) {
+                parts.push(item.date_label);
+            }
+            if (msgCount > 0) {
+                parts.push(msgCount + (msgCount === 1 ? ' msg' : ' msgs'));
+            }
+            metaEl.textContent = parts.join(' · ') || 'Empty';
+            main.appendChild(metaEl);
+
+            row.appendChild(main);
+
+            const delBtn = document.createElement('button');
+            delBtn.type = 'button';
+            const isArmed = armedDeleteThreadId !== null && Number(armedDeleteThreadId) === Number(item.id);
+            delBtn.className = 'cc-history-del-btn' + (isArmed ? ' is-armed' : '');
+            delBtn.setAttribute('aria-label', isArmed ? 'Confirm delete chat' : 'Delete chat');
+            delBtn.setAttribute('title', isArmed ? 'Click again to delete' : 'Delete chat');
+            delBtn.innerHTML = isArmed
+                ? 'Delete?'
+                : '<i class="bx bx-trash" aria-hidden="true"></i>';
+
+            delBtn.addEventListener('click', function (e) {
+                e.stopPropagation();
+                const idNum = Number(item.id);
+                if (armedDeleteThreadId !== idNum) {
+                    clearArmedDelete();
+                    armedDeleteThreadId = idNum;
+                    renderHistoryList();
+                    armedDeleteTimer = setTimeout(function () {
+                        clearArmedDelete();
+                        renderHistoryList();
+                    }, 3500);
+                    return;
+                }
+                clearArmedDelete();
+                deleteThread(idNum);
+            });
+            row.appendChild(delBtn);
+
+            row.addEventListener('click', function () {
+                setHistoryOpen(false);
+                loadThread(Number(item.id));
+            });
+
+            historyListEl.appendChild(row);
+        });
+    }
 
     function escapeHtml(raw) {
         return String(raw || '')
@@ -1542,7 +2016,23 @@
         });
     }
 
-    function appendMessage(role, content, whatsappAction) {
+    function clearRenderedMessages() {
+        chatHistory = [];
+        visibleMessages = [];
+        if (copyChatTimer) {
+            clearTimeout(copyChatTimer);
+            copyChatTimer = null;
+        }
+        resetCopyChatBtn();
+        syncCopyChatState();
+        typingEl.classList.remove('visible');
+        threadEl.querySelectorAll('.cc-msg-row').forEach(function (r) { r.remove(); });
+        if (emptyStateEl) {
+            emptyStateEl.style.display = 'flex';
+        }
+    }
+
+    function appendMessage(role, content, whatsappAction, metaOverrides) {
         if (emptyStateEl) {
             emptyStateEl.style.display = 'none';
         }
@@ -1550,11 +2040,13 @@
         const now = new Date();
         const normalizedRole = role === 'user' ? 'user' : 'assistant';
         const plainMessage = toCleanPlainText(content);
+        const hhmm = (metaOverrides && metaOverrides.hhmm) ? String(metaOverrides.hhmm) : formatTimestamp24(now);
+        const timeLabel = (metaOverrides && metaOverrides.time_label) ? String(metaOverrides.time_label) : formatTimestamp(now);
 
         visibleMessages.push({
             role: normalizedRole,
             content: plainMessage,
-            hhmm: formatTimestamp24(now)
+            hhmm: hhmm
         });
         syncCopyChatState();
 
@@ -1601,7 +2093,7 @@
         meta.className = 'cc-msg-meta';
 
         const metaText = document.createElement('span');
-        metaText.textContent = (normalizedRole === 'user' ? 'You' : 'AI Chief of Staff') + ' · ' + formatTimestamp(now);
+        metaText.textContent = (normalizedRole === 'user' ? 'You' : 'AI Chief of Staff') + ' · ' + timeLabel;
         meta.appendChild(metaText);
 
         const msgCopyBtn = document.createElement('button');
@@ -1634,12 +2126,166 @@
         scrollToBottom();
     }
 
+    function applyThreadState(threadObj, messagesArr) {
+        clearRenderedMessages();
+
+        if (!threadObj || !threadObj.id) {
+            activeThreadId = null;
+            writeStoredThreadId(null);
+            updateActiveThreadTitleChip(null);
+            renderHistoryList();
+            return;
+        }
+
+        activeThreadId = Number(threadObj.id);
+        writeStoredThreadId(activeThreadId);
+        updateActiveThreadTitleChip(threadObj);
+
+        const list = Array.isArray(messagesArr) ? messagesArr : [];
+        list.forEach(function (msg) {
+            const role = msg.role === 'user' ? 'user' : 'assistant';
+            const content = String(msg.content || '');
+            if (!content) {
+                return;
+            }
+            appendMessage(role, content, msg.whatsapp_action || null, {
+                hhmm: msg.hhmm || null,
+                time_label: msg.time_label || null
+            });
+            chatHistory.push({ role: role, content: content });
+        });
+
+        renderHistoryList();
+        scrollToBottom();
+    }
+
+    async function loadThread(threadId) {
+        if (!threadId || isSending) {
+            return;
+        }
+
+        try {
+            const res = await fetch(buildThreadUrl(threadShowTemplate, threadId), {
+                method: 'GET',
+                headers: { 'Accept': 'application/json' }
+            });
+            if (!res.ok) {
+                if (res.status === 404) {
+                    threadsList = threadsList.filter(function (t) { return Number(t.id) !== Number(threadId); });
+                    if (threadsList.length) {
+                        await loadThread(Number(threadsList[0].id));
+                    } else {
+                        applyThreadState(null, []);
+                    }
+                }
+                return;
+            }
+            const data = await res.json();
+            if (data && data.ok && data.thread) {
+                applyThreadState(data.thread, data.messages || []);
+            }
+        } catch (err) {}
+    }
+
+    async function startNewChat() {
+        if (isSending || isCreatingThread) {
+            return;
+        }
+
+        setHistoryOpen(false);
+
+        // If the current thread is already an empty "New Chat", just focus the input without creating duplicates
+        if (activeThreadId !== null && visibleMessages.length === 0) {
+            inputEl.focus();
+            return;
+        }
+
+        isCreatingThread = true;
+        const prevBtnHtml = newChatBtnEl ? newChatBtnEl.innerHTML : '';
+        if (newChatBtnEl) {
+            newChatBtnEl.disabled = true;
+            newChatBtnEl.innerHTML = '<i class="bx bx-loader-alt bx-spin" aria-hidden="true"></i><span>Saving…</span>';
+        }
+
+        try {
+            const payload = {};
+            if (activeThreadId !== null) {
+                payload.previous_thread_id = activeThreadId;
+            }
+
+            const res = await fetch(threadsStoreUrl, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Accept': 'application/json',
+                    'X-CSRF-TOKEN': csrfToken
+                },
+                body: JSON.stringify(payload)
+            });
+
+            if (res.ok) {
+                const data = await res.json();
+                if (data && data.ok && data.thread) {
+                    upsertThreadInList(data.thread);
+                    applyThreadState(data.thread, []);
+                    if (typeof data.active_memories_count === 'number') {
+                        syncExecutiveMemoryBadge(data.active_memories_count);
+                    }
+                }
+            }
+        } catch (err) {
+            applyThreadState(null, []);
+        } finally {
+            isCreatingThread = false;
+            if (newChatBtnEl) {
+                newChatBtnEl.disabled = false;
+                newChatBtnEl.innerHTML = prevBtnHtml;
+            }
+            inputEl.focus();
+        }
+    }
+
+    async function deleteThread(threadId) {
+        if (!threadId || isSending) {
+            return;
+        }
+
+        try {
+            const res = await fetch(buildThreadUrl(threadDestroyTemplate, threadId), {
+                method: 'DELETE',
+                headers: {
+                    'Accept': 'application/json',
+                    'X-CSRF-TOKEN': csrfToken
+                }
+            });
+
+            if (!res.ok) {
+                return;
+            }
+
+            threadsList = threadsList.filter(function (item) {
+                return Number(item.id) !== Number(threadId);
+            });
+
+            if (activeThreadId !== null && Number(activeThreadId) === Number(threadId)) {
+                if (threadsList.length > 0) {
+                    await loadThread(Number(threadsList[0].id));
+                } else {
+                    applyThreadState(null, []);
+                }
+            } else {
+                renderHistoryList();
+            }
+        } catch (err) {}
+    }
+
     async function sendPrompt(rawText) {
         const prompt = String(rawText || '').trim();
         if (!prompt || isSending) {
             return;
         }
 
+        setHistoryOpen(false);
         isSending = true;
         sendBtnEl.disabled = true;
         inputEl.value = '';
@@ -1650,18 +2296,26 @@
         scrollToBottom();
 
         try {
-            const response = await fetch(askUrl, {
+            const endpoint = activeThreadId !== null
+                ? buildThreadUrl(threadMessagesTemplate, activeThreadId)
+                : askUrl;
+
+            const bodyPayload = {
+                prompt: prompt,
+                mode: currentMode
+            };
+            if (activeThreadId === null) {
+                bodyPayload.history = chatHistory.slice(-8);
+            }
+
+            const response = await fetch(endpoint, {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
                     'Accept': 'application/json',
                     'X-CSRF-TOKEN': csrfToken
                 },
-                body: JSON.stringify({
-                    prompt: prompt,
-                    mode: currentMode,
-                    history: chatHistory.slice(-8)
-                })
+                body: JSON.stringify(bodyPayload)
             });
 
             let data = {};
@@ -1677,7 +2331,23 @@
                 ? String(data.reply || data.message)
                 : 'AI Chief of Staff could not process that request right now. Please try again.';
 
-            appendMessage('assistant', replyText, data ? data.whatsapp_action : null);
+            const assistantMeta = (data && data.assistant_message) ? {
+                hhmm: data.assistant_message.hhmm,
+                time_label: data.assistant_message.time_label
+            } : null;
+
+            appendMessage('assistant', replyText, data ? data.whatsapp_action : null, assistantMeta);
+
+            if (data && data.thread && data.thread.id) {
+                activeThreadId = Number(data.thread.id);
+                writeStoredThreadId(activeThreadId);
+                updateActiveThreadTitleChip(data.thread);
+                upsertThreadInList(data.thread);
+            }
+
+            if (typeof data.active_memories_count === 'number') {
+                syncExecutiveMemoryBadge(data.active_memories_count);
+            }
 
             if (response.ok && data && data.reply) {
                 chatHistory.push({ role: 'user', content: prompt });
@@ -1713,6 +2383,61 @@
         });
     });
 
+    async function refreshThreadsList() {
+        try {
+            const res = await fetch(threadsUrl, {
+                method: 'GET',
+                headers: { 'Accept': 'application/json' }
+            });
+            if (!res.ok) {
+                return;
+            }
+            const data = await res.json();
+            if (data && data.ok && Array.isArray(data.threads)) {
+                threadsList = data.threads;
+                renderHistoryList();
+            }
+        } catch (err) {}
+    }
+
+    if (historyToggleBtnEl) {
+        historyToggleBtnEl.addEventListener('click', function (e) {
+            e.stopPropagation();
+            const isOpen = historyPopoverEl && historyPopoverEl.classList.contains('is-open');
+            setHistoryOpen(!isOpen);
+            if (!isOpen) {
+                refreshThreadsList();
+            }
+        });
+    }
+
+    if (historyBackdropEl) {
+        historyBackdropEl.addEventListener('click', function () {
+            setHistoryOpen(false);
+        });
+    }
+
+    if (historyNewLinkEl) {
+        historyNewLinkEl.addEventListener('click', function () {
+            startNewChat();
+        });
+    }
+
+    document.addEventListener('click', function (e) {
+        if (!historyWrapEl || !historyPopoverEl || !historyPopoverEl.classList.contains('is-open')) {
+            return;
+        }
+        if (!historyWrapEl.contains(e.target)) {
+            setHistoryOpen(false);
+        }
+    });
+
+    document.addEventListener('keydown', function (e) {
+        if (e.key === 'Escape' && historyPopoverEl && historyPopoverEl.classList.contains('is-open')) {
+            setHistoryOpen(false);
+        }
+    });
+
     if (copyChatBtnEl) {
         copyChatBtnEl.addEventListener('click', function () {
             if (!visibleMessages.length) {
@@ -1740,25 +2465,34 @@
         });
     }
 
-    clearBtnEl.addEventListener('click', function () {
-        chatHistory = [];
-        visibleMessages = [];
-        if (copyChatTimer) {
-            clearTimeout(copyChatTimer);
-            copyChatTimer = null;
-        }
-        resetCopyChatBtn();
-        syncCopyChatState();
-        typingEl.classList.remove('visible');
-        const rows = threadEl.querySelectorAll('.cc-msg-row');
-        rows.forEach(function (r) { r.remove(); });
-        if (emptyStateEl) {
-            emptyStateEl.style.display = 'flex';
-        }
-        inputEl.focus();
-    });
+    if (newChatBtnEl) {
+        newChatBtnEl.addEventListener('click', function () {
+            startNewChat();
+        });
+    }
 
-    syncCopyChatState();
+    // Hydrate the user's most recent active thread on mount (localStorage with DB fallback)
+    (function hydrateOnMount() {
+        renderHistoryList();
+        const storedId = readStoredThreadId();
+
+        if (storedId && initialActiveThread && Number(initialActiveThread.id) === storedId) {
+            applyThreadState(initialActiveThread, initialActiveMessages);
+            return;
+        }
+
+        if (storedId && threadsList.some(function (t) { return Number(t.id) === storedId; })) {
+            loadThread(storedId);
+            return;
+        }
+
+        if (initialActiveThread && initialActiveThread.id) {
+            applyThreadState(initialActiveThread, initialActiveMessages);
+            return;
+        }
+
+        syncCopyChatState();
+    })();
 
     inputEl.addEventListener('input', autoResizeInput);
 

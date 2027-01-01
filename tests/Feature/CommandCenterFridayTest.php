@@ -78,7 +78,8 @@ class CommandCenterFridayTest extends TestCase
         $response->assertOk();
         $response->assertSee('AI Chief of Staff');
         $response->assertSee('Command Center');
-        $response->assertSee('Clear Chat');
+        $response->assertSee('New Chat');
+        $response->assertSee('History');
         $response->assertSee("Today's Leads Summary", false);
         $response->assertSee('Pending Ops Actions');
         $response->assertSee('Ask AI Chief of Staff anything about leads, bookings, ops, or staff...');

@@ -30,6 +30,7 @@ use App\Models\StaffNotice;
 use App\Models\User;
 use App\Services\Ea\CrmOperationalBible;
 use App\Services\Ea\EaAutonomousFollowUpService;
+use App\Services\Ea\EaChatThreadService;
 use App\Services\Ea\EaExecutiveMemoryService;
 use App\Services\Ea\EaLiveCrmReadService;
 use App\Services\Ea\EaManagementThreadCreator;
@@ -128,7 +129,8 @@ class LaleenCommandCenterService
         string $prompt,
         string $mode = 'fast',
         array $history = [],
-        ?User $actor = null
+        ?User $actor = null,
+        ?int $currentThreadId = null
     ): array {
         $mode = in_array($mode, ['fast', 'deep'], true) ? $mode : 'fast';
         $cleanPrompt = trim($prompt);
@@ -172,7 +174,8 @@ class LaleenCommandCenterService
                     telemetry: $telemetry,
                     preloadedToolContext: $preloadedToolContext,
                     toolsUsed: $toolsUsed,
-                    actor: $actor
+                    actor: $actor,
+                    currentThreadId: $currentThreadId
                 );
                 if (trim($replyText) !== '') {
                     $aiLive = true;
@@ -2149,7 +2152,8 @@ class LaleenCommandCenterService
         ?Carbon $nowQatar = null,
         ?User $actor = null,
         bool $allowWriteTools = true,
-        ?array $writeGuardViolation = null
+        ?array $writeGuardViolation = null,
+        ?int $currentThreadId = null
     ): string {
         $telemetryJson = json_encode($this->scrubSensitiveStaffData($telemetry), JSON_UNESCAPED_UNICODE);
         $preloadedJson = json_encode($this->scrubSensitiveStaffData($preloadedToolContext), JSON_UNESCAPED_UNICODE);
@@ -2165,6 +2169,13 @@ class LaleenCommandCenterService
             $nowQatar
         );
         $memoriesSection = $memoriesBlock !== '' ? "\n\n{$memoriesBlock}" : '';
+        $recentChatsBlock = app(EaChatThreadService::class)->formatRecentThreadSummariesForPrompt(
+            user: $actor,
+            excludeThreadId: $currentThreadId,
+            limit: EaChatThreadService::RECENT_THREAD_SUMMARY_LIMIT,
+            nowQatar: $nowQatar
+        );
+        $recentChatsSection = $recentChatsBlock !== '' ? "\n\n{$recentChatsBlock}" : '';
         $depthInstruction = $mode === 'deep'
             ? 'DEEP ANALYSIS MODE: Provide a thorough operational breakdown across Old Airport (Ahana), Al Wakrah (Rhea), and Laleen Rituals (laleenrituals.com haircare e-commerce for Qatar & Pakistan) using concise markdown headings or bullet points, specific client/staff names, exact QAR figures, root bottlenecks, and prioritized next steps.'
             : 'CONCISE CHAT MODE: Keep replies crisp, scannable, and high-signal (short summary line + 2 to 5 clean bullet points with **bold** highlights, exact QAR figures, and 1 clear action step).';
@@ -2183,7 +2194,7 @@ You are speaking with {$callerName}, {$callerRole}. Always address them directly
 
 {$biblePrompt}
 
-{$timeRule}{$memoriesSection}
+{$timeRule}{$memoriesSection}{$recentChatsSection}
 
 IN-CRM COMMAND CENTER CHAT RULES:
 - Apply our Warm, Human, Leila Hormozi COO Standard in every operational reply: proactive BLUF opening first (name the top 1–2 active operational leaks/risks respecting Qatar salon operating hours 10:00 AM – 10:00 PM AST + exact recommended decision for owner approval—never open with passive filler like "What would you like to tackle first?"), then clean scannable bullets with **bold** numbers, then the bottleneck—ending operational problems with Owner + Exact Metric + realistic future Deadline (never a past clock time).
@@ -2704,7 +2715,8 @@ PROMPT;
         array $telemetry,
         array $preloadedToolContext,
         array &$toolsUsed,
-        ?User $actor = null
+        ?User $actor = null,
+        ?int $currentThreadId = null
     ): string {
         $contents = [];
 
@@ -2731,7 +2743,7 @@ PROMPT;
         }
         $writeToolNames = ['create_ea_management_thread', 'update_ea_thread'];
 
-        $systemInstruction = $this->buildSystemInstruction($telemetry, $preloadedToolContext, $mode, null, $actor, $allowWriteTools, $writeGuardViolation);
+        $systemInstruction = $this->buildSystemInstruction($telemetry, $preloadedToolContext, $mode, null, $actor, $allowWriteTools, $writeGuardViolation, $currentThreadId);
         $needsDirectoryLookupTool = (bool) preg_match('/(?:\+?\d{5,}|search|lookup|find\s+client|find\s+customer|staff\s+[a-z]+)/i', $prompt);
         $maxHops = $mode === 'deep' ? 4 : 3;
         $createdTaskIds = [];

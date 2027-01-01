@@ -50,7 +50,8 @@ class CommandCenterTest extends TestCase
         $response->assertSee('@Laleen_bot Console');
         $response->assertSee('id="ccCopyChatBtn" disabled', false);
         $response->assertSee('Copy Chat');
-        $response->assertSee('Clear Chat');
+        $response->assertSee('New Chat');
+        $response->assertSee('History');
         $response->assertSee("Today's Leads Summary", false);
         $response->assertSee('Pending Ops Actions');
         $response->assertSee('Branch Bookings Overview');

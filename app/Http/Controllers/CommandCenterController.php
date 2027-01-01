@@ -10,6 +10,7 @@ use App\Models\EaManagementThread;
 use App\Models\TelegramConfig;
 use App\Models\User;
 use App\Services\Ea\EaChainOfCommandResolver;
+use App\Services\Ea\EaChatThreadService;
 use App\Services\Ea\EaExecutiveMemoryService;
 use App\Services\Ea\EaManagementChatService;
 use App\Services\Ea\EaRosterAndKpiTelemetryService;
@@ -65,6 +66,14 @@ class CommandCenterController extends Controller
         $oversightData = $this->buildOversightViewData($request, $activeTab === 'oversight');
         $activeExecutiveMemories = app(EaExecutiveMemoryService::class)->activeMemories(50);
 
+        $chatThreadService = app(EaChatThreadService::class);
+        $chatThreads = $activeTab === 'chat' && $request->user()
+            ? $chatThreadService->listThreads($request->user(), 40)
+            : collect();
+        $initialChatThread = $activeTab === 'chat' && $request->user()
+            ? $chatThreadService->latestActiveThread($request->user())
+            : null;
+
         return view('command-center.index', array_merge($eaData, $oversightData, [
             'activeTab' => $activeTab,
             'aiConfigured' => $aiConfigured,
@@ -83,6 +92,11 @@ class CommandCenterController extends Controller
             'activeExecutiveMemories' => $activeExecutiveMemories,
             'executiveMemoryCategories' => EaExecutiveMemory::CATEGORIES,
             'autonomousFollowupEnabled' => TelegramConfig::isAutonomousFollowupEnabled(),
+            'initialChatThreads' => $chatThreads->map(fn ($t) => $t->toApiSummaryArray())->values()->all(),
+            'initialActiveThread' => $initialChatThread ? $initialChatThread->toApiSummaryArray() : null,
+            'initialActiveMessages' => $initialChatThread
+                ? $initialChatThread->messages->map(fn ($m) => $m->toApiArray())->values()->all()
+                : [],
         ]));
     }
 
@@ -412,9 +426,178 @@ class CommandCenterController extends Controller
     }
 
     /**
-     * Process a text chat message against read-only CRM operational context (Admin-only).
+     * List the authenticated admin's persistent Assistant chat threads (newest first).
      */
-    public function ask(Request $request, LaleenCommandCenterService $service)
+    public function threads(Request $request, EaChatThreadService $threadService)
+    {
+        abort_unless(
+            $request->user()?->isAdmin(),
+            403,
+            'You do not have permission to access this section.'
+        );
+
+        $threads = $threadService->listThreads($request->user(), 40);
+
+        return response()->json([
+            'ok' => true,
+            'threads' => $threads->map(fn ($t) => $t->toApiSummaryArray())->values()->all(),
+            'latest_thread_id' => $threads->first() ? (int) $threads->first()->id : null,
+        ]);
+    }
+
+    /**
+     * Create a new persistent Assistant chat thread.
+     * Summarizes the previous thread (if any) and extracts durable Executive Memories first.
+     */
+    public function storeThread(Request $request, EaChatThreadService $threadService)
+    {
+        abort_unless(
+            $request->user()?->isAdmin(),
+            403,
+            'You do not have permission to access this section.'
+        );
+
+        $validated = $request->validate([
+            'title' => 'nullable|string|max:120',
+            'previous_thread_id' => 'nullable|integer|min:1',
+        ]);
+
+        $created = $threadService->createThread(
+            user: $request->user(),
+            title: isset($validated['title']) ? (string) $validated['title'] : null,
+            previousThreadId: isset($validated['previous_thread_id']) ? (int) $validated['previous_thread_id'] : null
+        );
+
+        $activeMemoriesCount = app(EaExecutiveMemoryService::class)->activeMemories(50)->count();
+
+        return response()->json([
+            'ok' => true,
+            'thread' => $created['thread']->toApiSummaryArray(),
+            'messages' => [],
+            'previous_thread_id' => $created['previous_thread_id'],
+            'previous_summary_updated' => $created['previous_summary_updated'],
+            'memories_extracted_count' => $created['memories_extracted_count'],
+            'active_memories_count' => $activeMemoriesCount,
+        ], 201);
+    }
+
+    /**
+     * Fetch a specific owned Assistant chat thread along with all persisted messages.
+     */
+    public function showThread(Request $request, int $thread, EaChatThreadService $threadService)
+    {
+        abort_unless(
+            $request->user()?->isAdmin(),
+            403,
+            'You do not have permission to access this section.'
+        );
+
+        $model = $threadService->findOwnedThread($request->user(), $thread, withMessages: true);
+
+        return response()->json([
+            'ok' => true,
+            'thread' => $model->toApiSummaryArray(),
+            'messages' => $model->messages->map(fn ($m) => $m->toApiArray())->values()->all(),
+        ]);
+    }
+
+    /**
+     * Persist a user prompt to an owned thread, generate Laleen EA's reply with cross-chat memory,
+     * and persist the assistant message immediately.
+     */
+    public function sendThreadMessage(
+        Request $request,
+        int $thread,
+        LaleenCommandCenterService $service,
+        EaChatThreadService $threadService
+    ) {
+        abort_unless(
+            $request->user()?->isAdmin(),
+            403,
+            'You do not have permission to access this section.'
+        );
+
+        $validated = $request->validate([
+            'prompt' => 'nullable|string|max:4000',
+            'message' => 'nullable|string|max:4000',
+            'mode' => 'nullable|string|in:fast,deep',
+        ]);
+
+        $prompt = trim((string) ($validated['prompt'] ?? $validated['message'] ?? ''));
+
+        if ($prompt === '') {
+            return response()->json([
+                'ok' => false,
+                'message' => 'Please enter a message for AI Chief of Staff.',
+                'reply' => 'Please enter a message for AI Chief of Staff.',
+            ], 422);
+        }
+
+        $model = $threadService->findOwnedThread($request->user(), $thread);
+        $mode = (string) ($validated['mode'] ?? 'fast');
+
+        try {
+            $result = $threadService->sendMessage(
+                user: $request->user(),
+                thread: $model,
+                prompt: $prompt,
+                mode: $mode,
+                commandCenter: $service
+            );
+
+            $result['active_memories_count'] = app(EaExecutiveMemoryService::class)->activeMemories(50)->count();
+
+            return response()->json($result);
+        } catch (\Throwable $e) {
+            Log::warning('AI Chief of Staff thread message endpoint handled unexpected error gracefully.', [
+                'thread_id' => $model->id,
+                'exception' => $e::class,
+                'error' => $e->getMessage(),
+            ]);
+
+            return response()->json([
+                'ok' => true,
+                'reply' => 'AI Chief of Staff encountered a temporary issue reaching the assistant service. Please try your question again in a moment.',
+                'mode' => $mode,
+                'ai_live' => false,
+                'tools_used' => [],
+                'tool_badges' => [],
+                'whatsapp_action' => null,
+                'thread_id' => (int) $model->id,
+                'thread' => $model->fresh()->toApiSummaryArray(),
+            ], 200);
+        }
+    }
+
+    /**
+     * Delete (default) or archive (`?archive=1`) an owned Assistant chat thread.
+     */
+    public function destroyThread(Request $request, int $thread, EaChatThreadService $threadService)
+    {
+        abort_unless(
+            $request->user()?->isAdmin(),
+            403,
+            'You do not have permission to access this section.'
+        );
+
+        $model = $threadService->findOwnedThread($request->user(), $thread);
+        $archive = $request->boolean('archive', false);
+        $deletedId = (int) $model->id;
+
+        $threadService->deleteOrArchiveThread($model, $archive);
+
+        return response()->json([
+            'ok' => true,
+            'deleted_id' => $deletedId,
+            'archived' => $archive,
+        ]);
+    }
+
+    /**
+     * Process a text chat message against read-only CRM operational context (Admin-only).
+     * Supports optional `thread_id` and persists turns automatically to `ea_chat_threads` / `ea_chat_messages`.
+     */
+    public function ask(Request $request, LaleenCommandCenterService $service, EaChatThreadService $threadService)
     {
         abort_unless(
             $request->user()?->isAdmin(),
@@ -426,6 +609,7 @@ class CommandCenterController extends Controller
             'prompt' => 'nullable|string|max:4000',
             'message' => 'nullable|string|max:4000',
             'mode' => 'nullable|string|in:fast,deep',
+            'thread_id' => 'nullable|integer|min:1',
             'history' => 'nullable|array|max:12',
             'history.*.role' => 'nullable|string|max:20',
             'history.*.content' => 'nullable|string|max:4000',
@@ -442,11 +626,32 @@ class CommandCenterController extends Controller
             ], 422);
         }
 
+        $mode = (string) ($validated['mode'] ?? 'fast');
+        $clientHistory = is_array($validated['history'] ?? null) ? $validated['history'] : [];
+        $hasChatTables = Schema::hasTable('ea_chat_threads') && Schema::hasTable('ea_chat_messages');
+        $thread = ($hasChatTables && isset($validated['thread_id']))
+            ? $threadService->findOwnedThread($request->user(), (int) $validated['thread_id'])
+            : null;
+
         try {
+            if ($hasChatTables) {
+                $result = $threadService->sendMessage(
+                    user: $request->user(),
+                    thread: $thread,
+                    prompt: $prompt,
+                    mode: $mode,
+                    commandCenter: $service,
+                    clientHistoryFallback: $clientHistory
+                );
+                $result['active_memories_count'] = app(EaExecutiveMemoryService::class)->activeMemories(50)->count();
+
+                return response()->json($result);
+            }
+
             $result = $service->ask(
                 prompt: $prompt,
-                mode: (string) ($validated['mode'] ?? 'fast'),
-                history: is_array($validated['history'] ?? null) ? $validated['history'] : [],
+                mode: $mode,
+                history: $clientHistory,
                 actor: $request->user()
             );
 
@@ -460,7 +665,7 @@ class CommandCenterController extends Controller
             return response()->json([
                 'ok' => true,
                 'reply' => 'AI Chief of Staff encountered a temporary issue reaching the assistant service. Please try your question again in a moment.',
-                'mode' => (string) ($validated['mode'] ?? 'fast'),
+                'mode' => $mode,
                 'ai_live' => false,
                 'tools_used' => [],
                 'tool_badges' => [],

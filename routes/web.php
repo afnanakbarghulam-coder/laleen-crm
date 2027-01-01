@@ -206,6 +206,13 @@ Route::middleware(['auth', 'active', 'portal-isolated'])->group(function () {
         Route::get('/command-center/telemetry', [CommandCenterController::class, 'telemetry'])->name('command-center.telemetry');
         Route::post('/command-center/ask', [CommandCenterController::class, 'ask'])->middleware('throttle:20,1')->name('command-center.ask');
 
+        // Persistent Assistant Chat Threads & Cross-Chat Memory
+        Route::get('/command-center/threads', [CommandCenterController::class, 'threads'])->name('command-center.threads.index');
+        Route::post('/command-center/threads', [CommandCenterController::class, 'storeThread'])->middleware('throttle:30,1')->name('command-center.threads.store');
+        Route::get('/command-center/threads/{thread}', [CommandCenterController::class, 'showThread'])->whereNumber('thread')->name('command-center.threads.show');
+        Route::post('/command-center/threads/{thread}/messages', [CommandCenterController::class, 'sendThreadMessage'])->whereNumber('thread')->middleware('throttle:20,1')->name('command-center.threads.messages.store');
+        Route::delete('/command-center/threads/{thread}', [CommandCenterController::class, 'destroyThread'])->whereNumber('thread')->name('command-center.threads.destroy');
+
         // Phase 2: Real-Time Live Voice (`gemini-live-1` + `Nika`)
         Route::post('/ai-ea/voice/session', [AiEaVoiceController::class, 'createSession'])->middleware('throttle:20,1')->name('ai-ea.voice.session');
         Route::post('/ai-ea/voice/tool', [AiEaVoiceController::class, 'executeTool'])->middleware('throttle:60,1')->name('ai-ea.voice.tool');
