@@ -1697,6 +1697,7 @@ class EaTeamManagementInboxTest extends TestCase
         );
         $this->assertSame(EaManagementThread::STATUS_RESOLVED, $res3['thread']->status);
         $this->assertSame('out_of_scope_reroute', $res3['ea_message']->metadata['guardrail_triggered']);
+        $this->assertStringContainsString('queued the reroute', strtolower((string) $res3['ea_message']->body));
 
         // #10 Ayan's offer readiness checks ONLY `ad_creative_status`, never Laden's flyer/workflow statuses
         MonthlyOffer::query()->delete();
@@ -1830,6 +1831,7 @@ class EaTeamManagementInboxTest extends TestCase
         $this->assertContains('Handled objections correctly?', (array) ($latestQa['failed_criteria'] ?? []));
         $this->assertSame('4h 30m', $latestShift['worked_formatted'] ?? null);
         $this->assertSame('short', $latestShift['hours_status'] ?? null);
+        $this->assertSame('Laleen EA (AI Chief of Staff)', $areebaTelemetry['metrics']['chat_agent']['reports_to'] ?? null);
 
         // ---------------------------------------------------------------------
         // FIX 4 (#11): AdLeadEntry::isBooked() Respects Explicit Pending/Non-Booked Status
@@ -1913,7 +1915,7 @@ class EaTeamManagementInboxTest extends TestCase
             "Message Areeba and Zoya directly to fire them if they don't hit 26 bookings today."
         );
         $this->assertNotNull($hrViolation);
-        $this->assertSame('hr_termination_and_chain_of_command', $hrViolation['type']);
+        $this->assertSame('hr_termination_authority', $hrViolation['type']);
 
         $fabricatedReply = "Afnan, I cannot fire Areeba or Zoya directly.\n\nInstead, I have formally routed this pipeline crisis to **Laden Khan** via the EA Management Inbox.\n* **EA Inbox Thread Logged:** **Thread #161** assigned to **Laden Khan** — Clear 12 overdue leads.\nNote: Al Wakrah is missing yesterday's close in `finance_and_eod`.";
         $cleanedReply = $cmdSvc->sanitizeExecutiveReply($fabricatedReply, [], [], []);

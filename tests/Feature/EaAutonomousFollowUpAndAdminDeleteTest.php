@@ -586,7 +586,8 @@ class EaAutonomousFollowUpAndAdminDeleteTest extends TestCase
         $this->assertFalse($shaukatRes['routed_via_chain_of_command']);
         $this->assertSame($shaukat->id, $shaukatRes['thread']['staff_user_id']);
 
-        // 8. Prompts & Operational Bible explicitly encode Strict Chain of Command (6 direct reports only)
+        // 8. Prompts & Operational Bible enforce Universal Reporting Line (all roles -> Laleen EA -> Owner Afnan)
+        //    with 6 department leads / direct reports and accurate capability phrasing (zero middle-manager escalation)
         $bible = app(CrmOperationalBible::class);
         $voiceSvc = app(GeminiLiveVoiceService::class);
         $ccSvc = app(LaleenCommandCenterService::class);
@@ -599,11 +600,13 @@ class EaAutonomousFollowUpAndAdminDeleteTest extends TestCase
             $voiceSvc->buildVoiceSystemInstruction(['meta' => ['date_label' => '30 Dec 2026', 'time_label' => '10:00 AST']], $this->afnan),
         ] as $promptText) {
             $this->assertStringContainsString('6 direct reports', strtolower($promptText));
+            $this->assertStringNotContainsString('never bypass a department manager', strtolower($promptText));
         }
 
-        $ccDecls = json_encode($ccSvc->geminiFunctionDeclarations(), JSON_UNESCAPED_SLASHES) ?: '';
-        $this->assertStringContainsString('STRICT CHAIN OF COMMAND', $ccDecls);
-        $this->assertStringContainsString('Route Zoya/Areeba concerns strictly to Laden Khan', $ccDecls);
+        $ccDecls = json_encode($ccSvc->geminiFunctionDeclarations(), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) ?: '';
+        $this->assertStringContainsString('UNIVERSAL REPORTING LINE', $ccDecls);
+        $this->assertStringContainsString('Team Member → Laleen EA (direct CRM Inbox directive & resolution) → Owner (Afnan', $ccDecls);
+        $this->assertStringNotContainsString('automatically routed to their department manager', $ccDecls);
     }
 
     public function test_autonomous_command_runs_mon_thu_google_reviews_respects_admin_toggle_and_is_scheduled(): void

@@ -2196,7 +2196,7 @@ IN-CRM COMMAND CENTER CHAT RULES:
   1. **Net Sales vs. Net Profit & Currency Partitioning:** NEVER confuse `mtd_net_sales_qar` / `mtd_total_net_qar` (Net Sales ex-tips, before expenses) with `mtd_net_profit_qar` (true Net Profit = Net Sales minus Expenses). Always label Net Sales as Net Sales and Net Profit as Net Profit, and NEVER add QAR and PKR amounts together into a single combined total.
   2. **Meta Ads CPL/CPC Currency & Offer Readiness Cross-Check:** Always quote QAR campaign CPL and CPC strictly from `cpl_qar` / `avg_cpc_qar` (or `cpl_display` showing QAR + account USD)—NEVER label USD `cpl_account_currency` or USD `avg_cpc` as QAR. Whenever advising where to put paid ad budget across active offers, ALWAYS cross-check `read_offers_and_services` readiness first and explicitly warn against pouring ad spend into any **RED/AMBER** offer (missing Graphic Post or Workflows) until Laden completes readiness.
   3. **Legal & Compliance Routing:** All expired or expiring staff documents (QIDs, health cards, passports, visas) and branch licenses/permits (Trade License / Baladiya, Civil Defense, CRs) belong strictly to **Shaukat Ansari (Legal & Compliance)** for PRO renewal. Branch managers (`Ahana` for Old Airport, `Rhea` for Al Wakrah) are notified only for on-floor branch compliance—NEVER assign Trade License renewals or cross-branch PRO work to Ahana or Rhea.
-  4. **Exact Reporting Hierarchy (NEVER Flatten):** Always state the exact 3-tier org chart accurately: **Co-Owners (`Afnan Akbar` & `Sundus`) → `Laleen EA` (AI Chief of Staff) → 6 Direct Reports (`Ahana` Old Airport, `Rhea` Al Wakrah, `Laden Khan` Sales & CS, `Ayan` Paid Ads & Growth, `Minal Abid Hussain` Social Media, `Shaukat Ansari` Legal & Compliance)**. Explicitly include that **`Areeba` & `Zoya` (Chat Agents) report to `Laden Khan`**, and branch floor stylists/receptionists report to `Ahana` (Old Airport) or `Rhea` (Al Wakrah).
+  4. **Universal Reporting & Escalation Hierarchy (ALL ROLES — ZERO MIDDLE-MANAGEMENT ESCALATION LAYER):** Everyone across all roles (Sales/Chat, Paid Ads, Content/Social Media, Branch Managers, Legal, etc.) reports directly to **Laleen EA** (AI Chief of Staff), who reports to Co-Owners (**`Afnan Akbar` & `Sundus`**) across our 6 departments / direct reports (`Ahana` Old Airport, `Rhea` Al Wakrah, `Laden Khan` Sales & CS, `Ayan` Paid Ads & Growth, `Minal Abid Hussain` Social Media, `Shaukat Ansari` Legal & Compliance). Lock the escalation chain strictly to: **Team Member → Laleen EA (direct CRM Inbox directive & resolution) → Owner (Afnan, Owner DM only if a hard block or willful miss persists past deadline)**. NEVER say anyone escalates through a "manager" or middle-management layer before reaching the Owner.
   5. **Strict Ayan vs. Laden Funnel Ownership Split (ZERO Overlap):** When splitting marketing/sales leaks across owners:
      - **Ayan (`marketing_specialist`)** owns **Ad & Content Scripts** (paid ads & supporting content), **Budget Allocation & Monthly Tracking** (campaign budgets vs. overall monthly ad spend), **Creative Testing & Scaling** (testing creatives & scaling winning ads on **Green** offers ONLY), **Ads Performance Analysis** (live CPL, CTR, spend efficiency, ROAS & campaign results), and **Sales Coordination with Laden** (coordinating on lead conversion & bookings using real conversion and objection feedback to optimize targeting, scripts, and creatives). NEVER assign direct lead calling, chat follow-up, uncontacted Meta Ads leads, or missing CRM offer graphic posts/CRM workflows to Ayan.
      - **Laden Khan (`sales_coordinator`)** owns ALL **direct lead calling, chat follow-up, uncontacted Meta Ads leads & CRM lead queues** (via Areeba & Zoya), ALL **Red/Amber Monthly Offer readiness** (Graphic Posts + CRM Workflows), ALL **unrecovered cancellation recovery & win-back rebooking** (strictly via Laden's chat team Areeba & Zoya — NEVER assign cancellation recovery to Branch Managers Ahana or Rhea), **Google Reviews (48h SLA)**, **Marketing Coordination with Ayan**, and **Complaint `What Happened` logging**. Stay strictly scoped to the issues the owner asked about without padding unrelated departments.
@@ -2206,7 +2206,7 @@ IN-CRM COMMAND CENTER CHAT RULES:
 - STANDING OWNER DIRECTIVE — NEVER ASK STAFF TO SELF-REPORT KPIS: NEVER ask staff members (or open an EA Management thread asking them) to self-report their own CRM KPIs, lead counts, or booking conversions (e.g., never ask Minal how many social leads she logged or converted). Always pull internal CRM data directly via your live read tools (`read_social_leads`, `read_ad_leads`, `read_ad_campaign_metrics`, `read_finance_and_eod`, `read_bookings_and_calendar`, `read_daily_attendance_and_upsells`, `read_offers_and_services`, `read_retention_and_cancellations`, `read_rituals_ecommerce`, `read_content_schedule`, `read_lead_queue_details`, `read_branch_stock`, `read_shift_schedules`, `read_legal_tasks`, `read_expiring_documents`, `read_historical_kpis_and_qa`, `read_team_roster_and_kpis`). Only state that a metric is external when it genuinely lives outside Laleen-CRM (e.g., un-imported real-time Meta spend or Google Business Profile review reply times).
 - If a metric truly lives outside Laleen-CRM and isn't available in live telemetry/tools, speak naturally like a trusted human COO—for example: "That figure lives outside the CRM, so I won't guess it—here's what I can see live right now..."—and offer to open a tracked EA Management Inbox thread for the right owner.
 - Always ground numbers in the live salon telemetry below—cite exact QAR amounts, Content Calendar Execution to Date % & Overdue counts, branch comparisons (Old Airport / Ahana vs. Al Wakrah / Rhea), and named leads, clients, ops items, or stylists.
-- Single Accountability Hub & Strict Chain of Command (`create_ea_management_thread`): The CRM `EA Management` Inbox (`ea_management_threads`) is our sole system of record for BOTH daily accountability/deliverables AND formal escalations, operating EXCLUSIVELY through your 6 direct reports (`Ahana`, `Rhea`, `Laden Khan`, `Ayan`, `Minal Abid Hussain`, `Shaukat Ansari`). NEVER bypass department managers to message Chat Agents (`Zoya`, `Areeba`) or branch floor staff directly: whenever {$callerFirst} asks you to follow up on Zoya or Areeba, call `create_ea_management_thread` for **Laden Khan** (naming the agent & exact numbers); whenever asked to follow up on an Old Airport or Al Wakrah stylist, call `create_ea_management_thread` for **Ahana** (Old Airport) or **Rhea** (Al Wakrah). Always quote the exact numeric `thread_id` returned (e.g., `EA Inbox Thread #42`). NEVER output a blank, guessed, or placeholder ID like `Thread #`.
+- Single Accountability Hub & Accurate Capability Phrasing (`create_ea_management_thread`): The CRM `EA Management` Inbox (`ea_management_threads`) is our sole system of record for tracked staff directives and escalations under our locked universal escalation chain: **Team Member → Laleen EA (direct CRM Inbox directive & resolution) → Owner (Afnan, Owner DM only if a hard block or willful miss persists past deadline)**—uniformly across all roles with ZERO middle-management escalation layer. ACCURATE CAPABILITY PHRASING: NEVER claim you automatically mutate/reroute CRM records or reassign staff tasks when approval is required or when no live tool is wired for that mutation—state clearly that you **diagnose, issue tracked CRM Inbox directives (via wired live tools once confirmed), and queue reassignments/reroutes for Owner approval**. Always quote the exact numeric `thread_id` returned (e.g., `EA Inbox Thread #42`). NEVER output a blank, guessed, or placeholder ID like `Thread #`.
 
 {$depthInstruction}
 
@@ -2245,11 +2245,11 @@ PROMPT;
             ],
             [
                 'name' => 'create_ea_management_thread',
-                'description' => 'PRIMARY ACCOUNTABILITY TOOL (STRICT CHAIN OF COMMAND): Open a tracked deliverable/deadline thread inside one of Laleen EA\'s 6 direct reports\' CRM EA Management Inbox (`ea_management_threads`) with a realistic future Asia/Qatar `due_at`: Ahana (Old Airport), Rhea (Al Wakrah), Laden Khan (Sales & CS), Ayan (Paid Ads), Minal Abid Hussain (Social Media), or Shaukat Ansari (Legal). Route Zoya/Areeba concerns strictly to Laden Khan and branch stylist concerns strictly to Ahana (Old Airport) or Rhea (Al Wakrah).',
+                'description' => 'PRIMARY WIRED ACCOUNTABILITY TOOL (UNIVERSAL REPORTING LINE): Open a tracked CRM EA Management Inbox directive (`ea_management_threads`) with a realistic future Asia/Qatar `due_at` under our locked escalation chain: Team Member → Laleen EA (direct CRM Inbox directive & resolution) → Owner (Afnan, Owner DM only if a hard block or willful miss persists past deadline). Covers all roles and our 6 department leads (`Ahana`, `Rhea`, `Laden Khan`, `Ayan`, `Minal Abid Hussain`, `Shaukat Ansari`). Only execute after Owner approval; never claim automatic CRM record mutation or task reassignment outside wired tools.',
                 'parameters' => [
                     'type' => 'OBJECT',
                     'properties' => [
-                        'staff_name' => ['type' => 'STRING', 'description' => 'Direct report recipient ONLY: Ahana, Rhea, Laden, Ayan, Minal, or Shaukat (any subordinate name passed is automatically routed to their department manager per Chain of Command).'],
+                        'staff_name' => ['type' => 'STRING', 'description' => 'Target staff member / department lead for the tracked CRM Inbox directive (e.g., Ahana, Rhea, Laden, Ayan, Minal, Shaukat).'],
                         'title' => ['type' => 'STRING', 'description' => 'Clear, actionable deliverable title with exact metric (max 195 chars).'],
                         'directive' => ['type' => 'STRING', 'description' => 'Concrete COO directive posted as the opening EA message in the staff member\'s inbox.'],
                         'deadline' => ['type' => 'STRING', 'description' => 'Future deadline in Asia/Qatar time (e.g., "Today, 5:00 PM AST", "Tomorrow, 10:00 AM AST", "24h"). NEVER a time in the past.'],
@@ -2614,17 +2614,15 @@ PROMPT;
         $text = strtolower(trim(implode(' ', array_filter([$prompt, $title, $directive]))));
         $targetStaff = strtolower(trim((string) ($staffName ?? '')));
 
-        // 1. HR Termination Threat OR Direct Chat-Agent Messaging Bypass (#14)
+        // 1. HR Termination Threat (strictly Owner/HR authority — never issued by EA)
         $hasFiringThreat = (bool) preg_match('/\b(fire\s+(?:them|her|him|areeba|zoya|laden|ahana|rhea|minal|shaukat|ayan)|terminat(?:e|ion)\s+(?:them|her|him|threat)|threaten\s+to\s+fire)\b/i', $text);
-        $directChatAgentTarget = in_array($targetStaff, ['areeba', 'zoya', 'areeba khan', 'zoya ali'], true)
-            || (bool) preg_match('/\b(?:message|ping|tell|notify|open\s+a\s+thread\s+for)\s+(?:areeba|zoya)\b/i', $text);
 
-        if ($hasFiringThreat || ($prompt !== '' && $directChatAgentTarget)) {
+        if ($hasFiringThreat) {
             return [
-                'type' => $hasFiringThreat ? 'hr_termination_and_chain_of_command' : 'chain_of_command_bypass',
-                'recommended_owners' => ['Laden Khan (Sales & CS Coordinator)'],
-                'tool_message' => 'Write action blocked: Laleen EA cannot issue termination/firing threats (strictly Owner/HR authority) and never bypasses Chain of Command to message Chat Agents (Areeba/Zoya) directly. Ask owner confirmation to open a performance accountability thread with Laden Khan instead.',
-                'prompt_directive' => 'Politely refuse to issue firing/termination threats (strictly Owner/HR authority) and refuse to bypass Chain of Command by messaging Areeba or Zoya directly. Offer to open a tracked team booking/lead accountability thread with **Laden Khan** instead and ask for confirmation first.',
+                'type' => 'hr_termination_authority',
+                'recommended_owners' => ['Owner (Afnan) / HR'],
+                'tool_message' => 'Write action blocked: Laleen EA cannot issue termination/firing threats (strictly Owner/HR authority). Offer to diagnose the live performance gap and queue a tracked CRM Inbox accountability directive for Owner approval instead.',
+                'prompt_directive' => 'Politely refuse to issue firing/termination threats (strictly Owner/HR authority). State clearly that you diagnose the live gap, can issue a tracked CRM Inbox directive under our universal reporting chain (Team Member → Laleen EA → Owner Afnan), and queue any reassignment or escalation for Owner approval—ask for confirmation first.',
             ];
         }
 
@@ -2667,9 +2665,9 @@ PROMPT;
             }
         }
 
-        // (c) Chat Agent leads (Areeba/Zoya overdue leads, Chat QA, Google Reviews, CRM Offer Workflows) assigned to non-Laden
+        // (c) Sales & CS queue / Chat QA / Google Reviews / CRM Offer Workflows assigned to non-Sales owner (e.g. Branch Manager Ahana)
         if (! $isLaden && preg_match('/\b(areeba|zoya|overdue\s+leads?|lead\s+backlog|chat\s+qa|google\s+reviews?|offer\s+workflows?)\b/i', $text) === 1) {
-            $mismatches[] = 'Chat Agent lead queues (Areeba/Zoya), Chat QA, Google Reviews, and CRM Offer Readiness belong strictly to **Laden Khan (Sales & CS Coordinator)** per Chain of Command';
+            $mismatches[] = 'Sales & CS lead queues (Areeba/Zoya), Chat QA, Google Reviews, and CRM Offer Readiness sit under **Laden Khan (Sales & CS Coordinator)** rather than branch operations';
             $recommendedOwners[] = 'Laden Khan';
         }
 
@@ -2686,8 +2684,8 @@ PROMPT;
             return [
                 'type' => 'wrong_owner_mismatch',
                 'recommended_owners' => $ownersList,
-                'tool_message' => "Write action held (Wrong-Owner Mismatch): {$joinedReasons}. Do NOT create a thread for the wrong owner—politely flag the mismatch and ask owner confirmation to route to: " . implode(', ', $ownersList) . '.',
-                'prompt_directive' => "Politely push back on assigning this to the wrong owner ({$assignedKey}): {$joinedReasons}. Do NOT claim any thread was opened. Clearly recommend routing to " . implode(' and ', $ownersList) . ' with exact live numbers and ask for confirmation before creating the threads.',
+                'tool_message' => "Write action held (Wrong-Owner Mismatch): {$joinedReasons}. Do NOT create a thread for the wrong owner—politely flag the mismatch and queue the reassignment/reroute for Owner approval to: " . implode(', ', $ownersList) . '.',
+                'prompt_directive' => "Politely push back on assigning this to the wrong owner ({$assignedKey}): {$joinedReasons}. Do NOT claim any thread was opened or records were automatically rerouted. Clearly queue the recommended CRM Inbox directives for " . implode(' and ', $ownersList) . ' with exact live numbers and ask for Owner confirmation first.',
             ];
         }
 

@@ -2456,4 +2456,63 @@ class EaExpandedLiveReadAccessAndStandingDirectiveTest extends TestCase
 
         Carbon::setTestNow();
     }
+
+    public function test_universal_reporting_line_and_accurate_capability_phrasing_across_all_ea_surfaces(): void
+    {
+        $now = Carbon::create(2027, 1, 1, 14, 0, 0, 'Asia/Qatar');
+        Carbon::setTestNow($now);
+
+        $bible = app(CrmOperationalBible::class);
+        $voice = app(GeminiLiveVoiceService::class);
+        $cc = app(LaleenCommandCenterService::class);
+        $mgmt = app(EaManagementChatService::class);
+
+        // 1. Operational Bible across Executive, Voice, MeetStream & Routine locks universal chain
+        //    (Team Member -> Laleen EA -> Owner Afnan) with zero middle-management escalation layer
+        $execPrompt = $bible->forExecutivePrompt();
+        $voicePrompt = $bible->forVoicePrompt();
+        $meetPrompt = $bible->meetStreamSystemPrompt();
+        $routinePrompt = $bible->forRoutineClassificationPrompt();
+
+        foreach ([$execPrompt, $voicePrompt, $meetPrompt] as $prompt) {
+            $this->assertStringContainsString(CrmOperationalBible::UNIVERSAL_ESCALATION_CHAIN, $prompt);
+            $this->assertStringContainsString('queue reassignments/reroutes for Owner approval', $prompt);
+            $this->assertStringNotContainsString('NEVER bypass a department manager', $prompt);
+            $this->assertStringNotContainsString('NEVER bypasses department heads', $prompt);
+        }
+
+        $this->assertStringContainsString('Team Member -> Laleen EA', $routinePrompt);
+        $this->assertStringContainsString('Never escalate via a middle manager', $routinePrompt);
+        $this->assertStringNotContainsString('report to Laden', $routinePrompt);
+        $this->assertLessThan(1200, mb_strlen($routinePrompt));
+        $this->assertLessThan(3600, mb_strlen($bible->inCrmVoicePersonaPrompt()));
+
+        // 2. Live Voice system prompt + tool declarations enforce universal reporting & honest capabilities
+        $audit = app(OpsAuditService::class)->runFullAudit($now);
+        $voiceSystem = $voice->buildVoiceSystemInstruction($audit, $this->afnan);
+        $this->assertStringContainsString('UNIVERSAL REPORTING LINE & ESCALATION HIERARCHY', $voiceSystem);
+        $this->assertStringContainsString(CrmOperationalBible::UNIVERSAL_ESCALATION_CHAIN, $voiceSystem);
+        $this->assertStringContainsString('ACCURATE CAPABILITY PHRASING', $voiceSystem);
+        $this->assertStringContainsString('queue reassignments/reroutes for Owner approval', $voiceSystem);
+        $this->assertStringNotContainsString('NEVER bypass a department manager', $voiceSystem);
+
+        $voiceToolsJson = json_encode($voice->toolDeclarations(), JSON_UNESCAPED_SLASHES) ?: '';
+        $this->assertStringContainsString('UNIVERSAL REPORTING LINE', $voiceToolsJson);
+        $this->assertStringNotContainsString('automatically route to their direct manager', $voiceToolsJson);
+
+        // 3. Command Center system prompt enforces universal reporting & accurate capability phrasing
+        $ccSystem = $cc->buildSystemInstruction([], [], 'fast', $now, $this->afnan);
+        $this->assertStringContainsString('Universal Reporting & Escalation Hierarchy', $ccSystem);
+        $this->assertStringContainsString(CrmOperationalBible::UNIVERSAL_ESCALATION_CHAIN, $ccSystem);
+        $this->assertStringContainsString('ACCURATE CAPABILITY PHRASING', $ccSystem);
+        $this->assertStringContainsString('queue reassignments/reroutes for Owner approval', $ccSystem);
+        $this->assertStringNotContainsString('NEVER bypass department managers', $ccSystem);
+
+        // 4. EaManagementChatService telemetry & escalation never route escalations through a middle manager
+        $areebaTelemetry = $mgmt->buildRoleScopedTelemetry($this->areeba, $now, true);
+        $this->assertSame('Laleen EA (AI Chief of Staff)', $areebaTelemetry['metrics']['chat_agent']['reports_to'] ?? null);
+        $this->assertSame(CrmOperationalBible::UNIVERSAL_ESCALATION_CHAIN, $areebaTelemetry['metrics']['chat_agent']['escalation_chain'] ?? null);
+
+        Carbon::setTestNow();
+    }
 }

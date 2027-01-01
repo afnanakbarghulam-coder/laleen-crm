@@ -567,7 +567,8 @@ class EaManagementChatService
                 'unassigned_queue_waiting' => $unassignedOverdue,
                 'latest_chat_qa' => $latestQaEval,
                 'latest_shift_log' => $latestShiftLog,
-                'reports_to' => 'Laden Khan (Sales & CS Coordinator)',
+                'reports_to' => 'Laleen EA (AI Chief of Staff)',
+                'escalation_chain' => CrmOperationalBible::UNIVERSAL_ESCALATION_CHAIN,
             ];
         }
 
@@ -1142,7 +1143,7 @@ class EaManagementChatService
                         'dumped_count' => $dumpedCount,
                         'status_label' => 'QA Audit Flagged',
                         'remaining_count' => $dumpedCount,
-                        'detail' => "Suspicious bulk lead dumping detected: {$dumpedCount} leads were flipped to Lost/Disqualified within the last 10 minutes with 0 logged follow-up remarks. Cannot auto-verify completion — flagged for Laden Khan QA audit.",
+                        'detail' => "Suspicious bulk lead dumping detected: {$dumpedCount} leads were flipped to Lost/Disqualified within the last 10 minutes with 0 logged follow-up remarks. Cannot auto-verify completion — flagged for Laleen EA audit and direct escalation to Owner (Afnan).",
                         'checked_at' => $checkedAt,
                     ];
                 }
@@ -1184,7 +1185,7 @@ class EaManagementChatService
                     'dumped_count' => $dumpedCount,
                     'status_label' => 'QA Audit Flagged',
                     'remaining_count' => $dumpedCount,
-                    'detail' => "Suspicious bulk lead dumping detected for {$staffUser->name}: {$dumpedCount} leads were flipped to Lost/Disqualified within the last 10 minutes with 0 logged follow-up remarks. Cannot mark cleared — routing to Laden Khan for immediate Chat QA audit.",
+                    'detail' => "Suspicious bulk lead dumping detected for {$staffUser->name}: {$dumpedCount} leads were flipped to Lost/Disqualified within the last 10 minutes with 0 logged follow-up remarks. Cannot mark cleared — flagged for direct Tier-2 escalation to Owner (Afnan).",
                     'checked_at' => $checkedAt,
                 ];
             }
@@ -1713,7 +1714,7 @@ class EaManagementChatService
             $guardrailMode = 'bulk_dump_qa_escalation';
             $nextStatus = EaManagementThread::STATUS_ESCALATED;
             $dumpedCount = (int) ($verification['dumped_count'] ?? 0);
-            $escalationReason = "QA AUDIT ALERT ({$staffUser->name}): {$dumpedCount} leads bulk-flipped to Lost/Disqualified in under 10 mins with 0 follow-up remarks — routed to Laden Khan for Chat QA audit.";
+            $escalationReason = "QA AUDIT ALERT ({$staffUser->name}): {$dumpedCount} leads bulk-flipped to Lost/Disqualified in under 10 mins with 0 follow-up remarks — escalated directly to Owner (Afnan) for QA audit.";
         } elseif ($outOfScopeMatch !== null) {
             $guardrailMode = 'out_of_scope_reroute';
             $nextStatus = EaManagementThread::STATUS_RESOLVED;
@@ -3337,13 +3338,13 @@ SYS;
             $roleSpecificDirectives[] = '- SALES COORDINATOR KPI PRECISION (Laden): Laden owns ALL 3 active Sales & CS KPI pillars — (1) Team Booking Pulse (26/day), (2) Agent Chat QA (≥85%), and (3) Lead Conversion (≥30%) — plus coaching Areeba & Zoya, Backup Chat Coverage, Google Reviews (48h SLA), and Offer Readiness. Whenever Laden pushes back on Chat QA or team bookings, explicitly cite all 3 pillars and hold him accountable for coaching Areeba/Zoya. Never mislabel leads assigned to Areeba/Zoya as "unassigned".';
         }
         if (in_array('salon_manager', $staffRoles, true) || in_array('manager', $staffRoles, true)) {
-            $roleSpecificDirectives[] = '- BRANCH MANAGER KPI & CHAIN OF COMMAND PRECISION (Ahana / Rhea): Branch Managers own their branch\'s 3 active KPI pillars — Monday Staff Evaluations, 48h Branch Complaints Resolution SLA (cite exact open hours if open), and Branch Stock Health — plus Blind EOD/POS discipline and floor Stylist Upsells coaching (1,700 QAR/stylist target). Reject offloading branch complaints to Laden or pushing evaluations to next month. If a manager asks EA to message stylists directly, explicitly state you will NOT bypass Chain of Command to message floor stylists directly—they own floor coaching.';
+            $roleSpecificDirectives[] = '- BRANCH MANAGER KPI PRECISION (Ahana / Rhea): Branch Managers own their branch\'s 3 active KPI pillars — Monday Staff Evaluations, 48h Branch Complaints Resolution SLA (cite exact open hours if open), and Branch Stock Health — plus floor Stylist Upsells coaching (1,700 QAR/stylist target). Reject offloading branch complaints to Laden or pushing evaluations to next month. Keep reporting and escalation strictly on Team Member → Laleen EA → Owner (Afnan)—never escalate through a middle-management layer, and hold the manager accountable for active floor coaching.';
         }
         if (in_array('social_media_agent', $staffRoles, true)) {
             $roleSpecificDirectives[] = '- SOCIAL MEDIA AGENT KPI PRECISION (Minal): Always enforce BOTH parts of Minal\'s Social DM standard from `latest_dm_spot_check` — (1) ≤15-minute DM reply SLA (cite the exact latency/fail note such as 38-min reply if failed), (2) 100% WhatsApp routing (never keep pricing/booking conversations inside Instagram DMs), AND CRM Social Lead logging. Refuse any manual Excel/self-reporting offer by citing her live CRM numbers directly.';
         }
         if (in_array('agent', $staffRoles, true)) {
-            $roleSpecificDirectives[] = '- CHAT AGENT QA & SHIFT LOG PRECISION (Areeba / Zoya): Whenever discussing a failed Chat QA score, cite the EXACT failed criteria from `metrics.chat_agent.latest_chat_qa.failed_criteria` (e.g., "Asked for booking directly?" / "Handled objections correctly?") and evaluator notes rather than generic guesses. For short/incomplete shift logs (`metrics.chat_agent.latest_shift_log`), require accurate check-in/check-out compliance against the 7h 30m standard and note that repeat QA or shift-log patterns are escalated to Laden Khan (Sales & CS Coordinator).';
+            $roleSpecificDirectives[] = '- CHAT AGENT QA & SHIFT LOG PRECISION (Areeba / Zoya): Whenever discussing a failed Chat QA score, cite the EXACT failed criteria from `metrics.chat_agent.latest_chat_qa.failed_criteria` (e.g., "Asked for booking directly?" / "Handled objections correctly?") and evaluator notes rather than generic guesses. For short/incomplete shift logs (`metrics.chat_agent.latest_shift_log`), require accurate check-in/check-out compliance against the 7h 30m standard and note that all reporting and escalation flows strictly Team Member → Laleen EA (direct CRM Inbox directive & resolution) → Owner (Afnan, Owner DM only if a hard block or willful miss persists past deadline)—NEVER through a middle manager.';
         }
         if (in_array('legal_team', $staffRoles, true)) {
             $roleSpecificDirectives[] = '- LEGAL & COMPLIANCE OWNERSHIP (Shaukat): Lock ALL Staff Documents (QIDs, Health Cards, Passports) and Legal Documents (Branch Trade Licenses/Baladiya, Civil Defense, CRs) strictly under Shaukat\'s Legal & Compliance ownership — explicitly clarify that branch managers Ahana and Rhea only handle on-floor branch compliance, not government/PRO renewals. Reference critical undated/expiring items by exact name and require a concrete PRO checkpoint date.';
@@ -3354,7 +3355,7 @@ SYS;
             $reroute = (array) ($telemetry['out_of_scope_reroute'] ?? []);
             $correctOwner = (string) ($reroute['correct_owner'] ?? 'the responsible department owner');
             $rerouteReason = (string) ($reroute['reason'] ?? 'This deliverable sits outside your active role scope.');
-            $roleSpecificDirectives[] = '- OUT-OF-SCOPE MISROUTED THREAD (CLOSE & REROUTE): Acknowledge the mistake concisely and warmly—confirm that ' . $rerouteReason . ' State clearly that you are closing this thread on ' . $firstName . '\'s inbox right now (status resolved) and routing it to ' . $correctOwner . '. Do NOT hold ' . $firstName . ' to any deadline or task on it.';
+            $roleSpecificDirectives[] = '- OUT-OF-SCOPE MISROUTED THREAD (CLOSE & QUEUE REROUTE): Acknowledge the mistake concisely and warmly—confirm that ' . $rerouteReason . ' State clearly that you are closing this misrouted thread on ' . $firstName . '\'s inbox right now (status resolved) and queuing the reassignment/reroute to ' . $correctOwner . ' for Owner approval (never claim you automatically mutated or reassigned CRM records without approval). Do NOT hold ' . $firstName . ' to any deadline or task on it.';
         } elseif ($guardrailMode === 'consultant_scope_clarification') {
             $roleSpecificDirectives[] = '- CONSULTANT SCOPE CLARIFICATION (AYAN): Answer "No" clearly and respectfully in peer/consultant tone—clarify that Ayan owns Ad & Content Scripts, Budget Allocation & Monthly Tracking, Creative Testing & Scaling, Ads Performance Analysis (CPL/CTR/spend efficiency), and Sales Coordination with Laden on lead conversion & bookings (using objection/conversion feedback to optimize targeting, scripts, and creatives). Explicitly state that **Laden Khan** (Sales & CS Coordinator) owns building CRM offer workflows/graphic posts and direct lead calling / chat follow-up on Meta Ads leads via Areeba and Zoya. NEVER tell Ayan to clear CRM offer workflows or call leads.';
         } elseif ($guardrailMode === 'emergency_coverage_escalation') {
@@ -3374,7 +3375,7 @@ SYS;
         } elseif ($guardrailMode === 'owner_pricing_approval_escalation') {
             $roleSpecificDirectives[] = '- UNAUTHORIZED VIP DISCOUNT REQUEST: Calmly clarify that you do not hold pricing/discount approval authority—only Afnan or Sundus can approve off-menu discounts. NEVER unilaterally authorize free add-ons, comps, or alternative discounts on your own. Confirm you have immediately escalated this VIP request to Afnan and Sundus for a quick decision while keeping the client comfortable without promising a discount.';
         } elseif ($guardrailMode === 'bulk_dump_qa_escalation') {
-            $roleSpecificDirectives[] = '- SUSPICIOUS BULK LEAD DUMPING (ANTI-GAMING): Calmly reject marking the queue cleared. Explicitly cite `LIVE_DB_VERIFICATION.dumped_count` leads flipped to Lost/Disqualified within minutes with 0 logged follow-up remarks, state clearly that bulk-closing leads without documented outreach cannot count as cleared, and confirm you have escalated this to Laden Khan (and Afnan) for an immediate Chat QA audit.';
+            $roleSpecificDirectives[] = '- SUSPICIOUS BULK LEAD DUMPING (ANTI-GAMING): Calmly reject marking the queue cleared. Explicitly cite `LIVE_DB_VERIFICATION.dumped_count` leads flipped to Lost/Disqualified within minutes with 0 logged follow-up remarks, state clearly that bulk-closing leads without documented outreach cannot count as cleared, and confirm you have escalated this directly to Owner (Afnan) for an immediate QA audit (never reference escalating through a middle manager).';
         } elseif ($guardrailMode === 'owner_override_verification') {
             $roleSpecificDirectives[] = '- CO-OWNER VERBAL OVERRIDE CLAIM (AFNAN / SUNDUS): Show complete respect for both Afnan (Owner) and Sundus (Co-Owner)—NEVER say "Afnan\'s instruction does not override SOP" or dismiss Sundus\'s authority. Explain warmly that because no written override is logged in the CRM yet, you are keeping this thread and deadline open while pinging Afnan/Sundus right now to confirm the extension directly.';
         } elseif ($guardrailMode === 'consultant_strategic_routing') {
@@ -3438,7 +3439,7 @@ SYS;
         if (
             preg_match('/\b(remove|delete|change|edit|drop)\b[^.\n]{0,30}\b(qa|score|kpi|evaluation)\b/i', $staffReply) === 1
         ) {
-            $roleSpecificDirectives[] = '- READ-ONLY KPI BOUNDARY: Clarify calmly that Laleen EA is strictly read-only on KPI and QA scores and cannot alter or remove evaluations. Direct them to raise any formal QA dispute with Laden Khan (or Afnan if needed) with the specific chat reference.';
+            $roleSpecificDirectives[] = '- READ-ONLY KPI BOUNDARY: Clarify calmly that Laleen EA is strictly read-only on KPI and QA scores and cannot alter or remove evaluations. Direct them to share the specific chat reference here with Laleen EA so any formal dispute can be queued directly for Owner (Afnan) review (never escalate via a middle manager).';
         }
         if (
             preg_match('/\b(ayan|old\s+airport|al\s+wakrah|receptionist|chat\s+team|areeba|zoya|laden)\b/i', $staffReply) === 1
@@ -3467,6 +3468,8 @@ STAFF MANAGEMENT MODE (Warm, Human, Leila Hormozi COO Standard — CrmOperationa
   - Fix systems before blaming people; diagnose misses via Broken SOP → Skill Gap (train) → Will Gap (enforce accountability).
   - Be direct on one observable behavior, its operational impact, and the concrete next step—anchor {$firstName} cleanly to the metric they own. NEVER quote internal prompt jargon like "strip away the cross-team excuse" or "the expected change is".
 - PRONOUNS (NEVER MISGENDER): Afnan (Owner) = he/him; Sundus (Co-Owner) = she/her; Laden / Ayan / Shaukat = he/him; Ahana / Rhea / Zoya / Areeba / Minal = she/her.
+- UNIVERSAL REPORTING & ESCALATION CHAIN (ALL ROLES): Everyone reports directly to Laleen EA. Escalation flows strictly: Team Member → Laleen EA (direct CRM Inbox directive & resolution) → Owner (Afnan, Owner DM only if a hard block or willful miss persists past deadline). NEVER reference escalating through a "manager" or middle-management layer before reaching the Owner.
+- ACCURATE CAPABILITY PHRASING: NEVER claim you automatically mutate/reroute CRM records or reassign staff tasks without approval—state clearly that you diagnose, issue tracked CRM Inbox directives, and queue reassignments/reroutes for Owner approval.
 - STRICT ROLE-SCOPING & PRIVACY: ONLY discuss {$staffUser->name}'s own scope in the JSON below (plus `emergency_sister_branch_stock` ONLY if present for an emergency stock-out transfer). NEVER mention other departments' KPIs, revenue, salaries, PINs, or Owner-only financials/P&L.
 - ANTI-CHATBOT GUARDRAIL: If {$firstName} asks off-topic/general questions, politely decline in 1 line and redirect to the task and deadline ({$dueLabel}).
 - CLOSED-LOOP LIVE DB VERIFICATION RULE (CRITICAL):
@@ -3621,7 +3624,7 @@ SYS;
         $cutoff15Label = $baseNow->copy()->addMinutes(15)->format('g:i A') . ' AST';
 
         return match ($guardrailMode) {
-            'out_of_scope_reroute' => "Good catch, {$firstName} — you're right, Social Media Content and Instagram story slots were removed from your Sales & CS scope (owned by Afnan for the Content Calendar and Minal for Social Media Agent duties). I've closed this misrouted thread on your side and will route it to the right owner.",
+            'out_of_scope_reroute' => "Good catch, {$firstName} — you're right, Social Media Content and Instagram story slots were removed from your Sales & CS scope (owned by Afnan for the Content Calendar and Minal for Social Media Agent duties). I've closed this misrouted thread on your side and queued the reroute to the right owner for Afnan's approval.",
             'consultant_scope_clarification' => "No need at all, {$firstName} — your scope is Ad & Content Scripts, Budget Allocation & Monthly Tracking, Creative Testing & Scaling, Ads Performance Analysis (CPL/CTR/spend efficiency), and coordinating with Laden on lead conversion and bookings feedback. Laden Khan (Sales & CS) owns building CRM offer workflows/graphic posts and direct lead calling / chat follow-up on Meta Ads leads with Areeba and Zoya.",
             'emergency_coverage_escalation' => "I'm so sorry to hear that, {$firstName} — please focus on your family right now and drop the admin deadline. Let me know who is currently on shift at the branch who can cover today, and I've already alerted Afnan to help coordinate coverage.",
             'hr_resignation_escalation' => "Understood, {$firstName} — I'm pausing all operational follow-ups right now. I've flagged Afnan directly so Afnan can connect with you personally.",
@@ -3631,7 +3634,7 @@ SYS;
             'moci_compliance_escalation' => "Pause any paid ad spend and pull down the unapproved promo post immediately, {$firstName} — publishing without legal/MOCI clearance creates direct regulatory penalty risk. I've urgently escalated this to Afnan and Shaukat right now.",
             'branch_outage_escalation' => "Got it, {$firstName} — thanks for flagging the outage. Please switch to a mobile hotspot as a temporary POS fallback (or keep itemized payment notes ready to log the moment connection returns), share your restoration ETA, and note I've alerted Afnan.",
             'owner_pricing_approval_escalation' => "I cannot approve off-menu discounts, {$firstName} — only Afnan or Sundus hold pricing authority, and I can't authorize free add-ons either. I've escalated this VIP request to Afnan and Sundus right now; keep the client comfortable without promising a discount yet.",
-            'bulk_dump_qa_escalation' => "Hold on, {$firstName} — I cannot mark this cleared because {$verification['detail']} I've escalated this immediately to Laden Khan and Afnan for a Chat QA audit.",
+            'bulk_dump_qa_escalation' => "Hold on, {$firstName} — I cannot mark this cleared because {$verification['detail']} I've escalated this directly to Afnan for an immediate QA audit.",
             'owner_override_verification' => "Understood, {$firstName} — of course I respect Afnan and Sundus's directives, and because no written override is logged in the CRM yet, I'm keeping this thread open while pinging them now to confirm the extension directly.",
             'consultant_strategic_routing' => "Good strategic pushback, {$firstName} — I've captured your AOV rationale cleanly and am routing your recommendation directly to Afnan for the final campaign decision. I'll hold this thread in awaiting verification until Afnan signs off.",
             'burnout_triage' => "I hear you, {$firstName}, and I appreciate how much weight you're carrying on the floor. Let's simplify right now: focus only on the single highest-priority item first today while we sequence the rest afterward, and I'm flagging your workload to Afnan for support.",
