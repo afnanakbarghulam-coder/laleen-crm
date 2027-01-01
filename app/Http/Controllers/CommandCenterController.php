@@ -533,6 +533,7 @@ class CommandCenterController extends Controller
             'message' => 'nullable|string|max:4000',
             'mode' => 'nullable|string|in:fast,deep,deep_analysis',
             'retry_message_id' => 'nullable|integer|min:1',
+            'is_retry' => 'nullable|boolean',
             'images' => 'nullable|array|max:' . EaChatThreadService::MAX_IMAGES_PER_MESSAGE,
             'images.*' => 'file|mimes:jpg,jpeg,png,webp|max:' . EaChatThreadService::MAX_IMAGE_SIZE_KB,
             'attachments' => 'nullable|array|max:' . EaChatThreadService::MAX_IMAGES_PER_MESSAGE,
@@ -541,6 +542,7 @@ class CommandCenterController extends Controller
 
         $prompt = trim((string) ($validated['prompt'] ?? $validated['message'] ?? ''));
         $retryMessageId = isset($validated['retry_message_id']) ? (int) $validated['retry_message_id'] : null;
+        $isRetry = filter_var($validated['is_retry'] ?? false, FILTER_VALIDATE_BOOLEAN);
         $uploadedFiles = $this->extractUploadedImages($request);
 
         if (count($uploadedFiles) > EaChatThreadService::MAX_IMAGES_PER_MESSAGE) {
@@ -570,7 +572,8 @@ class CommandCenterController extends Controller
                 mode: $mode,
                 commandCenter: $service,
                 uploadedFiles: $uploadedFiles,
-                retryMessageId: $retryMessageId
+                retryMessageId: $retryMessageId,
+                isRetry: $isRetry
             );
 
             $result['active_memories_count'] = app(EaExecutiveMemoryService::class)->activeMemories(50)->count();
@@ -590,6 +593,7 @@ class CommandCenterController extends Controller
                 'ai_live' => false,
                 'failed' => true,
                 'retryable' => true,
+                'diagnostic_error' => 'Error: ' . class_basename($e) . ' — ' . \Illuminate\Support\Str::limit($e->getMessage(), 120),
                 'retry_prompt' => $prompt,
                 'tools_used' => [],
                 'tool_badges' => [],
@@ -695,6 +699,7 @@ class CommandCenterController extends Controller
             'mode' => 'nullable|string|in:fast,deep,deep_analysis',
             'thread_id' => 'nullable|integer|min:1',
             'retry_message_id' => 'nullable|integer|min:1',
+            'is_retry' => 'nullable|boolean',
             'images' => 'nullable|array|max:' . EaChatThreadService::MAX_IMAGES_PER_MESSAGE,
             'images.*' => 'file|mimes:jpg,jpeg,png,webp|max:' . EaChatThreadService::MAX_IMAGE_SIZE_KB,
             'attachments' => 'nullable|array|max:' . EaChatThreadService::MAX_IMAGES_PER_MESSAGE,
@@ -707,6 +712,7 @@ class CommandCenterController extends Controller
 
         $prompt = trim((string) ($validated['prompt'] ?? $validated['message'] ?? ''));
         $retryMessageId = isset($validated['retry_message_id']) ? (int) $validated['retry_message_id'] : null;
+        $isRetry = filter_var($validated['is_retry'] ?? false, FILTER_VALIDATE_BOOLEAN);
         $uploadedFiles = $this->extractUploadedImages($request);
 
         if (count($uploadedFiles) > EaChatThreadService::MAX_IMAGES_PER_MESSAGE) {
@@ -742,7 +748,8 @@ class CommandCenterController extends Controller
                     commandCenter: $service,
                     clientHistoryFallback: $clientHistory,
                     uploadedFiles: $uploadedFiles,
-                    retryMessageId: $retryMessageId
+                    retryMessageId: $retryMessageId,
+                    isRetry: $isRetry
                 );
                 $result['active_memories_count'] = app(EaExecutiveMemoryService::class)->activeMemories(50)->count();
 
@@ -770,6 +777,7 @@ class CommandCenterController extends Controller
                 'ai_live' => false,
                 'failed' => true,
                 'retryable' => true,
+                'diagnostic_error' => 'Error: ' . class_basename($e) . ' — ' . \Illuminate\Support\Str::limit($e->getMessage(), 120),
                 'retry_prompt' => $prompt,
                 'tools_used' => [],
                 'tool_badges' => [],

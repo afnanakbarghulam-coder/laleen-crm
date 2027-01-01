@@ -1095,4 +1095,172 @@ class EaAssistantPersistentChatAndMemoryTest extends TestCase
             ->count();
         $this->assertSame(0, $remainingFailedErrorBubbles);
     }
+
+    public function test_four_large_desktop_screenshots_compress_cleanly_surface_diagnostic_error_and_retry_with_saved_attachments(): void
+    {
+        Storage::fake('local');
+
+        config([
+            'services.gemini.api_key' => 'test-4-screenshot-key',
+            'services.gemini.thinking_model' => 'gemini-4-neon',
+        ]);
+
+        // 0. Verify frontend ships canvas compression (1600px, 0.82 quality) & muted diagnostic error tag
+        $page = $this->actingAs($this->afnan)->get(route('command-center.index'));
+        $page->assertOk()
+            ->assertSee('compressImageForUpload', false)
+            ->assertSee('MAX_IMAGE_DIMENSION = 1600', false)
+            ->assertSee('IMAGE_COMPRESSION_QUALITY = 0.82', false)
+            ->assertSee('cc-error-diag', false);
+
+        // 1. Build 4 oversized high-res desktop PNG screenshots (2200x1200 with rich gradients/lines so each PNG > 500 KB)
+        $uploads = [];
+        $origSizes = [];
+        for ($i = 1; $i <= 4; $i++) {
+            $w = 2200;
+            $h = 1200;
+            $im = imagecreatetruecolor($w, $h);
+            for ($y = 0; $y < $h; $y += 4) {
+                $col = imagecolorallocate($im, ($y * $i) % 256, ($y * 3 + $i * 40) % 256, (255 - ($y % 256)));
+                imagefilledrectangle($im, 0, $y, $w, $y + 3, $col);
+            }
+            for ($n = 0; $n < 12000; $n++) {
+                $px = ($n * 197 + $i * 31) % $w;
+                $py = ($n * 113 + $i * 17) % $h;
+                $c = imagecolorallocate($im, ($n * 7) % 256, ($n * 13) % 256, ($n * 29) % 256);
+                imagesetpixel($im, $px, $py, $c);
+            }
+            $tmpPath = tempnam(sys_get_temp_dir(), 'laleen_ss_') . '.png';
+            imagepng($im, $tmpPath, 0); // uncompressed high-res PNG (> 500 KB)
+            imagedestroy($im);
+
+            $origSize = filesize($tmpPath);
+            $this->assertGreaterThan(EaChatThreadService::GEMINI_IMAGE_COMPRESS_THRESHOLD_BYTES, $origSize);
+            $origSizes[] = $origSize;
+
+            $uploads[] = new UploadedFile(
+                $tmpPath,
+                "desktop_crm_screenshot_{$i}.png",
+                'image/png',
+                null,
+                true
+            );
+        }
+
+        $thread = EaChatThread::create([
+            'user_id' => $this->afnan->id,
+            'title' => 'New Chat',
+        ]);
+        $msgUrl = route('command-center.threads.messages.store', ['thread' => $thread->id]);
+
+        $phase = 'fail_400';
+        $capturedRequests = [];
+
+        Http::fake(function (HttpClientRequest $req) use (&$phase, &$capturedRequests) {
+            $capturedRequests[] = $req->data();
+
+            if ($phase === 'fail_400') {
+                return Http::response([
+                    'error' => [
+                        'code' => 400,
+                        'message' => 'Request payload size exceeds inline limit',
+                    ],
+                ], 400);
+            }
+
+            return Http::response([
+                'candidates' => [[
+                    'content' => [
+                        'parts' => [[
+                            'text' => '**4-Screenshot Deep Analysis Complete:** All 4 CRM dashboards inspected cleanly across Old Airport and Al Wakrah.',
+                        ]],
+                    ],
+                ]],
+            ], 200);
+        });
+
+        try {
+            // 2. First submit with 4 oversized PNGs hits simulated Gemini 400 -> must compress all 4, surface diagnostic_error, and retain saved attachments
+            $firstResp = $this->actingAs($this->afnan)->post($msgUrl, [
+                'prompt' => 'Compare all 4 CRM screenshots and flag the biggest leak.',
+                'images' => $uploads,
+            ], ['Accept' => 'application/json']);
+
+            $firstResp->assertOk()
+                ->assertJsonPath('ok', true)
+                ->assertJsonPath('ai_live', false)
+                ->assertJsonPath('failed', true)
+                ->assertJsonPath('retryable', true)
+                ->assertJsonCount(4, 'user_message.attachments');
+
+            $diag = (string) $firstResp->json('diagnostic_error');
+            $this->assertStringContainsString('Error: Gemini 400', $diag);
+            $this->assertStringContainsString('Request payload size exceeds inline limit', $diag);
+
+            $failedUserId = (int) $firstResp->json('failed_user_message_id');
+            $this->assertGreaterThan(0, $failedUserId);
+
+            // Inspect the outgoing Gemini multimodal payload from Attempt 1: all 4 images MUST be resized <= 1600px JPEG & well under total cap
+            $this->assertNotEmpty($capturedRequests);
+            $attempt1Parts = (array) data_get($capturedRequests[0], 'contents.0.parts', []);
+            $this->assertCount(5, $attempt1Parts, 'Expected 1 text part + 4 compressed inlineData image parts.');
+            $totalDecodedBytes = 0;
+
+            for ($idx = 1; $idx <= 4; $idx++) {
+                $inline = $attempt1Parts[$idx]['inlineData'] ?? null;
+                $this->assertIsArray($inline);
+                $this->assertSame('image/jpeg', $inline['mimeType'] ?? null);
+
+                $decoded = base64_decode((string) ($inline['data'] ?? ''), true);
+                $this->assertIsString($decoded);
+                $this->assertLessThan($origSizes[$idx - 1], strlen($decoded), 'Compressed JPEG must be significantly smaller than raw PNG.');
+                $totalDecodedBytes += strlen($decoded);
+
+                $dims = @getimagesizefromstring($decoded);
+                $this->assertIsArray($dims);
+                $this->assertLessThanOrEqual(EaChatThreadService::GEMINI_IMAGE_MAX_DIMENSION, max((int) $dims[0], (int) $dims[1]));
+            }
+            $this->assertLessThanOrEqual(EaChatThreadService::GEMINI_TOTAL_INLINE_RAW_BYTES_CAP, $totalDecodedBytes);
+
+            // 3. Click Retry (`retry_message_id` WITHOUT re-uploading files!) -> MUST reload all 4 saved attachments & succeed without duplicating the user message
+            $phase = 'retry_ok';
+            $capturedBeforeRetry = count($capturedRequests);
+
+            $retryResp = $this->actingAs($this->afnan)->postJson($msgUrl, [
+                'prompt' => 'Compare all 4 CRM screenshots and flag the biggest leak.',
+                'retry_message_id' => $failedUserId,
+            ]);
+
+            $retryResp->assertOk()
+                ->assertJsonPath('ok', true)
+                ->assertJsonPath('ai_live', true)
+                ->assertJsonPath('failed', false)
+                ->assertJsonPath('user_message.id', $failedUserId)
+                ->assertJsonCount(4, 'user_message.attachments');
+
+            $this->assertStringContainsString('4-Screenshot Deep Analysis Complete', (string) $retryResp->json('reply'));
+
+            // Verify Retry sent all 4 reloaded compressed inlineData images to Gemini
+            $this->assertGreaterThan($capturedBeforeRetry, count($capturedRequests));
+            $retryParts = (array) data_get($capturedRequests[$capturedBeforeRetry], 'contents.0.parts', []);
+            $this->assertCount(5, $retryParts, 'Retry must reload and resend all 4 saved attachments to Gemini.');
+            for ($idx = 1; $idx <= 4; $idx++) {
+                $this->assertSame('image/jpeg', data_get($retryParts, "{$idx}.inlineData.mimeType"));
+                $this->assertNotEmpty(data_get($retryParts, "{$idx}.inlineData.data"));
+            }
+
+            // Strictly 1 user message row in DB (reused in place, zero duplication)
+            $this->assertSame(
+                1,
+                EaChatMessage::where('thread_id', $thread->id)->where('role', EaChatMessage::ROLE_USER)->count()
+            );
+        } finally {
+            foreach ($uploads as $up) {
+                $p = $up->getRealPath();
+                if ($p && file_exists($p)) {
+                    @unlink($p);
+                }
+            }
+        }
+    }
 }

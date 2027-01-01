@@ -189,6 +189,7 @@ class LaleenCommandCenterService
         $replyText = '';
         $aiLive = false;
         $resolvedModel = $model;
+        $diagnosticError = null;
 
         if ($apiKey !== '') {
             try {
@@ -204,15 +205,18 @@ class LaleenCommandCenterService
                     actor: $actor,
                     currentThreadId: $currentThreadId,
                     imageAttachments: $imageAttachments,
-                    resolvedModel: $resolvedModel
+                    resolvedModel: $resolvedModel,
+                    diagnosticError: $diagnosticError
                 );
                 if (trim($replyText) !== '') {
                     $aiLive = true;
                 }
             } catch (\Throwable $e) {
+                $diagnosticError = 'Error: ' . class_basename($e) . ' — ' . \Illuminate\Support\Str::limit($e->getMessage(), 120);
                 Log::error('Command Center Gemini Deep Analysis request threw an unhandled exception; using live CRM summary fallback.', [
                     'model' => $model,
                     'mode' => $mode,
+                    'images_count' => count($imageAttachments),
                     'exception' => $e::class,
                     'error' => $e->getMessage(),
                 ]);
@@ -256,6 +260,7 @@ class LaleenCommandCenterService
             'ai_live' => $aiLive,
             'ai_failed' => $aiFailed,
             'retryable' => $aiFailed,
+            'diagnostic_error' => $aiFailed ? ($diagnosticError ?: 'Error: Gemini failed after retry') : null,
             'tools_used' => $uniqueTools,
             'tool_badges' => $toolBadges,
             'whatsapp_action' => $whatsappAction,
@@ -3142,7 +3147,8 @@ PROMPT;
         ?User $actor = null,
         ?int $currentThreadId = null,
         array $imageAttachments = [],
-        string &$resolvedModel = ''
+        string &$resolvedModel = '',
+        ?string &$diagnosticError = null
     ): string {
         $contents = [];
 
@@ -3356,27 +3362,35 @@ PROMPT;
                             ->post($candidateEndpoint, $candidatePayload);
                     } catch (\Throwable $e) {
                         $sawTransientErrorInPass = true;
+                        $errMsg = $e->getMessage();
+                        $isTimeout = stripos($errMsg, 'timed out') !== false || stripos($errMsg, 'cURL error 28') !== false;
+                        $diagnosticError = $isTimeout
+                            ? "Error: Gemini Timeout ({$timeoutSeconds}s on {$candidateModel})"
+                            : 'Error: Gemini Connection — ' . \Illuminate\Support\Str::limit($errMsg, 110);
                         $attemptErrors[] = [
                             'model' => $candidateModel,
                             'hop' => $hop,
                             'pass' => $pass,
                             'exception' => $e::class,
-                            'error' => mb_substr($e->getMessage(), 0, 300),
+                            'error' => mb_substr($errMsg, 0, 300),
                         ];
                         Log::warning('Command Center candidate Gemini model request failed; trying next fallback model.', [
                             'model' => $candidateModel,
                             'mode' => $mode,
                             'hop' => $hop,
                             'pass' => $pass,
+                            'images_count' => count($imageAttachments),
                             'timeout_seconds' => $timeoutSeconds,
                             'exception' => $e::class,
-                            'error' => $e->getMessage(),
+                            'error' => $errMsg,
                         ]);
                         $response = null;
                         continue;
                     }
 
                     if ($response->status() === 429) {
+                        $apiErr429 = trim((string) data_get($response->json(), 'error.message', 'Rate limit exceeded'));
+                        $diagnosticError = 'Error: Gemini 429 — ' . \Illuminate\Support\Str::limit($apiErr429, 110);
                         $bodySnippet = mb_substr((string) $response->body(), 0, 400);
                         $attemptErrors[] = [
                             'model' => $candidateModel,
@@ -3390,6 +3404,7 @@ PROMPT;
                             'mode' => $mode,
                             'hop' => $hop,
                             'pass' => $pass,
+                            'images_count' => count($imageAttachments),
                             'status' => 429,
                             'error_snippet' => $bodySnippet,
                         ]);
@@ -3417,6 +3432,7 @@ PROMPT;
                             if ($hasUsableOutput) {
                                 $parts = $candidateParts;
                                 $hopSucceededModel = $candidateModel;
+                                $diagnosticError = null;
                                 break;
                             }
                         }
@@ -3427,6 +3443,7 @@ PROMPT;
                         $thoughtsTokens = (int) data_get($json, 'usageMetadata.thoughtsTokenCount', 0);
                         $candidatesTokens = (int) data_get($json, 'usageMetadata.candidatesTokenCount', 0);
                         $promptTokens = (int) data_get($json, 'usageMetadata.promptTokenCount', 0);
+                        $diagnosticError = 'Error: Gemini 200 (' . ($blockReason !== '' ? $blockReason : $finishReason) . ' · 0 output text)';
 
                         $attemptErrors[] = [
                             'model' => $candidateModel,
@@ -3444,6 +3461,7 @@ PROMPT;
                             'mode' => $mode,
                             'hop' => $hop,
                             'pass' => $pass,
+                            'images_count' => count($imageAttachments),
                             'status' => 200,
                             'finish_reason' => $finishReason,
                             'block_reason' => $blockReason,
@@ -3456,8 +3474,10 @@ PROMPT;
                         if ($response->serverError() || $response->status() === 408) {
                             $sawTransientErrorInPass = true;
                         }
-                        $apiErrMessage = (string) data_get($response->json(), 'error.message', '');
+                        $apiErrMessage = trim((string) data_get($response->json(), 'error.message', ''));
                         $bodySnippet = mb_substr((string) $response->body(), 0, 600);
+                        $diagnosticError = 'Error: Gemini ' . $response->status()
+                            . ($apiErrMessage !== '' ? ' — ' . \Illuminate\Support\Str::limit($apiErrMessage, 110) : '');
                         $attemptErrors[] = [
                             'model' => $candidateModel,
                             'hop' => $hop,
@@ -3470,6 +3490,7 @@ PROMPT;
                             'mode' => $mode,
                             'hop' => $hop,
                             'pass' => $pass,
+                            'images_count' => count($imageAttachments),
                             'status' => $response->status(),
                             'api_error' => $apiErrMessage !== '' ? $apiErrMessage : null,
                             'error_snippet' => $bodySnippet,

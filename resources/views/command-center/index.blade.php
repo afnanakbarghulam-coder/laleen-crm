@@ -581,6 +581,15 @@
         color: #b8a29a;
     }
 
+    .cc-error-diag {
+        margin-top: 6px;
+        font-size: 11px;
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        color: #a89088;
+        opacity: 0.85;
+        word-break: break-word;
+    }
+
     .cc-bubble p {
         margin: 0 0 8px;
     }
@@ -1853,11 +1862,14 @@
 
     const MAX_IMAGES = 4;
     const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+    const MAX_IMAGE_DIMENSION = 1600;
+    const IMAGE_COMPRESSION_QUALITY = 0.82;
     const ALLOWED_IMAGE_MIMES = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
     const ASSISTANT_CHAT_MODE = 'deep';
     const FETCH_TIMEOUT_MS = 120000;
 
     let isSending = false;
+    let isOptimizingImages = false;
     let isCreatingThread = false;
     let activeThreadId = null;
     let threadsList = Array.isArray(initialThreads) ? initialThreads.slice() : [];
@@ -2373,7 +2385,80 @@
         return /\.(jpe?g|png|webp)$/.test(name);
     }
 
-    function addCandidateImageFiles(fileList) {
+    function compressImageForUpload(file) {
+        return new Promise(function (resolve) {
+            if (!file || typeof document === 'undefined') {
+                resolve(file);
+                return;
+            }
+
+            const origMime = String(file.type || '').toLowerCase();
+            const isSmallAlready = file.size <= 250 * 1024 && (origMime === 'image/jpeg' || origMime === 'image/webp');
+            const objectUrl = URL.createObjectURL(file);
+            const img = new Image();
+
+            img.onload = function () {
+                try {
+                    const origW = img.naturalWidth || img.width || 0;
+                    const origH = img.naturalHeight || img.height || 0;
+                    const longest = Math.max(origW, origH);
+
+                    if (origW <= 0 || origH <= 0 || (isSmallAlready && longest <= MAX_IMAGE_DIMENSION)) {
+                        URL.revokeObjectURL(objectUrl);
+                        resolve(file);
+                        return;
+                    }
+
+                    const scale = longest > MAX_IMAGE_DIMENSION ? (MAX_IMAGE_DIMENSION / longest) : 1;
+                    const targetW = Math.max(1, Math.round(origW * scale));
+                    const targetH = Math.max(1, Math.round(origH * scale));
+
+                    const canvas = document.createElement('canvas');
+                    canvas.width = targetW;
+                    canvas.height = targetH;
+                    const ctx = canvas.getContext('2d');
+                    if (!ctx) {
+                        URL.revokeObjectURL(objectUrl);
+                        resolve(file);
+                        return;
+                    }
+
+                    ctx.fillStyle = '#ffffff';
+                    ctx.fillRect(0, 0, targetW, targetH);
+                    ctx.drawImage(img, 0, 0, targetW, targetH);
+
+                    canvas.toBlob(function (blob) {
+                        URL.revokeObjectURL(objectUrl);
+                        if (!blob || blob.size === 0 || (scale === 1 && blob.size >= file.size && origMime === 'image/jpeg')) {
+                            resolve(file);
+                            return;
+                        }
+
+                        const baseName = String(file.name || 'screenshot').replace(/\.(png|jpe?g|webp)$/i, '');
+                        const compressedName = (baseName || 'screenshot') + '.jpg';
+                        try {
+                            resolve(new File([blob], compressedName, { type: 'image/jpeg', lastModified: Date.now() }));
+                        } catch (e) {
+                            blob.name = compressedName;
+                            resolve(blob);
+                        }
+                    }, 'image/jpeg', IMAGE_COMPRESSION_QUALITY);
+                } catch (err) {
+                    URL.revokeObjectURL(objectUrl);
+                    resolve(file);
+                }
+            };
+
+            img.onerror = function () {
+                URL.revokeObjectURL(objectUrl);
+                resolve(file);
+            };
+
+            img.src = objectUrl;
+        });
+    }
+
+    async function addCandidateImageFiles(fileList) {
         const files = Array.from(fileList || []);
         if (!files.length) {
             return;
@@ -2382,6 +2467,7 @@
         let skippedType = 0;
         let skippedSize = 0;
         let skippedLimit = 0;
+        const accepted = [];
 
         files.forEach(function (file) {
             if (!isSupportedImageFile(file)) {
@@ -2392,35 +2478,52 @@
                 skippedSize++;
                 return;
             }
-            if (pendingAttachments.length >= MAX_IMAGES) {
+            if ((pendingAttachments.length + accepted.length) >= MAX_IMAGES) {
                 skippedLimit++;
                 return;
             }
-
-            let fileToStore = file;
-            const rawName = String(file.name || '').trim();
-            if (!rawName || /^image\.(png|jpe?g|webp)$/i.test(rawName)) {
-                const ext = (String(file.type || '').toLowerCase() === 'image/jpeg')
-                    ? 'jpg'
-                    : (String(file.type || '').toLowerCase() === 'image/webp' ? 'webp' : 'png');
-                const stamp = formatTimestamp24(new Date()).replace(':', '');
-                const friendlyName = 'screenshot-' + stamp + '-' + pendingIdCounter + '.' + ext;
-                try {
-                    fileToStore = new File([file], friendlyName, { type: file.type || ('image/' + ext) });
-                } catch (e) {
-                    fileToStore = file;
-                }
-            }
-
-            pendingAttachments.push({
-                id: pendingIdCounter++,
-                file: fileToStore,
-                name: fileToStore.name || 'image.png',
-                objectUrl: URL.createObjectURL(fileToStore)
-            });
+            accepted.push(file);
         });
 
-        renderPendingAttachments();
+        if (accepted.length > 0) {
+            isOptimizingImages = true;
+            if (sendBtnEl) {
+                sendBtnEl.disabled = true;
+            }
+            try {
+                for (let i = 0; i < accepted.length; i++) {
+                    const file = accepted[i];
+                    let namedFile = file;
+                    const rawName = String(file.name || '').trim();
+                    if (!rawName || /^image\.(png|jpe?g|webp)$/i.test(rawName)) {
+                        const ext = (String(file.type || '').toLowerCase() === 'image/jpeg')
+                            ? 'jpg'
+                            : (String(file.type || '').toLowerCase() === 'image/webp' ? 'webp' : 'png');
+                        const stamp = formatTimestamp24(new Date()).replace(':', '');
+                        const friendlyName = 'screenshot-' + stamp + '-' + pendingIdCounter + '.' + ext;
+                        try {
+                            namedFile = new File([file], friendlyName, { type: file.type || ('image/' + ext) });
+                        } catch (e) {
+                            namedFile = file;
+                        }
+                    }
+
+                    const optimizedFile = await compressImageForUpload(namedFile);
+                    pendingAttachments.push({
+                        id: pendingIdCounter++,
+                        file: optimizedFile,
+                        name: optimizedFile.name || namedFile.name || 'screenshot.jpg',
+                        objectUrl: URL.createObjectURL(optimizedFile)
+                    });
+                }
+            } finally {
+                isOptimizingImages = false;
+                if (sendBtnEl && !isSending) {
+                    sendBtnEl.disabled = false;
+                }
+            }
+            renderPendingAttachments();
+        }
 
         if (skippedLimit > 0) {
             showUploadNotice('Maximum ' + MAX_IMAGES + ' images per message.');
@@ -2513,6 +2616,12 @@
 
             if (metaOverrides && metaOverrides.failed) {
                 row.classList.add('is-error');
+                if (metaOverrides.diagnosticError) {
+                    const diagEl = document.createElement('div');
+                    diagEl.className = 'cc-error-diag';
+                    diagEl.textContent = String(metaOverrides.diagnosticError);
+                    bubble.appendChild(diagEl);
+                }
                 if (typeof metaOverrides.onRetry === 'function') {
                     const retryBar = document.createElement('div');
                     retryBar.className = 'cc-retry-bar';
@@ -2686,6 +2795,7 @@
                     hhmm: msg.hhmm || null,
                     time_label: msg.time_label || null,
                     failed: true,
+                    diagnosticError: meta.diagnostic_error || null,
                     onRetry: (retryPromptText !== '' || failedUserMsgId) ? function (errRowEl) {
                         retryFailedTurn({
                             prompt: retryPromptText,
@@ -2869,7 +2979,7 @@
             : pendingAttachments.slice();
         const retryMessageId = (retryOpts && retryOpts.retryMessageId) ? Number(retryOpts.retryMessageId) : null;
 
-        if ((!prompt && filesToSend.length === 0 && !retryMessageId) || isSending) {
+        if ((!prompt && filesToSend.length === 0 && !retryMessageId) || isSending || isOptimizingImages) {
             return;
         }
 
@@ -2922,6 +3032,9 @@
                 if (retryMessageId) {
                     fd.append('retry_message_id', String(retryMessageId));
                 }
+                if (isRetry) {
+                    fd.append('is_retry', '1');
+                }
                 filesToSend.forEach(function (item) {
                     fd.append('images[]', item.file, item.name);
                 });
@@ -2940,6 +3053,9 @@
                 };
                 if (retryMessageId) {
                     bodyPayload.retry_message_id = retryMessageId;
+                }
+                if (isRetry) {
+                    bodyPayload.is_retry = true;
                 }
                 if (activeThreadId === null) {
                     bodyPayload.history = chatHistory.slice(-8);
@@ -3021,8 +3137,16 @@
                     ? Number(data.failed_user_message_id)
                     : ((data && data.user_message && data.user_message.id) ? Number(data.user_message.id) : retryMessageId);
 
+                const httpStatusDiag = !response.ok
+                    ? ('Error: HTTP ' + response.status + (response.statusText ? ' ' + response.statusText : ''))
+                    : null;
+                const diagText = (data && data.diagnostic_error)
+                    ? String(data.diagnostic_error)
+                    : httpStatusDiag;
+
                 appendMessage('assistant', replyText, data ? data.whatsapp_action : null, Object.assign({}, assistantMeta, {
                     failed: true,
+                    diagnosticError: diagText,
                     onRetry: function (errRowEl) {
                         retryFailedTurn({
                             prompt: prompt,
@@ -3056,9 +3180,13 @@
             const errMessage = isTimeoutAbort
                 ? 'That Deep Analysis request timed out after 2 minutes. Click Retry below to resend your message.'
                 : 'Connection interrupted while reaching AI Chief of Staff. Click Retry below to resend your message.';
+            const netDiag = isTimeoutAbort
+                ? 'Error: Client Timeout (120s)'
+                : ('Error: Network Interrupted' + (networkErr && networkErr.message ? ' — ' + String(networkErr.message).slice(0, 90) : ''));
 
             appendMessage('assistant', errMessage, null, {
                 failed: true,
+                diagnosticError: netDiag,
                 onRetry: function (errRowEl) {
                     retryFailedTurn({
                         prompt: prompt,

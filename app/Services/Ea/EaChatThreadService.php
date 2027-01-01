@@ -44,6 +44,14 @@ class EaChatThreadService
 
     public const MAX_IMAGE_SIZE_KB = 10240;
 
+    public const GEMINI_IMAGE_MAX_DIMENSION = 1600;
+
+    public const GEMINI_IMAGE_COMPRESS_THRESHOLD_BYTES = 512000; // 500 KB
+
+    public const GEMINI_IMAGE_JPEG_QUALITY = 82;
+
+    public const GEMINI_TOTAL_INLINE_RAW_BYTES_CAP = 6291456; // 6 MB raw (~8 MB base64)
+
     public const DEFAULT_IMAGE_PROMPT = 'Analyze this image';
 
     private const SENSITIVE_PATTERN = '/\b(base_salary|hourly_wage|contract_pin|pin\s*code|pin\s*number|salary|salaries|wages?|payroll\s+rate|compensation\s+amount)\b/i';
@@ -184,7 +192,8 @@ class EaChatThreadService
         array $clientHistoryFallback = [],
         ?Carbon $now = null,
         array $uploadedFiles = [],
-        ?int $retryMessageId = null
+        ?int $retryMessageId = null,
+        bool $isRetry = false
     ): array {
         $commandCenter ??= app(LaleenCommandCenterService::class);
         $cleanPrompt = trim($prompt);
@@ -202,7 +211,7 @@ class EaChatThreadService
             ]);
         }
 
-        // Support clean in-place retry of a previously failed user message without duplicating the user bubble in DB
+        // Support clean in-place retry of a previously failed or orphaned user message without duplicating the user bubble in DB
         $reusedUserMessage = null;
         if ($retryMessageId !== null && $retryMessageId > 0) {
             $candidate = $thread->messages()
@@ -211,28 +220,44 @@ class EaChatThreadService
                 ->first();
             if ($candidate) {
                 $reusedUserMessage = $candidate;
-                if ($cleanPrompt === '') {
-                    $cleanPrompt = trim((string) $candidate->content);
-                }
-                // Remove any prior failed error assistant bubble attached to this retried user message
-                $priorErrorIds = $thread->messages()
-                    ->where('role', EaChatMessage::ROLE_ASSISTANT)
-                    ->where('id', '>', $candidate->id)
-                    ->get()
-                    ->filter(static fn (EaChatMessage $m): bool => ! empty($m->metadata['failed'])
-                        && (int) ($m->metadata['failed_user_message_id'] ?? 0) === (int) $candidate->id)
-                    ->pluck('id')
-                    ->all();
-                if (! empty($priorErrorIds)) {
-                    EaChatMessage::whereIn('id', $priorErrorIds)->delete();
-                }
+            }
+        } elseif ($isRetry) {
+            // If a prior request hit a gateway 504/timeout after persisting the user row (so client never got failed_user_message_id),
+            // match and reuse the latest unanswered/failed user message in this thread to avoid duplicates.
+            $latestMsg = $thread->messages()->reorder('id', 'desc')->first();
+            if (
+                $latestMsg
+                && $latestMsg->role === EaChatMessage::ROLE_USER
+                && trim((string) $latestMsg->content) === $cleanPrompt
+                && $latestMsg->created_at
+                && $latestMsg->created_at->gte(now()->subMinutes(15))
+            ) {
+                $reusedUserMessage = $latestMsg;
             }
         }
 
-        // Store uploaded images under private `ea-chat-attachments/{thread_id}/` (or reuse failed turn's stored attachments)
+        if ($reusedUserMessage) {
+            if ($cleanPrompt === '') {
+                $cleanPrompt = trim((string) $reusedUserMessage->content);
+            }
+            // Remove any prior failed error assistant bubble attached to this retried user message
+            $priorErrorIds = $thread->messages()
+                ->where('role', EaChatMessage::ROLE_ASSISTANT)
+                ->where('id', '>', $reusedUserMessage->id)
+                ->get()
+                ->filter(static fn (EaChatMessage $m): bool => ! empty($m->metadata['failed'])
+                    && (int) ($m->metadata['failed_user_message_id'] ?? 0) === (int) $reusedUserMessage->id)
+                ->pluck('id')
+                ->all();
+            if (! empty($priorErrorIds)) {
+                EaChatMessage::whereIn('id', $priorErrorIds)->delete();
+            }
+        }
+
+        // Store uploaded images under private `ea-chat-attachments/{thread_id}/` (or reload failed turn's saved attachments on Retry)
         $storedAttachments = ! empty($uploadedFiles)
             ? $this->storeUploadedAttachments($thread, $uploadedFiles)
-            : ($reusedUserMessage && is_array($reusedUserMessage->attachments) ? $reusedUserMessage->attachments : []);
+            : ($reusedUserMessage && is_array($reusedUserMessage->attachments) ? array_values($reusedUserMessage->attachments) : []);
 
         $effectivePromptForLlm = $cleanPrompt !== ''
             ? $cleanPrompt
@@ -260,9 +285,12 @@ class EaChatThreadService
         // 1. Persist (or reuse on retry) user message & auto-generate title on first turn
         if ($reusedUserMessage) {
             $meta = is_array($reusedUserMessage->metadata) ? $reusedUserMessage->metadata : [];
-            unset($meta['failed'], $meta['failure_reason']);
+            unset($meta['failed'], $meta['failure_reason'], $meta['diagnostic_error']);
             $reusedUserMessage->content = $cleanPrompt;
             $reusedUserMessage->mode = $safeMode;
+            if (! empty($storedAttachments)) {
+                $reusedUserMessage->attachments = $storedAttachments;
+            }
             $reusedUserMessage->metadata = ! empty($meta) ? $meta : null;
             $reusedUserMessage->save();
             $userMessage = $reusedUserMessage;
@@ -288,6 +316,7 @@ class EaChatThreadService
         // 2. Call Command Center AI engine (injects Executive Memory + last 5 recent thread summaries + current-turn inlineData vision)
         $turnFailed = false;
         $failureReason = null;
+        $diagnosticError = null;
 
         try {
             $result = $commandCenter->ask(
@@ -302,13 +331,16 @@ class EaChatThreadService
             if (! empty($result['ai_failed'])) {
                 $turnFailed = true;
                 $failureReason = 'gemini_unavailable_after_retry';
+                $diagnosticError = trim((string) ($result['diagnostic_error'] ?? '')) ?: 'Error: Gemini unavailable after retry';
             }
         } catch (\Throwable $e) {
             $turnFailed = true;
             $failureReason = $e::class . ': ' . Str::limit($e->getMessage(), 180);
+            $diagnosticError = 'Error: ' . class_basename($e) . ' — ' . Str::limit($e->getMessage(), 120);
             Log::warning('EaChatThreadService caught exception during Command Center ask; marking user turn failed.', [
                 'thread_id' => $thread->id,
                 'user_message_id' => $userMessage->id,
+                'attachments_count' => count($storedAttachments),
                 'exception' => $e::class,
                 'error' => $e->getMessage(),
             ]);
@@ -321,6 +353,7 @@ class EaChatThreadService
                 'ai_live' => false,
                 'ai_failed' => true,
                 'retryable' => true,
+                'diagnostic_error' => $diagnosticError,
                 'tools_used' => [],
                 'tool_badges' => [],
                 'whatsapp_action' => null,
@@ -331,6 +364,7 @@ class EaChatThreadService
         if ($replyText === '') {
             $turnFailed = true;
             $failureReason ??= 'empty_reply';
+            $diagnosticError ??= 'Error: Empty response from Gemini';
             $replyText = 'AI Chief of Staff could not generate a response right now. Click Retry below to try again.';
         }
 
@@ -340,6 +374,9 @@ class EaChatThreadService
             $uMeta = is_array($userMessage->metadata) ? $userMessage->metadata : [];
             $uMeta['failed'] = true;
             $uMeta['failure_reason'] = $failureReason ?: 'gemini_request_failed';
+            if ($diagnosticError !== null) {
+                $uMeta['diagnostic_error'] = $diagnosticError;
+            }
             $userMessage->metadata = $uMeta;
             $userMessage->save();
         }
@@ -352,6 +389,7 @@ class EaChatThreadService
             'retryable' => $turnFailed ? true : null,
             'failed_user_message_id' => $turnFailed ? (int) $userMessage->id : null,
             'retry_prompt' => $turnFailed ? $cleanPrompt : null,
+            'diagnostic_error' => $turnFailed ? $diagnosticError : null,
             'tools_used' => $result['tools_used'] ?? [],
             'tool_badges' => $result['tool_badges'] ?? [],
             'whatsapp_action' => $result['whatsapp_action'] ?? null,
@@ -399,6 +437,7 @@ class EaChatThreadService
         return array_merge($result, [
             'failed' => $turnFailed,
             'retryable' => $turnFailed,
+            'diagnostic_error' => $turnFailed ? $diagnosticError : null,
             'failed_user_message_id' => $turnFailed ? (int) $userMessage->id : null,
             'retry_prompt' => $turnFailed ? $cleanPrompt : null,
             'thread_id' => (int) $thread->id,
@@ -788,13 +827,19 @@ SYS;
      * Encode stored attachment metadata arrays into Gemini REST multimodal `inlineData` parts
      * (`{ inlineData: { mimeType, data } }`) for the current user turn ONLY.
      *
+     * Safety net: automatically resizes/compresses any image exceeding 500 KB or 1600px (JPEG 82%)
+     * and enforces a clean 6 MB raw total cap across up to 4 screenshots so multi-image turns never
+     * breach Gemini's inline payload limit or stall Deep Analysis requests.
+     *
      * @param  array<int, array<string, mixed>>  $attachments
      * @return list<array{inlineData: array{mimeType: string, data: string}}>
      */
     public static function buildGeminiInlineImageParts(array $attachments): array
     {
-        $parts = [];
         $disk = Storage::disk(self::ATTACHMENT_DISK);
+        $prepared = [];
+        $originalTotalBytes = 0;
+        $compressedCount = 0;
 
         foreach (array_slice($attachments, 0, self::MAX_IMAGES_PER_MESSAGE) as $att) {
             if (! is_array($att)) {
@@ -820,15 +865,208 @@ SYS;
                 };
             }
 
+            $originalTotalBytes += strlen($rawBytes);
+            $optimized = self::optimizeImageBytesForGemini(
+                rawBytes: $rawBytes,
+                mimeType: $mime,
+                maxDimension: self::GEMINI_IMAGE_MAX_DIMENSION,
+                jpegQuality: self::GEMINI_IMAGE_JPEG_QUALITY,
+                compressThresholdBytes: self::GEMINI_IMAGE_COMPRESS_THRESHOLD_BYTES
+            );
+
+            if ($optimized['compressed']) {
+                $compressedCount++;
+            }
+
+            $prepared[] = $optimized;
+        }
+
+        if (empty($prepared)) {
+            return [];
+        }
+
+        // Progressive total-payload cap enforcement so 4 dense screenshots stay comfortably inside Gemini's inline limit
+        $totalBytes = array_sum(array_map(static fn (array $item): int => strlen($item['bytes']), $prepared));
+        if ($totalBytes > self::GEMINI_TOTAL_INLINE_RAW_BYTES_CAP) {
+            foreach ([[1280, 72], [1024, 65]] as [$capDim, $capQuality]) {
+                foreach ($prepared as $idx => $item) {
+                    $recompressed = self::optimizeImageBytesForGemini(
+                        rawBytes: $item['bytes'],
+                        mimeType: $item['mime'],
+                        maxDimension: $capDim,
+                        jpegQuality: $capQuality,
+                        compressThresholdBytes: 0
+                    );
+                    if (strlen($recompressed['bytes']) < strlen($item['bytes'])) {
+                        $prepared[$idx] = $recompressed;
+                        $compressedCount++;
+                    }
+                }
+                $totalBytes = array_sum(array_map(static fn (array $item): int => strlen($item['bytes']), $prepared));
+                if ($totalBytes <= self::GEMINI_TOTAL_INLINE_RAW_BYTES_CAP) {
+                    break;
+                }
+            }
+        }
+
+        if ($compressedCount > 0 || count($prepared) > 1) {
+            Log::info('EA Chat prepared multimodal inlineData images for Gemini.', [
+                'images_count' => count($prepared),
+                'compressed_count' => $compressedCount,
+                'original_total_kb' => round($originalTotalBytes / 1024, 1),
+                'final_total_kb' => round($totalBytes / 1024, 1),
+            ]);
+        }
+
+        $parts = [];
+        $runningBytes = 0;
+        foreach ($prepared as $item) {
+            $len = strlen($item['bytes']);
+            if ($runningBytes > 0 && ($runningBytes + $len) > (self::GEMINI_TOTAL_INLINE_RAW_BYTES_CAP * 2)) {
+                Log::warning('EA Chat skipped an oversized inline image to protect Gemini payload limit.', [
+                    'skipped_kb' => round($len / 1024, 1),
+                    'running_kb' => round($runningBytes / 1024, 1),
+                ]);
+                continue;
+            }
+            $runningBytes += $len;
             $parts[] = [
                 'inlineData' => [
-                    'mimeType' => $mime,
-                    'data' => base64_encode($rawBytes),
+                    'mimeType' => $item['mime'],
+                    'data' => base64_encode($item['bytes']),
                 ],
             ];
         }
 
         return $parts;
+    }
+
+    /**
+     * Resize and JPEG-compress oversized or high-resolution images with PHP GD before base64 encoding.
+     * Leaves already-compact images (<= 500 KB AND <= 1600px on both edges) untouched.
+     *
+     * @return array{bytes: string, mime: string, compressed: bool, width: int|null, height: int|null}
+     */
+    public static function optimizeImageBytesForGemini(
+        string $rawBytes,
+        string $mimeType,
+        int $maxDimension = self::GEMINI_IMAGE_MAX_DIMENSION,
+        int $jpegQuality = self::GEMINI_IMAGE_JPEG_QUALITY,
+        int $compressThresholdBytes = self::GEMINI_IMAGE_COMPRESS_THRESHOLD_BYTES
+    ): array {
+        $origSize = strlen($rawBytes);
+        if ($origSize === 0 || ! function_exists('imagecreatefromstring') || ! function_exists('imagejpeg')) {
+            return [
+                'bytes' => $rawBytes,
+                'mime' => $mimeType,
+                'compressed' => false,
+                'width' => null,
+                'height' => null,
+            ];
+        }
+
+        $info = @getimagesizefromstring($rawBytes);
+        $origW = is_array($info) ? (int) ($info[0] ?? 0) : 0;
+        $origH = is_array($info) ? (int) ($info[1] ?? 0) : 0;
+        $longestEdge = max($origW, $origH);
+
+        $needsResize = $longestEdge > $maxDimension;
+        $needsCompress = $origSize > $compressThresholdBytes;
+
+        if (! $needsResize && ! $needsCompress) {
+            return [
+                'bytes' => $rawBytes,
+                'mime' => $mimeType,
+                'compressed' => false,
+                'width' => $origW > 0 ? $origW : null,
+                'height' => $origH > 0 ? $origH : null,
+            ];
+        }
+
+        $src = @imagecreatefromstring($rawBytes);
+        if (! $src) {
+            return [
+                'bytes' => $rawBytes,
+                'mime' => $mimeType,
+                'compressed' => false,
+                'width' => $origW > 0 ? $origW : null,
+                'height' => $origH > 0 ? $origH : null,
+            ];
+        }
+
+        $srcW = imagesx($src);
+        $srcH = imagesy($src);
+        if ($srcW <= 0 || $srcH <= 0) {
+            imagedestroy($src);
+
+            return [
+                'bytes' => $rawBytes,
+                'mime' => $mimeType,
+                'compressed' => false,
+                'width' => null,
+                'height' => null,
+            ];
+        }
+
+        $scale = max($srcW, $srcH) > $maxDimension
+            ? ($maxDimension / max($srcW, $srcH))
+            : 1.0;
+        $dstW = max(1, (int) round($srcW * $scale));
+        $dstH = max(1, (int) round($srcH * $scale));
+
+        $dst = imagecreatetruecolor($dstW, $dstH);
+        if (! $dst) {
+            imagedestroy($src);
+
+            return [
+                'bytes' => $rawBytes,
+                'mime' => $mimeType,
+                'compressed' => false,
+                'width' => $srcW,
+                'height' => $srcH,
+            ];
+        }
+
+        // Fill opaque canvas background before flattening alpha PNGs/WEBPs to JPEG
+        $bg = imagecolorallocate($dst, 255, 255, 255);
+        imagefilledrectangle($dst, 0, 0, $dstW, $dstH, $bg);
+        imagecopyresampled($dst, $src, 0, 0, 0, 0, $dstW, $dstH, $srcW, $srcH);
+
+        ob_start();
+        $encodedOk = imagejpeg($dst, null, max(50, min(95, $jpegQuality)));
+        $jpegBytes = ob_get_clean();
+
+        imagedestroy($dst);
+        imagedestroy($src);
+
+        if (! $encodedOk || ! is_string($jpegBytes) || $jpegBytes === '') {
+            return [
+                'bytes' => $rawBytes,
+                'mime' => $mimeType,
+                'compressed' => false,
+                'width' => $srcW,
+                'height' => $srcH,
+            ];
+        }
+
+        // Keep compressed JPEG whenever we resized OR actually shrank the byte payload
+        if ($needsResize || strlen($jpegBytes) < $origSize) {
+            return [
+                'bytes' => $jpegBytes,
+                'mime' => 'image/jpeg',
+                'compressed' => true,
+                'width' => $dstW,
+                'height' => $dstH,
+            ];
+        }
+
+        return [
+            'bytes' => $rawBytes,
+            'mime' => $mimeType,
+            'compressed' => false,
+            'width' => $srcW,
+            'height' => $srcH,
+        ];
     }
 
     /**
