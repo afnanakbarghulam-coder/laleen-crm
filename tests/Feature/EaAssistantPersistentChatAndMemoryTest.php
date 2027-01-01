@@ -668,4 +668,260 @@ class EaAssistantPersistentChatAndMemoryTest extends TestCase
                 ->assertSee('id="ccHeaderCompactOrb"', false);
         }
     }
+
+    public function test_multiturn_owner_confirmation_done_executes_ea_inbox_write_for_laden_without_deadline(): void
+    {
+        config([
+            'services.gemini.api_key' => 'test-multiturn-confirm-key',
+            'services.gemini.thinking_model' => 'gemini-4-neon',
+        ]);
+
+        $laden = User::create([
+            'name' => 'Laden Khan',
+            'email' => 'laden.multiturn@laleen.qa',
+            'password' => bcrypt('password'),
+            'role' => 'sales_coordinator',
+            'is_active' => true,
+        ]);
+
+        /** @var \App\Services\LaleenCommandCenterService $cc */
+        $cc = app(\App\Services\LaleenCommandCenterService::class);
+        $pendingPromptHistory = [
+            ['role' => 'user', 'content' => 'Draft a directive for Laden about January Keratin offer readiness.'],
+            ['role' => 'assistant', 'content' => "Updated draft for Laden Khan (no deadline set).\n\nShall I log this in Laden Khan's EA Management Inbox now?"],
+        ];
+
+        // 1. Verify all natural short confirmations are recognized, while draft edits & rejections are NOT
+        foreach (['Done', 'Yes', 'Yep', 'Go ahead', 'Do it', 'Send', 'Send it', 'Log it', 'Approved', 'Ok', 'Okay', 'Proceed'] as $confirmPhrase) {
+            $this->assertTrue(
+                $cc->isOwnerConfirmationTurn($confirmPhrase, $pendingPromptHistory),
+                "Expected confirmation phrase '{$confirmPhrase}' to be recognized."
+            );
+            $this->assertTrue(
+                $cc->promptExplicitlyRequestsWriteAction($confirmPhrase, $pendingPromptHistory),
+                "Expected confirmation phrase '{$confirmPhrase}' to authorize EA Inbox write."
+            );
+        }
+
+        foreach (['Dont set the deadline yet', "Don't set a deadline yet", 'Wait, change the tone', 'No, cancel that'] as $nonConfirm) {
+            $this->assertFalse(
+                $cc->isOwnerConfirmationTurn($nonConfirm, $pendingPromptHistory),
+                "Expected edit/cancel phrase '{$nonConfirm}' NOT to trigger confirmation write."
+            );
+            $this->assertFalse(
+                $cc->promptExplicitlyRequestsWriteAction($nonConfirm, $pendingPromptHistory),
+                "Expected edit/cancel phrase '{$nonConfirm}' NOT to prematurely write."
+            );
+        }
+
+        // 2. Simulate exact 3-turn flow via persistent Assistant Chat thread (Tool-Call Path):
+        //    Turn 1: Owner drafts directive for Laden -> Assistant asks to confirm (0 DB writes)
+        //    Turn 2: Owner edits ("Dont set the deadline yet") -> Assistant updates draft & asks to confirm (0 DB writes)
+        //    Turn 3: Owner replies "Done" -> Backend executes `create_ea_management_thread` with NO deadline
+        $thread = EaChatThread::create([
+            'user_id' => $this->afnan->id,
+            'title' => 'New Chat',
+        ]);
+        $msgUrl = route('command-center.threads.messages.store', ['thread' => $thread->id]);
+
+        $capturedToolNamesPerCall = [];
+        $httpCallIndex = 0;
+
+        Http::fake(function (HttpClientRequest $req) use (&$capturedToolNamesPerCall, &$httpCallIndex) {
+            $body = $req->data();
+            // Periodic cross-chat memory summarization fires after message #6 (JSON schema call without tools)
+            if (data_get($body, 'generationConfig.responseMimeType') === 'application/json') {
+                return Http::response([
+                    'candidates' => [[
+                        'content' => [
+                            'parts' => [[
+                                'text' => json_encode([
+                                    'summary_bullets' => [
+                                        'Drafted and logged January Keratin Offer Readiness directive for Laden Khan without a deadline.',
+                                    ],
+                                    'memories' => [],
+                                ]),
+                            ]],
+                        ],
+                    ]],
+                ], 200);
+            }
+
+            $httpCallIndex++;
+            $decls = (array) data_get($body, 'tools.0.functionDeclarations', []);
+            $capturedToolNamesPerCall[] = array_values(array_map(fn ($d) => (string) ($d['name'] ?? ''), $decls));
+
+            // Turn 1: Draft directive for Laden
+            if ($httpCallIndex === 1) {
+                return Http::response([
+                    'candidates' => [[
+                        'content' => [
+                            'parts' => [[
+                                'text' => "Here is the draft directive for **Laden Khan**:\n\n- **Title:** January Keratin Offer Readiness\n- **Deadline:** Tomorrow, 10:00 AM AST\n> Hi Laden — please finalize the January Keratin offer graphic post and CRM booking workflow so Ayan can launch ads cleanly.\n\nShall I log this in **Laden Khan**'s EA Management Inbox now?",
+                            ]],
+                        ],
+                    ]],
+                ], 200);
+            }
+
+            // Turn 2: Owner says "Dont set the deadline yet" -> Assistant removes deadline and re-confirms
+            if ($httpCallIndex === 2) {
+                return Http::response([
+                    'candidates' => [[
+                        'content' => [
+                            'parts' => [[
+                                'text' => "Updated — deadline removed. Here is the revised message for **Laden Khan**:\n\n- **Title:** January Keratin Offer Readiness\n- **Deadline:** None\n> Hi Laden — please finalize the January Keratin offer graphic post and CRM booking workflow and reply here with your timeline.\n\nShall I log this in **Laden Khan**'s EA Management Inbox now?",
+                            ]],
+                        ],
+                    ]],
+                ], 200);
+            }
+
+            // Turn 3 Hop 0: Owner replies "Done" -> Gemini invokes `create_ea_management_thread`
+            if ($httpCallIndex === 3) {
+                return Http::response([
+                    'candidates' => [[
+                        'content' => [
+                            'parts' => [[
+                                'functionCall' => [
+                                    'name' => 'create_ea_management_thread',
+                                    'args' => [
+                                        'staff_name' => 'Laden Khan',
+                                        'title' => 'January Keratin Offer Readiness',
+                                        'directive' => 'Hi Laden — please finalize the January Keratin offer graphic post and CRM booking workflow and reply here with your timeline.',
+                                        'no_deadline' => true,
+                                    ],
+                                ],
+                            ]],
+                        ],
+                    ]],
+                ], 200);
+            }
+
+            // Turn 3 Hop 1: Confirm with the real thread ID returned in functionResponse
+            $contents = (array) ($body['contents'] ?? []);
+            $lastTurn = end($contents);
+            $toolResult = data_get($lastTurn, 'parts.0.functionResponse.response.result', []);
+            $tid = (int) ($toolResult['thread_id'] ?? 0);
+            $tUrl = (string) ($toolResult['thread_url'] ?? "/command-center?tab=oversight&thread={$tid}");
+
+            return Http::response([
+                'candidates' => [[
+                    'content' => [
+                        'parts' => [[
+                            'text' => "Logged in **Laden Khan**'s EA Management Inbox as **EA Inbox Thread #{$tid}** (no deadline set). [Open Thread #{$tid}]({$tUrl})",
+                        ]],
+                    ],
+                ]],
+            ], 200);
+        });
+
+        // Turn 1
+        $t1 = $this->actingAs($this->afnan)->postJson($msgUrl, [
+            'prompt' => 'Draft a directive for Laden to finalize the January Keratin offer graphic and CRM workflow.',
+        ]);
+        $t1->assertOk()->assertJsonPath('ai_live', true);
+        $this->assertSame(0, \App\Models\EaManagementThread::count(), 'Turn 1 draft must not write to DB yet.');
+
+        // Turn 2
+        $t2 = $this->actingAs($this->afnan)->postJson($msgUrl, [
+            'prompt' => 'Dont set the deadline yet',
+        ]);
+        $t2->assertOk()->assertJsonPath('ai_live', true);
+        $this->assertSame(0, \App\Models\EaManagementThread::count(), 'Turn 2 edit must not write to DB yet.');
+
+        // Turn 3 ("Done") -> MUST create Laden's EA Management Inbox thread with NULL due_at!
+        $t3 = $this->actingAs($this->afnan)->postJson($msgUrl, [
+            'prompt' => 'Done',
+        ]);
+        $t3->assertOk()
+            ->assertJsonPath('ai_live', true)
+            ->assertJsonPath('mode', 'deep');
+        $this->assertContains('create_ea_management_thread', $t3->json('tools_used'));
+
+        // Verify write tools were wired on EVERY Deep Analysis turn (Turns 1, 2, and 3)
+        foreach ($capturedToolNamesPerCall as $idx => $toolNames) {
+            $this->assertContains('create_ea_management_thread', $toolNames, "Write tool must remain wired on call #{$idx}.");
+        }
+
+        $createdThread = \App\Models\EaManagementThread::query()
+            ->where('staff_user_id', $laden->id)
+            ->where('is_test', false)
+            ->first();
+
+        $this->assertNotNull($createdThread, 'Confirmed "Done" turn must create Laden\'s EA Management Inbox thread in DB.');
+        $this->assertSame('January Keratin Offer Readiness', $createdThread->title);
+        $this->assertNull($createdThread->due_at, 'Owner edit "Dont set the deadline yet" must persist with due_at = null.');
+
+        $openingMessage = $createdThread->messages()->first();
+        $this->assertNotNull($openingMessage);
+        $this->assertStringContainsString('reply here with your timeline', $openingMessage->body);
+        $this->assertStringNotContainsString('Deadline:', $openingMessage->body);
+        $this->assertStringContainsString('Thread #' . $createdThread->id, (string) $t3->json('reply'));
+        $this->assertStringContainsString('/command-center?tab=oversight&thread=' . $createdThread->id, (string) $t3->json('reply'));
+
+        // 3. Also verify Zero-Dead-End Deterministic Safety Net:
+        //    If Owner replies "Done" and Gemini returns text-only WITHOUT calling the tool,
+        //    backend STILL resolves Laden + latest revised no-deadline draft from history and writes to DB!
+        $thread2 = EaChatThread::create([
+            'user_id' => $this->afnan->id,
+            'title' => 'Laden Reviews Directive',
+        ]);
+        EaChatMessage::create([
+            'thread_id' => $thread2->id,
+            'role' => EaChatMessage::ROLE_USER,
+            'content' => 'Draft a message for Laden to audit Old Airport Google review replies.',
+            'mode' => 'deep',
+        ]);
+        EaChatMessage::create([
+            'thread_id' => $thread2->id,
+            'role' => EaChatMessage::ROLE_ASSISTANT,
+            'content' => "Draft for **Laden Khan**:\n- **Title:** Google Review Reply Audit\n- **Deadline:** Tomorrow, 12:00 PM AST\n> Hi Laden — please audit all Old Airport Google review replies.\n\nShall I log this in **Laden Khan**'s EA Management Inbox now?",
+            'mode' => 'deep',
+        ]);
+        EaChatMessage::create([
+            'thread_id' => $thread2->id,
+            'role' => EaChatMessage::ROLE_USER,
+            'content' => 'Dont set the deadline yet',
+            'mode' => 'deep',
+        ]);
+        EaChatMessage::create([
+            'thread_id' => $thread2->id,
+            'role' => EaChatMessage::ROLE_ASSISTANT,
+            'content' => "Updated without a deadline for **Laden Khan**:\n- **Title:** Google Review Reply Audit\n- **Deadline:** None\n> Hi Laden — please audit all Old Airport Google review replies and share your notes here.\n\nShall I log this in **Laden Khan**'s EA Management Inbox now?",
+            'mode' => 'deep',
+        ]);
+
+        Http::fake([
+            '*generativelanguage.googleapis.com/*' => Http::response([
+                'candidates' => [[
+                    'content' => [
+                        'parts' => [[
+                            'text' => 'Sure thing, sending that to Laden right away.',
+                        ]],
+                    ],
+                ]],
+            ], 200),
+        ]);
+
+        $fallbackConfirmResp = $this->actingAs($this->afnan)->postJson(
+            route('command-center.threads.messages.store', ['thread' => $thread2->id]),
+            ['prompt' => 'Done']
+        );
+
+        $fallbackConfirmResp->assertOk()->assertJsonPath('ai_live', true);
+        $this->assertContains('create_ea_management_thread', $fallbackConfirmResp->json('tools_used'));
+
+        $fallbackThread = \App\Models\EaManagementThread::query()
+            ->where('staff_user_id', $laden->id)
+            ->where('title', 'Google Review Reply Audit')
+            ->first();
+
+        $this->assertNotNull($fallbackThread, 'Deterministic confirmation safety net must create the EA Inbox thread if LLM skips functionCall.');
+        $this->assertNull($fallbackThread->due_at);
+        $this->assertStringContainsString('share your notes here', (string) $fallbackThread->messages()->first()?->body);
+        $this->assertStringNotContainsString('Deadline:', (string) $fallbackThread->messages()->first()?->body);
+        $this->assertStringContainsString('EA Inbox Thread #' . $fallbackThread->id, (string) $fallbackConfirmResp->json('reply'));
+        $this->assertStringContainsString('/command-center?tab=oversight&thread=' . $fallbackThread->id, (string) $fallbackConfirmResp->json('reply'));
+    }
 }

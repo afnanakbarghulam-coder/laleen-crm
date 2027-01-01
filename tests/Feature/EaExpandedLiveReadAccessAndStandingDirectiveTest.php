@@ -2237,9 +2237,11 @@ class EaExpandedLiveReadAccessAndStandingDirectiveTest extends TestCase
         );
 
         $this->assertTrue($res['ai_live']);
-        $this->assertNotContains('create_ea_management_thread', $capturedDeclaredNames);
-        $this->assertNotContains('update_ea_thread', $capturedDeclaredNames);
-        $this->assertStringContainsString('READ-ONLY ANALYSIS TURN', $capturedSysPrompt);
+        // Write tools stay wired in Deep Analysis (never stripped behind a brittle regex), while
+        // server-side Owner confirmation gating & anti-fabrication keep 0 DB rows written until confirmed.
+        $this->assertContains('create_ea_management_thread', $capturedDeclaredNames);
+        $this->assertContains('update_ea_thread', $capturedDeclaredNames);
+        $this->assertStringContainsString('CONFIRMATION REQUIRED BEFORE WRITING', $capturedSysPrompt);
         $this->assertStringNotContainsString('#153', $res['reply']);
         $this->assertStringNotContainsString('Directive: Clear leads.', $res['reply']);
         $this->assertStringNotContainsString("I've opened", $res['reply']);

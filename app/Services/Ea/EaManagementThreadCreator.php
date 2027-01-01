@@ -71,7 +71,8 @@ class EaManagementThreadCreator
         ?Carbon $nowQatar = null,
         ?string $idempotencyKey = null,
         ?Carbon $dueAtOverride = null,
-        int $dedupeWindowMinutes = self::SAME_SESSION_DEDUPE_MINUTES
+        int $dedupeWindowMinutes = self::SAME_SESSION_DEDUPE_MINUTES,
+        bool $allowNoDeadline = false
     ): array {
         $cleanStaff = trim($staffName);
         $cleanTitle = trim($title);
@@ -197,13 +198,22 @@ class EaManagementThreadCreator
             }
         }
 
-        $dueAt = $dueAtOverride
-            ? $this->snapToOperatingHoursFuture($dueAtOverride, $now, $isUrgent)
-            : ($cleanDeadline !== ''
-                ? $this->parseOperatingHoursFutureDeadline($cleanDeadline, $now, $isUrgent)
-                : $this->chatService->computeRealisticFutureDueAt($now, $isUrgent ? 2 : 4, $isUrgent));
+        $explicitNoDeadline = $this->isExplicitNoDeadlineValue($cleanDeadline)
+            || ($allowNoDeadline && $cleanDeadline === '' && $dueAtOverride === null);
 
-        $dueLabel = $dueAt->copy()->timezone(OpsAuditService::TIMEZONE)->format('D, j M Y · g:i A') . ' AST';
+        if ($explicitNoDeadline) {
+            $dueAt = null;
+            $dueLabel = 'No deadline set';
+        } else {
+            $dueAt = $dueAtOverride
+                ? $this->snapToOperatingHoursFuture($dueAtOverride, $now, $isUrgent)
+                : ($cleanDeadline !== ''
+                    ? $this->parseOperatingHoursFutureDeadline($cleanDeadline, $now, $isUrgent)
+                    : $this->chatService->computeRealisticFutureDueAt($now, $isUrgent ? 2 : 4, $isUrgent));
+
+            $dueLabel = $dueAt->copy()->timezone(OpsAuditService::TIMEZONE)->format('D, j M Y · g:i A') . ' AST';
+        }
+
         $firstName = explode(' ', trim((string) $targetUser->name))[0] ?: $targetUser->name;
 
         if ($routedViaManager && is_string($requestedSubject) && $requestedSubject !== '') {
@@ -215,15 +225,19 @@ class EaManagementThreadCreator
                     ? $cleanDirective
                     : "Hi {$firstName} — routing this follow-up regarding {$requestedSubject} through you per Chain of Command: {$cleanDirective}";
             } else {
-                $openingBody = "Hi {$firstName} — routing this follow-up regarding {$requestedSubject} through you per Chain of Command: {$cleanTitle}. Please address this with {$requestedSubject} and confirm once completed by {$dueLabel}.";
+                $openingBody = $dueAt !== null
+                    ? "Hi {$firstName} — routing this follow-up regarding {$requestedSubject} through you per Chain of Command: {$cleanTitle}. Please address this with {$requestedSubject} and confirm once completed by {$dueLabel}."
+                    : "Hi {$firstName} — routing this follow-up regarding {$requestedSubject} through you per Chain of Command: {$cleanTitle}. Please address this with {$requestedSubject} and reply here with your update.";
             }
         } else {
             $openingBody = $cleanDirective !== ''
                 ? $cleanDirective
-                : "Hi {$firstName} — Afnan asked me to track this directly with you: {$cleanTitle}. Please reply here with your exact update and confirm once complete by {$dueLabel}.";
+                : ($dueAt !== null
+                    ? "Hi {$firstName} — Afnan asked me to track this directly with you: {$cleanTitle}. Please reply here with your exact update and confirm once complete by {$dueLabel}."
+                    : "Hi {$firstName} — Afnan asked me to track this directly with you: {$cleanTitle}. Please reply here with your update.");
         }
 
-        if (! str_contains(strtolower($openingBody), 'ast') && ! str_contains(strtolower($openingBody), strtolower($dueAt->format('g:i')))) {
+        if ($dueAt !== null && ! str_contains(strtolower($openingBody), 'ast') && ! str_contains(strtolower($openingBody), strtolower($dueAt->format('g:i')))) {
             $openingBody .= " Deadline: {$dueLabel}.";
         }
 
@@ -270,24 +284,27 @@ class EaManagementThreadCreator
             ],
         ]);
 
+        $dueSummaryClause = $dueAt !== null ? "due {$dueLabel}" : 'no deadline set';
         $summary = $routedViaManager && is_string($requestedSubject)
             ? sprintf(
-                'Per Chain of Command, routed %s follow-up to %s — opened EA Management Inbox thread #%d: "%s" (%s priority), due %s.',
+                'Per Chain of Command, routed %s follow-up to %s — opened EA Management Inbox thread #%d: "%s" (%s priority, %s).',
                 $requestedSubject,
                 $targetUser->name,
                 (int) $thread->id,
                 $thread->title,
                 $priority,
-                $dueLabel
+                $dueSummaryClause
             )
             : sprintf(
-                'Opened EA Management Inbox thread #%d for %s: "%s" (%s priority), due %s.',
+                'Opened EA Management Inbox thread #%d for %s: "%s" (%s priority, %s).',
                 (int) $thread->id,
                 $targetUser->name,
                 $thread->title,
                 $priority,
-                $dueLabel
+                $dueSummaryClause
             );
+
+        $threadUrl = $this->buildOversightThreadUrl((int) $thread->id);
 
         $this->geminiEa->recordLog(
             direction: AiEaLog::DIRECTION_IN,
@@ -306,6 +323,7 @@ class EaManagementThreadCreator
             'routing_reason' => $routingReason,
             'tool' => 'create_ea_management_thread',
             'thread_id' => (int) $thread->id,
+            'thread_url' => $threadUrl,
             'summary' => $summary,
             'spoken_summary' => $summary,
             'thread' => [
@@ -320,8 +338,9 @@ class EaManagementThreadCreator
                 'idempotency_key' => $cleanIdempotencyKey,
                 'routed_via_chain_of_command' => $routedViaManager,
                 'requested_subject' => $requestedSubject,
-                'due_at' => $dueAt->toIso8601String(),
+                'due_at' => $dueAt?->toIso8601String(),
                 'due_label' => $dueLabel,
+                'url' => $threadUrl,
             ],
         ];
     }
@@ -504,6 +523,8 @@ class EaManagementThreadCreator
             responseSummary: $summary
         );
 
+        $threadUrl = $this->buildOversightThreadUrl((int) $thread->id);
+
         return [
             'ok' => true,
             'skipped_duplicate' => false,
@@ -512,6 +533,7 @@ class EaManagementThreadCreator
             'requested_subject' => $requestedSubject,
             'tool' => 'update_ea_thread',
             'thread_id' => (int) $thread->id,
+            'thread_url' => $threadUrl,
             'message_id' => (int) $appendedMsg->id,
             'summary' => $summary,
             'spoken_summary' => $summary,
@@ -526,6 +548,7 @@ class EaManagementThreadCreator
                 'status' => (string) $thread->status,
                 'due_at' => $thread->due_at?->toIso8601String(),
                 'due_label' => $dueLabel,
+                'url' => $threadUrl,
             ],
         ];
     }
@@ -710,6 +733,37 @@ class EaManagementThreadCreator
             'normal', 'low', 'medium' => EaManagementThread::PRIORITY_NORMAL,
             default => EaManagementThread::PRIORITY_HIGH,
         };
+    }
+
+    protected function isExplicitNoDeadlineValue(string $raw): bool
+    {
+        $norm = strtolower(trim($raw));
+        if ($norm === '') {
+            return false;
+        }
+
+        return in_array($norm, [
+            'none',
+            'no',
+            'null',
+            'n/a',
+            'na',
+            '-',
+            'tbd',
+            'unset',
+            'not set',
+            'no deadline',
+            'no_deadline',
+            'no deadline yet',
+            'without deadline',
+            'open-ended',
+            'open ended',
+        ], true);
+    }
+
+    protected function buildOversightThreadUrl(int $threadId): string
+    {
+        return '/command-center?tab=oversight&thread=' . $threadId;
     }
 
     protected function parseOperatingHoursFutureDeadline(string $raw, Carbon $now, bool $isUrgent): Carbon

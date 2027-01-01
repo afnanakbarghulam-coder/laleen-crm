@@ -2003,7 +2003,9 @@
     }
 
     function formatInlineMarkdown(escapedLine) {
-        return escapedLine.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
+        return escapedLine
+            .replace(/\[([^\]]+)\]\((\/[a-zA-Z0-9_\/?&amp;=#.-]+)\)/g, '<a href="$2" style="color:#DDA29E;text-decoration:underline;font-weight:600;">$1</a>')
+            .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
     }
 
     function formatMessageHtml(text) {

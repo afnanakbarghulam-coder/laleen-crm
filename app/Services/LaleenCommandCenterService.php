@@ -508,7 +508,10 @@ class LaleenCommandCenterService
                 (string) ($args['directive'] ?? ($args['notes'] ?? '')),
                 (string) ($args['deadline'] ?? ''),
                 (string) ($args['category'] ?? 'ops_task'),
-                (string) ($args['priority'] ?? 'high')
+                (string) ($args['priority'] ?? 'high'),
+                ! empty($args['no_deadline'])
+                    || ! array_key_exists('deadline', $args)
+                    || trim((string) ($args['deadline'] ?? '')) === ''
             ),
             'update_ea_thread' => app(EaManagementThreadCreator::class)->updateThread(
                 threadId: isset($args['thread_id']) && is_numeric($args['thread_id']) ? (int) $args['thread_id'] : null,
@@ -634,7 +637,8 @@ class LaleenCommandCenterService
         string $directive = '',
         string $deadline = '',
         string $category = 'ops_task',
-        string $priority = 'high'
+        string $priority = 'high',
+        bool $noDeadline = false
     ): array {
         // Belt-and-suspenders Ownership & Chain-of-Command write guard (#13 / #14)
         $violation = $this->detectWrongOwnerOrHrWriteViolation(
@@ -658,11 +662,12 @@ class LaleenCommandCenterService
             staffName: $staffName,
             title: $title,
             directive: $directive,
-            deadlineRaw: $deadline,
+            deadlineRaw: $noDeadline ? '' : $deadline,
             categoryRaw: $category,
             priorityRaw: $priority,
             sourceLabel: 'CRM Assistant Chat',
-            modelUsed: 'crm-chat:create_ea_management_thread'
+            modelUsed: 'crm-chat:create_ea_management_thread',
+            allowNoDeadline: $noDeadline
         );
 
         if (! empty($result['ok'])) {
@@ -2214,7 +2219,8 @@ class LaleenCommandCenterService
         ?User $actor = null,
         bool $allowWriteTools = true,
         ?array $writeGuardViolation = null,
-        ?int $currentThreadId = null
+        ?int $currentThreadId = null,
+        bool $isOwnerConfirmationTurn = false
     ): string {
         $telemetryJson = json_encode($this->scrubSensitiveStaffData($telemetry), JSON_UNESCAPED_UNICODE);
         $preloadedJson = json_encode($this->scrubSensitiveStaffData($preloadedToolContext), JSON_UNESCAPED_UNICODE);
@@ -2241,10 +2247,12 @@ class LaleenCommandCenterService
 
         if ($writeGuardViolation !== null) {
             $writeTurnRule = '- WRITE ACTION HELD — OWNERSHIP / HR / CHAIN-OF-COMMAND GUARD (CRITICAL): ' . $writeGuardViolation['prompt_directive'] . ' ZERO EA Management Inbox threads were created on this turn—NEVER claim a thread was opened/logged/routed and NEVER print any `Thread #NNN` ID.';
+        } elseif ($isOwnerConfirmationTurn && $allowWriteTools) {
+            $writeTurnRule = "- OWNER CONFIRMATION RECEIVED — EXECUTE EA INBOX WRITE NOW (CRITICAL): {$callerFirst} just confirmed your immediately preceding EA Management Inbox proposal. You MUST call `create_ea_management_thread` (or `update_ea_thread` if updating an existing thread) RIGHT NOW using the exact target staff member and the LATEST revised directive/message from the conversation history. Strictly preserve every edit {$callerFirst} made—if they asked not to set a deadline yet (e.g., \"don't set the deadline yet\"), pass `no_deadline: true` and leave `deadline` empty (`\"\"`). Do NOT ask for confirmation a second time. After the tool returns the real numeric `thread_id`, confirm clearly with `EA Inbox Thread #{id}`, the recipient name, whether a deadline was set or omitted, and a clickable link `[Open Thread #{id}](/command-center?tab=oversight&thread={id})`.";
         } elseif ($allowWriteTools) {
-            $writeTurnRule = "- ACTION HONESTY (WRITE TOOLS ENABLED): Only claim an EA Management Inbox thread was opened/logged/updated AFTER `create_ea_management_thread` or `update_ea_thread` actually succeeded in this turn, quoting the EXACT numeric `thread_id` returned. NEVER guess or invent a Thread ID.";
+            $writeTurnRule = "- ACTION HONESTY (WRITE TOOLS AUTHORIZED): `create_ea_management_thread` and `update_ea_thread` are wired and authorized for this turn. Only claim an EA Management Inbox thread was opened/logged/updated AFTER the tool actually succeeds, quoting the EXACT numeric `thread_id` returned and link `[Open Thread #{id}](/command-center?tab=oversight&thread={id})`. NEVER guess or invent a Thread ID.";
         } else {
-            $writeTurnRule = "- READ-ONLY ANALYSIS TURN (WRITE TOOLS DISABLED — CRITICAL): {$callerFirst} asked an analytical, diagnostic, or audit question and has NOT instructed you to open or send an EA Management Inbox thread yet. Do NOT claim \"I have opened...\", \"I have logged...\", \"I have routed...\", or cite any new `EA Inbox Thread #` ID. Instead, state the exact recommended direct report owner, metric, and realistic future AST deadline, and close with: \"Shall I log this in [Direct Report Name]'s EA Management Inbox now?\" (always name the staff direct report such as Shaukat, Laden, Ahana, Rhea, Ayan, or Minal—NEVER say \"{$callerFirst}'s EA Management Inbox\").";
+            $writeTurnRule = "- READ-ONLY / DRAFT TURN (CONFIRMATION REQUIRED BEFORE WRITING — CRITICAL): `create_ea_management_thread` is wired and ready to execute on the very next turn once {$callerFirst} confirms (with \"Done\", \"Yes\", \"Send\", \"Approved\", \"Go ahead\", etc.), but {$callerFirst} has NOT confirmed sending/logging yet on this turn. Do NOT invoke `create_ea_management_thread` yet and do NOT claim \"I have opened...\", \"I have logged...\", \"I have routed...\", or cite any new `EA Inbox Thread #` ID. Present the exact target direct report, the latest revised directive/message (preserving any edits such as omitting a deadline), and close with: \"Shall I log this in [Direct Report Name]'s EA Management Inbox now?\" (always name the staff direct report such as Shaukat, Laden, Ahana, Rhea, Ayan, or Minal—NEVER say \"{$callerFirst}'s EA Management Inbox\").";
         }
 
         return <<<PROMPT
@@ -2317,18 +2325,19 @@ PROMPT;
             ],
             [
                 'name' => 'create_ea_management_thread',
-                'description' => 'PRIMARY WIRED ACCOUNTABILITY TOOL (UNIVERSAL REPORTING LINE): Open a tracked CRM EA Management Inbox directive (`ea_management_threads`) with a realistic future Asia/Qatar `due_at` under our locked escalation chain: Team Member → Laleen EA (direct CRM Inbox directive & resolution) → Owner (Afnan, Owner DM only if a hard block or willful miss persists past deadline). Covers all roles and our 6 department leads (`Ahana`, `Rhea`, `Laden Khan`, `Ayan`, `Minal Abid Hussain`, `Shaukat Ansari`). Only execute after Owner approval; never claim automatic CRM record mutation or task reassignment outside wired tools.',
+                'description' => 'PRIMARY WIRED ACCOUNTABILITY TOOL (UNIVERSAL REPORTING LINE): Open a tracked CRM EA Management Inbox directive (`ea_management_threads`) under our locked escalation chain: Team Member → Laleen EA (direct CRM Inbox directive & resolution) → Owner (Afnan, Owner DM only if a hard block or willful miss persists past deadline). Covers all roles and our 6 department leads (`Ahana`, `Rhea`, `Laden Khan`, `Ayan`, `Minal Abid Hussain`, `Shaukat Ansari`). Always wired in Deep Analysis; execute immediately once Owner explicitly instructs or confirms ("Done", "Yes", "Send", "Approved", "Go ahead", etc.). Preserve Owner edits strictly—if Owner asked not to set a deadline yet, set `no_deadline: true` and leave `deadline` empty.',
                 'parameters' => [
                     'type' => 'OBJECT',
                     'properties' => [
                         'staff_name' => ['type' => 'STRING', 'description' => 'Target staff member / department lead for the tracked CRM Inbox directive (e.g., Ahana, Rhea, Laden, Ayan, Minal, Shaukat).'],
                         'title' => ['type' => 'STRING', 'description' => 'Clear, actionable deliverable title with exact metric (max 195 chars).'],
-                        'directive' => ['type' => 'STRING', 'description' => 'Concrete COO directive posted as the opening EA message in the staff member\'s inbox.'],
-                        'deadline' => ['type' => 'STRING', 'description' => 'Future deadline in Asia/Qatar time (e.g., "Today, 5:00 PM AST", "Tomorrow, 10:00 AM AST", "24h"). NEVER a time in the past.'],
+                        'directive' => ['type' => 'STRING', 'description' => 'Concrete COO directive / latest revised message body posted as the opening EA message in the staff member\'s inbox.'],
+                        'deadline' => ['type' => 'STRING', 'description' => 'Optional future deadline in Asia/Qatar time (e.g., "Today, 5:00 PM AST", "Tomorrow, 10:00 AM AST", "24h"). Omit or pass "" when the Owner explicitly asked NOT to set a deadline yet. NEVER pass a past clock time.'],
+                        'no_deadline' => ['type' => 'BOOLEAN', 'description' => 'Set true when the Owner explicitly requested logging/sending the directive WITHOUT a deadline yet.'],
                         'category' => ['type' => 'STRING', 'description' => 'ops_task, sla_breach, pos_audit, lead_backlog, kpi_review, or blocker (default ops_task).'],
                         'priority' => ['type' => 'STRING', 'description' => 'normal, high, or critical (default high).'],
                     ],
-                    'required' => ['staff_name', 'title', 'deadline'],
+                    'required' => ['staff_name', 'title'],
                 ],
             ],
             [
@@ -2621,9 +2630,76 @@ PROMPT;
     }
 
     /**
+     * Check whether the immediately preceding assistant turn proposed logging/sending a message,
+     * directive, or thread to a staff member's EA Management Inbox.
+     *
+     * @param  array<int, array<string, mixed>>  $history
+     */
+    public function historyHasPendingEaInboxProposal(array $history): bool
+    {
+        $lastAssistant = $this->getLastAssistantMessageFromHistory($history);
+        if ($lastAssistant === '') {
+            return false;
+        }
+
+        // If the assistant already confirmed a real logged thread (without asking to log another), no pending proposal
+        if (
+            preg_match('/(?:logged|opened|created|sent)\s+(?:in|to|as)\s+\*{0,2}(?:EA\s+(?:Management\s+)?Inbox\s+)?Thread\s*#\d+/i', $lastAssistant)
+            && ! preg_match('/(?:shall\s+i|want\s+me\s+to|would\s+you\s+like\s+me\s+to|confirm|ready\s+to\s+(?:log|send))\b/i', $lastAssistant)
+        ) {
+            return false;
+        }
+
+        return (bool) preg_match(
+            '/(?:shall\s+i|want\s+me\s+to|would\s+you\s+like\s+me\s+to|should\s+i|ready\s+to\s+(?:log|send|open|post)|confirm\s+(?:to\s+)?(?:log|send)|log\s+(?:this|it|them)|send\s+(?:this|it|them)|open\s+(?:this|a|the)\s+(?:ea\s+)?(?:management\s+)?(?:inbox\s+)?thread|ea\s+(?:management\s+)?inbox)/i',
+            $lastAssistant
+        );
+    }
+
+    /**
+     * Detect whether the current user message is a natural Owner confirmation approving the immediately
+     * preceding assistant's proposed EA Management Inbox write action (e.g., "Done", "Yes", "Yep",
+     * "Go ahead", "Do it", "Send", "Send it", "Log it", "Approved", "Ok", "Okay", "Proceed").
+     *
+     * Explicitly rejects revision/edit instructions ("Don't set the deadline yet", "Change...", "Wait...")
+     * so drafting edits never prematurely write to the DB.
+     *
+     * @param  array<int, array<string, mixed>>  $history
+     */
+    public function isOwnerConfirmationTurn(string $prompt, array $history = []): bool
+    {
+        $clean = trim((string) preg_replace('/\s+/', ' ', $prompt));
+        if ($clean === '' || mb_strlen($clean) > 120) {
+            return false;
+        }
+
+        if (! $this->historyHasPendingEaInboxProposal($history)) {
+            return false;
+        }
+
+        // Guard against edits, questions, cancellations, or holds (e.g., "Dont set the deadline yet", "Wait, change...")
+        if (
+            str_contains($clean, '?')
+            || preg_match('/\b(don\'t|dont|do\s+not|not\s+yet|wait|hold\s+on|cancel|stop|never\s*mind|no\b|nope|change|edit|revise|remove|instead|actually|without\s+sending|don\'t\s+send)\b/i', $clean)
+        ) {
+            return false;
+        }
+
+        $stripped = trim((string) preg_replace('/[!?.,~👍✅✔👌]+$/u', '', strtolower($clean)));
+        if ($stripped === '') {
+            return false;
+        }
+
+        return (bool) preg_match(
+            '/^(?:done|yes|yeah|yep|yup|sure|ok|okay|k|approved|approve|confirm|confirmed|proceed|execute|go|go\s+ahead|go\s+for\s+it|do\s+it|let\'?s\s+do\s+it|send|send\s+it|send\s+that|send\s+this|send\s+them|send\s+now|log|log\s+it|log\s+that|log\s+this|log\s+them|log\s+now|open|open\s+it|open\s+them|route\s+it|route\s+them|post\s+it|fire\s+it|fire\s+them|submit|ship\s+it|sounds\s+good|looks\s+good|good\s+to\s+go|all\s+good|perfect|great|fine)(?:[\s,!.-]+(?:please|pls|thanks|thank\s+you|now|go\s+ahead|do\s+it|send\s+it|log\s+it|open\s+it|and\s+(?:log|send|open|route)\s+(?:it|them|this|now)))*$/i',
+            $stripped
+        );
+    }
+
+    /**
      * Determine whether the owner's prompt explicitly instructs Laleen EA to execute a CRM write action
-     * (open/log/send/route/assign/update an EA Management Inbox thread). Pure analytical, diagnostic,
-     * audit, or comparison questions MUST keep write tools disabled so EA recommends & asks approval first.
+     * (either via direct imperative instruction or via a natural confirmation like "Done" / "Yes" / "Approved"
+     * following a proposed EA Management Inbox directive).
      *
      * @param  array<int, array<string, mixed>>  $history
      */
@@ -2631,6 +2707,16 @@ PROMPT;
     {
         $clean = trim($prompt);
         if ($clean === '') {
+            return false;
+        }
+
+        // 0. Natural confirmation turn approving the previous assistant turn's EA Management Inbox proposal
+        if ($this->isOwnerConfirmationTurn($clean, $history)) {
+            return true;
+        }
+
+        // Guard against explicit draft/edit requests ("Draft a message for Laden", "Dont set the deadline yet")
+        if (preg_match('/^\s*(?:draft|prepare|write\s+a\s+draft|show\s+me\s+a\s+draft|don\'t|dont|do\s+not)\b/i', $clean)) {
             return false;
         }
 
@@ -2650,25 +2736,205 @@ PROMPT;
             return true;
         }
 
-        // 3. Explicit confirmation turn following an EA prompt asking "Shall I log/send this now?"
-        if (preg_match('/^(?:yes|yeah|yep|sure|ok|okay|do\s+it|go\s+ahead|proceed|confirm|confirmed|log\s+it|send\s+it|open\s+it|route\s+it|log\s+them|send\s+them|fire\s+it|fire\s+them)\b/i', $clean)) {
-            $lastAssistant = '';
-            foreach (array_reverse($history) as $turn) {
-                $role = strtolower((string) ($turn['role'] ?? ''));
-                if ($role === 'assistant' || $role === 'model') {
-                    $lastAssistant = (string) ($turn['content'] ?? $turn['text'] ?? '');
-                    break;
-                }
-            }
-            if ($lastAssistant !== '' && preg_match('/(?:shall\s+i|want\s+me\s+to|would\s+you\s+like\s+me\s+to|ready\s+to\s+log|ea\s+(?:management|inbox)|thread|log\s+this|send\s+this|open\s+a)/i', $lastAssistant)) {
-                return true;
-            }
-            if (preg_match('/\b(?:log\s+(?:it|them|this)|send\s+(?:it|them|this)|open\s+(?:it|them|this|the\s+thread)|route\s+(?:it|them|this))\b/i', $clean)) {
-                return true;
-            }
+        // 3. Explicit standalone imperative action phrase ("log it", "send it", "open the thread")
+        if (preg_match('/\b(?:log\s+(?:it|them|this)|send\s+(?:it|them|this)|open\s+(?:it|them|this|the\s+thread)|route\s+(?:it|them|this))\b/i', $clean)) {
+            return true;
         }
 
         return false;
+    }
+
+    /**
+     * Retrieve the most recent assistant/model turn content from chat history.
+     *
+     * @param  array<int, array<string, mixed>>  $history
+     */
+    private function getLastAssistantMessageFromHistory(array $history): string
+    {
+        foreach (array_reverse($history) as $turn) {
+            $role = strtolower((string) ($turn['role'] ?? ''));
+            if ($role === 'assistant' || $role === 'model') {
+                return trim((string) ($turn['content'] ?? $turn['text'] ?? ''));
+            }
+        }
+
+        return '';
+    }
+
+    /**
+     * Check whether the Owner explicitly asked NOT to set a deadline in the recent conversation turns
+     * (and did not later specify a new concrete deadline).
+     *
+     * @param  array<int, array<string, mixed>>  $history
+     */
+    public function historyExplicitlyRequestsNoDeadline(array $history): bool
+    {
+        $noDeadlineRequested = false;
+
+        foreach (array_slice($history, -8) as $turn) {
+            $role = strtolower((string) ($turn['role'] ?? ''));
+            $text = trim((string) ($turn['content'] ?? $turn['text'] ?? ''));
+            if ($text === '') {
+                continue;
+            }
+
+            if ($role === 'user') {
+                if (preg_match('/\b(?:don\'?t\s+set\s+(?:a|the)?\s*deadline|no\s+deadline|without\s+(?:a|any)?\s*deadline|remove\s+(?:the\s+)?deadline|skip\s+(?:the\s+)?deadline|leave\s+(?:the\s+)?deadline\s+(?:blank|empty|off|out|unset)|no\s+due\s+date)\b/i', $text)) {
+                    $noDeadlineRequested = true;
+                } elseif (preg_match('/\b(?:set\s+(?:the\s+)?deadline\s+(?:to|for)|deadline\s*(?::|is|to)\s*(?:today|tomorrow|\d)|due\s+(?:today|tomorrow|by\s+\d))\b/i', $text)) {
+                    $noDeadlineRequested = false;
+                }
+            }
+        }
+
+        return $noDeadlineRequested;
+    }
+
+    /**
+     * Deterministically resolve the target staff member, title, latest revised directive body, and
+     * deadline preference from the immediately preceding assistant draft + conversation history.
+     * Used as a zero-dead-end safety net on confirmed turns if the LLM skips emitting a functionCall.
+     *
+     * @param  array<int, array<string, mixed>>  $history
+     * @return array{staff_name: string, title: string, directive: string, deadline: string, no_deadline: bool, category: string, priority: string}|null
+     */
+    public function extractPendingEaInboxDraftFromHistory(array $history): ?array
+    {
+        $lastAssistant = $this->getLastAssistantMessageFromHistory($history);
+        if ($lastAssistant === '') {
+            return null;
+        }
+
+        $knownStaff = [
+            'laden khan' => 'Laden Khan',
+            'laden' => 'Laden Khan',
+            'ahana sharma' => 'Ahana Sharma',
+            'ahana' => 'Ahana Sharma',
+            'rhea jacob' => 'Rhea Jacob',
+            'rhea' => 'Rhea Jacob',
+            'ayan' => 'Ayan',
+            'minal abid hussain' => 'Minal Abid Hussain',
+            'minal' => 'Minal Abid Hussain',
+            'shaukat ansari' => 'Shaukat Ansari',
+            'shaukat' => 'Shaukat Ansari',
+            'areeba' => 'Areeba',
+            'zoya' => 'Zoya',
+        ];
+
+        $staffName = '';
+        // 1. Prefer recipient explicitly named in the confirmation prompt ("Shall I log this in Laden's EA Management Inbox now?")
+        if (preg_match('/(?:log\s+(?:this|it)\s+in|send\s+(?:this|it)\s+to|for|to)\s+\*{0,2}(Laden(?:\s+Khan)?|Ahana(?:\s+Sharma)?|Rhea(?:\s+Jacob)?|Ayan|Minal(?:\s+Abid\s+Hussain)?|Shaukat(?:\s+Ansari)?|Areeba|Zoya)\*{0,2}(?:\'s)?\s+(?:EA\s+(?:Management\s+)?)?Inbox/i', $lastAssistant, $m)) {
+            $staffName = $knownStaff[strtolower(trim($m[1]))] ?? trim($m[1]);
+        }
+
+        // 2. Next check explicit Recipient / Owner / To line in the latest draft
+        if ($staffName === '' && preg_match('/\*{0,2}(?:Recipient|Owner|To|Assigned\s+To)\*{0,2}\s*:?\s*\*{0,2}(Laden(?:\s+Khan)?|Ahana(?:\s+Sharma)?|Rhea(?:\s+Jacob)?|Ayan|Minal(?:\s+Abid\s+Hussain)?|Shaukat(?:\s+Ansari)?|Areeba|Zoya)\*{0,2}/i', $lastAssistant, $m)) {
+            $staffName = $knownStaff[strtolower(trim($m[1]))] ?? trim($m[1]);
+        }
+
+        // 3. Fallback: scan the latest assistant turn then recent user turns for any known staff name
+        if ($staffName === '') {
+            $searchBlocks = [$lastAssistant];
+            foreach (array_reverse(array_slice($history, -6)) as $turn) {
+                $t = trim((string) ($turn['content'] ?? $turn['text'] ?? ''));
+                if ($t !== '') {
+                    $searchBlocks[] = $t;
+                }
+            }
+            foreach ($searchBlocks as $block) {
+                if (preg_match('/\b(Laden(?:\s+Khan)?|Ahana(?:\s+Sharma)?|Rhea(?:\s+Jacob)?|Ayan|Minal(?:\s+Abid\s+Hussain)?|Shaukat(?:\s+Ansari)?|Areeba|Zoya)\b/i', $block, $m)) {
+                    $staffName = $knownStaff[strtolower(trim($m[1]))] ?? trim($m[1]);
+                    break;
+                }
+            }
+        }
+
+        if ($staffName === '') {
+            return null;
+        }
+
+        // Extract latest revised directive body (prefer blockquote or quoted Message/Directive section)
+        $directive = '';
+        $blockquoteLines = [];
+        foreach (preg_split('/\r\n|\r|\n/', $lastAssistant) ?: [] as $line) {
+            if (preg_match('/^\s*>\s*(.+)$/', $line, $bm)) {
+                $blockquoteLines[] = trim($bm[1]);
+            }
+        }
+        if (! empty($blockquoteLines)) {
+            $directive = trim(implode("\n", $blockquoteLines));
+            $directive = trim($directive, "\"' ");
+        }
+
+        if ($directive === '' && preg_match('/\*{0,2}(?:Message|Directive|Updated\s+Draft|Draft)\*{0,2}\s*:?\s*\n?\s*["“]([^"”]{10,1200})["”]/i', $lastAssistant, $dm)) {
+            $directive = trim($dm[1]);
+        }
+
+        if ($directive === '' && preg_match('/\*{0,2}(?:Message|Directive)\*{0,2}\s*:\s*([^\n]{10,600})/i', $lastAssistant, $dm)) {
+            $directive = trim((string) preg_replace('/^\*{1,2}|\*{1,2}$/', '', trim($dm[1])));
+        }
+
+        if ($directive === '') {
+            // Strip the trailing confirmation question and use the clean body of the latest assistant draft
+            $bodyWithoutAsk = trim((string) preg_replace('/(?:Shall\s+I|Want\s+me\s+to|Would\s+you\s+like\s+me\s+to)[^\n]*$/im', '', $lastAssistant));
+            $directive = trim(mb_substr($bodyWithoutAsk !== '' ? $bodyWithoutAsk : $lastAssistant, 0, 900));
+        }
+
+        // Extract concise title
+        $title = '';
+        if (preg_match('/\*{0,2}(?:Title|Subject|Topic|Deliverable)\*{0,2}\s*:\s*\*{0,2}([^\n*]{4,160})\*{0,2}/i', $lastAssistant, $tm)) {
+            $title = trim($tm[1]);
+        }
+        if ($title === '') {
+            // Derive a crisp title from the first user request or the directive itself
+            $sourceLine = '';
+            foreach (array_reverse(array_slice($history, -6)) as $turn) {
+                if (strtolower((string) ($turn['role'] ?? '')) === 'user') {
+                    $uText = trim((string) ($turn['content'] ?? $turn['text'] ?? ''));
+                    if ($uText !== '' && ! preg_match('/^\s*(?:don\'?t\s+set|no\s+deadline|remove\s+(?:the\s+)?deadline)/i', $uText)) {
+                        $sourceLine = $uText;
+                        break;
+                    }
+                }
+            }
+            $base = $sourceLine !== '' ? $sourceLine : $directive;
+            $base = trim((string) preg_replace('/^(?:please\s+)?(?:draft|send|log|message|tell|open\s+a\s+thread\s+for)\s+(?:a\s+)?(?:directive\s+|message\s+)?(?:for|to)\s+\w+(?:\s+\w+)?\s*(?:to|about|regarding|:|-)?\s*/i', '', $base));
+            $base = trim((string) preg_replace('/[\r\n]+/', ' ', $base));
+            $title = $base !== '' ? \Illuminate\Support\Str::limit(ucfirst($base), 120, '') : "Executive Directive for {$staffName}";
+        }
+
+        // Respect Owner's deadline preference strictly
+        $noDeadline = $this->historyExplicitlyRequestsNoDeadline($history)
+            || (bool) preg_match('/\*{0,2}Deadline\*{0,2}\s*:\s*\*{0,2}(?:None|No\s+deadline(?:\s+set|\s+yet)?|TBD|Not\s+set|Omitted|N\/A)\*{0,2}/i', $lastAssistant);
+
+        $deadline = '';
+        if (! $noDeadline && preg_match('/\*{0,2}Deadline\*{0,2}\s*:\s*\*{0,2}([^\n*]{3,80})\*{0,2}/i', $lastAssistant, $dlm)) {
+            $cand = trim($dlm[1]);
+            if (! preg_match('/^(?:none|no\s+deadline|tbd|not\s+set|n\/a|-)/i', $cand)) {
+                $deadline = $cand;
+            } else {
+                $noDeadline = true;
+            }
+        }
+
+        // Infer category cleanly
+        $combined = strtolower($title . ' ' . $directive);
+        $category = match (true) {
+            str_contains($combined, 'lead') || str_contains($combined, 'follow-up') || str_contains($combined, 'followup') => EaManagementThread::CATEGORY_LEAD_BACKLOG,
+            str_contains($combined, 'complaint') || str_contains($combined, 'review') => EaManagementThread::CATEGORY_SLA_BREACH,
+            str_contains($combined, 'kpi') || str_contains($combined, 'evaluation') || str_contains($combined, 'qa') => EaManagementThread::CATEGORY_KPI_REVIEW,
+            default => EaManagementThread::CATEGORY_OPS_TASK,
+        };
+
+        return [
+            'staff_name' => $staffName,
+            'title' => $title,
+            'directive' => $directive,
+            'deadline' => $noDeadline ? '' : $deadline,
+            'no_deadline' => $noDeadline,
+            'category' => $category,
+            'priority' => 'high',
+        ];
     }
 
     /**
@@ -2891,15 +3157,27 @@ PROMPT;
             'parts' => $currentUserParts,
         ];
 
-        $isConversationalOnly = empty($imageAttachments) && $this->isPureConversationalGreeting($prompt);
+        $isOwnerConfirmationTurn = $this->isOwnerConfirmationTurn($prompt, $history);
+        $isConversationalOnly = ! $isOwnerConfirmationTurn && empty($imageAttachments) && $this->isPureConversationalGreeting($prompt);
         $allowWriteTools = ! $isConversationalOnly && $this->promptExplicitlyRequestsWriteAction($prompt, $history);
         $writeGuardViolation = $allowWriteTools ? $this->detectWrongOwnerOrHrWriteViolation($prompt) : null;
         if ($writeGuardViolation !== null) {
             $allowWriteTools = false;
         }
         $writeToolNames = ['create_ea_management_thread', 'update_ea_thread'];
+        $historyRequestsNoDeadline = $this->historyExplicitlyRequestsNoDeadline($history);
 
-        $systemInstruction = $this->buildSystemInstruction($telemetry, $preloadedToolContext, $mode, null, $actor, $allowWriteTools, $writeGuardViolation, $currentThreadId);
+        $systemInstruction = $this->buildSystemInstruction(
+            $telemetry,
+            $preloadedToolContext,
+            $mode,
+            null,
+            $actor,
+            $allowWriteTools,
+            $writeGuardViolation,
+            $currentThreadId,
+            $isOwnerConfirmationTurn
+        );
         $needsDirectoryLookupTool = (bool) preg_match('/(?:\+?\d{5,}|search|lookup|find\s+client|find\s+customer|staff\s+[a-z]+)/i', $prompt);
         $maxHops = $isConversationalOnly ? 1 : 4;
         $createdTaskIds = [];
@@ -2909,7 +3187,12 @@ PROMPT;
             (array) ($telemetry['ops_actions']['top_pending_items'] ?? [])
         )));
 
+        // ALWAYS wire the EA Management Inbox write tools in Deep Analysis (never stripped behind
+        // an exact-phrase regex). Runtime server-side Owner confirmation gating below ensures no DB
+        // write executes until the Owner explicitly requests or confirms it.
         $allowedProdTools = [
+            'create_ea_management_thread',
+            'update_ea_thread',
             'read_team_roster_and_kpis',
             'read_staff_upsells_and_evaluations',
             'read_branch_complaints_and_evals',
@@ -2930,25 +3213,23 @@ PROMPT;
             'read_expiring_documents',
             'read_historical_kpis_and_qa',
         ];
-        if ($allowWriteTools) {
-            array_unshift($allowedProdTools, 'create_ea_management_thread', 'update_ea_thread');
-        }
         if ($needsDirectoryLookupTool) {
             $allowedProdTools[] = 'lookup_client_or_staff';
         }
 
         $allDecls = $this->geminiFunctionDeclarations();
         if (app()->runningUnitTests()) {
-            $filteredDecls = $allowWriteTools
-                ? $allDecls
-                : array_values(array_filter(
+            $filteredDecls = $writeGuardViolation !== null
+                ? array_values(array_filter(
                     $allDecls,
                     fn (array $decl) => ! in_array($decl['name'], $writeToolNames, true)
-                ));
+                ))
+                : $allDecls;
         } else {
             $filteredDecls = array_values(array_filter(
                 $allDecls,
                 fn (array $decl) => in_array($decl['name'], $allowedProdTools, true)
+                    && ($writeGuardViolation === null || ! in_array($decl['name'], $writeToolNames, true))
             ));
         }
 
@@ -3179,6 +3460,45 @@ PROMPT;
             }
 
             if (empty($functionCalls)) {
+                // Zero-Dead-End Confirmation Safety Net:
+                // If the Owner just confirmed a pending EA Management Inbox proposal (e.g., "Done", "Yes", "Approved")
+                // and the model answered with plain text without invoking the write tool, resolve the latest revised
+                // draft from conversation history and execute the DB write cleanly right now.
+                if ($isOwnerConfirmationTurn && $allowWriteTools && empty($createdThreadIds)) {
+                    $pendingDraft = $this->extractPendingEaInboxDraftFromHistory($history);
+                    if ($pendingDraft !== null) {
+                        $draftViolation = $this->detectWrongOwnerOrHrWriteViolation(
+                            prompt: '',
+                            staffName: $pendingDraft['staff_name'],
+                            title: $pendingDraft['title'],
+                            directive: $pendingDraft['directive']
+                        );
+                        if ($draftViolation === null) {
+                            $execResult = $this->create_ea_management_thread(
+                                staffName: $pendingDraft['staff_name'],
+                                title: $pendingDraft['title'],
+                                directive: $pendingDraft['directive'],
+                                deadline: $pendingDraft['deadline'],
+                                category: $pendingDraft['category'],
+                                priority: $pendingDraft['priority'],
+                                noDeadline: $pendingDraft['no_deadline']
+                            );
+
+                            if (! empty($execResult['ok']) && ! empty($execResult['thread_id'])) {
+                                $tid = (int) $execResult['thread_id'];
+                                $createdThreadIds[] = $tid;
+                                $toolsUsed[] = 'create_ea_management_thread';
+                                $staffLabel = (string) ($execResult['thread']['staff_name'] ?? $pendingDraft['staff_name']);
+                                $dueLabel = (string) ($execResult['thread']['due_label'] ?? ($pendingDraft['no_deadline'] ? 'No deadline set' : ''));
+                                $threadUrl = (string) ($execResult['thread_url'] ?? "/command-center?tab=oversight&thread={$tid}");
+                                $dueText = $dueLabel !== '' ? " · **Deadline:** {$dueLabel}" : '';
+
+                                return "Done — logged in **{$staffLabel}**'s EA Management Inbox as **EA Inbox Thread #{$tid}**{$dueText}.\n\n- **Title:** {$pendingDraft['title']}\n- **Link:** [Open EA Inbox Thread #{$tid}]({$threadUrl})";
+                            }
+                        }
+                    }
+                }
+
                 return $this->sanitizeExecutiveReply(
                     trim(implode("\n\n", $textFragments)),
                     $createdTaskIds,
@@ -3210,14 +3530,24 @@ PROMPT;
                 $fnName = (string) $call['name'];
                 $fnArgs = is_array($call['args'] ?? null) ? $call['args'] : [];
 
-                // Hard runtime guard: never execute write tools on read-only analysis turns
+                // Hard runtime guard: never execute write tools before Owner confirmation
                 if (! $allowWriteTools && in_array($fnName, $writeToolNames, true)) {
                     $toolOutput = [
                         'ok' => false,
                         'requires_owner_confirmation' => true,
-                        'message' => 'Write action held: the owner has not explicitly requested opening or updating an EA Management Inbox thread yet. Recommend the action and ask for confirmation first.',
+                        'message' => 'Write action held: the owner has not explicitly requested or confirmed opening/updating an EA Management Inbox thread yet. Present the proposed draft and ask for confirmation first.',
                     ];
                 } else {
+                    // Honor Owner's explicit no-deadline edit from conversation history if model forgot `no_deadline`
+                    if (
+                        $fnName === 'create_ea_management_thread'
+                        && $historyRequestsNoDeadline
+                        && empty($fnArgs['no_deadline'])
+                    ) {
+                        $fnArgs['no_deadline'] = true;
+                        $fnArgs['deadline'] = '';
+                    }
+
                     $toolsUsed[] = $fnName;
                     $toolOutput = $this->executeTool($fnName, $fnArgs);
 
