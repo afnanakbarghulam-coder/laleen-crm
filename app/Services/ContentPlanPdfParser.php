@@ -41,6 +41,8 @@ class ContentPlanPdfParser
 
     private ContentPlanBlueprintExtractor $blueprintExtractor;
 
+    protected ?string $fallbackMonthKey = null;
+
     public function __construct(?ContentPlanBlueprintExtractor $blueprintExtractor = null)
     {
         $this->blueprintExtractor = $blueprintExtractor ?? new ContentPlanBlueprintExtractor();
@@ -136,35 +138,42 @@ class ContentPlanPdfParser
         $brand = $requestedBrand ?? $detectedBrand;
         $planType = $requestedPlanType ?? $detectedPlanType;
 
-        $inferredYear = $this->inferStartYear($detectionText);
+        $rawTargetMonth = isset($options['target_month']) ? trim((string) $options['target_month']) : '';
+        $this->fallbackMonthKey = preg_match('/^\d{4}-\d{2}$/', $rawTargetMonth) ? $rawTargetMonth : null;
+
+        $inferredYear = $this->inferStartYear($detectionText, $this->fallbackMonthKey);
         $startYear = ! empty($options['start_year']) && is_numeric($options['start_year'])
             ? max(2020, min(2040, (int) $options['start_year']))
             : $inferredYear;
 
-        $result = $this->runParserFor($brand, $planType, $text, $pagesTokens, $startYear, $normalizedStream);
-        $autoRecoveredPlanType = false;
+        try {
+            $result = $this->runParserFor($brand, $planType, $text, $pagesTokens, $startYear, $normalizedStream);
+            $autoRecoveredPlanType = false;
 
-        // Smart recovery: if selected Plan Type yields 0 days/items while the opposite Plan Type succeeds cleanly,
-        // automatically recover to the valid Plan Type and inform the user clearly.
-        if ((int) ($result['days_count'] ?? 0) === 0 || (int) ($result['items_count'] ?? 0) === 0) {
-            $oppositePlanType = $planType === ContentCalendarBrand::PLAN_REELS
-                ? ContentCalendarBrand::PLAN_STORIES
-                : ContentCalendarBrand::PLAN_REELS;
+            // Smart recovery: if selected Plan Type yields 0 days/items while the opposite Plan Type succeeds cleanly,
+            // automatically recover to the valid Plan Type and inform the user clearly.
+            if ((int) ($result['days_count'] ?? 0) === 0 || (int) ($result['items_count'] ?? 0) === 0) {
+                $oppositePlanType = $planType === ContentCalendarBrand::PLAN_REELS
+                    ? ContentCalendarBrand::PLAN_STORIES
+                    : ContentCalendarBrand::PLAN_REELS;
 
-            $altResult = $this->runParserFor($brand, $oppositePlanType, $text, $pagesTokens, $startYear, $normalizedStream);
-            if ((int) ($altResult['days_count'] ?? 0) > 0 && (int) ($altResult['items_count'] ?? 0) > 0) {
-                $recoveryNote = $oppositePlanType === ContentCalendarBrand::PLAN_REELS
-                    ? 'Detected Reels Plan instead of Stories Plan'
-                    : 'Detected Stories Plan instead of Reels Plan';
+                $altResult = $this->runParserFor($brand, $oppositePlanType, $text, $pagesTokens, $startYear, $normalizedStream);
+                if ((int) ($altResult['days_count'] ?? 0) > 0 && (int) ($altResult['items_count'] ?? 0) > 0) {
+                    $recoveryNote = $oppositePlanType === ContentCalendarBrand::PLAN_REELS
+                        ? 'Detected Reels Plan instead of Stories Plan'
+                        : 'Detected Stories Plan instead of Reels Plan';
 
-                $altNotes = is_array($altResult['notes'] ?? null) ? $altResult['notes'] : [];
-                array_unshift($altNotes, $recoveryNote);
-                $altResult['notes'] = array_values(array_unique($altNotes));
+                    $altNotes = is_array($altResult['notes'] ?? null) ? $altResult['notes'] : [];
+                    array_unshift($altNotes, $recoveryNote);
+                    $altResult['notes'] = array_values(array_unique($altNotes));
 
-                $result = $altResult;
-                $planType = $oppositePlanType;
-                $autoRecoveredPlanType = true;
+                    $result = $altResult;
+                    $planType = $oppositePlanType;
+                    $autoRecoveredPlanType = true;
+                }
             }
+        } finally {
+            $this->fallbackMonthKey = null;
         }
 
         $brandMeta = ContentCalendarBrand::meta($brand);
@@ -938,13 +947,16 @@ class ContentPlanPdfParser
             : ContentCalendarBrand::PLAN_STORIES;
     }
 
-    protected function inferStartYear(string $text): int
+    protected function inferStartYear(string $text, ?string $targetMonth = null): int
     {
         if (preg_match('/\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\s+(20\d{2})\b/i', $text, $m)) {
             return (int) $m[1];
         }
         if (preg_match('/\b(202\d|203\d)\b/', $text, $m)) {
             return (int) $m[1];
+        }
+        if ($targetMonth !== null && preg_match('/^(\d{4})-\d{2}$/', $targetMonth, $tm)) {
+            return (int) $tm[1];
         }
 
         return (int) Carbon::now('Asia/Qatar')->year;
@@ -4166,7 +4178,14 @@ class ContentPlanPdfParser
             return $fallback;
         }
 
-        $fallback = Carbon::createFromDate($startYear, 1, 1)->addDays(max(0, $dayNum - 1))->startOfDay();
+        $fallbackMonth = 1;
+        $fallbackYear = $startYear;
+        if ($this->fallbackMonthKey !== null && preg_match('/^(\d{4})-(\d{2})$/', $this->fallbackMonthKey, $fm)) {
+            $fallbackYear = (int) $fm[1];
+            $fallbackMonth = max(1, min(12, (int) $fm[2]));
+        }
+
+        $fallback = Carbon::createFromDate($fallbackYear, $fallbackMonth, 1)->addDays(max(0, $dayNum - 1))->startOfDay();
         $previousDate = $fallback->copy();
 
         return $fallback;

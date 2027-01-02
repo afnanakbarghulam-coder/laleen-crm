@@ -40,16 +40,19 @@
     $todayBrandStr = $mc['today_date'] ?? \Carbon\Carbon::now($brandMeta['timezone'] ?? 'Asia/Qatar')->toDateString();
     $execution = $mc['execution'] ?? [
         'today_date' => $todayBrandStr,
+        'has_plan_items' => false,
+        'total_month_items' => 0,
         'due_reels' => 0,
         'published_due_reels' => 0,
         'due_stories' => 0,
         'published_due_stories' => 0,
         'due_total' => 0,
         'published_due_total' => 0,
-        'execution_pct' => null,
+        'execution_pct' => 0,
         'status_key' => 'scheduled',
-        'status_label' => 'Scheduled',
+        'status_label' => 'No Plan',
     ];
+    $hasPlanItems = (bool) ($execution['has_plan_items'] ?? ((int) ($execution['total_month_items'] ?? 0) > 0 || (int) ($execution['due_total'] ?? 0) > 0));
     $execPctVal = $execution['execution_pct'];
     $execPctText = $execPctVal === null
         ? '—'
@@ -58,12 +61,14 @@
             : number_format((float) $execPctVal, 1) . '%');
     $execFillWidth = $execPctVal === null ? 0 : max(0, min(100, (float) $execPctVal));
     $execStatusKey = $execution['status_key'] ?? 'scheduled';
-    $execStatusLabel = $execution['status_label'] ?? 'Scheduled';
+    $execStatusLabel = $execution['status_label'] ?? ($hasPlanItems ? 'Scheduled' : 'No Plan');
 
     $activeMonthCarbon = \Carbon\Carbon::createFromFormat('Y-m', $mc['active_month']);
     $activeMonthLabel = $activeMonthCarbon->format('M Y');
+    $activeMonthFullLabel = $activeMonthCarbon->format('F Y');
     $activeMonthStart = $activeMonthCarbon->copy()->startOfMonth()->toDateString();
     $activeMonthEnd = $activeMonthCarbon->copy()->endOfMonth()->toDateString();
+    $defaultManualDate = ! empty($mc['is_current_month']) ? $todayBrandStr : $activeMonthStart;
 
     $storyDates = collect($storyDays)->pluck('scheduled_date')->filter()->sort()->values();
     $storiesRangeStart = $storyDates->first();
@@ -241,7 +246,7 @@
         $activeStoriesTotal = (int) ($activeBrandStat['stories_total'] ?? 0);
         $storiesTabBadge = $activeStoriesTotal > 0
             ? ($activeStoriesPub . '/' . $activeStoriesTotal)
-            : (count($storyDays) . 'd');
+            : '0/0';
     @endphp
     <div class="mcc-toolbar-row no-print">
         <nav class="mcc-tabs" role="tablist" aria-label="Calendar Views">
@@ -306,8 +311,10 @@
                 <span class="mcc-exec-breakdown" id="mccExecBreakdown">
                     @if ((int) ($execution['due_total'] ?? 0) > 0)
                         Reels {{ (int) $execution['published_due_reels'] }}/{{ (int) $execution['due_reels'] }} &middot; Stories {{ (int) $execution['published_due_stories'] }}/{{ (int) $execution['due_stories'] }}
-                    @else
+                    @elseif ($hasPlanItems)
                         0 due yet
+                    @else
+                        Reels 0 &middot; Stories 0/0
                     @endif
                 </span>
                 <strong class="mcc-exec-pct is-{{ $execStatusKey }}" id="mccExecPct">{{ $execPctText }}</strong>
@@ -330,7 +337,7 @@
          TAB 1: MINIMALISTIC MONTH CALENDAR GRID
          ===================================================================== --}}
     @if ($activeTab === 'month')
-        @if (count($availableMonths) > 1)
+        @if (count($availableMonths) > 1 || (! empty($availableMonths) && ! in_array($mc['active_month'], $availableMonths, true)))
             <div class="mcc-subbar mcc-subbar-quiet no-print">
                 <div class="mcc-quick-months">
                     <span class="mcc-quick-months-lbl">Synced:</span>
@@ -343,6 +350,27 @@
             </div>
         @endif
 
+        @if (empty($storyDays) && empty($reels))
+            <section class="mcc-empty-surface">
+                <div class="mcc-empty-icon"><i class="bx bx-calendar"></i></div>
+                <h2 class="mcc-empty-title">No content plan uploaded for {{ $activeMonthFullLabel }} yet</h2>
+                <p class="mcc-empty-desc">
+                    Upload {{ $brandMeta['label'] }}'s Stories or Reels PDF for {{ $activeMonthFullLabel }} to populate this calendar, or add items manually.
+                </p>
+                @if ($canEdit)
+                    <div class="d-flex align-items-center justify-content-center flex-wrap gap-2">
+                        <button type="button" class="mcc-btn-primary js-mcc-open-pdf-preset"
+                                data-preset-brand="{{ $activeBrand }}"
+                                data-preset-type="">
+                            <i class="bx bx-upload"></i> Upload / Update PDF
+                        </button>
+                        <button type="button" class="mcc-btn-ghost js-mcc-open-manual-preset" data-preset-kind="reel">
+                            <i class="bx bx-plus"></i> Add Item
+                        </button>
+                    </div>
+                @endif
+            </section>
+        @else
         <section class="mcc-month-surface" aria-label="Monthly Content Grid">
             <div class="mcc-grid-scroll">
                 <div class="mcc-weekdays-row">
@@ -419,6 +447,7 @@
                 @endforeach
             </div>
         </section>
+        @endif
 
     {{-- =====================================================================
          TAB 2: STORIES PLAN (30 DAYS) — STREAMLINED MINIMALIST ACCORDION
@@ -427,16 +456,17 @@
         @if (empty($storyDays))
             <section class="mcc-empty-surface">
                 <div class="mcc-empty-icon"><i class="bx bx-layer"></i></div>
-                <h2 class="mcc-empty-title">No 30-Day Stories Plan for {{ $brandMeta['label'] }} yet</h2>
+                <h2 class="mcc-empty-title">No content plan uploaded for {{ $activeMonthFullLabel }} yet</h2>
                 <p class="mcc-empty-desc">
-                    Upload your {{ $brandMeta['label'] }} Unified 5-Story Daily Plan PDF to populate all 30 days automatically, or add story slots manually.
+                    No 30-Day Stories Plan for {{ $brandMeta['label'] }} yet in {{ $activeMonthFullLabel }}. Upload your Stories PDF to populate this month automatically, or add story slots manually.
                 </p>
                 @if ($canEdit)
                     <div class="d-flex align-items-center justify-content-center flex-wrap gap-2">
                         <button type="button" class="mcc-btn-primary js-mcc-open-pdf-preset"
                                 data-preset-brand="{{ $activeBrand }}"
-                                data-preset-type="stories">
-                            <i class="bx bx-upload"></i> Upload {{ $brandMeta['label'] }} Stories PDF
+                                data-preset-type="stories"
+                                aria-label="Upload {{ $brandMeta['label'] }} Stories PDF">
+                            <i class="bx bx-upload"></i> Upload / Update PDF
                         </button>
                         <button type="button" class="mcc-btn-ghost js-mcc-open-manual-preset" data-preset-kind="story">
                             <i class="bx bx-plus"></i> Add Story Manually
@@ -709,16 +739,17 @@
         @if (empty($reels))
             <section class="mcc-empty-surface">
                 <div class="mcc-empty-icon"><i class="bx bx-movie-play"></i></div>
-                <h2 class="mcc-empty-title">No 30-Day Reels Plan for {{ $brandMeta['label'] }} yet</h2>
+                <h2 class="mcc-empty-title">No content plan uploaded for {{ $activeMonthFullLabel }} yet</h2>
                 <p class="mcc-empty-desc">
-                    Upload the {{ $brandMeta['label'] }} 30-Day Reels Posting Plan PDF (including hooks, captions, DM CTAs, and locked cover schedule) to populate this view in seconds.
+                    No 30-Day Reels Plan for {{ $brandMeta['label'] }} yet in {{ $activeMonthFullLabel }}. Upload the {{ $brandMeta['label'] }} Reels PDF (hooks, captions, DM CTAs, and cover schedule) to populate this month.
                 </p>
                 @if ($canEdit)
                     <div class="d-flex align-items-center justify-content-center flex-wrap gap-2">
                         <button type="button" class="mcc-btn-primary js-mcc-open-pdf-preset"
                                 data-preset-brand="{{ $activeBrand }}"
-                                data-preset-type="reels">
-                            <i class="bx bx-upload"></i> Upload {{ $brandMeta['label'] }} Reels PDF
+                                data-preset-type="reels"
+                                aria-label="Upload {{ $brandMeta['label'] }} Reels PDF">
+                            <i class="bx bx-upload"></i> Upload / Update PDF
                         </button>
                         <button type="button" class="mcc-btn-ghost js-mcc-open-manual-preset" data-preset-kind="reel">
                             <i class="bx bx-plus"></i> Add Reel Manually
@@ -1039,7 +1070,7 @@
                 <div class="row g-3">
                     <div class="col-md-5">
                         <label class="mcc-field-label" for="mccManualReelDate">Date</label>
-                        <input type="date" id="mccManualReelDate" class="form-control mcc-control" required value="{{ now($brandMeta['timezone'])->toDateString() }}">
+                        <input type="date" id="mccManualReelDate" class="form-control mcc-control" required value="{{ $defaultManualDate }}">
                     </div>
                     <div class="col-md-7">
                         <label class="mcc-field-label" for="mccManualReelPillar">Pillar</label>
@@ -1085,7 +1116,7 @@
                 <div class="row g-3">
                     <div class="col-md-5">
                         <label class="mcc-field-label" for="mccManualStoryDate">Date</label>
-                        <input type="date" id="mccManualStoryDate" class="form-control mcc-control" required value="{{ now($brandMeta['timezone'])->toDateString() }}">
+                        <input type="date" id="mccManualStoryDate" class="form-control mcc-control" required value="{{ $defaultManualDate }}">
                     </div>
                     <div class="col-md-3">
                         <label class="mcc-field-label" for="mccManualStorySlot">Slot</label>
@@ -3489,6 +3520,7 @@
 
     const csrfToken = document.querySelector('meta[name="csrf-token"]')?.content || '{{ csrf_token() }}';
     const activeBrand = root.dataset.brand;
+    const activeMonth = root.dataset.activeMonth || '';
     const storiesPerDay = Number(root.dataset.storiesPerDay || 5);
     const todayDate = root.dataset.todayDate || '';
     const canEdit = root.dataset.canEdit === '1';
@@ -3614,9 +3646,13 @@
             pill.classList.add(`is-${statusKey}`);
         }
         if (breakdown) {
-            breakdown.textContent = dueTotal > 0
-                ? `Reels ${Number(exec.published_due_reels || 0)}/${Number(exec.due_reels || 0)} · Stories ${Number(exec.published_due_stories || 0)}/${Number(exec.due_stories || 0)}`
-                : '0 due yet';
+            if (dueTotal > 0) {
+                breakdown.textContent = `Reels ${Number(exec.published_due_reels || 0)}/${Number(exec.due_reels || 0)} · Stories ${Number(exec.published_due_stories || 0)}/${Number(exec.due_stories || 0)}`;
+            } else if (exec.has_plan_items === false) {
+                breakdown.textContent = 'Reels 0 · Stories 0/0';
+            } else {
+                breakdown.textContent = '0 due yet';
+            }
         }
         if (pctEl) {
             pctEl.textContent = formatExecPct(pct);
@@ -3743,7 +3779,8 @@
             if (!window.confirm('Remove this Reel from the calendar?')) return;
             fetch(delReelBtn.dataset.destroyUrl, {
                 method: 'DELETE',
-                headers: { 'Accept': 'application/json', 'X-CSRF-TOKEN': csrfToken, 'X-Requested-With': 'XMLHttpRequest' },
+                headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-CSRF-TOKEN': csrfToken, 'X-Requested-With': 'XMLHttpRequest' },
+                body: JSON.stringify({ month: activeMonth }),
             }).then(r => r.json()).then(d => {
                 if (d.ok) {
                     delReelBtn.closest('[data-reel-id]')?.remove();
@@ -3830,7 +3867,7 @@
                     'X-CSRF-TOKEN': csrfToken,
                     'X-Requested-With': 'XMLHttpRequest',
                 },
-                body: JSON.stringify({ status: nextStatus }),
+                body: JSON.stringify({ status: nextStatus, month: activeMonth }),
             });
             const data = await res.json().catch(() => ({}));
             if (!res.ok || !data.ok) throw new Error(data.message || 'Unable to update story status.');
@@ -3917,7 +3954,7 @@
                     'X-CSRF-TOKEN': csrfToken,
                     'X-Requested-With': 'XMLHttpRequest',
                 },
-                body: JSON.stringify({ status: nextStatus }),
+                body: JSON.stringify({ status: nextStatus, month: activeMonth }),
             });
             const data = await res.json().catch(() => ({}));
             if (!res.ok || !data.ok) throw new Error(data.message || 'Unable to update reel status.');
@@ -3982,7 +4019,7 @@
                     'X-CSRF-TOKEN': csrfToken,
                     'X-Requested-With': 'XMLHttpRequest',
                 },
-                body: JSON.stringify({ cover_ready: nextReady }),
+                body: JSON.stringify({ cover_ready: nextReady, month: activeMonth }),
             });
             const data = await res.json().catch(() => ({}));
             if (!res.ok || !data.ok) throw new Error(data.message || 'Unable to update cover status.');
@@ -4332,6 +4369,7 @@
         if (pdfBrandSelect?.value) fd.append('brand', pdfBrandSelect.value);
         if (pdfTypeSelect?.value) fd.append('plan_type', pdfTypeSelect.value);
         if (pdfYearInput?.value) fd.append('start_year', pdfYearInput.value);
+        if (activeMonth) fd.append('target_month', activeMonth);
 
         try {
             const res = await fetch(analyzeUrl, {
@@ -4426,6 +4464,7 @@
                     preview_token: latestPreview.preview_token,
                     brand: latestPreview.brand,
                     plan_type: latestPreview.plan_type,
+                    target_month: activeMonth || null,
                     import_mode: mode,
                 }),
             });

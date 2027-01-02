@@ -1688,6 +1688,8 @@ class ContentCalendarController extends Controller
         $todayBrand = Carbon::now($tz)->startOfDay();
         $monthStart = Carbon::createFromFormat('Y-m-d', $activeMonth . '-01', $tz)->startOfMonth()->startOfDay();
         $monthEnd = $monthStart->copy()->endOfMonth()->startOfDay();
+        $monthStartStr = $monthStart->toDateString();
+        $monthEndStr = $monthEnd->toDateString();
         $gridStart = $monthStart->copy()->startOfWeek(Carbon::MONDAY);
         $gridEnd = $monthEnd->copy()->endOfWeek(Carbon::SUNDAY);
 
@@ -1695,18 +1697,23 @@ class ContentCalendarController extends Controller
         $hasStorySlots = Schema::hasTable('monthly_story_slots');
         $hasReels = Schema::hasTable('monthly_reel_items');
         $hasImports = Schema::hasTable('content_plan_imports');
+        $hasBlueprints = Schema::hasTable('monthly_content_plan_blueprints');
 
-        // Load story days & slots for this brand (ordered chronologically)
-        $allBrandStoryDays = $hasStoryDays
+        // Strictly scope story days & reels to the selected brand and calendar month [$monthStartStr, $monthEndStr]
+        $monthStoryDays = $hasStoryDays
             ? MonthlyStoryDay::with(['slots' => fn ($q) => $q->orderBy('slot_number')])
                 ->where('brand', $brand)
+                ->whereDate('scheduled_date', '>=', $monthStartStr)
+                ->whereDate('scheduled_date', '<=', $monthEndStr)
                 ->orderBy('scheduled_date')
                 ->orderBy('day_number')
                 ->get()
             : collect();
 
-        $allBrandReels = $hasReels
+        $monthReels = $hasReels
             ? MonthlyReelItem::where('brand', $brand)
+                ->whereDate('scheduled_date', '>=', $monthStartStr)
+                ->whereDate('scheduled_date', '<=', $monthEndStr)
                 ->orderBy('scheduled_date')
                 ->orderBy('day_number')
                 ->orderBy('id')
@@ -1715,26 +1722,43 @@ class ContentCalendarController extends Controller
 
         $reelsBlueprint = null;
         $storiesBlueprint = null;
-        if (Schema::hasTable('monthly_content_plan_blueprints')) {
-            $reelsBlueprint = $this->resolveBlueprintForBrand($brand, ContentCalendarBrand::PLAN_REELS, $activeMonth);
-            $storiesBlueprint = $this->resolveBlueprintForBrand($brand, ContentCalendarBrand::PLAN_STORIES, $activeMonth);
+        if ($hasBlueprints) {
+            $reelsBlueprint = $this->resolveBlueprintForBrand(
+                $brand,
+                ContentCalendarBrand::PLAN_REELS,
+                $activeMonth,
+                $monthReels->isNotEmpty()
+            );
+            $storiesBlueprint = $this->resolveBlueprintForBrand(
+                $brand,
+                ContentCalendarBrand::PLAN_STORIES,
+                $activeMonth,
+                $monthStoryDays->isNotEmpty()
+            );
         }
         $storyRotation = is_array($storiesBlueprint?->weekly_master_rotation) ? $storiesBlueprint->weekly_master_rotation : null;
         $slotCategories = MonthlyStorySlot::categoriesForBrand($brand, $storyRotation);
 
-        $storyDaysByDate = $allBrandStoryDays->keyBy(fn (MonthlyStoryDay $d) => $d->dateString());
-        $reelsByDate = $allBrandReels->groupBy(fn (MonthlyReelItem $r) => $r->dateString());
+        $storyDaysByDate = $monthStoryDays->keyBy(fn (MonthlyStoryDay $d) => $d->dateString());
+        $reelsByDate = $monthReels->groupBy(fn (MonthlyReelItem $r) => $r->dateString());
         $todayDateStr = $todayBrand->toDateString();
-        $execution = $this->buildBrandExecutionSnapshot($brand, $allBrandReels, $allBrandStoryDays, $todayDateStr);
+        $execution = $this->buildBrandExecutionSnapshot(
+            $brand,
+            $monthReels,
+            $monthStoryDays,
+            $todayDateStr,
+            $activeMonth
+        );
 
-        // Build full month grid cells (Mon..Sun)
+        // Build full month grid cells (Mon..Sun); strictly keep outside-month cells clean of other months' plans
         $calendarWeeks = [];
         $currentWeek = [];
         for ($cursor = $gridStart->copy(); $cursor->lte($gridEnd); $cursor->addDay()) {
             $dateStr = $cursor->toDateString();
+            $inMonth = $cursor->format('Y-m') === $activeMonth;
             /** @var MonthlyStoryDay|null $storyDay */
-            $storyDay = $storyDaysByDate->get($dateStr);
-            $dayReels = $reelsByDate->get($dateStr, collect());
+            $storyDay = $inMonth ? $storyDaysByDate->get($dateStr) : null;
+            $dayReels = $inMonth ? $reelsByDate->get($dateStr, collect()) : collect();
             $slots = $storyDay ? $storyDay->slots : collect();
 
             $storiesPublished = $slots->where('status', MonthlyStorySlot::STATUS_PUBLISHED)->count();
@@ -1748,7 +1772,7 @@ class ContentCalendarController extends Controller
                 'day_num' => (int) $cursor->day,
                 'day_short' => $cursor->format('D'),
                 'date_label' => $cursor->format('D, j M Y'),
-                'in_month' => $cursor->format('Y-m') === $activeMonth,
+                'in_month' => $inMonth,
                 'is_today' => $dateStr === $todayDateStr,
                 'is_past' => $isPast,
                 'has_overdue_reel' => $overdueReelsCount > 0,
@@ -1768,77 +1792,49 @@ class ContentCalendarController extends Controller
             }
         }
 
-        // Map of ALL dates with content (plus visible month dates) for the clickable Day Drawer
+        // Map of visible month dates for the clickable Day Drawer (strictly scoped to selected month)
         $dayDetailsMap = [];
         foreach ($calendarWeeks as $wk) {
             foreach ($wk as $cell) {
                 $dayDetailsMap[$cell['date']] = $cell;
             }
         }
-        foreach ($allBrandStoryDays as $sd) {
-            $dStr = $sd->dateString();
-            if (! isset($dayDetailsMap[$dStr])) {
-                $c = Carbon::parse($dStr, $tz);
-                $dayReels = $reelsByDate->get($dStr, collect());
-                $slots = $sd->slots;
-                $storiesPublished = $slots->where('status', MonthlyStorySlot::STATUS_PUBLISHED)->count();
-                $isPast = $dStr < $todayDateStr;
-                $overdueReelsCount = $isPast ? $dayReels->where('status', '!=', MonthlyReelItem::STATUS_PUBLISHED)->count() : 0;
-                $overdueStoriesCount = ($isPast && $slots->isNotEmpty()) ? max(0, $slots->count() - $storiesPublished) : 0;
-                $dayDetailsMap[$dStr] = [
-                    'date' => $dStr,
-                    'day_num' => (int) $c->day,
-                    'day_short' => $c->format('D'),
-                    'date_label' => $c->format('D, j M Y'),
-                    'in_month' => $c->format('Y-m') === $activeMonth,
-                    'is_today' => $dStr === $todayDateStr,
-                    'is_past' => $isPast,
-                    'has_overdue_reel' => $overdueReelsCount > 0,
-                    'has_overdue_stories' => $overdueStoriesCount > 0,
-                    'has_overdue' => ($overdueReelsCount + $overdueStoriesCount) > 0,
-                    'overdue_count' => $overdueReelsCount + $overdueStoriesCount,
-                    'story_day' => $this->serializeStoryDay($sd, $storyRotation, $todayDateStr),
-                    'stories_published' => $storiesPublished,
-                    'stories_scheduled' => $slots->count(),
-                    'stories_target' => $slots->count() > 0 ? $slots->count() : count($slotCategories),
-                    'reels' => $dayReels->map(fn (MonthlyReelItem $r) => $this->serializeReelItem($r, $todayDateStr))->values()->all(),
-                ];
-            }
-        }
-        foreach ($reelsByDate as $dStr => $dayReels) {
-            if (! isset($dayDetailsMap[$dStr])) {
-                $c = Carbon::parse($dStr, $tz);
-                $isPast = $dStr < $todayDateStr;
-                $overdueReelsCount = $isPast ? $dayReels->where('status', '!=', MonthlyReelItem::STATUS_PUBLISHED)->count() : 0;
-                $dayDetailsMap[$dStr] = [
-                    'date' => $dStr,
-                    'day_num' => (int) $c->day,
-                    'day_short' => $c->format('D'),
-                    'date_label' => $c->format('D, j M Y'),
-                    'in_month' => $c->format('Y-m') === $activeMonth,
-                    'is_today' => $dStr === $todayDateStr,
-                    'is_past' => $isPast,
-                    'has_overdue_reel' => $overdueReelsCount > 0,
-                    'has_overdue_stories' => false,
-                    'has_overdue' => $overdueReelsCount > 0,
-                    'overdue_count' => $overdueReelsCount,
-                    'story_day' => null,
-                    'stories_published' => 0,
-                    'stories_scheduled' => 0,
-                    'stories_target' => count($slotCategories),
-                    'reels' => $dayReels->map(fn (MonthlyReelItem $r) => $this->serializeReelItem($r, $todayDateStr))->values()->all(),
-                ];
-            }
-        }
 
-        // Brand summary counters (strictly isolated per brand)
+        // Brand summary counters strictly isolated per brand AND selected calendar month [$monthStartStr, $monthEndStr]
         $brandStats = [];
         foreach (ContentCalendarBrand::DEFINITIONS as $bKey => $bMeta) {
-            $sTotal = $hasStorySlots ? MonthlyStorySlot::where('brand', $bKey)->count() : 0;
-            $sPub = $hasStorySlots ? MonthlyStorySlot::where('brand', $bKey)->where('status', MonthlyStorySlot::STATUS_PUBLISHED)->count() : 0;
-            $sDays = $hasStoryDays ? MonthlyStoryDay::where('brand', $bKey)->count() : 0;
-            $rTotal = $hasReels ? MonthlyReelItem::where('brand', $bKey)->count() : 0;
-            $rPub = $hasReels ? MonthlyReelItem::where('brand', $bKey)->where('status', MonthlyReelItem::STATUS_PUBLISHED)->count() : 0;
+            $sTotal = $hasStorySlots
+                ? MonthlyStorySlot::where('brand', $bKey)
+                    ->whereDate('scheduled_date', '>=', $monthStartStr)
+                    ->whereDate('scheduled_date', '<=', $monthEndStr)
+                    ->count()
+                : 0;
+            $sPub = $hasStorySlots
+                ? MonthlyStorySlot::where('brand', $bKey)
+                    ->whereDate('scheduled_date', '>=', $monthStartStr)
+                    ->whereDate('scheduled_date', '<=', $monthEndStr)
+                    ->where('status', MonthlyStorySlot::STATUS_PUBLISHED)
+                    ->count()
+                : 0;
+            $sDays = $hasStoryDays
+                ? MonthlyStoryDay::where('brand', $bKey)
+                    ->whereDate('scheduled_date', '>=', $monthStartStr)
+                    ->whereDate('scheduled_date', '<=', $monthEndStr)
+                    ->count()
+                : 0;
+            $rTotal = $hasReels
+                ? MonthlyReelItem::where('brand', $bKey)
+                    ->whereDate('scheduled_date', '>=', $monthStartStr)
+                    ->whereDate('scheduled_date', '<=', $monthEndStr)
+                    ->count()
+                : 0;
+            $rPub = $hasReels
+                ? MonthlyReelItem::where('brand', $bKey)
+                    ->whereDate('scheduled_date', '>=', $monthStartStr)
+                    ->whereDate('scheduled_date', '<=', $monthEndStr)
+                    ->where('status', MonthlyReelItem::STATUS_PUBLISHED)
+                    ->count()
+                : 0;
             $brandStats[$bKey] = [
                 'key' => $bKey,
                 'label' => $bMeta['label'],
@@ -1853,9 +1849,16 @@ class ContentCalendarController extends Controller
             ];
         }
 
+        // Imports strictly scoped to those overlapping the selected month
         $imports = $hasImports
             ? ContentPlanImport::with('uploader:id,name')
                 ->where('brand', $brand)
+                ->where(function ($q) use ($monthStartStr, $monthEndStr): void {
+                    $q->whereNotNull('date_range_start')
+                        ->whereNotNull('date_range_end')
+                        ->whereDate('date_range_start', '<=', $monthEndStr)
+                        ->whereDate('date_range_end', '>=', $monthStartStr);
+                })
                 ->orderByDesc('created_at')
                 ->limit(6)
                 ->get()
@@ -1879,10 +1882,30 @@ class ContentCalendarController extends Controller
             'specialist' => $requestedSpecialistParam ?? $selectedEditor?->id,
         ], fn ($v) => $v !== null && $v !== ''));
 
-        // Suggested months that have imported content for this brand (helps jumping across Dec -> Jan rollover)
-        $availableMonths = collect()
-            ->merge($allBrandStoryDays->map(fn (MonthlyStoryDay $d) => substr($d->dateString(), 0, 7)))
-            ->merge($allBrandReels->map(fn (MonthlyReelItem $r) => substr($r->dateString(), 0, 7)))
+        // Suggested months that have imported content for this brand (helps jumping cleanly between Dec -> Jan)
+        $availableMonthKeys = collect();
+        if ($hasStoryDays) {
+            $availableMonthKeys = $availableMonthKeys->merge(
+                MonthlyStoryDay::where('brand', $brand)
+                    ->pluck('scheduled_date')
+                    ->map(fn ($d) => substr(trim((string) $d), 0, 7))
+            );
+        }
+        if ($hasReels) {
+            $availableMonthKeys = $availableMonthKeys->merge(
+                MonthlyReelItem::where('brand', $brand)
+                    ->pluck('scheduled_date')
+                    ->map(fn ($d) => substr(trim((string) $d), 0, 7))
+            );
+        }
+        if ($hasBlueprints) {
+            $availableMonthKeys = $availableMonthKeys->merge(
+                MonthlyContentPlanBlueprint::where('brand', $brand)
+                    ->whereNotNull('month_key')
+                    ->pluck('month_key')
+            );
+        }
+        $availableMonths = $availableMonthKeys
             ->filter(fn ($m) => preg_match('/^\d{4}-\d{2}$/', (string) $m))
             ->unique()
             ->sort()
@@ -1903,8 +1926,8 @@ class ContentCalendarController extends Controller
             'available_months' => $availableMonths,
             'calendar_weeks' => $calendarWeeks,
             'day_details_map' => $dayDetailsMap,
-            'story_days' => $allBrandStoryDays->map(fn (MonthlyStoryDay $d) => $this->serializeStoryDay($d, $storyRotation, $todayDateStr))->values()->all(),
-            'reels' => $allBrandReels->map(fn (MonthlyReelItem $r) => $this->serializeReelItem($r, $todayDateStr))->values()->all(),
+            'story_days' => $monthStoryDays->map(fn (MonthlyStoryDay $d) => $this->serializeStoryDay($d, $storyRotation, $todayDateStr))->values()->all(),
+            'reels' => $monthReels->map(fn (MonthlyReelItem $r) => $this->serializeReelItem($r, $todayDateStr))->values()->all(),
             'slot_categories' => $slotCategories,
             'today_date' => $todayDateStr,
             'execution' => $execution,
@@ -1947,15 +1970,18 @@ class ContentCalendarController extends Controller
             'brand' => ['nullable', Rule::in(ContentCalendarBrand::keys())],
             'plan_type' => ['nullable', Rule::in([ContentCalendarBrand::PLAN_STORIES, ContentCalendarBrand::PLAN_REELS])],
             'start_year' => ['nullable', 'integer', 'min:2020', 'max:2040'],
+            'target_month' => ['nullable', 'regex:/^\d{4}-\d{2}$/'],
         ]);
 
         $pdfFile = $request->file('plan_pdf') ?? $request->file('pdf');
+        $targetMonth = $validated['target_month'] ?? null;
 
         try {
             $parsed = $parser->parseFile($pdfFile, [
                 'brand' => $validated['brand'] ?? null,
                 'plan_type' => $validated['plan_type'] ?? null,
                 'start_year' => $validated['start_year'] ?? null,
+                'target_month' => $targetMonth,
             ]);
         } catch (Throwable $e) {
             return response()->json([
@@ -1983,6 +2009,7 @@ class ContentCalendarController extends Controller
         $payloadToCache = array_merge($parsed, [
             'original_filename' => $originalFilename,
             'staged_pdf_path' => $stagedPdfPath,
+            'target_month' => $targetMonth,
         ]);
 
         Cache::put($cacheKey, $payloadToCache, now()->addMinutes(30));
@@ -2035,6 +2062,7 @@ class ContentCalendarController extends Controller
             'brand' => ['nullable', Rule::in(ContentCalendarBrand::keys())],
             'plan_type' => ['nullable', Rule::in([ContentCalendarBrand::PLAN_STORIES, ContentCalendarBrand::PLAN_REELS])],
             'start_year' => ['nullable', 'integer', 'min:2020', 'max:2048'],
+            'target_month' => ['nullable', 'regex:/^\d{4}-\d{2}$/'],
             'import_mode' => ['nullable', Rule::in(['merge', 'replace'])],
         ]);
 
@@ -2044,6 +2072,7 @@ class ContentCalendarController extends Controller
         $originalFilename = 'content-plan.pdf';
         $stagedPdfPath = null;
         $directPdfBytes = null;
+        $requestedTargetMonth = $validated['target_month'] ?? null;
 
         if (! empty($validated['preview_token'])) {
             $cacheKey = $this->pdfPreviewCacheKey($userId, (string) $validated['preview_token']);
@@ -2057,6 +2086,9 @@ class ContentCalendarController extends Controller
             $parsed = $cached;
             $originalFilename = (string) ($cached['original_filename'] ?? $originalFilename);
             $stagedPdfPath = isset($cached['staged_pdf_path']) ? (string) $cached['staged_pdf_path'] : null;
+            if ($requestedTargetMonth === null && ! empty($cached['target_month']) && preg_match('/^\d{4}-\d{2}$/', (string) $cached['target_month'])) {
+                $requestedTargetMonth = (string) $cached['target_month'];
+            }
             Cache::forget($cacheKey);
         } else {
             $pdfFile = $request->file('plan_pdf') ?? $request->file('pdf');
@@ -2067,6 +2099,7 @@ class ContentCalendarController extends Controller
                     'brand' => $validated['brand'] ?? null,
                     'plan_type' => $validated['plan_type'] ?? null,
                     'start_year' => $validated['start_year'] ?? null,
+                    'target_month' => $requestedTargetMonth,
                 ]);
             } catch (Throwable $e) {
                 return response()->json([
@@ -2156,6 +2189,7 @@ class ContentCalendarController extends Controller
             $userId,
             $storedPdfPath,
             $storedVisualPath,
+            $requestedTargetMonth,
             &$importRecord,
             &$blueprintRecord,
             &$daysImported,
@@ -2311,11 +2345,17 @@ class ContentCalendarController extends Controller
 
             if (Schema::hasTable('monthly_content_plan_blueprints')) {
                 $bpData = is_array($parsed['blueprint'] ?? null) ? $parsed['blueprint'] : [];
-                $monthKey = $dateStart ? substr((string) $dateStart, 0, 7) : null;
+                $parsedStartMonth = $dateStart ? substr((string) $dateStart, 0, 7) : null;
+                $parsedEndMonth = $dateEnd ? substr((string) $dateEnd, 0, 7) : $parsedStartMonth;
+                $monthKey = $parsedStartMonth
+                    ?: $requestedTargetMonth
+                    ?: Carbon::now(ContentCalendarBrand::timezone($brand))->format('Y-m');
 
+                // If user explicitly uploaded from a month inside a multi-month range (e.g. Jan 2027), keep start month for the blueprint
+                // and NEVER match or overwrite another month's blueprint record.
                 $existingBp = MonthlyContentPlanBlueprint::where('brand', $brand)
                     ->where('plan_type', $planType)
-                    ->when($monthKey !== null, fn ($q) => $q->where('month_key', $monthKey))
+                    ->where('month_key', $monthKey)
                     ->orderByDesc('id')
                     ->first();
 
@@ -2362,9 +2402,11 @@ class ContentCalendarController extends Controller
         });
 
         $brandLabel = ContentCalendarBrand::label($brand);
-        $targetMonth = ! empty($parsed['date_range_start'])
-            ? substr((string) $parsed['date_range_start'], 0, 7)
-            : Carbon::now(ContentCalendarBrand::timezone($brand))->format('Y-m');
+        $parsedStartMonth = ! empty($parsed['date_range_start']) ? substr((string) $parsed['date_range_start'], 0, 7) : null;
+        $parsedEndMonth = ! empty($parsed['date_range_end']) ? substr((string) $parsed['date_range_end'], 0, 7) : $parsedStartMonth;
+        $targetMonth = ($requestedTargetMonth !== null && $parsedStartMonth !== null && $parsedEndMonth !== null && $requestedTargetMonth >= $parsedStartMonth && $requestedTargetMonth <= $parsedEndMonth)
+            ? $requestedTargetMonth
+            : ($parsedStartMonth ?: ($requestedTargetMonth ?: Carbon::now(ContentCalendarBrand::timezone($brand))->format('Y-m')));
         $targetTab = $planType === ContentCalendarBrand::PLAN_REELS ? 'reels' : 'stories';
 
         $message = $planType === ContentCalendarBrand::PLAN_REELS
@@ -2518,12 +2560,15 @@ class ContentCalendarController extends Controller
             $this->syncSalonDailyStoryKpi($storyDay, $request);
         }
 
+        $slotMonth = trim((string) $request->input('month', ''));
+        $execMonth = preg_match('/^\d{4}-\d{2}$/', $slotMonth) ? $slotMonth : substr($slot->dateString(), 0, 7);
+
         return response()->json([
             'ok' => true,
             'message' => 'Story updated.',
             'slot' => $this->serializeStorySlot($slot->fresh()),
             'story_day' => $storyDay ? $this->serializeStoryDay($storyDay) : null,
-            'execution' => $this->buildBrandExecutionSnapshot($slot->brand),
+            'execution' => $this->buildBrandExecutionSnapshot($slot->brand, activeMonth: $execMonth),
         ]);
     }
 
@@ -2533,6 +2578,8 @@ class ContentCalendarController extends Controller
 
         $storyDay = $slot->storyDay;
         $brand = $slot->brand;
+        $slotMonth = trim((string) $request->input('month', ''));
+        $execMonth = preg_match('/^\d{4}-\d{2}$/', $slotMonth) ? $slotMonth : substr($slot->dateString(), 0, 7);
         $deletedId = $slot->id;
         $slot->delete();
 
@@ -2548,7 +2595,7 @@ class ContentCalendarController extends Controller
             'ok' => true,
             'deleted_id' => $deletedId,
             'message' => 'Story slot removed.',
-            'execution' => $this->buildBrandExecutionSnapshot($brand),
+            'execution' => $this->buildBrandExecutionSnapshot($brand, activeMonth: $execMonth),
         ]);
     }
 
@@ -2680,12 +2727,15 @@ class ContentCalendarController extends Controller
         }
 
         $reel->update($updates);
+        $reelFresh = $reel->fresh();
+        $reelMonth = trim((string) $request->input('month', ''));
+        $execMonth = preg_match('/^\d{4}-\d{2}$/', $reelMonth) ? $reelMonth : substr($reelFresh->dateString(), 0, 7);
 
         return response()->json([
             'ok' => true,
             'message' => 'Reel updated.',
-            'reel' => $this->serializeReelItem($reel->fresh()),
-            'execution' => $this->buildBrandExecutionSnapshot($reel->brand),
+            'reel' => $this->serializeReelItem($reelFresh),
+            'execution' => $this->buildBrandExecutionSnapshot($reel->brand, activeMonth: $execMonth),
         ]);
     }
 
@@ -2694,6 +2744,8 @@ class ContentCalendarController extends Controller
         $this->requireCalendarEdit($request);
 
         $brand = $reel->brand;
+        $reelMonth = trim((string) $request->input('month', ''));
+        $execMonth = preg_match('/^\d{4}-\d{2}$/', $reelMonth) ? $reelMonth : substr($reel->dateString(), 0, 7);
         $deletedId = $reel->id;
         $reel->delete();
 
@@ -2701,7 +2753,7 @@ class ContentCalendarController extends Controller
             'ok' => true,
             'deleted_id' => $deletedId,
             'message' => 'Reel removed.',
-            'execution' => $this->buildBrandExecutionSnapshot($brand),
+            'execution' => $this->buildBrandExecutionSnapshot($brand, activeMonth: $execMonth),
         ]);
     }
 
@@ -2904,33 +2956,41 @@ class ContentCalendarController extends Controller
     }
 
     /**
-     * Resolve the active Blueprint for a brand + plan_type, preferring one matching the active month.
+     * Resolve the active Blueprint strictly for the selected brand + plan_type + month.
+     * NEVER falls back to another month's latest blueprint when the selected month has no plan.
      */
-    private function resolveBlueprintForBrand(string $brand, string $planType, string $activeMonth): ?MonthlyContentPlanBlueprint
-    {
+    private function resolveBlueprintForBrand(
+        string $brand,
+        string $planType,
+        string $activeMonth,
+        bool $hasMonthItems = true
+    ): ?MonthlyContentPlanBlueprint {
         $monthStart = Carbon::createFromFormat('Y-m', $activeMonth)->startOfMonth()->toDateString();
         $monthEnd = Carbon::createFromFormat('Y-m', $activeMonth)->endOfMonth()->toDateString();
 
-        $matching = MonthlyContentPlanBlueprint::where('brand', $brand)
+        // 1. Exact month_key match always wins
+        $exactMatch = MonthlyContentPlanBlueprint::where('brand', $brand)
             ->where('plan_type', $planType)
-            ->where(function ($q) use ($activeMonth, $monthStart, $monthEnd): void {
-                $q->where('month_key', $activeMonth)
-                    ->orWhere(function ($rq) use ($monthStart, $monthEnd): void {
-                        $rq->whereNotNull('date_from')
-                            ->whereNotNull('date_to')
-                            ->whereDate('date_from', '<=', $monthEnd)
-                            ->whereDate('date_to', '>=', $monthStart);
-                    });
-            })
+            ->where('month_key', $activeMonth)
             ->orderByDesc('id')
             ->first();
 
-        if ($matching) {
-            return $matching;
+        if ($exactMatch) {
+            return $exactMatch;
+        }
+
+        // 2. For multi-month rolling plans (e.g. 23 Dec – 21 Jan), allow date_from..date_to overlap
+        //    strictly when this month actually has scheduled items in that calendar month.
+        if (! $hasMonthItems) {
+            return null;
         }
 
         return MonthlyContentPlanBlueprint::where('brand', $brand)
             ->where('plan_type', $planType)
+            ->whereNotNull('date_from')
+            ->whereNotNull('date_to')
+            ->whereDate('date_from', '<=', $monthEnd)
+            ->whereDate('date_to', '>=', $monthStart)
             ->orderByDesc('id')
             ->first();
     }
@@ -2963,8 +3023,10 @@ class ContentCalendarController extends Controller
     }
 
     /**
-     * Compute authoritative To-Date Execution metrics (`scheduled_date <= today`) for a brand.
-     * Future scheduled items never penalize the execution percentage.
+     * Compute authoritative To-Date Execution metrics strictly scoped to the selected calendar month
+     * (`monthStart <= scheduled_date <= min(monthEnd, today)`) for a brand.
+     * Prior months' overdue items never bleed into an empty or new month, and future scheduled items
+     * never penalize the execution percentage.
      *
      * @param  \Illuminate\Support\Collection<int, MonthlyReelItem>|null  $preloadedReels
      * @param  \Illuminate\Support\Collection<int, MonthlyStoryDay>|null  $preloadedStoryDays
@@ -2974,16 +3036,30 @@ class ContentCalendarController extends Controller
         string $brand,
         ?\Illuminate\Support\Collection $preloadedReels = null,
         ?\Illuminate\Support\Collection $preloadedStoryDays = null,
-        ?string $todayDateStr = null
+        ?string $todayDateStr = null,
+        ?string $activeMonth = null
     ): array {
         $tz = ContentCalendarBrand::timezone($brand);
         $todayStr = $todayDateStr ?? Carbon::now($tz)->toDateString();
+        $cleanMonth = ($activeMonth !== null && preg_match('/^\d{4}-\d{2}$/', $activeMonth))
+            ? $activeMonth
+            : substr($todayStr, 0, 7);
+        $monthStartCarbon = Carbon::createFromFormat('Y-m-d', $cleanMonth . '-01', $tz)->startOfMonth();
+        $monthStartStr = $monthStartCarbon->toDateString();
+        $monthEndStr = $monthStartCarbon->copy()->endOfMonth()->toDateString();
+        $dueCutoffStr = min($monthEndStr, $todayStr);
 
+        $totalMonthReels = 0;
         $dueReels = 0;
         $publishedDueReels = 0;
         if ($preloadedReels !== null) {
             foreach ($preloadedReels as $r) {
-                if ($r->dateString() <= $todayStr) {
+                $dStr = $r->dateString();
+                if ($dStr < $monthStartStr || $dStr > $monthEndStr) {
+                    continue;
+                }
+                $totalMonthReels++;
+                if ($dStr <= $dueCutoffStr) {
                     $dueReels++;
                     if ($r->status === MonthlyReelItem::STATUS_PUBLISHED) {
                         $publishedDueReels++;
@@ -2992,18 +3068,32 @@ class ContentCalendarController extends Controller
             }
         } elseif (Schema::hasTable('monthly_reel_items')) {
             $reels = MonthlyReelItem::where('brand', $brand)
-                ->whereDate('scheduled_date', '<=', $todayStr)
-                ->get(['id', 'status']);
-            $dueReels = $reels->count();
-            $publishedDueReels = $reels->where('status', MonthlyReelItem::STATUS_PUBLISHED)->count();
+                ->whereDate('scheduled_date', '>=', $monthStartStr)
+                ->whereDate('scheduled_date', '<=', $monthEndStr)
+                ->get(['id', 'scheduled_date', 'status']);
+            $totalMonthReels = $reels->count();
+            foreach ($reels as $r) {
+                if ($r->dateString() <= $dueCutoffStr) {
+                    $dueReels++;
+                    if ($r->status === MonthlyReelItem::STATUS_PUBLISHED) {
+                        $publishedDueReels++;
+                    }
+                }
+            }
         }
 
+        $totalMonthStories = 0;
         $dueStories = 0;
         $publishedDueStories = 0;
         if ($preloadedStoryDays !== null) {
             foreach ($preloadedStoryDays as $day) {
-                if ($day->dateString() <= $todayStr) {
-                    foreach ($day->slots as $slot) {
+                $dStr = $day->dateString();
+                if ($dStr < $monthStartStr || $dStr > $monthEndStr) {
+                    continue;
+                }
+                foreach ($day->slots as $slot) {
+                    $totalMonthStories++;
+                    if ($dStr <= $dueCutoffStr) {
                         $dueStories++;
                         if ($slot->status === MonthlyStorySlot::STATUS_PUBLISHED) {
                             $publishedDueStories++;
@@ -3013,34 +3103,53 @@ class ContentCalendarController extends Controller
             }
         } elseif (Schema::hasTable('monthly_story_slots')) {
             $slots = MonthlyStorySlot::where('brand', $brand)
-                ->whereDate('scheduled_date', '<=', $todayStr)
-                ->get(['id', 'status']);
-            $dueStories = $slots->count();
-            $publishedDueStories = $slots->where('status', MonthlyStorySlot::STATUS_PUBLISHED)->count();
+                ->whereDate('scheduled_date', '>=', $monthStartStr)
+                ->whereDate('scheduled_date', '<=', $monthEndStr)
+                ->get(['id', 'scheduled_date', 'status']);
+            $totalMonthStories = $slots->count();
+            foreach ($slots as $slot) {
+                if ($slot->dateString() <= $dueCutoffStr) {
+                    $dueStories++;
+                    if ($slot->status === MonthlyStorySlot::STATUS_PUBLISHED) {
+                        $publishedDueStories++;
+                    }
+                }
+            }
         }
 
+        $totalMonthItems = $totalMonthReels + $totalMonthStories;
         $dueTotal = $dueReels + $dueStories;
         $publishedDueTotal = $publishedDueReels + $publishedDueStories;
-        $pct = $dueTotal > 0
-            ? round(($publishedDueTotal / $dueTotal) * 100, 1)
-            : null;
 
-        if ($dueTotal === 0) {
+        if ($totalMonthItems === 0) {
+            $pct = 0.0;
+            $statusKey = 'scheduled';
+            $statusLabel = 'No Plan';
+        } elseif ($dueTotal === 0) {
+            $pct = null;
             $statusKey = 'scheduled';
             $statusLabel = 'Scheduled';
-        } elseif ($pct >= 100.0) {
-            $statusKey = 'on_track';
-            $statusLabel = 'On Track';
-        } elseif ($pct >= 70.0) {
-            $statusKey = 'in_progress';
-            $statusLabel = 'In Progress';
         } else {
-            $statusKey = 'behind';
-            $statusLabel = 'Behind';
+            $pct = round(($publishedDueTotal / $dueTotal) * 100, 1);
+            if ($pct >= 100.0) {
+                $statusKey = 'on_track';
+                $statusLabel = 'On Track';
+            } elseif ($pct >= 70.0) {
+                $statusKey = 'in_progress';
+                $statusLabel = 'In Progress';
+            } else {
+                $statusKey = 'behind';
+                $statusLabel = 'Behind';
+            }
         }
 
         return [
+            'active_month' => $cleanMonth,
             'today_date' => $todayStr,
+            'has_plan_items' => $totalMonthItems > 0,
+            'total_month_items' => $totalMonthItems,
+            'total_month_reels' => $totalMonthReels,
+            'total_month_stories' => $totalMonthStories,
             'due_reels' => $dueReels,
             'published_due_reels' => $publishedDueReels,
             'due_stories' => $dueStories,

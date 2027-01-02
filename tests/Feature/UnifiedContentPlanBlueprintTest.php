@@ -1806,4 +1806,224 @@ TXT;
             Carbon::setTestNow();
         }
     }
+
+    // =========================================================================
+    // 9. STRICT MONTH SCOPING (DEC 2026 vs EMPTY JAN 2027) & PDF MONTH TAGGING
+    // =========================================================================
+
+    public function test_strict_month_scoping_isolates_dec_2026_from_empty_jan_2027_for_both_brands_and_pdf_upload_tags_selected_month(): void
+    {
+        Carbon::setTestNow(Carbon::create(2027, 1, 2, 12, 0, 0, 'Asia/Qatar'));
+
+        try {
+            foreach ([ContentCalendarBrand::SALON, ContentCalendarBrand::RITUALS] as $brand) {
+                $isRituals = $brand === ContentCalendarBrand::RITUALS;
+                $decReelTitle = $isRituals ? 'Apricot Ritual Oil Gloss' : 'Caramel Lob Balayage';
+                $decStoryTheme = $isRituals ? 'December Hunza Teaser' : 'December Holiday Blowout';
+
+                // 1. Seed December 2026 Reels + Creative Bible via real PDF import (25 Dec – 28 Dec 2026)
+                $decUpload = $this->makeHtmlPdfUpload(
+                    "{$brand}_Dec_2026_Reels.pdf",
+                    $this->buildUnifiedReelsMoodboardHtml($brand),
+                    'portrait'
+                );
+
+                $analyzeDec = $this->actingAs($this->admin)
+                    ->post(route('kpi.content-calendar.pdf.analyze'), [
+                        'plan_pdf' => $decUpload,
+                        'target_month' => '2026-12',
+                    ], ['Accept' => 'application/json'])
+                    ->assertOk()
+                    ->assertJsonPath('date_range_start', '2026-12-25')
+                    ->assertJsonPath('date_range_end', '2026-12-28');
+
+                $this->actingAs($this->admin)
+                    ->postJson(route('kpi.content-calendar.pdf.import'), [
+                        'preview_token' => $analyzeDec->json('preview_token'),
+                        'target_month' => '2026-12',
+                        'import_mode' => 'merge',
+                    ])
+                    ->assertOk()
+                    ->assertJsonPath('items_imported', 4);
+
+                // Seed December 2026 Stories + Stories Blueprint (strictly Dec 25–28 2026)
+                $decDay = MonthlyStoryDay::create([
+                    'brand' => $brand,
+                    'day_number' => 1,
+                    'scheduled_date' => '2026-12-26',
+                    'theme' => $decStoryTheme,
+                    'stack_code' => '1A 2A',
+                    'dm_keyword' => 'DECGLOW',
+                ]);
+                MonthlyStorySlot::create([
+                    'monthly_story_day_id' => $decDay->id,
+                    'brand' => $brand,
+                    'scheduled_date' => '2026-12-26',
+                    'slot_number' => 1,
+                    'scheduled_time' => '11:30 AM',
+                    'template_code' => '1A',
+                    'on_screen_copy' => 'December exclusive story copy.',
+                    'status' => MonthlyStorySlot::STATUS_PENDING,
+                ]);
+                MonthlyContentPlanBlueprint::create([
+                    'brand' => $brand,
+                    'plan_type' => ContentCalendarBrand::PLAN_STORIES,
+                    'month_key' => '2026-12',
+                    'date_from' => '2026-12-25',
+                    'date_to' => '2026-12-28',
+                    'title' => 'December Stories Standards',
+                    'campaign_banner' => 'December Exclusive Campaign Banner',
+                ]);
+
+                // 2. Selecting 2026-12 MUST return December's 4 Reels, Stories, Creative Bible & Story Blueprint intact
+                $this->actingAs($this->admin)
+                    ->get(route('kpi.content-calendar.index', ['brand' => $brand, 'month' => '2026-12', 'tab' => 'reels']))
+                    ->assertOk()
+                    ->assertSee('Dec 2026')
+                    ->assertSee($decReelTitle)
+                    ->assertSee('Creative Bible &amp; Strategy', false)
+                    ->assertSee('4 Reels')
+                    ->assertSee('data-exec-status="behind"', false);
+
+                $this->actingAs($this->admin)
+                    ->get(route('kpi.content-calendar.index', ['brand' => $brand, 'month' => '2026-12', 'tab' => 'stories']))
+                    ->assertOk()
+                    ->assertSee($decStoryTheme)
+                    ->assertSee('Story Blueprint &amp; Standards', false)
+                    ->assertSee('December Exclusive Campaign Banner');
+
+                // 3. Selecting 2027-01 (no January plan yet) MUST show 0 Reels, 0/0 Stories, 0% (NOT Behind),
+                //    hide December's Creative Bible & cards, and show clean empty state + Upload / Update PDF CTA
+                foreach (['month', 'stories', 'reels'] as $tab) {
+                    $janResp = $this->actingAs($this->admin)
+                        ->get(route('kpi.content-calendar.index', ['brand' => $brand, 'month' => '2027-01', 'tab' => $tab]))
+                        ->assertOk();
+
+                    $janResp->assertSee('Jan 2027')
+                        ->assertSee('No content plan uploaded for January 2027 yet')
+                        ->assertSee('Upload / Update PDF')
+                        ->assertSee('data-exec-status="scheduled"', false)
+                        ->assertSee('No Plan')
+                        ->assertSee('Reels 0 &middot; Stories 0/0', false)
+                        ->assertSee('0%')
+                        ->assertSee('data-stories-total="0"', false)
+                        ->assertDontSee('data-exec-status="behind"', false)
+                        ->assertDontSee('Creative Bible &amp; Strategy', false)
+                        ->assertDontSee('Story Blueprint &amp; Standards', false)
+                        ->assertDontSee($decReelTitle)
+                        ->assertDontSee($decStoryTheme)
+                        ->assertDontSee('December Exclusive Campaign Banner');
+                }
+            }
+
+            // 4. Uploading a new January 2027 PDF (with no explicit year in the PDF text) from Jan 2027
+            //    explicitly tags the plan & items to 2027-01 without overwriting or colliding with Dec 2026!
+            $janSalonHtml = <<<'HTML'
+<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"><style>
+  @page { margin: 18px; }
+  body { font-family: DejaVu Sans, sans-serif; font-size: 8px; }
+  table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+  th, td { border: 1px solid #ccc; padding: 4px; vertical-align: top; word-wrap: break-word; }
+  th { background: #eee; font-weight: bold; text-align: left; }
+</style></head>
+<body>
+  <h1>LALEEN BEAUTY SALON — Reel Content Plan &amp; Editorial Moodboard</h1>
+  <p>Doha — Old Airport &amp; Al Wakrah · Qatar Luxury Salon · January Window</p>
+  <h2>Compliance Standard</h2>
+  <p>January fresh-start Doha editorial rules with clean rose-gold framing.</p>
+  <h2>Part 2: Finalized Reel Calendar</h2>
+  <table>
+    <thead>
+      <tr>
+        <th style="width:11%;">Day &amp; Date</th>
+        <th style="width:17%;">Pillar &amp; Service</th>
+        <th style="width:20%;">0-3s Hook</th>
+        <th style="width:39%;">Core Concept, Asset &amp; Caption</th>
+        <th style="width:13%;">DM CTA</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>D1<br>Tue, 5<br>Jan</td>
+        <td>Transformation<br>January Silk Keratin Reset</td>
+        <td>V: Fresh New Year mirror gloss<br>T: Start January with frizz-free silk</td>
+        <td>Core Concept: January flagship transformation.<br>Asset: jan_d1_silk_reset.mp4<br>Caption: New year, glass hair. #LaleenBeautySalon</td>
+        <td>DM "SILK"</td>
+      </tr>
+      <tr>
+        <td>D2<br>Thu, 7<br>Jan</td>
+        <td>Education<br>Winter Scalp Hydration Ritual</td>
+        <td>V: Botanical oil massage close-up<br>T: Beat winter dryness in 20 minutes</td>
+        <td>Core Concept: January scalp care guide.<br>Asset: jan_d2_scalp.mp4<br>Caption: Calm winter scalp reset. #LaleenCare</td>
+        <td>DM "SCALP"</td>
+      </tr>
+    </tbody>
+  </table>
+</body>
+</html>
+HTML;
+
+            $janUpload = $this->makeHtmlPdfUpload('Salon_Jan_2027_Reels.pdf', $janSalonHtml, 'portrait');
+            $analyzeJan = $this->actingAs($this->admin)
+                ->post(route('kpi.content-calendar.pdf.analyze'), [
+                    'plan_pdf' => $janUpload,
+                    'brand' => ContentCalendarBrand::SALON,
+                    'plan_type' => ContentCalendarBrand::PLAN_REELS,
+                    'target_month' => '2027-01',
+                ], ['Accept' => 'application/json'])
+                ->assertOk()
+                ->assertJsonPath('ok', true)
+                ->assertJsonPath('items_count', 2)
+                ->assertJsonPath('date_range_start', '2027-01-05')
+                ->assertJsonPath('date_range_end', '2027-01-07');
+
+            $this->actingAs($this->admin)
+                ->postJson(route('kpi.content-calendar.pdf.import'), [
+                    'preview_token' => $analyzeJan->json('preview_token'),
+                    'brand' => ContentCalendarBrand::SALON,
+                    'plan_type' => ContentCalendarBrand::PLAN_REELS,
+                    'target_month' => '2027-01',
+                    'import_mode' => 'replace',
+                ])
+                ->assertOk()
+                ->assertJsonPath('items_imported', 2);
+
+            // Verify BOTH blueprints exist independently (2026-12 untouched + 2027-01 newly created)
+            $this->assertDatabaseHas('monthly_content_plan_blueprints', [
+                'brand' => ContentCalendarBrand::SALON,
+                'plan_type' => ContentCalendarBrand::PLAN_REELS,
+                'month_key' => '2026-12',
+            ]);
+            $this->assertDatabaseHas('monthly_content_plan_blueprints', [
+                'brand' => ContentCalendarBrand::SALON,
+                'plan_type' => ContentCalendarBrand::PLAN_REELS,
+                'month_key' => '2027-01',
+            ]);
+
+            // Jan 2027 shows ONLY January's 2 Reels & January's Creative Bible (not Dec's Caramel Lob)
+            $this->actingAs($this->admin)
+                ->get(route('kpi.content-calendar.index', ['brand' => ContentCalendarBrand::SALON, 'month' => '2027-01', 'tab' => 'reels']))
+                ->assertOk()
+                ->assertSee('January Silk Keratin Reset')
+                ->assertSee('Winter Scalp Hydration Ritual')
+                ->assertSee('Creative Bible &amp; Strategy', false)
+                ->assertSee('January fresh-start Doha editorial rules')
+                ->assertSee('Scheduled')
+                ->assertSee('0 due yet')
+                ->assertDontSee('Caramel Lob Balayage');
+
+            // Switching back to Dec 2026 STILL shows all 4 December Reels & December's Creative Bible intact
+            $this->actingAs($this->admin)
+                ->get(route('kpi.content-calendar.index', ['brand' => ContentCalendarBrand::SALON, 'month' => '2026-12', 'tab' => 'reels']))
+                ->assertOk()
+                ->assertSee('Caramel Lob Balayage')
+                ->assertSee('4 Reels')
+                ->assertSee('Creative Bible &amp; Strategy', false)
+                ->assertDontSee('January Silk Keratin Reset');
+        } finally {
+            Carbon::setTestNow();
+        }
+    }
 }

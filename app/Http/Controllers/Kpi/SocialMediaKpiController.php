@@ -1138,41 +1138,37 @@ class SocialMediaKpiController extends Controller
 
             if ($hasStoryDays) {
                 $storyDaysCount = MonthlyStoryDay::where('brand', $brandKey)
-                    ->whereBetween('scheduled_date', [$monthStart, $monthEnd])
+                    ->whereDate('scheduled_date', '>=', $monthStart)
+                    ->whereDate('scheduled_date', '<=', $monthEnd)
                     ->count();
-                if ($storyDaysCount === 0) {
-                    $storyDaysCount = MonthlyStoryDay::where('brand', $brandKey)->count();
-                }
             }
 
             if ($hasStorySlots) {
                 $inMonthSlots = MonthlyStorySlot::where('brand', $brandKey)
-                    ->whereBetween('scheduled_date', [$monthStart, $monthEnd]);
+                    ->whereDate('scheduled_date', '>=', $monthStart)
+                    ->whereDate('scheduled_date', '<=', $monthEnd);
                 $storiesTotal = (clone $inMonthSlots)->count();
-                if ($storiesTotal > 0) {
-                    $storiesPublished = (clone $inMonthSlots)->where('status', MonthlyStorySlot::STATUS_PUBLISHED)->count();
-                } else {
-                    $allSlots = MonthlyStorySlot::where('brand', $brandKey);
-                    $storiesTotal = (clone $allSlots)->count();
-                    $storiesPublished = (clone $allSlots)->where('status', MonthlyStorySlot::STATUS_PUBLISHED)->count();
-                }
+                $storiesPublished = $storiesTotal > 0
+                    ? (clone $inMonthSlots)->where('status', MonthlyStorySlot::STATUS_PUBLISHED)->count()
+                    : 0;
             }
 
             if ($hasReels) {
                 $inMonthReels = MonthlyReelItem::where('brand', $brandKey)
-                    ->whereBetween('scheduled_date', [$monthStart, $monthEnd]);
+                    ->whereDate('scheduled_date', '>=', $monthStart)
+                    ->whereDate('scheduled_date', '<=', $monthEnd);
                 $reelsTotal = (clone $inMonthReels)->count();
-                if ($reelsTotal > 0) {
-                    $reelsPublished = (clone $inMonthReels)->where('status', MonthlyReelItem::STATUS_PUBLISHED)->count();
-                } else {
-                    $allReels = MonthlyReelItem::where('brand', $brandKey);
-                    $reelsTotal = (clone $allReels)->count();
-                    $reelsPublished = (clone $allReels)->where('status', MonthlyReelItem::STATUS_PUBLISHED)->count();
-                }
+                $reelsPublished = $reelsTotal > 0
+                    ? (clone $inMonthReels)->where('status', MonthlyReelItem::STATUS_PUBLISHED)->count()
+                    : 0;
             }
 
             if ($hasImports) {
                 $lastImport = ContentPlanImport::where('brand', $brandKey)
+                    ->whereNotNull('date_range_start')
+                    ->whereNotNull('date_range_end')
+                    ->whereDate('date_range_start', '<=', $monthEnd)
+                    ->whereDate('date_range_end', '>=', $monthStart)
                     ->orderByDesc('created_at')
                     ->first();
             }
