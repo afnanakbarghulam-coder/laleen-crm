@@ -1550,6 +1550,7 @@ class EaAssistantPersistentChatAndMemoryTest extends TestCase
         $this->assertTrue($pendingOwnerDraft['no_deadline']);
 
         // 7. Team Oversight renders Owner threads cleanly under "Owner (Afnan Akbar)" across All & Action Required filters
+        //    and preserves deep links (?tab=oversight&thread={id}) while shipping right-pane collapse sync hooks
         $this->actingAs($this->afnan)
             ->get(route('command-center.index', ['tab' => 'oversight', 'view' => 'live', 'thread' => $ownerThreadNoDeadline->id]))
             ->assertOk()
@@ -1558,8 +1559,20 @@ class EaAssistantPersistentChatAndMemoryTest extends TestCase
             ->assertSee('Approve January Meta Ads Budget &amp; Trade License Review', false)
             ->assertSee('Record Founder Keratin Reel Hook')
             ->assertSee('Review Q1 Salon Pricing Deck')
+            ->assertSee('data-active-thread-id="' . $ownerThreadNoDeadline->id . '"', false)
+            ->assertSee('id="ovLiveDetailPane" aria-label="Active team thread" aria-hidden="false"', false)
+            ->assertSee('collapseLiveDetailPane', false)
+            ->assertSee('syncDetailWithGroupCollapseState', false)
+            ->assertSee('.ov-split.is-detail-collapsed .ov-detail', false)
             ->assertSee('Mark Resolved')
             ->assertSee('Reply as Owner');
+
+        // Empty filter bucket (Resolved before resolving anything) renders detail pane collapsed cleanly
+        $this->actingAs($this->afnan)
+            ->get(route('command-center.index', ['tab' => 'oversight', 'view' => 'live', 'status' => 'resolved']))
+            ->assertOk()
+            ->assertSee('is-detail-collapsed', false)
+            ->assertSee('id="ovLiveDetailPane" aria-label="Active team thread" aria-hidden="true"', false);
 
         $this->actingAs($this->afnan)
             ->get(route('command-center.index', ['tab' => 'oversight', 'view' => 'live', 'status' => 'action_required']))

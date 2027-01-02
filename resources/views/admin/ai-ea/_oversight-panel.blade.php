@@ -229,6 +229,34 @@
         border: 1px solid rgba(255, 255, 255, 0.07);
         border-radius: 14px;
         overflow: hidden;
+        transition: grid-template-columns 0.2s ease;
+    }
+    .ov-split.is-detail-collapsed {
+        grid-template-columns: minmax(0, 1fr);
+        height: auto;
+        min-height: 0;
+        max-height: clamp(560px, calc(100vh - 205px), 800px);
+    }
+    .ov-split.is-detail-collapsed .ov-rail {
+        border-right: none;
+        height: auto;
+    }
+    .ov-split.is-detail-collapsed .ov-rail-pills {
+        justify-content: flex-start;
+        gap: 6px;
+    }
+    .ov-split.is-detail-collapsed .ov-detail {
+        display: none !important;
+    }
+    .ov-rail-collapsed-hint {
+        display: none;
+        padding: 12px 14px 4px;
+        font-size: 0.74rem;
+        color: #8f7e77;
+        text-align: center;
+    }
+    .ov-split.is-detail-collapsed .ov-rail-collapsed-hint {
+        display: block;
     }
     .ov-sim-shell {
         display: flex;
@@ -1403,13 +1431,16 @@
 
     @php
         $ovMobileShowDetail = request()->filled('thread') && $ovActiveLive !== null;
+        $ovDetailCollapsed = $ovActiveLive === null;
         $ovBackToListUrl = route('command-center.index', array_filter([
             'tab' => 'oversight',
             'view' => $ovView,
             'status' => $ovStatus,
         ]));
     @endphp
-    <div class="ov-split {{ $ovMobileShowDetail ? 'is-mobile-detail' : 'is-mobile-list' }}" id="ovLiveSplit">
+    <div class="ov-split {{ $ovMobileShowDetail ? 'is-mobile-detail' : 'is-mobile-list' }} {{ $ovDetailCollapsed ? 'is-detail-collapsed' : '' }}"
+         id="ovLiveSplit"
+         data-active-thread-id="{{ $ovActiveLive ? (int) $ovActiveLive->id : '' }}">
         {{-- Left Rail: Single-Row Filter Pills + Collapsible Staff Groups --}}
         <aside class="ov-rail" aria-label="Team accountability threads">
             <div class="ov-rail-head">
@@ -1524,11 +1555,16 @@
                         No live staff threads match this filter right now.
                     </div>
                 @endforelse
+                @if ($ovStaffGroups->isNotEmpty())
+                    <div class="ov-rail-collapsed-hint" id="ovRailCollapsedHint">
+                        Expand any staff group and select a thread to open the conversation.
+                    </div>
+                @endif
             </div>
         </aside>
 
         {{-- Right Pane: Single-Band Header, Airy Conversation & Sticky Owner Composer --}}
-        <section class="ov-detail" aria-label="Active team thread">
+        <section class="ov-detail" id="ovLiveDetailPane" aria-label="Active team thread" aria-hidden="{{ $ovDetailCollapsed ? 'true' : 'false' }}">
             @if ($ovActiveLive)
                 @php
                     $ovActiveEffStatus = $ovActiveLive->effectiveStatus();
@@ -1864,15 +1900,72 @@
 
 <script>
 (function () {
-    // 0. Collapsible Staff Groups (smooth CSS grid-row toggle)
+    // 0. Collapsible Staff Groups (sync right-hand message detail pane with group collapse state)
+    const liveSplitEl = document.getElementById('ovLiveSplit');
+    const liveDetailPane = document.getElementById('ovLiveDetailPane');
+
+    const collapseLiveDetailPane = () => {
+        if (!liveSplitEl) return;
+        liveSplitEl.classList.add('is-detail-collapsed');
+        liveSplitEl.classList.remove('is-mobile-detail');
+        liveSplitEl.classList.add('is-mobile-list');
+        liveSplitEl.setAttribute('data-active-thread-id', '');
+
+        if (liveDetailPane) {
+            liveDetailPane.setAttribute('aria-hidden', 'true');
+        }
+
+        document.querySelectorAll('#ovLiveThreadList .ov-row.is-active').forEach((row) => {
+            row.classList.remove('is-active');
+        });
+
+        // Remove stale ?thread= query param so refreshing does not resurrect a closed thread
+        try {
+            const url = new URL(window.location.href);
+            if (url.searchParams.has('thread')) {
+                url.searchParams.delete('thread');
+                window.history.replaceState({}, '', url.toString());
+            }
+        } catch (err) {}
+    };
+
+    const syncDetailWithGroupCollapseState = (toggledGroup, justCollapsed) => {
+        if (!liveSplitEl) return;
+        const activeId = (liveSplitEl.getAttribute('data-active-thread-id') || '').trim();
+        const allGroups = Array.from(document.querySelectorAll('#ovLiveThreadList .ov-group'));
+        const allCollapsed = allGroups.length > 0 && allGroups.every((g) => g.classList.contains('is-collapsed'));
+
+        let collapsedActiveGroup = false;
+        if (justCollapsed && toggledGroup) {
+            if (toggledGroup.querySelector('.ov-row.is-active')) {
+                collapsedActiveGroup = true;
+            } else if (activeId !== '' && toggledGroup.querySelector(`.ov-row[data-ov-thread-id="${activeId}"]`)) {
+                collapsedActiveGroup = true;
+            }
+        }
+
+        if (allCollapsed || collapsedActiveGroup) {
+            collapseLiveDetailPane();
+        }
+    };
+
     document.querySelectorAll('[data-ov-group-toggle]').forEach((btn) => {
         btn.addEventListener('click', () => {
             const grp = btn.closest('.ov-group');
             if (!grp) return;
             const collapsed = grp.classList.toggle('is-collapsed');
             btn.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+            syncDetailWithGroupCollapseState(grp, collapsed);
         });
     });
+
+    // If all groups are collapsed on initial load (e.g. no active thread), ensure detail pane is collapsed too
+    if (liveSplitEl) {
+        const initGroups = Array.from(document.querySelectorAll('#ovLiveThreadList .ov-group'));
+        if (initGroups.length > 0 && initGroups.every((g) => g.classList.contains('is-collapsed'))) {
+            collapseLiveDetailPane();
+        }
+    }
 
     // 1. Admin Autonomous EA Follow-Ups ON/OFF Toggle (async with graceful form fallback)
     const autoForm = document.getElementById('ovAutoToggleForm');
