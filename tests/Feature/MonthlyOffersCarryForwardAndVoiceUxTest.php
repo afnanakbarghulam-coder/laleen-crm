@@ -300,6 +300,13 @@ class MonthlyOffersCarryForwardAndVoiceUxTest extends TestCase
             ->assertDontSee('cc-mode-switch', false)
             ->assertDontSee('data-cc-mode', false)
             ->assertDontSee('>Concise<', false)
+            // Live Voice UI displays "Laleen EA" everywhere (including legacy saved sessions whose DB voice_name is "Nika")
+            ->assertSee('Voice: Laleen EA')
+            ->assertSee('Ready to talk with Laleen EA')
+            ->assertSee('Tap <strong>Start Call</strong> for a live briefing with Laleen EA — interrupt naturally anytime.', false)
+            ->assertSee("Call #{$session->id} &middot; Laleen EA", false)
+            ->assertSee('<strong>Laleen EA:</strong>', false)
+            ->assertDontSee('Nika')
             // Inline Assistant Chat panel (closed by default on Live Voice landing) + shared persistent thread hydration + vision upload controls
             ->assertSee('data-auto-open-chat="0"', false)
             ->assertSee('id="eaVoiceInlineChatWrap"', false)

@@ -561,7 +561,7 @@ SYS;
             $rawSpeaker = $turn['speaker'] ?? $turn['source'] ?? 'Speaker';
             $speaker = is_scalar($rawSpeaker) ? trim((string) $rawSpeaker) : 'Speaker';
             if ($speaker === 'model') {
-                $speaker = 'Nika (Laleen EA)';
+                $speaker = 'Laleen EA';
             } elseif ($speaker === 'user') {
                 $speaker = $fallbackUserSpeaker;
             }

@@ -1,5 +1,5 @@
 /**
- * Laleen AI Chief of Staff — Phase 2 Real-Time Voice Client (`gemini-live-1` + `Nika`).
+ * Laleen AI Chief of Staff — Phase 2 Real-Time Voice Client (`gemini-live-1`).
  *
  * Uses the Live Interactions API (`v1beta`) over native browser WebRTC with
  * server-minted interaction-scoped ephemeral auth tokens (`auth_tokens/...`).
@@ -17,7 +17,7 @@
     const defaultToolEndpoint = root.getAttribute('data-tool-url') || '';
     const autoOpenChat = root.getAttribute('data-auto-open-chat') === '1';
     const csrfToken = root.getAttribute('data-csrf') || '';
-    const voiceLabel = root.getAttribute('data-voice-name') || 'Nika';
+    const assistantLabel = root.getAttribute('data-assistant-name') || 'Laleen EA';
     let callerSpeakerLabel = root.getAttribute('data-caller-speaker') || root.getAttribute('data-caller-name') || 'Owner';
 
     const startBtn = document.getElementById('eaVoiceStartBtn');
@@ -137,11 +137,11 @@
                 snippetWhoEl.classList.add('d-none');
             }
             snippetTextEl.classList.add('is-placeholder');
-            snippetTextEl.innerHTML = 'Tap <strong>Start Call</strong> for a live briefing with ' + escapeHtml(voiceLabel) + ' — interrupt naturally anytime.';
+            snippetTextEl.innerHTML = 'Tap <strong>Start Call</strong> for a live briefing with ' + escapeHtml(assistantLabel) + ' — interrupt naturally anytime.';
             return;
         }
         if (snippetWhoEl) {
-            snippetWhoEl.textContent = speaker || voiceLabel;
+            snippetWhoEl.textContent = speaker || assistantLabel;
             snippetWhoEl.classList.remove('d-none');
         }
         snippetTextEl.classList.remove('is-placeholder');
@@ -352,7 +352,7 @@
 
             const who = document.createElement('div');
             who.className = 'ea-vt-who';
-            who.textContent = normSource === 'model' ? (voiceLabel + ' · Laleen EA') : callerSpeakerLabel;
+            who.textContent = normSource === 'model' ? assistantLabel : callerSpeakerLabel;
 
             const body = document.createElement('div');
             body.className = 'ea-vt-text';
@@ -383,7 +383,7 @@
                 entry.row.className = 'ea-vt-row is-' + explicitSource + (entry.row.classList.contains('is-final') ? ' is-final' : '');
                 const whoEl = entry.row.querySelector('.ea-vt-who');
                 if (whoEl) {
-                    whoEl.textContent = explicitSource === 'model' ? (voiceLabel + ' · Laleen EA') : callerSpeakerLabel;
+                    whoEl.textContent = explicitSource === 'model' ? assistantLabel : callerSpeakerLabel;
                 }
             }
         }
@@ -414,7 +414,7 @@
 
         if (joined.trim() !== '') {
             updateLiveSnippet(
-                entry.source === 'model' ? voiceLabel : callerSpeakerLabel,
+                entry.source === 'model' ? assistantLabel : callerSpeakerLabel,
                 joined.trim()
             );
         }
@@ -598,14 +598,14 @@
                 upsertTranscriptRow('sc_out_' + Date.now(), 'model', outTx.text, 'delta', Boolean(outTx.finished));
             }
         } else if (type === 'output.interrupted') {
-            // Immediate barge-in: user interrupted Nika mid-sentence
+            // Immediate barge-in: user interrupted Laleen EA mid-sentence
             isModelSpeaking = false;
             setStatus('live', 'Listening...');
         } else if (type === 'interaction.status_update') {
             const st = String(ev.status || '').toLowerCase();
             if (st === 'in_progress') {
                 isModelSpeaking = true;
-                setStatus('speaking', voiceLabel + ' is speaking...');
+                setStatus('speaking', assistantLabel + ' is speaking...');
             } else if (st === 'requires_action') {
                 setStatus('tool', 'Thinking...');
             } else if (st === 'idle') {
@@ -879,7 +879,7 @@
         }
         if (emptyTranscriptEl) emptyTranscriptEl.classList.remove('d-none');
         if (transcriptCountEl) transcriptCountEl.textContent = '';
-        updateLiveSnippet(voiceLabel, 'Connecting to live voice session...');
+        updateLiveSnippet(assistantLabel, 'Connecting to live voice session...');
 
         setStatus('connecting', 'Connecting...');
         if (startBtn) startBtn.disabled = true;
@@ -928,7 +928,7 @@
             if (cfg.caller_speaker_label) {
                 callerSpeakerLabel = cfg.caller_speaker_label;
             }
-            setStatus('connecting', 'Connecting WebRTC to ' + voiceLabel + '...');
+            setStatus('connecting', 'Connecting to ' + assistantLabel + '...');
 
             await connectWebRtc(cfg);
 
@@ -945,14 +945,14 @@
             }, 1000);
 
             setStatus('live', 'Listening...');
-            updateLiveSnippet(voiceLabel, 'Listening — go ahead whenever you are ready.');
+            updateLiveSnippet(assistantLabel, 'Listening — go ahead whenever you are ready.');
             drawWaveformFrame();
         } catch (err) {
             setError(err && err.message ? err.message : 'Unable to start live voice call.');
             cleanupMedia();
             isCallActive = false;
             updateControlsUI();
-            setStatus('idle', 'Ready to talk with ' + voiceLabel);
+            setStatus('idle', 'Ready to talk with ' + assistantLabel);
             updateLiveSnippet('', '');
         }
     }
@@ -1004,7 +1004,7 @@
             if (txt !== '') {
                 finalTranscriptPayload.push({
                     source: entry.source,
-                    speaker: entry.source === 'model' ? (voiceLabel + ' (Laleen EA)') : callerSpeakerLabel,
+                    speaker: entry.source === 'model' ? assistantLabel : callerSpeakerLabel,
                     text: txt,
                     ts: entry.ts,
                 });
@@ -1100,7 +1100,10 @@
                     const line = document.createElement('div');
                     line.className = 'ea-p2-dump-line';
                     line.setAttribute('dir', 'auto');
-                    const sp = t.speaker || (t.source === 'model' ? (voiceLabel + ' (Laleen EA)') : callerSpeakerLabel);
+                    const rawSp = String(t.speaker || '').trim();
+                    const sp = (rawSp && !/^nika(?:\s*\(laleen\s*ea\))?$/i.test(rawSp))
+                        ? rawSp
+                        : (t.source === 'model' ? assistantLabel : callerSpeakerLabel);
                     line.innerHTML = '<strong>' + escapeHtml(sp) + ':</strong> ' + escapeHtml(t.text || '');
                     postCallTranscriptDump.appendChild(line);
                 });
@@ -1233,7 +1236,7 @@
             const text = String(bargeInput.value || '').trim();
             if (!text || !isCallActive) return;
 
-            // Text barge-in (`mode: "immediate"`) interrupts Nika immediately on gemini-live-1
+            // Text barge-in (`mode: "immediate"`) interrupts Laleen EA immediately on gemini-live-1
             const sent = sendEvent({
                 event_type: 'input',
                 content: [{ type: 'text', text: text }],

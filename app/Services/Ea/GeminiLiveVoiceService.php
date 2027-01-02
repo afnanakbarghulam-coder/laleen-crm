@@ -1063,7 +1063,7 @@ SYS;
         $session->loadMissing('user');
         $callerIdentity = self::resolveCallerIdentity($actor ?? $session->user);
         $callerSpeakerLabel = $callerIdentity['speaker_label'];
-        $modelSpeakerLabel = ($session->voice_name ?: 'Nika') . ' (Laleen EA)';
+        $modelSpeakerLabel = 'Laleen EA';
 
         $cleanTranscript = [];
         foreach ($transcript as $item) {
@@ -1101,7 +1101,7 @@ SYS;
 
         $summaryResult = $this->geminiEa->generateCallOrMeetingSummary(
             kind: 'voice call',
-            title: 'Live Voice Call with ' . ($session->voice_name ?: 'Nika') . ' & ' . $callerIdentity['name'] . ' (' . now(OpsAuditService::TIMEZONE)->format('j M, g:i A') . ')',
+            title: 'Live Voice Call with Laleen EA & ' . $callerIdentity['name'] . ' (' . now(OpsAuditService::TIMEZONE)->format('j M, g:i A') . ')',
             transcript: $cleanTranscript,
             channel: AiEaLog::CHANNEL_DM,
             callerName: $callerIdentity['name'],
@@ -1149,7 +1149,7 @@ SYS;
             $summary = 'Live voice call completed (' . $session->formattedDuration() . ').';
         }
 
-        $metaLine = 'Voice: ' . ($session->voice_name ?: 'Nika')
+        $metaLine = 'Voice: Laleen EA'
             . ' (' . ($session->model ?: 'gemini-live-1') . ')'
             . ' · Duration: ' . $session->formattedDuration();
 

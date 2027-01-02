@@ -708,14 +708,14 @@
     }
 </style>
 
-{{-- Phase 2A: Talk to Laleen EA (Live Voice — `gemini-live-1` + `Nika`) --}}
+{{-- Phase 2A: Talk to Laleen EA (Live Voice — `gemini-live-1`) --}}
 <div class="ea-voice-wrap {{ $autoOpenInlineChat ? 'is-chat-open' : '' }}"
      id="eaVoiceStudio"
      data-session-url="{{ route('ai-ea.voice.session') }}"
      data-tool-url="{{ route('ai-ea.voice.tool') }}"
      data-auto-open-chat="{{ $autoOpenInlineChat ? '1' : '0' }}"
      data-csrf="{{ csrf_token() }}"
-     data-voice-name="{{ $liveVoiceName }}"
+     data-assistant-name="Laleen EA"
      data-caller-name="{{ $voiceCallerIdentity['name'] }}"
      data-caller-role="{{ $voiceCallerIdentity['role'] }}"
      data-caller-speaker="{{ $voiceCallerIdentity['speaker_label'] }}">
@@ -738,7 +738,7 @@
                     <span class="ea-voice-dot is-idle" id="eaVoiceStatusDot"></span>
                     <span>Laleen EA &middot; Live Voice &middot; Doha Time</span>
                 </span>
-                <span class="lv-model-meta">{{ $liveVoiceModel }} &middot; Voice: {{ $liveVoiceName }}</span>
+                <span class="lv-model-meta">{{ $liveVoiceModel }} &middot; Voice: Laleen EA</span>
             </div>
 
             <div class="lv-topbar-right">
@@ -769,7 +769,7 @@
             </div>
 
             <p class="lv-status-label" id="eaVoiceStatusText" aria-live="polite">
-                {{ $liveVoiceConfigured ? ('Ready to talk with ' . $liveVoiceName) : 'GEMINI_API_KEY missing' }}
+                {{ $liveVoiceConfigured ? 'Ready to talk with Laleen EA' : 'GEMINI_API_KEY missing' }}
             </p>
 
             <canvas id="eaVoiceWaveform"
@@ -785,7 +785,7 @@
             <div class="lv-live-snippet" id="eaVoiceLiveSnippet" aria-live="polite">
                 <span class="lv-snippet-who d-none" id="eaVoiceSnippetWho"></span>
                 <p class="lv-snippet-text is-placeholder" id="eaVoiceSnippetText" dir="auto">
-                    Tap <strong>Start Call</strong> for a live briefing with {{ $liveVoiceName }} — interrupt naturally anytime.
+                    Tap <strong>Start Call</strong> for a live briefing with Laleen EA — interrupt naturally anytime.
                 </p>
             </div>
 
@@ -856,7 +856,7 @@
 
             <div class="ea-voice-transcript-body" id="eaVoiceTranscript" aria-live="polite">
                 <div class="ea-voice-transcript-empty" id="eaVoiceTranscriptEmpty">
-                    Start a call to view the live English &amp; Urdu transcript with <strong>{{ $liveVoiceName }}</strong>.
+                    Start a call to view the live English &amp; Urdu transcript with <strong>Laleen EA</strong>.
                 </div>
             </div>
 
@@ -864,7 +864,7 @@
                 <input type="text"
                        id="eaVoiceBargeInput"
                        class="form-control ea-p2-input"
-                       placeholder="Optional text barge-in: type to interrupt {{ $liveVoiceName }} mid-sentence..."
+                       placeholder="Optional text barge-in: type to interrupt Laleen EA mid-sentence..."
                        autocomplete="off"
                        disabled>
                 <button type="submit" class="ea-p2-btn-ghost ea-p2-btn-sm">Send</button>
@@ -941,7 +941,7 @@
                         aria-expanded="false"
                         aria-controls="lvSessionBody-{{ $vs->id }}">
                     <div class="lv-session-header-main">
-                        <div class="ea-p2-row-title">Call #{{ $vs->id }} &middot; {{ $vs->voice_name ?: 'Nika' }}</div>
+                        <div class="ea-p2-row-title">Call #{{ $vs->id }} &middot; Laleen EA</div>
                         <div class="lv-session-pills">
                             @if ($vs->user)
                                 <span class="ea-badge-soft m-0">{{ $vsCaller['speaker_label'] }}</span>
@@ -1009,9 +1009,14 @@
                                     @foreach ($vsTranscript as $turn)
                                         @php
                                             $turnSpeaker = trim((string) ($turn['speaker'] ?? ''));
-                                            if ($turnSpeaker === '' || $turnSpeaker === 'user' || $turnSpeaker === 'model') {
-                                                $turnSpeaker = ($turn['source'] ?? '') === 'model'
-                                                    ? (($vs->voice_name ?: 'Nika') . ' (Laleen EA)')
+                                            if (
+                                                $turnSpeaker === ''
+                                                || $turnSpeaker === 'user'
+                                                || $turnSpeaker === 'model'
+                                                || preg_match('/^nika(?:\s*\(laleen\s*ea\))?$/i', $turnSpeaker) === 1
+                                            ) {
+                                                $turnSpeaker = (($turn['source'] ?? '') === 'model' || preg_match('/^nika/i', $turnSpeaker) === 1)
+                                                    ? 'Laleen EA'
                                                     : $vsCaller['speaker_label'];
                                             }
                                         @endphp

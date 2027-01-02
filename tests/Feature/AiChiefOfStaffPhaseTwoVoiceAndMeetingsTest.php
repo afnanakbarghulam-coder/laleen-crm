@@ -118,13 +118,16 @@ class AiChiefOfStaffPhaseTwoVoiceAndMeetingsTest extends TestCase
             'title' => 'Unauthorized',
         ])->assertForbidden();
 
-        // Admin views Live Voice & Meetings tabs cleanly
+        // Admin views Live Voice & Meetings tabs cleanly (UI displays Laleen EA while underlying Gemini Live voice remains Nika)
         $this->actingAs($this->admin)
             ->get(route('command-center.index', ['tab' => 'voice']))
             ->assertOk()
             ->assertSee('Talk to Laleen EA (Live Voice)')
             ->assertSee('gemini-live-1')
-            ->assertSee('Nika')
+            ->assertSee('Voice: Laleen EA')
+            ->assertSee('Ready to talk with Laleen EA')
+            ->assertDontSee('Voice: Nika')
+            ->assertDontSee('Ready to talk with Nika')
             ->assertSee('Start Call');
 
         $this->actingAs($this->admin)
