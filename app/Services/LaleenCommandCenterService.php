@@ -542,7 +542,9 @@ class LaleenCommandCenterService
                     deadlineRaw: (string) ($args['deadline'] ?? ''),
                     priorityRaw: isset($args['priority']) ? (string) $args['priority'] : null,
                     sourceLabel: 'CRM Assistant Chat',
-                    modelUsed: 'crm-chat:update_ea_thread'
+                    modelUsed: 'crm-chat:update_ea_thread',
+                    allowOwnerRecipient: true,
+                    actor: auth()->user() instanceof User ? auth()->user() : null
                 ),
                 'read_retention_radar' => $this->read_retention_radar(),
                 'read_staff_upsells_and_evaluations' => $this->read_staff_upsells_and_evaluations(
@@ -704,7 +706,9 @@ class LaleenCommandCenterService
             priorityRaw: $priority,
             sourceLabel: 'CRM Assistant Chat',
             modelUsed: 'crm-chat:create_ea_management_thread',
-            allowNoDeadline: $noDeadline
+            allowNoDeadline: $noDeadline,
+            allowOwnerRecipient: true,
+            actor: auth()->user() instanceof User ? auth()->user() : null
         );
 
         if (! empty($result['ok'])) {
@@ -2285,11 +2289,11 @@ class LaleenCommandCenterService
         if ($writeGuardViolation !== null) {
             $writeTurnRule = '- WRITE ACTION HELD — OWNERSHIP / HR / CHAIN-OF-COMMAND GUARD (CRITICAL): ' . $writeGuardViolation['prompt_directive'] . ' ZERO EA Management Inbox threads were created on this turn—NEVER claim a thread was opened/logged/routed and NEVER print any `Thread #NNN` ID.';
         } elseif ($isOwnerConfirmationTurn && $allowWriteTools) {
-            $writeTurnRule = "- OWNER CONFIRMATION RECEIVED — EXECUTE EA INBOX WRITE NOW (CRITICAL): {$callerFirst} just confirmed your immediately preceding EA Management Inbox proposal. You MUST call `create_ea_management_thread` (or `update_ea_thread` if updating an existing thread) RIGHT NOW using the exact target staff member and the LATEST revised directive/message from the conversation history. Strictly preserve every edit {$callerFirst} made—if they asked not to set a deadline yet (e.g., \"don't set the deadline yet\"), pass `no_deadline: true` and leave `deadline` empty (`\"\"`). Do NOT ask for confirmation a second time. After the tool returns the real numeric `thread_id`, confirm clearly with `EA Inbox Thread #{id}`, the recipient name, whether a deadline was set or omitted, and a clickable link `[Open Thread #{id}](/command-center?tab=oversight&thread={id})`.";
+            $writeTurnRule = "- OWNER CONFIRMATION RECEIVED — EXECUTE EA INBOX WRITE NOW (CRITICAL): {$callerFirst} just confirmed your immediately preceding EA Management Inbox proposal. You MUST call `create_ea_management_thread` (or `update_ea_thread` if updating an existing thread) RIGHT NOW using the exact target recipient (direct report OR Owner `{$callerName}` when {$callerFirst} asked to log an Owner action item/reminder for themselves) and the LATEST revised directive/message from the conversation history. Strictly preserve every edit {$callerFirst} made—if they asked not to set a deadline yet (e.g., \"don't set the deadline yet\"), pass `no_deadline: true` and leave `deadline` empty (`\"\"`). Do NOT ask for confirmation a second time. After the tool returns the real numeric `thread_id`, confirm clearly with `EA Inbox Thread #{id}`, the recipient name, whether a deadline was set or omitted, and a clickable link `[Open Thread #{id}](/command-center?tab=oversight&thread={id})`.";
         } elseif ($allowWriteTools) {
-            $writeTurnRule = "- ACTION HONESTY (WRITE TOOLS AUTHORIZED): `create_ea_management_thread` and `update_ea_thread` are wired and authorized for this turn. Only claim an EA Management Inbox thread was opened/logged/updated AFTER the tool actually succeeds, quoting the EXACT numeric `thread_id` returned and link `[Open Thread #{id}](/command-center?tab=oversight&thread={id})`. NEVER guess or invent a Thread ID.";
+            $writeTurnRule = "- ACTION HONESTY (WRITE TOOLS AUTHORIZED): `create_ea_management_thread` and `update_ea_thread` are wired and authorized for this turn—supporting both the 6 direct reports (`Ahana`, `Rhea`, `Laden Khan`, `Ayan`, `Minal Abid Hussain`, `Shaukat Ansari`) AND the Owner/Admin (`{$callerName}` / `Afnan Akbar`) whenever {$callerFirst} explicitly asks to log an Owner action item, personal reminder, or follow-up for themselves. Only claim an EA Management Inbox thread was opened/logged/updated AFTER the tool actually succeeds, quoting the EXACT numeric `thread_id` returned and link `[Open Thread #{id}](/command-center?tab=oversight&thread={id})`. NEVER guess or invent a Thread ID.";
         } else {
-            $writeTurnRule = "- READ-ONLY / DRAFT TURN (CONFIRMATION REQUIRED BEFORE WRITING — CRITICAL): `create_ea_management_thread` is wired and ready to execute on the very next turn once {$callerFirst} confirms (with \"Done\", \"Yes\", \"Send\", \"Approved\", \"Go ahead\", etc.), but {$callerFirst} has NOT confirmed sending/logging yet on this turn. Do NOT invoke `create_ea_management_thread` yet and do NOT claim \"I have opened...\", \"I have logged...\", \"I have routed...\", or cite any new `EA Inbox Thread #` ID. Present the exact target direct report, the latest revised directive/message (preserving any edits such as omitting a deadline), and close with: \"Shall I log this in [Direct Report Name]'s EA Management Inbox now?\" (always name the staff direct report such as Shaukat, Laden, Ahana, Rhea, Ayan, or Minal—NEVER say \"{$callerFirst}'s EA Management Inbox\").";
+            $writeTurnRule = "- READ-ONLY / DRAFT TURN (CONFIRMATION REQUIRED BEFORE WRITING — CRITICAL): `create_ea_management_thread` is wired and ready to execute on the very next turn once {$callerFirst} confirms (with \"Done\", \"Yes\", \"Send\", \"Approved\", \"Go ahead\", etc.), but {$callerFirst} has NOT confirmed sending/logging yet on this turn. Do NOT invoke `create_ea_management_thread` yet and do NOT claim \"I have opened...\", \"I have logged...\", \"I have routed...\", or cite any new `EA Inbox Thread #` ID. Present the exact target recipient (the relevant direct report—Shaukat, Laden, Ahana, Rhea, Ayan, or Minal—or Owner `{$callerName}` if {$callerFirst} asked to log a task/reminder for themselves), the latest revised directive/message (preserving any edits such as omitting a deadline), and close with: \"Shall I log this in [Recipient Name]'s EA Management Inbox now?\"";
         }
 
         return <<<PROMPT
@@ -2362,15 +2366,15 @@ PROMPT;
             ],
             [
                 'name' => 'create_ea_management_thread',
-                'description' => 'PRIMARY WIRED ACCOUNTABILITY TOOL (UNIVERSAL REPORTING LINE): Open a tracked CRM EA Management Inbox directive (`ea_management_threads`) under our locked escalation chain: Team Member → Laleen EA (direct CRM Inbox directive & resolution) → Owner (Afnan, Owner DM only if a hard block or willful miss persists past deadline). Covers all roles and our 6 department leads (`Ahana`, `Rhea`, `Laden Khan`, `Ayan`, `Minal Abid Hussain`, `Shaukat Ansari`). Always wired in Deep Analysis; execute immediately once Owner explicitly instructs or confirms ("Done", "Yes", "Send", "Approved", "Go ahead", etc.). Preserve Owner edits strictly—if Owner asked not to set a deadline yet, set `no_deadline: true` and leave `deadline` empty.',
+                'description' => 'PRIMARY WIRED ACCOUNTABILITY TOOL (UNIVERSAL REPORTING LINE + OWNER ACTION ITEMS): Open a tracked CRM EA Management Inbox directive or Owner reminder (`ea_management_threads`) under our locked escalation chain: Team Member → Laleen EA (direct CRM Inbox directive & resolution) → Owner (Afnan, Owner DM only if a hard block or willful miss persists past deadline). Valid recipients are the 6 department leads (`Ahana`, `Rhea`, `Laden Khan`, `Ayan`, `Minal Abid Hussain`, `Shaukat Ansari`) PLUS the Owner/Admin (`Afnan Akbar` / `Owner` / `Sundus`) whenever the Owner explicitly asks Laleen EA to log a personal action item, decision reminder, or follow-up for themselves. Always wired in Deep Analysis; execute immediately once Owner explicitly instructs or confirms ("Done", "Yes", "Send", "Approved", "Go ahead", etc.). Preserve Owner edits strictly—if Owner asked not to set a deadline yet, set `no_deadline: true` and leave `deadline` empty.',
                 'parameters' => [
                     'type' => 'OBJECT',
                     'properties' => [
-                        'staff_name' => ['type' => 'STRING', 'description' => 'Target staff member / department lead for the tracked CRM Inbox directive (e.g., Ahana, Rhea, Laden, Ayan, Minal, Shaukat).'],
-                        'title' => ['type' => 'STRING', 'description' => 'Clear, actionable deliverable title with exact metric (max 195 chars).'],
-                        'directive' => ['type' => 'STRING', 'description' => 'Concrete COO directive / latest revised message body posted as the opening EA message in the staff member\'s inbox.'],
+                        'staff_name' => ['type' => 'STRING', 'description' => 'Target recipient for the tracked CRM Inbox thread: one of the 6 department leads (Ahana, Rhea, Laden, Ayan, Minal, Shaukat) OR the Owner/Admin (Afnan Akbar / Owner) when logging an Owner action item or reminder.'],
+                        'title' => ['type' => 'STRING', 'description' => 'Clear, actionable deliverable or reminder title with exact metric (max 195 chars).'],
+                        'directive' => ['type' => 'STRING', 'description' => 'Concrete COO directive, Owner reminder, or latest revised message body posted as the opening EA message in the inbox.'],
                         'deadline' => ['type' => 'STRING', 'description' => 'Optional future deadline in Asia/Qatar time (e.g., "Today, 5:00 PM AST", "Tomorrow, 10:00 AM AST", "24h"). Omit or pass "" when the Owner explicitly asked NOT to set a deadline yet. NEVER pass a past clock time.'],
-                        'no_deadline' => ['type' => 'BOOLEAN', 'description' => 'Set true when the Owner explicitly requested logging/sending the directive WITHOUT a deadline yet.'],
+                        'no_deadline' => ['type' => 'BOOLEAN', 'description' => 'Set true when the Owner explicitly requested logging/sending the directive or reminder WITHOUT a deadline yet.'],
                         'category' => ['type' => 'STRING', 'description' => 'ops_task, sla_breach, pos_audit, lead_backlog, kpi_review, or blocker (default ops_task).'],
                         'priority' => ['type' => 'STRING', 'description' => 'normal, high, or critical (default high).'],
                     ],
@@ -2379,12 +2383,12 @@ PROMPT;
             ],
             [
                 'name' => 'update_ea_thread',
-                'description' => 'Append revised instructions or an updated future AST deadline to an EXISTING open EA Management Inbox thread instead of creating a duplicate thread.',
+                'description' => 'Append revised instructions or an updated future AST deadline to an EXISTING open EA Management Inbox thread (for any direct report OR Owner Afnan Akbar) instead of creating a duplicate thread.',
                 'parameters' => [
                     'type' => 'OBJECT',
                     'properties' => [
                         'thread_id' => ['type' => 'INTEGER', 'description' => 'Optional existing thread ID. Omit to match latest open thread for staff_name.'],
-                        'staff_name' => ['type' => 'STRING', 'description' => 'Direct report name (Ahana, Rhea, Laden, Ayan, Minal, Shaukat).'],
+                        'staff_name' => ['type' => 'STRING', 'description' => 'Recipient name (Ahana, Rhea, Laden, Ayan, Minal, Shaukat, or Afnan Akbar for Owner threads).'],
                         'instructions' => ['type' => 'STRING', 'description' => 'Additional or revised instructions to append to the thread.'],
                         'title' => ['type' => 'STRING', 'description' => 'Optional updated title.'],
                         'deadline' => ['type' => 'STRING', 'description' => 'Optional updated future AST deadline.'],
@@ -2765,9 +2769,9 @@ PROMPT;
             return true;
         }
 
-        // 2. Direct instruction to message/ping/tell/follow up with a named staff member
+        // 2. Direct instruction to message/ping/tell/follow up with a named staff member or log a reminder for the Owner
         if (preg_match(
-            '/\b(?:message|ping|tell|notify|remind|instruct|chase|escalate\s+to|follow\s+up\s+with|route\s+(?:this|it)\s+to|assign\s+(?:this|it)\s+to|send\s+(?:this|it)\s+to)\s+(?:laden|ahana|rhea|ayan|minal|shaukat|zoya|areeba)\b/i',
+            '/\b(?:message|ping|tell|notify|remind|instruct|chase|escalate\s+to|follow\s+up\s+with|route\s+(?:this|it)\s+to|assign\s+(?:this|it)\s+to|send\s+(?:this|it)\s+to|log\s+(?:this|it)\s+for)\s+(?:laden|ahana|rhea|ayan|minal|shaukat|zoya|areeba|afnan|sundus|me|myself|owner)\b/i',
             $clean
         )) {
             return true;
@@ -2843,6 +2847,12 @@ PROMPT;
         }
 
         $knownStaff = [
+            'afnan akbar' => 'Afnan Akbar',
+            'afnan' => 'Afnan Akbar',
+            'owner (afnan akbar)' => 'Afnan Akbar',
+            'owner (afnan)' => 'Afnan Akbar',
+            'owner' => 'Afnan Akbar',
+            'sundus' => 'Sundus',
             'laden khan' => 'Laden Khan',
             'laden' => 'Laden Khan',
             'ahana sharma' => 'Ahana Sharma',
@@ -2858,18 +2868,20 @@ PROMPT;
             'zoya' => 'Zoya',
         ];
 
+        $recipientAlt = 'Owner\s*\(Afnan(?:\s+Akbar)?\)|Afnan(?:\s+Akbar)?|Sundus|Laden(?:\s+Khan)?|Ahana(?:\s+Sharma)?|Rhea(?:\s+Jacob)?|Ayan|Minal(?:\s+Abid\s+Hussain)?|Shaukat(?:\s+Ansari)?|Areeba|Zoya';
+
         $staffName = '';
-        // 1. Prefer recipient explicitly named in the confirmation prompt ("Shall I log this in Laden's EA Management Inbox now?")
-        if (preg_match('/(?:log\s+(?:this|it)\s+in|send\s+(?:this|it)\s+to|for|to)\s+\*{0,2}(Laden(?:\s+Khan)?|Ahana(?:\s+Sharma)?|Rhea(?:\s+Jacob)?|Ayan|Minal(?:\s+Abid\s+Hussain)?|Shaukat(?:\s+Ansari)?|Areeba|Zoya)\*{0,2}(?:\'s)?\s+(?:EA\s+(?:Management\s+)?)?Inbox/i', $lastAssistant, $m)) {
+        // 1. Prefer recipient explicitly named in the confirmation prompt ("Shall I log this in Afnan Akbar's / Laden's EA Management Inbox now?")
+        if (preg_match('/(?:log\s+(?:this|it)\s+in|send\s+(?:this|it)\s+to|for|to)\s+\*{0,2}(' . $recipientAlt . ')\*{0,2}(?:\'s)?\s+(?:EA\s+(?:Management\s+)?)?Inbox/i', $lastAssistant, $m)) {
             $staffName = $knownStaff[strtolower(trim($m[1]))] ?? trim($m[1]);
         }
 
         // 2. Next check explicit Recipient / Owner / To line in the latest draft
-        if ($staffName === '' && preg_match('/\*{0,2}(?:Recipient|Owner|To|Assigned\s+To)\*{0,2}\s*:?\s*\*{0,2}(Laden(?:\s+Khan)?|Ahana(?:\s+Sharma)?|Rhea(?:\s+Jacob)?|Ayan|Minal(?:\s+Abid\s+Hussain)?|Shaukat(?:\s+Ansari)?|Areeba|Zoya)\*{0,2}/i', $lastAssistant, $m)) {
+        if ($staffName === '' && preg_match('/\*{0,2}(?:Recipient|Owner|To|Assigned\s+To)\*{0,2}\s*:?\s*\*{0,2}(' . $recipientAlt . ')\*{0,2}/i', $lastAssistant, $m)) {
             $staffName = $knownStaff[strtolower(trim($m[1]))] ?? trim($m[1]);
         }
 
-        // 3. Fallback: scan the latest assistant turn then recent user turns for any known staff name
+        // 3. Fallback: scan the latest assistant turn then recent user turns for any known recipient name
         if ($staffName === '') {
             $searchBlocks = [$lastAssistant];
             foreach (array_reverse(array_slice($history, -6)) as $turn) {
@@ -2879,7 +2891,7 @@ PROMPT;
                 }
             }
             foreach ($searchBlocks as $block) {
-                if (preg_match('/\b(Laden(?:\s+Khan)?|Ahana(?:\s+Sharma)?|Rhea(?:\s+Jacob)?|Ayan|Minal(?:\s+Abid\s+Hussain)?|Shaukat(?:\s+Ansari)?|Areeba|Zoya)\b/i', $block, $m)) {
+                if (preg_match('/\b(' . $recipientAlt . ')\b/i', $block, $m)) {
                     $staffName = $knownStaff[strtolower(trim($m[1]))] ?? trim($m[1]);
                     break;
                 }
@@ -3007,6 +3019,16 @@ PROMPT;
             $assignedKey = strtolower($m[1]);
         }
         if ($assignedKey === '') {
+            return null;
+        }
+
+        // Owner/Admin self-assigned tasks & personal reminders are always permitted across any company topic
+        // (HR firing threats were already blocked above).
+        if (
+            str_contains($assignedKey, 'afnan')
+            || str_contains($assignedKey, 'sundus')
+            || in_array($assignedKey, ['owner', 'admin', 'me', 'myself', 'my inbox', 'owner (afnan)', 'owner (afnan akbar)'], true)
+        ) {
             return null;
         }
 

@@ -270,10 +270,17 @@ class CommandCenterController extends Controller
                     : strtoupper(mb_substr($name !== '' ? $name : 'S', 0, 1));
 
                 $roles = $staffUser ? $staffUser->allRoles() : [];
+                $isOwnerGroup = $staffUser && ($staffUser->isAdmin() || in_array('admin', $roles, true) || in_array('owner', $roles, true));
+                $ownerRoleLabel = EaRosterAndKpiTelemetryService::isCoOwnerName($name) ? 'Co-Owner' : 'Owner';
+                $displayName = $isOwnerGroup
+                    ? "{$ownerRoleLabel} (" . ($name !== '' ? $name : 'Admin') . ')'
+                    : ($name !== '' ? $name : 'Staff');
+
                 $branchKey = strtolower(trim((string) ($rosterBranchByUserId[(int) $staffUserId] ?? ($staffUser?->staff?->branch ?? ''))));
                 $isBranchMgr = in_array('salon_manager', $roles, true) || in_array('manager', $roles, true);
                 $isWakrah = str_contains($branchKey, 'wakrah') || str_contains(strtolower($name), 'rhea');
                 $deptTag = match (true) {
+                    $isOwnerGroup => 'Executive',
                     $isBranchMgr && $isWakrah => 'Al Wakrah',
                     $isBranchMgr => 'Old Airport',
                     in_array('sales_coordinator', $roles, true) => 'Sales & CS',
@@ -307,7 +314,9 @@ class CommandCenterController extends Controller
 
                 return [
                     'staff_user_id' => (int) $staffUserId,
-                    'staff_name' => $name !== '' ? $name : 'Staff',
+                    'staff_name' => $displayName,
+                    'raw_name' => $name !== '' ? $name : 'Staff',
+                    'is_owner' => $isOwnerGroup,
                     'initials' => $initials,
                     'dept_tag' => $deptTag,
                     'total_count' => $sortedThreads->count(),

@@ -840,6 +840,7 @@ class EaManagementChatService
         $ownOps = $this->findOwnOpsTasks($staffUser, $now, $includeTestThreads);
 
         $scopeBoundary = match (true) {
+            $staffUser->isAdmin() || in_array('owner', $roles, true) => "{$staffUser->name} (Owner / Executive) — Personal executive action items, reminders, and cross-company follow-ups.",
             in_array('sales_coordinator', $roles, true) => "{$staffUser->name} (Sales & CS Coordinator) — Covers Sales & CS KPIs + Chat Agents (Areeba & Zoya) lead queues, Google Reviews & Offer Readiness. Other branches & Owner P&L excluded.",
             (in_array('salon_manager', $roles, true) || in_array('manager', $roles, true)) && $branchKey === 'al_wakrah' => "{$staffUser->name} (Al Wakrah Branch Manager) — Covers Al Wakrah floor staff, POS checkout, complaints, weekly evaluations & shifts only. Other branches & Owner P&L excluded.",
             in_array('salon_manager', $roles, true) || in_array('manager', $roles, true) => "{$staffUser->name} (Old Airport Branch Manager) — Covers Old Airport floor staff, POS checkout, complaints, weekly evaluations & shifts only. Other branches & Owner P&L excluded.",

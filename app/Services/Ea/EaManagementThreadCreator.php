@@ -72,7 +72,9 @@ class EaManagementThreadCreator
         ?string $idempotencyKey = null,
         ?Carbon $dueAtOverride = null,
         int $dedupeWindowMinutes = self::SAME_SESSION_DEDUPE_MINUTES,
-        bool $allowNoDeadline = false
+        bool $allowNoDeadline = false,
+        bool $allowOwnerRecipient = false,
+        ?User $actor = null
     ): array {
         $cleanStaff = trim($staffName);
         $cleanTitle = trim($title);
@@ -96,10 +98,17 @@ class EaManagementThreadCreator
         $now = ($nowQatar ? $nowQatar->copy()->timezone(OpsAuditService::TIMEZONE) : now(OpsAuditService::TIMEZONE));
 
         // Strict Chain of Command enforcement:
-        // Only EA's 6 direct reports (`Ahana`, `Rhea`, `Laden`, `Ayan`, `Minal`, `Shaukat`) may receive
-        // EA Inbox threads. Any attempt targeting a Chat Agent routes automatically to Laden Khan;
+        // Direct reports (`Ahana`, `Rhea`, `Laden`, `Ayan`, `Minal`, `Shaukat`) receive threads directly.
+        // Owner/Admin (`Afnan Akbar` / `Sundus`) is permitted ONLY when `$allowOwnerRecipient = true`
+        // (explicit Owner-authorized action items / personal reminders).
+        // Any attempt targeting a Chat Agent routes automatically to Laden Khan;
         // any attempt targeting branch floor staff routes automatically to Ahana (Old Airport) or Rhea (Al Wakrah).
-        $resolved = $this->chainOfCommand->resolveRecipientForTarget($cleanStaff, $now);
+        $resolved = $this->chainOfCommand->resolveRecipientForTarget(
+            needleRaw: $cleanStaff,
+            nowQatar: $now,
+            allowOwnerRecipient: $allowOwnerRecipient,
+            actor: $actor
+        );
         if (! ($resolved['ok'] ?? false) || ! ($resolved['recipient'] instanceof User)) {
             return [
                 'ok' => false,
@@ -109,6 +118,9 @@ class EaManagementThreadCreator
 
         /** @var User $targetUser */
         $targetUser = $resolved['recipient'];
+        $isOwnerRecipient = (bool) ($resolved['is_owner_recipient'] ?? false)
+            || $targetUser->isAdmin()
+            || in_array('owner', $targetUser->allRoles(), true);
         $routedViaManager = (bool) ($resolved['routed_via_manager'] ?? false);
         $requestedSubject = $resolved['subject_name'] ?? null;
         $routingReason = $resolved['routing_reason'] ?? null;
@@ -193,7 +205,9 @@ class EaManagementThreadCreator
                     nowQatar: $now,
                     dueAtOverride: $dueAtOverride,
                     routedViaManager: $routedViaManager,
-                    requestedSubject: is_string($requestedSubject) ? $requestedSubject : null
+                    requestedSubject: is_string($requestedSubject) ? $requestedSubject : null,
+                    allowOwnerRecipient: $allowOwnerRecipient,
+                    actor: $actor
                 );
             }
         }
@@ -229,6 +243,12 @@ class EaManagementThreadCreator
                     ? "Hi {$firstName} — routing this follow-up regarding {$requestedSubject} through you per Chain of Command: {$cleanTitle}. Please address this with {$requestedSubject} and confirm once completed by {$dueLabel}."
                     : "Hi {$firstName} — routing this follow-up regarding {$requestedSubject} through you per Chain of Command: {$cleanTitle}. Please address this with {$requestedSubject} and reply here with your update.";
             }
+        } elseif ($isOwnerRecipient) {
+            $openingBody = $cleanDirective !== ''
+                ? $cleanDirective
+                : ($dueAt !== null
+                    ? "Hi {$firstName} — logged this Owner action item in your EA Management Inbox as requested: {$cleanTitle}. Target deadline: {$dueLabel}."
+                    : "Hi {$firstName} — logged this Owner action item in your EA Management Inbox as requested: {$cleanTitle}. Reply here anytime with updates or mark resolved once complete.");
         } else {
             $openingBody = $cleanDirective !== ''
                 ? $cleanDirective
@@ -272,6 +292,7 @@ class EaManagementThreadCreator
                 'telemetry_snapshot' => $telemetry['metrics'],
                 'db_verification' => $verification,
                 'created_via_owner_tool' => true,
+                'is_owner_thread' => $isOwnerRecipient,
                 'routed_via_chain_of_command' => $routedViaManager,
                 'requested_subject' => $requestedSubject,
                 'routing_reason' => $routingReason,
@@ -295,14 +316,23 @@ class EaManagementThreadCreator
                 $priority,
                 $dueSummaryClause
             )
-            : sprintf(
-                'Opened EA Management Inbox thread #%d for %s: "%s" (%s priority, %s).',
-                (int) $thread->id,
-                $targetUser->name,
-                $thread->title,
-                $priority,
-                $dueSummaryClause
-            );
+            : ($isOwnerRecipient
+                ? sprintf(
+                    'Opened Owner EA Management Inbox thread #%d for %s: "%s" (%s priority, %s).',
+                    (int) $thread->id,
+                    $targetUser->name,
+                    $thread->title,
+                    $priority,
+                    $dueSummaryClause
+                )
+                : sprintf(
+                    'Opened EA Management Inbox thread #%d for %s: "%s" (%s priority, %s).',
+                    (int) $thread->id,
+                    $targetUser->name,
+                    $thread->title,
+                    $priority,
+                    $dueSummaryClause
+                ));
 
         $threadUrl = $this->buildOversightThreadUrl((int) $thread->id);
 
@@ -330,6 +360,7 @@ class EaManagementThreadCreator
                 'id' => (int) $thread->id,
                 'staff_user_id' => (int) $targetUser->id,
                 'staff_name' => (string) $targetUser->name,
+                'is_owner_recipient' => $isOwnerRecipient,
                 'pronouns' => EaRosterAndKpiTelemetryService::resolvePronouns((string) $targetUser->name),
                 'title' => (string) $thread->title,
                 'category' => $category,
@@ -366,7 +397,9 @@ class EaManagementThreadCreator
         ?Carbon $nowQatar = null,
         ?Carbon $dueAtOverride = null,
         bool $routedViaManager = false,
-        ?string $requestedSubject = null
+        ?string $requestedSubject = null,
+        bool $allowOwnerRecipient = false,
+        ?User $actor = null
     ): array {
         if (! Schema::hasTable('ea_management_threads') || ! Schema::hasTable('ea_management_messages')) {
             return [
@@ -394,7 +427,12 @@ class EaManagementThreadCreator
         }
 
         if (! $thread && trim((string) ($staffName ?? '')) !== '') {
-            $resolved = $this->chainOfCommand->resolveRecipientForTarget(trim((string) $staffName), $now);
+            $resolved = $this->chainOfCommand->resolveRecipientForTarget(
+                needleRaw: trim((string) $staffName),
+                nowQatar: $now,
+                allowOwnerRecipient: $allowOwnerRecipient,
+                actor: $actor
+            );
             if (($resolved['ok'] ?? false) && ($resolved['recipient'] instanceof User)) {
                 /** @var User $recipient */
                 $recipient = $resolved['recipient'];

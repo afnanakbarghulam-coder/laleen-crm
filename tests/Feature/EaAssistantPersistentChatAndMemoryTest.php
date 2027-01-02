@@ -1467,4 +1467,133 @@ class EaAssistantPersistentChatAndMemoryTest extends TestCase
         $this->assertFalse((bool) ($capturedErrorToolResult['ok'] ?? true));
         $this->assertTrue((bool) ($capturedErrorToolResult['error'] ?? false));
     }
+
+    public function test_owner_admin_is_valid_ea_management_inbox_recipient_with_and_without_deadline_and_renders_in_oversight(): void
+    {
+        $this->actingAs($this->afnan);
+
+        /** @var \App\Services\Ea\EaChainOfCommandResolver $chain */
+        $chain = app(\App\Services\Ea\EaChainOfCommandResolver::class);
+        /** @var LaleenCommandCenterService $cc */
+        $cc = app(LaleenCommandCenterService::class);
+        /** @var GeminiLiveVoiceService $voice */
+        $voice = app(GeminiLiveVoiceService::class);
+
+        // 1. Autonomous / staff-level Chain of Command guardrail remains intact (Owners are NOT subordinate direct reports)
+        $this->assertFalse($chain->isDirectReport($this->afnan));
+        $blockedByDefault = $chain->resolveRecipientForTarget('Afnan Akbar');
+        $this->assertFalse((bool) ($blockedByDefault['ok'] ?? true));
+
+        // 2. Tool schema explicitly informs Laleen EA that Owner/Admin (Afnan Akbar) is a valid recipient
+        $decls = collect($cc->geminiFunctionDeclarations())->keyBy('name');
+        $createDecl = $decls->get('create_ea_management_thread');
+        $this->assertIsArray($createDecl);
+        $this->assertStringContainsString('Afnan Akbar', (string) ($createDecl['description'] ?? ''));
+        $this->assertStringContainsString('Afnan Akbar', (string) data_get($createDecl, 'parameters.properties.staff_name.description', ''));
+
+        // 3. Owner-authorized `create_ea_management_thread` WITH a deadline succeeds for Afnan Akbar (even referencing cross-company topics)
+        $withDeadline = $cc->executeTool('create_ea_management_thread', [
+            'staff_name' => 'Afnan Akbar',
+            'title' => 'Approve January Meta Ads Budget & Trade License Review',
+            'directive' => 'Review Q1 Meta Ads budget allocation and sign off on Al Wakrah Trade License renewal fee.',
+            'deadline' => 'Tomorrow, 11:00 AM AST',
+            'category' => 'ops_task',
+            'priority' => 'high',
+        ]);
+
+        $this->assertTrue((bool) ($withDeadline['ok'] ?? false), 'Expected Owner thread WITH deadline to succeed: ' . json_encode($withDeadline));
+        $this->assertTrue((bool) data_get($withDeadline, 'thread.is_owner_recipient'));
+        $this->assertSame($this->afnan->id, (int) data_get($withDeadline, 'thread.staff_user_id'));
+        $this->assertNotNull(data_get($withDeadline, 'thread.due_at'));
+
+        $ownerThreadWithDeadline = \App\Models\EaManagementThread::findOrFail((int) $withDeadline['thread_id']);
+        $this->assertSame($this->afnan->id, (int) $ownerThreadWithDeadline->staff_user_id);
+        $this->assertNotNull($ownerThreadWithDeadline->due_at);
+        $this->assertFalse((bool) $ownerThreadWithDeadline->is_test);
+
+        // 4. Owner-authorized `create_ea_management_thread` WITHOUT a deadline (`no_deadline: true` + "Owner" alias) succeeds with due_at = null
+        $withoutDeadline = $cc->executeTool('create_ea_management_thread', [
+            'staff_name' => 'Owner',
+            'title' => 'Record Founder Keratin Reel Hook',
+            'directive' => 'Shoot 15-second founder intro hook for January Keratin campaign.',
+            'no_deadline' => true,
+        ]);
+
+        $this->assertTrue((bool) ($withoutDeadline['ok'] ?? false), 'Expected Owner thread WITHOUT deadline to succeed: ' . json_encode($withoutDeadline));
+        $this->assertSame($this->afnan->id, (int) data_get($withoutDeadline, 'thread.staff_user_id'));
+        $this->assertNull(data_get($withoutDeadline, 'thread.due_at'));
+        $this->assertSame('No deadline set', data_get($withoutDeadline, 'thread.due_label'));
+
+        $ownerThreadNoDeadline = \App\Models\EaManagementThread::findOrFail((int) $withoutDeadline['thread_id']);
+        $this->assertNull($ownerThreadNoDeadline->due_at);
+
+        // 5. Live Voice tool also supports Owner/Admin recipients with optional deadline
+        $voiceOwnerThread = $voice->executeTool('create_ea_management_thread', [
+            'staff_name' => 'me',
+            'title' => 'Review Q1 Salon Pricing Deck',
+            'directive' => 'Finalize updated Q1 combo pricing tiers before Sunday briefing.',
+            'no_deadline' => true,
+            'confirmed_by_owner' => true,
+        ], null, $this->afnan);
+
+        $this->assertTrue((bool) ($voiceOwnerThread['ok'] ?? false), 'Expected Live Voice Owner thread to succeed: ' . json_encode($voiceOwnerThread));
+        $this->assertSame($this->afnan->id, (int) data_get($voiceOwnerThread, 'thread.staff_user_id'));
+        $this->assertNull(data_get($voiceOwnerThread, 'thread.due_at'));
+
+        // 6. Deterministic confirmation history resolver also recognizes Owner ("Afnan Akbar") drafts
+        $pendingOwnerDraft = $cc->extractPendingEaInboxDraftFromHistory([
+            ['role' => 'user', 'content' => 'Remind me to review the Al Wakrah lease addendum, no deadline yet.'],
+            ['role' => 'assistant', 'content' => "Draft reminder for **Afnan Akbar**:\n- **Title:** Review Al Wakrah Lease Addendum\n- **Deadline:** None\n> Review the updated Al Wakrah lease addendum before signing.\n\nShall I log this in **Afnan Akbar**'s EA Management Inbox now?"],
+        ]);
+        $this->assertNotNull($pendingOwnerDraft);
+        $this->assertSame('Afnan Akbar', $pendingOwnerDraft['staff_name']);
+        $this->assertTrue($pendingOwnerDraft['no_deadline']);
+
+        // 7. Team Oversight renders Owner threads cleanly under "Owner (Afnan Akbar)" across All & Action Required filters
+        $this->actingAs($this->afnan)
+            ->get(route('command-center.index', ['tab' => 'oversight', 'view' => 'live', 'thread' => $ownerThreadNoDeadline->id]))
+            ->assertOk()
+            ->assertSee('Owner (Afnan Akbar)')
+            ->assertSee('Executive')
+            ->assertSee('Approve January Meta Ads Budget &amp; Trade License Review', false)
+            ->assertSee('Record Founder Keratin Reel Hook')
+            ->assertSee('Review Q1 Salon Pricing Deck')
+            ->assertSee('Mark Resolved')
+            ->assertSee('Reply as Owner');
+
+        $this->actingAs($this->afnan)
+            ->get(route('command-center.index', ['tab' => 'oversight', 'view' => 'live', 'status' => 'action_required']))
+            ->assertOk()
+            ->assertSee('Owner (Afnan Akbar)')
+            ->assertSee('Record Founder Keratin Reel Hook');
+
+        // 8. Owner's personal `/ea-management` inbox also renders his assigned threads
+        $this->actingAs($this->afnan)
+            ->get(route('ea-management.index'))
+            ->assertOk()
+            ->assertSee('Record Founder Keratin Reel Hook');
+
+        // 9. Replying & marking resolved work seamlessly on Owner threads
+        $this->actingAs($this->afnan)
+            ->postJson(route('ai-ea.oversight.owner-reply', $ownerThreadNoDeadline), [
+                'body' => 'Recorded the draft hook today — editing tonight.',
+            ])
+            ->assertOk()
+            ->assertJsonPath('ok', true);
+
+        $this->actingAs($this->afnan)
+            ->postJson(route('ai-ea.oversight.resolve', $ownerThreadNoDeadline))
+            ->assertOk()
+            ->assertJsonPath('ok', true)
+            ->assertJsonPath('thread.status', 'resolved');
+
+        $ownerThreadNoDeadline->refresh();
+        $this->assertSame(\App\Models\EaManagementThread::STATUS_RESOLVED, $ownerThreadNoDeadline->status);
+
+        $this->actingAs($this->afnan)
+            ->get(route('command-center.index', ['tab' => 'oversight', 'view' => 'live', 'status' => 'resolved']))
+            ->assertOk()
+            ->assertSee('Owner (Afnan Akbar)')
+            ->assertSee('Record Founder Keratin Reel Hook');
+    }
 }

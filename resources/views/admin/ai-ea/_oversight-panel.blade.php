@@ -23,12 +23,32 @@
         if (empty($roles)) {
             $roles = [\App\Models\User::normalizeRoleSlug((string) $u->role)];
         }
+        if ($u->isAdmin() || in_array('admin', $roles, true) || in_array('owner', $roles, true)) {
+            return \App\Services\Ea\EaRosterAndKpiTelemetryService::isCoOwnerName((string) $u->name)
+                ? 'Co-Owner · Executive'
+                : 'Owner · Executive';
+        }
         $labels = array_values(array_unique(array_filter(array_map(
             static fn (string $slug) => \App\Models\User::ROLES[$slug] ?? ucwords(str_replace('_', ' ', $slug)),
             $roles
         ))));
 
         return implode(' · ', $labels) ?: 'Staff';
+    };
+
+    $ovFormatRecipientName = static function (?\App\Models\User $u): string {
+        if (! $u) {
+            return 'Staff';
+        }
+        $name = trim((string) $u->name) ?: 'Staff';
+        $roles = $u->allRoles();
+        if ($u->isAdmin() || in_array('admin', $roles, true) || in_array('owner', $roles, true)) {
+            $prefix = \App\Services\Ea\EaRosterAndKpiTelemetryService::isCoOwnerName($name) ? 'Co-Owner' : 'Owner';
+
+            return "{$prefix} ({$name})";
+        }
+
+        return $name;
     };
 
     $ovActiveIsBreached = $ovActiveLive && $ovActiveLive->isEffectivelyEscalated();
@@ -330,6 +350,14 @@
     .ov-group {
         flex-shrink: 0;
         border-bottom: 1px solid rgba(255, 255, 255, 0.055);
+    }
+    .ov-group.is-owner .ov-avatar {
+        background: rgba(212, 163, 115, 0.18);
+        border-color: rgba(212, 163, 115, 0.42);
+        color: #f3d9a4;
+    }
+    .ov-group.is-owner .ov-group-role {
+        color: #d4a373;
     }
     .ov-group:last-child {
         border-bottom: none;
@@ -1421,7 +1449,7 @@
                             ? ($grpPend > 0 ? "{$grpEsc} esc · {$grpPend}" : "{$grpEsc} esc")
                             : (string) $grpTotal;
                     @endphp
-                    <div class="ov-group {{ $grpEsc > 0 ? 'has-esc' : '' }} {{ $grpExpanded ? '' : 'is-collapsed' }}"
+                    <div class="ov-group {{ ! empty($grp['is_owner']) ? 'is-owner' : '' }} {{ $grpEsc > 0 ? 'has-esc' : '' }} {{ $grpExpanded ? '' : 'is-collapsed' }}"
                          data-ov-staff-group="{{ $grp['staff_user_id'] }}">
                         <button type="button"
                                 class="ov-group-head"
@@ -1516,8 +1544,8 @@
                     </a>
                     <div class="ov-detail-head-main">
                         <div class="d-flex align-items-center flex-wrap gap-2">
-                            <span style="font-size: 0.82rem; font-weight: 700; color: #DDA29E;">
-                                {{ $ovActiveLive->staffUser?->name ?? 'Staff' }}
+                            <span style="font-size: 0.82rem; font-weight: 700; color: {{ $ovActiveLive->staffUser?->isAdmin() ? '#f3d9a4' : '#DDA29E' }};">
+                                {{ $ovFormatRecipientName($ovActiveLive->staffUser) }}
                             </span>
                             <span style="font-size: 0.72rem; color: #96847d;">
                                 &middot; {{ $ovResolveRole($ovActiveLive->staffUser) }}

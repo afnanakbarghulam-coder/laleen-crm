@@ -587,25 +587,29 @@ class GeminiLiveVoiceService
             [
                 'type' => 'function',
                 'name' => 'create_ea_management_thread',
-                'description' => 'SOLE WIRED ACCOUNTABILITY ACTION TOOL (UNIVERSAL REPORTING LINE): Open a tracked CRM EA Management Inbox directive (`ea_management_threads`) with a realistic future Asia/Qatar `due_at` under our locked escalation chain: Team Member → Laleen EA (direct CRM Inbox directive & resolution) → Owner (Afnan, Owner DM only if a hard block or willful miss persists past deadline). Covers all roles and our 6 department leads (`Ahana`, `Rhea`, `Laden Khan`, `Ayan`, `Minal Abid Hussain`, `Shaukat Ansari`). NEVER claim you automatically mutate/reroute CRM records or reassign staff tasks outside wired tools—state clearly that you diagnose, issue tracked CRM Inbox directives (once verbally confirmed), and queue reassignments/reroutes for Owner approval. If an open thread for the same staff member on the same topic was already created during this call (within 15 minutes), this appends/updates that existing thread instead of creating a duplicate (or call `update_ea_thread` directly). Always verbally confirm with the caller FIRST, then set confirmed_by_owner=true.',
+                'description' => 'SOLE WIRED ACCOUNTABILITY ACTION TOOL (UNIVERSAL REPORTING LINE + OWNER ACTION ITEMS): Open a tracked CRM EA Management Inbox directive or Owner reminder (`ea_management_threads`) with an optional future Asia/Qatar `due_at` under our locked escalation chain: Team Member → Laleen EA (direct CRM Inbox directive & resolution) → Owner (Afnan, Owner DM only if a hard block or willful miss persists past deadline). Valid recipients are the 6 department leads (`Ahana`, `Rhea`, `Laden Khan`, `Ayan`, `Minal Abid Hussain`, `Shaukat Ansari`) PLUS the Owner/Admin (`Afnan Akbar` / `Owner` / `Sundus`) whenever the Owner asks to log a personal action item, decision reminder, or follow-up for themselves. NEVER claim you automatically mutate/reroute CRM records or reassign staff tasks outside wired tools—state clearly that you diagnose, issue tracked CRM Inbox directives (once verbally confirmed), and queue reassignments/reroutes for Owner approval. If an open thread for the same recipient on the same topic was already created during this call (within 15 minutes), this appends/updates that existing thread instead of creating a duplicate (or call `update_ea_thread` directly). Always verbally confirm with the caller FIRST, then set confirmed_by_owner=true.',
                 'parameters' => [
                     'type' => 'object',
                     'properties' => [
                         'staff_name' => [
                             'type' => 'string',
-                            'description' => 'Target staff member / department lead for the tracked CRM Inbox directive (e.g., Ahana, Rhea, Laden, Ayan, Minal, Shaukat).',
+                            'description' => 'Target recipient for the tracked CRM Inbox thread: one of the 6 department leads (Ahana, Rhea, Laden, Ayan, Minal, Shaukat) OR the Owner/Admin (Afnan Akbar / Owner) when logging an Owner action item or reminder.',
                         ],
                         'title' => [
                             'type' => 'string',
-                            'description' => 'Clear, actionable deliverable title with exact metric (max 195 chars).',
+                            'description' => 'Clear, actionable deliverable or reminder title with exact metric (max 195 chars).',
                         ],
                         'directive' => [
                             'type' => 'string',
-                            'description' => 'Concrete COO directive posted as the opening EA message in the staff member\'s inbox.',
+                            'description' => 'Concrete COO directive or Owner reminder posted as the opening EA message in the inbox.',
                         ],
                         'deadline' => [
                             'type' => 'string',
-                            'description' => 'Realistic future deadline in Asia/Qatar time (e.g. "Today, 5:00 PM AST", "Tomorrow, 10:00 AM AST", "24h"). NEVER in the past.',
+                            'description' => 'Optional future deadline in Asia/Qatar time (e.g. "Today, 5:00 PM AST", "Tomorrow, 10:00 AM AST", "24h"). Omit or pass "" if no deadline is requested. NEVER in the past.',
+                        ],
+                        'no_deadline' => [
+                            'type' => 'boolean',
+                            'description' => 'Set true when the Owner explicitly asks to log the directive or reminder WITHOUT a deadline yet.',
                         ],
                         'category' => [
                             'type' => 'string',
@@ -1715,15 +1719,21 @@ SYS;
             ];
         }
 
+        $noDeadline = filter_var($arguments['no_deadline'] ?? false, FILTER_VALIDATE_BOOLEAN);
+        $deadlineRaw = $noDeadline ? '' : trim((string) ($arguments['deadline'] ?? ''));
+
         return app(EaManagementThreadCreator::class)->create(
             staffName: $staffName,
             title: $title,
             directive: trim((string) ($arguments['directive'] ?? ($arguments['notes'] ?? ''))),
-            deadlineRaw: trim((string) ($arguments['deadline'] ?? '')),
+            deadlineRaw: $deadlineRaw,
             categoryRaw: trim((string) ($arguments['category'] ?? EaManagementThread::CATEGORY_OPS_TASK)),
             priorityRaw: trim((string) ($arguments['priority'] ?? EaManagementThread::PRIORITY_HIGH)),
             sourceLabel: 'Live Voice (' . ($actor?->name ?: 'Owner') . ')',
-            modelUsed: 'live-voice:create_ea_management_thread'
+            modelUsed: 'live-voice:create_ea_management_thread',
+            allowNoDeadline: $noDeadline,
+            allowOwnerRecipient: true,
+            actor: $actor
         );
     }
 
@@ -1775,7 +1785,9 @@ SYS;
             deadlineRaw: $deadline,
             priorityRaw: $priority !== '' ? $priority : null,
             sourceLabel: 'Live Voice (' . ($actor?->name ?: 'Owner') . ')',
-            modelUsed: 'live-voice:update_ea_thread'
+            modelUsed: 'live-voice:update_ea_thread',
+            allowOwnerRecipient: true,
+            actor: $actor
         );
     }
 
