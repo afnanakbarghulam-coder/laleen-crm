@@ -928,6 +928,61 @@ class EaAssistantPersistentChatAndMemoryTest extends TestCase
         $this->assertStringNotContainsString('Deadline:', (string) $fallbackThread->messages()->first()?->body);
         $this->assertStringContainsString('EA Inbox Thread #' . $fallbackThread->id, (string) $fallbackConfirmResp->json('reply'));
         $this->assertStringContainsString('/command-center?tab=oversight&thread=' . $fallbackThread->id, (string) $fallbackConfirmResp->json('reply'));
+
+        // 7. Stray duplicate "Send" / "Done" immediately after an already-logged thread MUST NOT re-execute
+        //    or fall back to logging into Owner's inbox — it must simply ask what to send next.
+        $alreadyLoggedHistory = [
+            ['role' => 'assistant', 'content' => "Done, Afnan — logged in **Laden Khan**'s EA Management Inbox as **EA Inbox Thread #{$fallbackThread->id}** ([Open Thread #{$fallbackThread->id}](/command-center?tab=oversight&thread={$fallbackThread->id})). Shall I help with anything else?"],
+        ];
+        $this->assertFalse($cc->historyHasPendingEaInboxProposal($alreadyLoggedHistory));
+        $this->assertFalse($cc->isOwnerConfirmationTurn('Send', $alreadyLoggedHistory));
+        $this->assertFalse($cc->isOwnerConfirmationTurn('Done', $alreadyLoggedHistory));
+        $this->assertFalse($cc->promptExplicitlyRequestsWriteAction('Send', $alreadyLoggedHistory));
+        $this->assertFalse($cc->promptExplicitlyRequestsWriteAction('Send it', $alreadyLoggedHistory));
+        $this->assertNull($cc->extractPendingEaInboxDraftFromHistory($alreadyLoggedHistory));
+
+        // Informational mention of EA Management Inbox without asking for confirmation is also NOT pending
+        $this->assertFalse($cc->historyHasPendingEaInboxProposal([
+            ['role' => 'assistant', 'content' => 'Laden currently has 3 open threads in the EA Management Inbox.'],
+        ]));
+
+        $threadCountBeforeDuplicateSend = \App\Models\EaManagementThread::count();
+        $ownerThreadsBefore = \App\Models\EaManagementThread::where('staff_user_id', $this->afnan->id)->count();
+
+        $dupSendResp = $this->actingAs($this->afnan)->postJson(
+            route('command-center.threads.messages.store', ['thread' => $thread2->id]),
+            ['prompt' => 'Send']
+        );
+
+        $dupSendResp->assertOk()
+            ->assertJsonPath('ok', true)
+            ->assertJsonPath('ai_live', true)
+            ->assertJsonPath('failed', false)
+            ->assertJsonPath('tools_used', []);
+
+        $this->assertStringContainsString('already logged', strtolower((string) $dupSendResp->json('reply')));
+        $this->assertStringContainsString('send next', strtolower((string) $dupSendResp->json('reply')));
+        $this->assertSame(
+            $threadCountBeforeDuplicateSend,
+            \App\Models\EaManagementThread::count(),
+            'Duplicate "Send" after an already-logged thread must NOT create another thread.'
+        );
+        $this->assertSame(
+            $ownerThreadsBefore,
+            \App\Models\EaManagementThread::where('staff_user_id', $this->afnan->id)->count(),
+            'Duplicate "Send" must NEVER fall back to logging into the Owner inbox.'
+        );
+
+        // A second stray "Done" right after the clarification also creates zero threads
+        $dupDoneResp = $this->actingAs($this->afnan)->postJson(
+            route('command-center.threads.messages.store', ['thread' => $thread2->id]),
+            ['prompt' => 'Done']
+        );
+        $dupDoneResp->assertOk()
+            ->assertJsonPath('ok', true)
+            ->assertJsonPath('failed', false)
+            ->assertJsonPath('tools_used', []);
+        $this->assertSame($threadCountBeforeDuplicateSend, \App\Models\EaManagementThread::count());
     }
 
     public function test_transient_5xx_retry_recovery_orphan_isolation_and_inline_retry_without_duplicating_user_message(): void

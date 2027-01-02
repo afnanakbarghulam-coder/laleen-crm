@@ -179,6 +179,29 @@ class LaleenCommandCenterService
             ];
         }
 
+        if (empty($imageAttachments) && $this->isStrayConfirmationAfterExecutedWrite($cleanPrompt, $history)) {
+            $callerFirst = GeminiLiveVoiceService::resolveCallerIdentity($actor)['first_name'] ?? 'Afnan';
+            $lastAssistant = $this->getLastAssistantMessageFromHistory($history);
+            $loggedRef = '';
+            if (preg_match('/(?:EA\s+(?:Management\s+)?Inbox\s+)?Thread\s*#(\d+)/i', $lastAssistant, $tm)) {
+                $loggedRef = ' (**EA Inbox Thread #' . $tm[1] . '**)';
+            }
+
+            return [
+                'ok' => true,
+                'reply' => "That previous EA Management Inbox thread{$loggedRef} is already logged, {$callerFirst} — nothing was sent again. What would you like me to draft or send next?",
+                'mode' => $mode,
+                'model' => $model,
+                'ai_live' => true,
+                'ai_failed' => false,
+                'retryable' => false,
+                'diagnostic_error' => null,
+                'tools_used' => [],
+                'tool_badges' => [],
+                'whatsapp_action' => null,
+            ];
+        }
+
         $telemetry = $this->scrubSensitiveStaffData($this->getLiveTelemetrySnapshot());
         $toolsUsed = [];
         $preloadedToolContext = $this->scrubSensitiveStaffData(
@@ -2671,8 +2694,25 @@ PROMPT;
     }
 
     /**
-     * Check whether the immediately preceding assistant turn proposed logging/sending a message,
-     * directive, or thread to a staff member's EA Management Inbox.
+     * Check whether an assistant message already executed an EA Management Inbox write
+     * (e.g., citing a real logged `EA Inbox Thread #NNN`, `[Open Thread #NNN]` link, or thread URL).
+     */
+    public function assistantMessageAlreadyExecutedEaInboxWrite(string $text): bool
+    {
+        $clean = trim($text);
+        if ($clean === '') {
+            return false;
+        }
+
+        return (bool) preg_match(
+            '/(?:EA\s+(?:Management\s+)?Inbox\s+Thread\s*#\d+|\[Open\s+(?:EA\s+(?:Management\s+)?Inbox\s+)?Thread\s*#\d+\]|\/command-center\?[^\s)]*thread=\d+|(?:logged|opened|created|updated|sent|dispatched|routed)\b[^\n]{0,160}\bThread\s*#\d+|\bThread\s*#\d+\b[^\n]{0,60}\b(?:is\s+already\s+logged|has\s+been\s+(?:logged|opened|created|updated|sent)|was\s+(?:logged|opened|created|updated|sent)))/i',
+            $clean
+        );
+    }
+
+    /**
+     * Check whether the immediately preceding assistant turn actually asked for confirmation
+     * to log/send/open an EA Management Inbox message/thread AND has NOT already executed an EA Inbox write.
      *
      * @param  array<int, array<string, mixed>>  $history
      */
@@ -2683,38 +2723,35 @@ PROMPT;
             return false;
         }
 
-        // If the assistant already confirmed a real logged thread (without asking to log another), no pending proposal
-        if (
-            preg_match('/(?:logged|opened|created|sent)\s+(?:in|to|as)\s+\*{0,2}(?:EA\s+(?:Management\s+)?Inbox\s+)?Thread\s*#\d+/i', $lastAssistant)
-            && ! preg_match('/(?:shall\s+i|want\s+me\s+to|would\s+you\s+like\s+me\s+to|confirm|ready\s+to\s+(?:log|send))\b/i', $lastAssistant)
-        ) {
+        // Never treat an already-executed EA Inbox write confirmation as a pending proposal
+        if ($this->assistantMessageAlreadyExecutedEaInboxWrite($lastAssistant)) {
+            return false;
+        }
+
+        // Must explicitly ask for confirmation (not merely mention "EA Management Inbox" in narrative text)
+        $asksForConfirmation = (bool) preg_match(
+            '/(?:shall\s+i|should\s+i|want\s+me\s+to|would\s+you\s+like\s+me\s+to|do\s+you\s+want\s+me\s+to|ready\s+(?:for\s+me\s+)?to|please\s+confirm|confirm\s+(?:if\s+you(?:\'d|\s+would)\s+like\s+me\s+to|to\s+(?:log|send|open|post|update|route))|let\s+me\s+know\s+if\s+(?:you(?:\'d|\s+would)\s+like\s+me\s+to|i\s+should)|reply\s+["\']?(?:done|yes|send|approved)["\']?\s+to)\b/i',
+            $lastAssistant
+        );
+
+        if (! $asksForConfirmation) {
             return false;
         }
 
         return (bool) preg_match(
-            '/(?:shall\s+i|want\s+me\s+to|would\s+you\s+like\s+me\s+to|should\s+i|ready\s+to\s+(?:log|send|open|post)|confirm\s+(?:to\s+)?(?:log|send)|log\s+(?:this|it|them)|send\s+(?:this|it|them)|open\s+(?:this|a|the)\s+(?:ea\s+)?(?:management\s+)?(?:inbox\s+)?thread|ea\s+(?:management\s+)?inbox)/i',
+            '/(?:ea\s+(?:management\s+)?inbox|(?:log|send|open|post|route|update|dispatch)\s+(?:this|it|that|them|the\s+(?:draft|message|directive|reminder|thread)|a\s+thread))/i',
             $lastAssistant
         );
     }
 
     /**
-     * Detect whether the current user message is a natural Owner confirmation approving the immediately
-     * preceding assistant's proposed EA Management Inbox write action (e.g., "Done", "Yes", "Yep",
-     * "Go ahead", "Do it", "Send", "Send it", "Log it", "Approved", "Ok", "Okay", "Proceed").
-     *
-     * Explicitly rejects revision/edit instructions ("Don't set the deadline yet", "Change...", "Wait...")
-     * so drafting edits never prematurely write to the DB.
-     *
-     * @param  array<int, array<string, mixed>>  $history
+     * Check whether a user prompt is a short natural confirmation phrase (e.g., "Done", "Yes", "Send",
+     * "Send it", "Log it", "Approved", "Go ahead") without any edit, question, or cancellation intent.
      */
-    public function isOwnerConfirmationTurn(string $prompt, array $history = []): bool
+    public function isShortConfirmationPhrase(string $prompt): bool
     {
         $clean = trim((string) preg_replace('/\s+/', ' ', $prompt));
         if ($clean === '' || mb_strlen($clean) > 120) {
-            return false;
-        }
-
-        if (! $this->historyHasPendingEaInboxProposal($history)) {
             return false;
         }
 
@@ -2738,6 +2775,40 @@ PROMPT;
     }
 
     /**
+     * Detect a stray confirmation like "Send" or "Done" sent immediately after the assistant
+     * already created/logged an EA Management Inbox thread (preventing duplicate writes or Owner fallback).
+     *
+     * @param  array<int, array<string, mixed>>  $history
+     */
+    public function isStrayConfirmationAfterExecutedWrite(string $prompt, array $history = []): bool
+    {
+        if (! $this->isShortConfirmationPhrase($prompt)) {
+            return false;
+        }
+
+        $lastAssistant = $this->getLastAssistantMessageFromHistory($history);
+
+        return $lastAssistant !== '' && $this->assistantMessageAlreadyExecutedEaInboxWrite($lastAssistant);
+    }
+
+    /**
+     * Detect whether the current user message is a natural Owner confirmation approving the immediately
+     * preceding assistant's proposed EA Management Inbox write action (e.g., "Done", "Yes", "Yep",
+     * "Go ahead", "Do it", "Send", "Send it", "Log it", "Approved", "Ok", "Okay", "Proceed").
+     *
+     * Explicitly rejects revision/edit instructions ("Don't set the deadline yet", "Change...", "Wait...")
+     * and already-executed EA Inbox confirmations so drafting edits or stray "Send"/"Done" turns never
+     * prematurely or repeatedly write to the DB.
+     *
+     * @param  array<int, array<string, mixed>>  $history
+     */
+    public function isOwnerConfirmationTurn(string $prompt, array $history = []): bool
+    {
+        return $this->historyHasPendingEaInboxProposal($history)
+            && $this->isShortConfirmationPhrase($prompt);
+    }
+
+    /**
      * Determine whether the owner's prompt explicitly instructs Laleen EA to execute a CRM write action
      * (either via direct imperative instruction or via a natural confirmation like "Done" / "Yes" / "Approved"
      * following a proposed EA Management Inbox directive).
@@ -2748,6 +2819,11 @@ PROMPT;
     {
         $clean = trim($prompt);
         if ($clean === '') {
+            return false;
+        }
+
+        // Never treat a stray "Send" / "Done" / "Send it" right after an already-logged thread as a new write command
+        if ($this->isStrayConfirmationAfterExecutedWrite($clean, $history)) {
             return false;
         }
 
@@ -2841,6 +2917,10 @@ PROMPT;
      */
     public function extractPendingEaInboxDraftFromHistory(array $history): ?array
     {
+        if (! $this->historyHasPendingEaInboxProposal($history)) {
+            return null;
+        }
+
         $lastAssistant = $this->getLastAssistantMessageFromHistory($history);
         if ($lastAssistant === '') {
             return null;
