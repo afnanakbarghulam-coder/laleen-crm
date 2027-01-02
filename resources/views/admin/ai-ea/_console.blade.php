@@ -1,4 +1,4 @@
-{{-- Reusable @Laleen_bot Operations Console partial (mounted inside AI Chief of Staff / Command Center) --}}
+{{-- Reusable @Laleen_bot Operations Console partial (mounted inside Laleen EA / Command Center) --}}
 <div class="ea-console-wrap">
     {{-- ZONE 1: CONNECTION STATUS STRIP (SINGLE-LEVEL SURFACE, ZERO NESTED BOXES) --}}
     <section class="ea-surface mb-4" aria-label="Connection Status">
@@ -287,7 +287,7 @@
     <section class="ea-surface" aria-label="Recent AI EA Logs">
         <div class="ea-card-head">
             <div>
-                <h2 class="ea-card-title">Recent AI Chief of Staff Logs</h2>
+                <h2 class="ea-card-title">Recent Laleen EA Logs</h2>
                 <p class="ea-card-sub">Latest 30 Gemini &amp; Telegram interactions with exact hybrid model routing and token telemetry.</p>
             </div>
             <span class="ea-pill ea-num">

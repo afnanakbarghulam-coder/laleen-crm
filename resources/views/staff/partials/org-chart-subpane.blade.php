@@ -1206,7 +1206,7 @@
                         <div class="oc-role">{{ $eaNode['role_label'] }}</div>
                     </div>
                     <div class="oc-badges-inline">
-                        <span class="oc-ea-live-badge" title="Active AI Chief of Staff orchestration">
+                        <span class="oc-ea-live-badge" title="Active Laleen EA orchestration">
                             <span class="oc-pulse-dot" aria-hidden="true"></span>
                             Live
                         </span>
@@ -1567,7 +1567,7 @@
             actions.push(`<a href="${esc(node.kpi_url)}" class="oc-drawer-cta is-primary"><i class="bx bx-line-chart"></i>View KPI Scorecard</a>`);
         }
         if (node.profile_url) {
-            const profileLabel = node.tier === 'bridge' ? 'Open AI Chief of Staff' : 'Open Staff Profile';
+            const profileLabel = node.tier === 'bridge' ? 'Open Laleen EA' : 'Open Staff Profile';
             actions.push(`<a href="${esc(node.profile_url)}" class="oc-drawer-cta ${!node.kpi_url ? 'is-primary' : 'is-ghost'}"><i class="bx bx-user-circle"></i>${profileLabel}</a>`);
         }
         if (node.ea_inbox_url) {

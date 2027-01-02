@@ -771,11 +771,12 @@ class AiChiefOfStaffPhaseOneTest extends TestCase
         ]);
 
         foreach ([$this->chatAgent, $branchManager] as $nonAdmin) {
-            // Non-admin dashboard sidebar NEVER shows AI Chief of Staff or /command-center or /admin/ai-ea
+            // Non-admin dashboard sidebar NEVER shows Laleen EA or /command-center or /admin/ai-ea
             $this->actingAs($nonAdmin)
                 ->get(route('dashboard'))
                 ->assertDontSee(route('command-center.index'), false)
                 ->assertDontSee(route('admin.ai-ea.index'), false)
+                ->assertDontSee('<span>Laleen EA</span>', false)
                 ->assertDontSee('AI Chief of Staff');
 
             // All Command Center routes return 403
@@ -801,16 +802,17 @@ class AiChiefOfStaffPhaseOneTest extends TestCase
             ->get(route('admin.ai-ea.index'))
             ->assertRedirect(route('command-center.index', ['tab' => 'bot']));
 
-        // Admin renders unified AI Chief of Staff page (Bot Console tab) cleanly with single sidebar link (no duplicate BOT link)
+        // Admin renders unified Laleen EA page (Bot Console tab) cleanly with single sidebar link (no duplicate BOT link)
         $botTabResp = $this->actingAs($this->admin)
             ->get(route('command-center.index', ['tab' => 'bot']))
             ->assertOk()
-            ->assertSee('AI Chief of Staff')
+            ->assertSee('Laleen EA')
+            ->assertDontSee('AI Chief of Staff')
             ->assertSee('@Laleen_bot Console')
             ->assertSee('@Laleen_bot')
             ->assertSee('Send Test Brief to Owner DM')
             ->assertSee('Staff Telegram Mappings')
-            ->assertSee('Recent AI Chief of Staff Logs')
+            ->assertSee('Recent Laleen EA Logs')
             ->assertDontSee('href="' . route('admin.ai-ea.index') . '"', false);
 
         // Sidebar link exists pointing to unified /command-center

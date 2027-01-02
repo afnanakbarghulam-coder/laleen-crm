@@ -34,7 +34,7 @@ class StaffAccessRolesAndModulePermissionsTest extends TestCase
     {
         $expectedModules = [
             'dashboard' => 'Dashboard',
-            'command_center' => 'AI Chief of Staff',
+            'command_center' => 'Laleen EA',
             'leads' => 'Leads',
             'bookings' => 'Bookings',
             'calendar' => 'Enhanced Calendar',

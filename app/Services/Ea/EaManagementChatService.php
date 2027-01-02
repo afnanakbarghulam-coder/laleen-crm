@@ -2005,7 +2005,7 @@ class EaManagementChatService
         return implode("\n", [
             "{$prefix}<b>Escalation — " . e($staffUser->name) . ' (' . e($roleSummary) . ')</b>',
             '<b>Issue:</b> ' . e($cleanTitle) . ' — ' . e($cleanReason),
-            '<b>Action:</b> Open <code>AI Chief of Staff → Team Oversight</code> (Thread #' . (int) $thread->id . ')',
+            '<b>Action:</b> Open <code>Laleen EA → Team Oversight</code> (Thread #' . (int) $thread->id . ')',
         ]);
     }
 
@@ -2027,7 +2027,7 @@ class EaManagementChatService
         return implode("\n", [
             "{$prefix}<b>" . e($badgeTitle) . ' — ' . e($staffUser->name) . ' (' . e($roleSummary) . ')</b>',
             '<b>Context:</b> ' . e($cleanTitle) . ' — ' . e($cleanReason),
-            '<b>Action:</b> Review in <code>AI Chief of Staff → Team Oversight</code> (Thread #' . (int) $thread->id . ')',
+            '<b>Action:</b> Review in <code>Laleen EA → Team Oversight</code> (Thread #' . (int) $thread->id . ')',
         ]);
     }
 

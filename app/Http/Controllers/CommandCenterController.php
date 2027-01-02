@@ -565,8 +565,8 @@ class CommandCenterController extends Controller
         if ($prompt === '' && empty($uploadedFiles) && $retryMessageId === null) {
             return response()->json([
                 'ok' => false,
-                'message' => 'Please enter a message or attach an image for AI Chief of Staff.',
-                'reply' => 'Please enter a message or attach an image for AI Chief of Staff.',
+                'message' => 'Please enter a message or attach an image for Laleen EA.',
+                'reply' => 'Please enter a message or attach an image for Laleen EA.',
             ], 422);
         }
 
@@ -597,7 +597,7 @@ class CommandCenterController extends Controller
 
             return response()->json([
                 'ok' => true,
-                'reply' => 'AI Chief of Staff encountered a temporary issue reaching the assistant service. Please try your question again in a moment.',
+                'reply' => 'Laleen EA encountered a temporary issue reaching the assistant service. Please try your question again in a moment.',
                 'mode' => $mode,
                 'ai_live' => false,
                 'failed' => true,
@@ -735,8 +735,8 @@ class CommandCenterController extends Controller
         if ($prompt === '' && empty($uploadedFiles) && $retryMessageId === null) {
             return response()->json([
                 'ok' => false,
-                'message' => 'Please enter a message for AI Chief of Staff.',
-                'reply' => 'Please enter a message for AI Chief of Staff.',
+                'message' => 'Please enter a message for Laleen EA.',
+                'reply' => 'Please enter a message for Laleen EA.',
             ], 422);
         }
 
@@ -781,7 +781,7 @@ class CommandCenterController extends Controller
 
             return response()->json([
                 'ok' => true,
-                'reply' => 'AI Chief of Staff encountered a temporary issue reaching the assistant service. Please try your question again in a moment.',
+                'reply' => 'Laleen EA encountered a temporary issue reaching the assistant service. Please try your question again in a moment.',
                 'mode' => $mode,
                 'ai_live' => false,
                 'failed' => true,

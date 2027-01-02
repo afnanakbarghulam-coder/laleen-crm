@@ -45,7 +45,10 @@ class CommandCenterTest extends TestCase
         $response = $this->actingAs($this->admin)->get(route('command-center.index'));
 
         $response->assertOk();
-        $response->assertSee('AI Chief of Staff');
+        $response->assertSee('<title>Laleen EA — Laleen Ops</title>', false);
+        $response->assertSee('<h1 class="cc-page-title">Laleen EA</h1>', false);
+        $response->assertSee('<span>Laleen EA</span>', false);
+        $response->assertDontSee('AI Chief of Staff');
         $response->assertSee('Command Center');
         $response->assertSee('Live Voice');
         $response->assertSee('@Laleen_bot Console');
@@ -57,7 +60,10 @@ class CommandCenterTest extends TestCase
         $response->assertSee('Pending Ops Actions');
         $response->assertSee('Branch Bookings Overview');
         $response->assertSee('Ad &amp; Follow-Up Check', false);
-        $response->assertSee('Ask AI Chief of Staff anything about leads, bookings, ops, or staff...');
+        $response->assertSee('Ask Laleen EA anything about leads, bookings, ops, or staff...');
+        $response->assertSee("'You' : 'Laleen EA'", false);
+        $response->assertSee('Laleen EA could not process that request right now.', false);
+        $response->assertSee('Connection interrupted while reaching Laleen EA.', false);
         $response->assertSee('AI assistant key is not configured');
 
         // Zero legacy Friday orb, SpeechRecognition, or TTS elements/endpoints; separate Assistant tab removed

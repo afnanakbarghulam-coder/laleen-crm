@@ -1,6 +1,6 @@
 @extends('layouts.app')
 
-@section('title', 'AI Chief of Staff — Laleen Ops')
+@section('title', 'Laleen EA — Laleen Ops')
 
 @section('content')
 <style>
@@ -1727,14 +1727,14 @@
     {{-- Unified Page Header & Horizontal Mode Pills --}}
     <header class="cc-top-bar no-print">
         <div>
-            <h1 class="cc-page-title">AI Chief of Staff</h1>
+            <h1 class="cc-page-title">Laleen EA</h1>
             <p class="cc-page-sub">
                 Command Center &middot; Remote Operations Lead (@Laleen_bot) &middot; Doha Time (Asia/Qatar)
             </p>
         </div>
 
         <div class="cc-top-controls">
-            <nav class="cc-tab-bar" aria-label="AI Chief of Staff views">
+            <nav class="cc-tab-bar" aria-label="Laleen EA views">
                 <a href="{{ route('command-center.index', ['tab' => 'voice']) }}"
                    class="cc-tab-pill {{ ($activeTab ?? 'voice') === 'voice' ? 'active' : '' }}">
                     <i class="bx bx-phone-call"></i>
@@ -2680,7 +2680,7 @@
         meta.className = 'cc-msg-meta';
 
         const metaText = document.createElement('span');
-        metaText.textContent = (normalizedRole === 'user' ? 'You' : 'AI Chief of Staff') + ' · ' + timeLabel;
+        metaText.textContent = (normalizedRole === 'user' ? 'You' : 'Laleen EA') + ' · ' + timeLabel;
         meta.appendChild(metaText);
 
         const msgCopyBtn = document.createElement('button');
@@ -3122,7 +3122,7 @@
             const serverFailed = !response.ok || Boolean(data && data.failed);
             const replyText = (data && (data.reply || data.message))
                 ? String(data.reply || data.message)
-                : 'AI Chief of Staff could not process that request right now. Click Retry below to try again.';
+                : 'Laleen EA could not process that request right now. Click Retry below to try again.';
 
             const assistantMeta = (data && data.assistant_message) ? {
                 hhmm: data.assistant_message.hhmm,
@@ -3179,7 +3179,7 @@
             const isTimeoutAbort = Boolean(networkErr && networkErr.name === 'AbortError');
             const errMessage = isTimeoutAbort
                 ? 'That Deep Analysis request timed out after 2 minutes. Click Retry below to resend your message.'
-                : 'Connection interrupted while reaching AI Chief of Staff. Click Retry below to resend your message.';
+                : 'Connection interrupted while reaching Laleen EA. Click Retry below to resend your message.';
             const netDiag = isTimeoutAbort
                 ? 'Error: Client Timeout (120s)'
                 : ('Error: Network Interrupted' + (networkErr && networkErr.message ? ' — ' + String(networkErr.message).slice(0, 90) : ''));

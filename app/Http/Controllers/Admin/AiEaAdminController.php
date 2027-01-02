@@ -166,7 +166,7 @@ class AiEaAdminController extends Controller
         $config->save();
 
         return redirect()->route('command-center.index', ['tab' => 'bot'])
-            ->with('success', 'AI Chief of Staff Telegram bindings saved.');
+            ->with('success', 'Laleen EA Telegram bindings saved.');
     }
 
     public function storeStaffMapping(Request $request): RedirectResponse

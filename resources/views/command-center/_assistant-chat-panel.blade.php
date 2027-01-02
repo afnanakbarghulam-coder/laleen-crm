@@ -103,7 +103,7 @@
             </div>
         </div>
 
-        <div class="cc-typing" id="ccTypingIndicator" aria-live="polite" aria-label="AI Chief of Staff is replying">
+        <div class="cc-typing" id="ccTypingIndicator" aria-live="polite" aria-label="Laleen EA is replying">
             <span class="cc-typing-dot"></span>
             <span class="cc-typing-dot"></span>
             <span class="cc-typing-dot"></span>
@@ -137,7 +137,7 @@
                 id="ccPromptInput"
                 class="cc-textarea"
                 rows="1"
-                placeholder="Ask AI Chief of Staff anything about leads, bookings, ops, or staff..."
+                placeholder="Ask Laleen EA anything about leads, bookings, ops, or staff..."
                 autocomplete="off"
             ></textarea>
             <button type="submit" id="ccSendBtn" class="cc-send-btn">Send</button>

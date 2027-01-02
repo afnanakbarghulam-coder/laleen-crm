@@ -76,14 +76,17 @@ class CommandCenterFridayTest extends TestCase
         $response = $this->actingAs($this->admin)->get(route('command-center.index'));
 
         $response->assertOk();
-        $response->assertSee('AI Chief of Staff');
+        $response->assertSee('<title>Laleen EA — Laleen Ops</title>', false);
+        $response->assertSee('<h1 class="cc-page-title">Laleen EA</h1>', false);
+        $response->assertSee('<span>Laleen EA</span>', false);
+        $response->assertDontSee('AI Chief of Staff');
         $response->assertSee('Command Center');
         $response->assertSee('Live Voice');
         $response->assertSee('New Chat');
         $response->assertSee('History');
         $response->assertSee("Today's Leads Summary", false);
         $response->assertSee('Pending Ops Actions');
-        $response->assertSee('Ask AI Chief of Staff anything about leads, bookings, ops, or staff...');
+        $response->assertSee('Ask Laleen EA anything about leads, bookings, ops, or staff...');
         $response->assertDontSee('TAP ORB TO START LIVE CONVERSATION');
         $response->assertDontSee('<span>Assistant</span>', false);
 

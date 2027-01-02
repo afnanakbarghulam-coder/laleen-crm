@@ -118,7 +118,7 @@ class User extends Authenticatable
      */
     public const MODULES = [
         'dashboard' => 'Dashboard',
-        'command_center' => 'AI Chief of Staff',
+        'command_center' => 'Laleen EA',
         'leads' => 'Leads',
         'bookings' => 'Bookings',
         'calendar' => 'Enhanced Calendar',

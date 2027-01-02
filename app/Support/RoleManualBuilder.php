@@ -1540,7 +1540,7 @@ class RoleManualBuilder
             ],
             'quick_links' => $this->compactLinks([
                 $this->authorizeLink($viewer, 'Dashboard', 'dashboard', 'admin', null, [], 'bx-home-smile'),
-                $this->authorizeLink($viewer, 'AI Chief of Staff', 'command-center.index', 'admin', null, [], 'bx-radar'),
+                $this->authorizeLink($viewer, 'Laleen EA', 'command-center.index', 'admin', null, [], 'bx-radar'),
                 $this->authorizeLink($viewer, 'Executive KPIs', 'kpi.hub', 'admin', null, [], 'bx-line-chart'),
                 $this->authorizeLink($viewer, 'Marketing Hub', 'kpi.marketing.index', 'admin', null, [], 'bx-bullseye'),
                 $this->authorizeLink($viewer, 'Finance P&L', 'appointments.revenue.index', 'admin', null, [], 'bx-wallet'),

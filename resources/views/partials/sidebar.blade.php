@@ -263,13 +263,13 @@
              </li>
          @endmoduleView
 
-         {{-- 2. AI Chief of Staff (Command Center + @Laleen_bot) — Strictly Admin-Only --}}
+         {{-- 2. Laleen EA (Command Center + @Laleen_bot) — Strictly Admin-Only --}}
          @if (auth()->user()?->isAdmin())
              <li class="menu-item {{ request()->routeIs('command-center.*') || request()->routeIs('admin.ai-ea.*') ? 'active' : '' }}">
                  <a href="{{ route('command-center.index') }}" class="menu-link">
                      <i class="bx bx-radar me-2"></i>
                      <div class="d-flex align-items-center justify-content-between w-100">
-                         <span>AI Chief of Staff</span>
+                         <span>Laleen EA</span>
                          @if (($sidebarEaEscalatedCount ?? 0) > 0)
                              <span style="font-size: 10px; font-weight: 700; line-height: 1; padding: 3px 7px; border-radius: 999px; background: rgba(244, 63, 94, 0.2); color: #fda4af; border: 1px solid rgba(244, 63, 94, 0.42);">
                                  {{ $sidebarEaEscalatedCount }}

@@ -347,7 +347,7 @@ class EaChatThreadService
 
             $result = [
                 'ok' => true,
-                'reply' => 'AI Chief of Staff encountered a temporary issue reaching the assistant service. Click Retry below to resend your message.',
+                'reply' => 'Laleen EA encountered a temporary issue reaching the assistant service. Click Retry below to resend your message.',
                 'mode' => $safeMode,
                 'model' => (string) config('services.gemini.thinking_model', 'gemini-4-neon'),
                 'ai_live' => false,
@@ -365,7 +365,7 @@ class EaChatThreadService
             $turnFailed = true;
             $failureReason ??= 'empty_reply';
             $diagnosticError ??= 'Error: Empty response from Gemini';
-            $replyText = 'AI Chief of Staff could not generate a response right now. Click Retry below to try again.';
+            $replyText = 'Laleen EA could not generate a response right now. Click Retry below to try again.';
         }
 
         // If Gemini failed to answer this turn, tag the user message as failed so it is NEVER left

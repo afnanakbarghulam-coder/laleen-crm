@@ -1,5 +1,5 @@
 /**
- * Laleen AI Chief of Staff — Phase 2 Real-Time Voice Client (`gemini-live-1`).
+ * Laleen EA — Phase 2 Real-Time Voice Client (`gemini-live-1`).
  *
  * Uses the Live Interactions API (`v1beta`) over native browser WebRTC with
  * server-minted interaction-scoped ephemeral auth tokens (`auth_tokens/...`).
